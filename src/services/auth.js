@@ -15,11 +15,13 @@ export const updateUser = async (uid, data) => {
     await setDoc(doc(db, "users", uid), data, { merge: true });
     // Mettre à jour le profil Auth si besoin (sauf email)
     if (auth.currentUser && auth.currentUser.uid === uid) {
-      if (data.photoURL || data.fullName) {
-        await updateProfile(auth.currentUser, {
-          displayName: data.fullName || auth.currentUser.displayName,
-          photoURL: data.photoURL || auth.currentUser.photoURL
-        });
+      if (data.fullName || data.photoURL) {
+        // N'envoyer photoURL à Firebase Auth que si c'est une vraie URL (http/https)
+        const updateObj = { displayName: data.fullName || auth.currentUser.displayName };
+        if (data.photoURL && (data.photoURL.startsWith('http://') || data.photoURL.startsWith('https://'))) {
+          updateObj.photoURL = data.photoURL;
+        }
+        await updateProfile(auth.currentUser, updateObj);
       }
       // Ne pas mettre à jour l'email dans Auth ici (Firebase impose vérification)
     }

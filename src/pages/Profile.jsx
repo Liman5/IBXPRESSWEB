@@ -4,11 +4,13 @@ import EditProfileForm from '../components/profile/EditProfileForm';
 import SettingsPanel from '../components/profile/SettingsPanel';
 import FavoritesList from '../components/profile/FavoritesList';
 import SecurityPanel from '../components/profile/SecurityPanel';
+import InfoPanel from '../components/profile/InfoPanel';
 import { collection, query, where, getDocs } from 'firebase/firestore';
 import { getUser, updateUser } from '../services/auth';
 import { auth } from '../firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import Navbar from '../components/Navbar';
+import { Link, useNavigate } from 'react-router-dom';
 
 // MOCK DATA pour démo
 const MOCK_USER = {
@@ -37,6 +39,9 @@ export default function Profile({ preferences, setPreferences }) {
   const [history, setHistory] = useState([]);
   const [reviews, setReviews] = useState([]);
   const [showSuccess, setShowSuccess] = useState(false);
+  const [showCreateShop, setShowCreateShop] = useState(false);
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const navigate = useNavigate();
 
   // Recharge automatique du profil quand l'utilisateur change
   useEffect(() => {
@@ -87,6 +92,8 @@ export default function Profile({ preferences, setPreferences }) {
     const { name, value } = e.target;
     if (["country", "city", "zip"].includes(name)) {
       setUser(u => ({ ...u, address: { ...u.address, [name]: value } }));
+    } else if (name === "currency") {
+      setUser(u => ({ ...u, currency: value }));
     } else {
       setUser(u => ({ ...u, [name]: value }));
     }
@@ -133,6 +140,25 @@ export default function Profile({ preferences, setPreferences }) {
   return (
     <>
       <Navbar title="Mon Profil" icon="person" variant="profile" position="left" style={{ background: 'linear-gradient(90deg, #ff8c00 0%, #ffb347 100%)', boxShadow: '0 4px 24px 0 rgba(255,140,0,0.15)' }} />
+      {/* Seller space compact button */}
+      <div className="flex justify-center gap-4 my-6">
+        <button
+          className="flex flex-col items-center gap-1 bg-white rounded-xl shadow border border-orange-200 px-4 py-3 hover:bg-orange-50 transition-all"
+          onClick={() => navigate('/seller-space')}
+        >
+          {/* Icône boutique style Material, noir */}
+          <span className="material-icons text-3xl text-black">storefront</span>
+          <span className="text-sm font-semibold text-orange-600">Espace vendeur</span>
+        </button>
+        <button
+          className="flex flex-col items-center gap-1 bg-white rounded-xl shadow border border-blue-200 px-4 py-3 hover:bg-blue-50 transition-all"
+          onClick={() => navigate('/my-orders')}
+        >
+          {/* Icône commandes style Material, noir */}
+          <span className="material-icons text-3xl text-black">receipt_long</span>
+          <span className="text-sm font-semibold text-blue-600">Voir mes commandes</span>
+        </button>
+      </div>
       <div className="max-w-2xl mx-auto mt-10 p-4 relative">
         {loading ? (
           <div className="text-center py-10 text-lg animate-pulse text-orange-500">Chargement du profil...</div>
@@ -148,11 +174,16 @@ export default function Profile({ preferences, setPreferences }) {
                 </div>
               </div>
             )}
-            <UserProfileCard user={user} onPhotoChange={handlePhotoChange} />
+            <UserProfileCard user={user} preferences={preferences} onPhotoChange={handlePhotoChange} />
             <EditProfileForm user={user} onChange={handleProfileChange} onSave={handleProfileSave} />
             <SettingsPanel preferences={preferences} onPrefChange={handlePrefChange} />
             <FavoritesList favorites={favorites} history={history} reviews={reviews} />
+            {/* Boutiques suivies */}
+            <FollowedShops />
+            
             <SecurityPanel onChangePassword={handleChangePassword} onLogout={() => setShowLogoutConfirm(true)} />
+            {/* Nouveau panneau d'informations et règlements */}
+            <InfoPanel />
             {/* Pop-up confirmation déconnexion */}
             {showLogoutConfirm && (
               <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50">
@@ -170,5 +201,51 @@ export default function Profile({ preferences, setPreferences }) {
         )}
       </div>
     </>
+  );
+}
+
+// Add FollowedShops component at the end of file
+function FollowedShops() {
+  const [shops, setShops] = React.useState([]);
+
+  React.useEffect(() => {
+    try {
+      const keys = Object.keys(localStorage || {});
+      const followed = keys
+        .filter(k => k.startsWith('follow_vendor_') && localStorage.getItem(k) === '1')
+        .map(k => k.replace('follow_vendor_', ''));
+      setShops(followed);
+    } catch (e) {
+      setShops([]);
+    }
+  }, []);
+
+  const handleUnfollow = (id) => {
+    try { localStorage.setItem(`follow_vendor_${id}`, '0'); } catch(e) {}
+    setShops(s => s.filter(x => x !== id));
+  };
+
+  return (
+    <div className="bg-gradient-to-br from-blue-50 via-orange-50 to-pink-100 dark:from-gray-800 dark:via-gray-900 dark:to-gray-800 rounded-3xl shadow-xl p-6 mb-8 border border-orange-200 animate-fade-in">
+      <h3 className="text-xl font-bold mb-3 text-orange-600">Boutiques suivies</h3>
+      {shops.length === 0 ? (
+        <div className="text-gray-500">Vous ne suivez aucune boutique pour le moment.</div>
+      ) : (
+        <ul className="space-y-3">
+          {shops.map(id => (
+            <li key={id} className="flex items-center justify-between bg-white rounded-md p-3 shadow-sm">
+              <div>
+                <Link to={`/store/${id}`} className="font-medium text-blue-600 hover:underline">{id}</Link>
+                <div className="text-sm text-gray-500">Boutique suivie</div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Link to={`/store/${id}`} className="text-sm text-gray-600 hover:underline">Voir</Link>
+                <button onClick={() => handleUnfollow(id)} className="px-3 py-1 text-sm bg-red-100 text-red-700 rounded">Se désabonner</button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

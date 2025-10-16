@@ -12,7 +12,9 @@ import { getProducts } from "../services/fetchProducts";
 
 
 
-export default function Home() {
+import { useEffect as useEffectReact, useState as useStateReact } from 'react';
+
+export default function Home({ preferences }) {
   const [showComparePop, setShowComparePop] = useState(false);
   // Tous les hooks doivent être au top du composant !
   const { t } = useTranslation();
@@ -144,6 +146,7 @@ export default function Home() {
             compareList={compare}
             onFavorite={handleCart}
             favoriteList={items}
+            preferences={preferences}
           />
         )}
         {/* <ProductCompare products={compare.length ? compare : filtered.slice(0,2)} /> */}

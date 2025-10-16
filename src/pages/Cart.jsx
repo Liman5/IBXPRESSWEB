@@ -1,8 +1,10 @@
 import { useCart } from "../context/CartContext";
 import { Link } from "react-router-dom";
+import { convertPrice, formatPrice } from '../utils/currency';
 
-export default function Cart() {
+export default function Cart({ preferences }) {
   const { items, updateQty, removeItem, clearCart } = useCart();
+  const userCurrency = preferences?.currency || 'USD';
 
   if (!items.length) {
     return (
@@ -20,7 +22,7 @@ export default function Cart() {
   const dropshipItems  = items.filter((i) => i.source !== "affiliate");
 
   const dropshipSubtotal = dropshipItems.reduce(
-    (s, it) => s + it.priceSnapshot * it.qty,
+    (s, it) => s + convertPrice(it.priceSnapshot, it.currency || 'USD', userCurrency) * it.qty,
     0
   );
   const shipping = 0;           // mock
@@ -52,7 +54,7 @@ export default function Cart() {
                 <div className="flex-1">
                   <div className="font-medium">{it.title}</div>
                   <div className="text-sm text-gray-600">
-                    {it.qty} × ${it.priceSnapshot.toFixed(2)} (affiliation)
+                    {it.qty} × {formatPrice(convertPrice(it.priceSnapshot, it.currency || 'USD', userCurrency), userCurrency)} (affiliation)
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -101,7 +103,7 @@ export default function Cart() {
                       <img src={it.image || (it.images && it.images[0]) || '/images/placeholder.png'} alt={it.title} className="w-12 h-12 rounded object-cover border" />
                       <span className="font-medium line-clamp-2">{it.title}</span>
                     </td>
-                    <td className="p-2 text-center text-orange-600 font-bold">${it.priceSnapshot.toFixed(2)}</td>
+                    <td className="p-2 text-center text-orange-600 font-bold">{formatPrice(convertPrice(it.priceSnapshot, it.currency || 'USD', userCurrency), userCurrency)}</td>
                     <td className="p-2 text-center">
                       <input
                         type="number"
@@ -111,7 +113,7 @@ export default function Cart() {
                         className="w-16 rounded border px-2 py-1 text-center"
                       />
                     </td>
-                    <td className="p-2 text-center font-semibold">${(it.priceSnapshot * it.qty).toFixed(2)}</td>
+                    <td className="p-2 text-center font-semibold">{formatPrice(convertPrice(it.priceSnapshot, it.currency || 'USD', userCurrency) * it.qty, userCurrency)}</td>
                     <td className="p-2 text-center">
                       <button
                         onClick={() => removeItem(it.productId)}
@@ -132,15 +134,15 @@ export default function Cart() {
             <div className="w-full sm:w-80 space-y-1">
               <div className="flex justify-between text-sm">
                 <span>Sous-total</span>
-                <span>${dropshipSubtotal.toFixed(2)}</span>
+                <span>{formatPrice(dropshipSubtotal, userCurrency)}</span>
               </div>
               <div className="flex justify-between text-sm">
                 <span>Livraison</span>
-                <span>${shipping.toFixed(2)}</span>
+                <span>{formatPrice(shipping, userCurrency)}</span>
               </div>
               <div className="border-t pt-2 font-semibold flex justify-between">
                 <span>Total</span>
-                <span>${grandTotal.toFixed(2)}</span>
+                <span>{formatPrice(grandTotal, userCurrency)}</span>
               </div>
 
               <Link

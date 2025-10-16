@@ -10,13 +10,20 @@ function getCategorySVG(category = "Produit") {
 
 import { Link } from "react-router-dom";
 import { useTranslation } from 'react-i18next';
+import { useEffect, useState } from 'react';
+import { convertPrice, formatPrice } from '../utils/currency';
 // import { useCart } from '../context/CartContext';
 
-export default function ProductCard({ product, onCompare, isCompared, onFavorite, isFavorite }) {
+export default function ProductCard({ product, onCompare, isCompared, onFavorite, isFavorite, preferences }) {
   const { t } = useTranslation();
-  // Image réelle ou SVG généré dynamiquement
   const imageUrl = (product.images && product.images[0]) || product.image || getCategorySVG(product.category);
   const isAffiliate = product.source === 'affiliate';
+  // Devise utilisateur (par défaut USD)
+  const userCurrency = preferences?.currency || 'USD';
+  const [displayPrice, setDisplayPrice] = useState(product.price);
+  useEffect(() => {
+    setDisplayPrice(convertPrice(product.price, product.currency || 'USD', userCurrency));
+  }, [product.price, product.currency, userCurrency]);
   return (
     <div className="bg-white rounded-xl shadow-lg border border-orange-200 flex flex-col hover:shadow-2xl hover:-translate-y-1 transition-all w-full max-w-xs mx-auto group">
       <Link to={`/product/${product.id}`} className="block group" tabIndex={-1} style={{ textDecoration: 'none' }}>
@@ -42,7 +49,7 @@ export default function ProductCard({ product, onCompare, isCompared, onFavorite
           <h3 className="font-semibold text-base mb-1 truncate text-gray-900 group-hover:text-orange-600">{t(product.title) !== product.title ? t(product.title) : product.title}</h3>
           <p className="text-gray-500 text-xs mb-2">{t(product.category) !== product.category ? t(product.category) : product.category}</p>
           <div className="flex items-center justify-between mb-2">
-            <span className="text-lg font-bold text-orange-600">${product.price}</span>
+            <span className="text-lg font-bold text-orange-600">{formatPrice(displayPrice, userCurrency)}</span>
             <span className="text-xs text-yellow-500">★ {product.rating && (product.rating.rate || product.rating)}</span>
           </div>
         </div>

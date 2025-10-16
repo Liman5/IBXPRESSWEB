@@ -1,5 +1,6 @@
 
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { useAuth } from '../services/auth';
 import { db } from '../firebase';
 import { doc, setDoc, getDoc } from 'firebase/firestore';
 
@@ -8,51 +9,45 @@ import { doc, setDoc, getDoc } from 'firebase/firestore';
 const CartContext = createContext();
 
 export function CartProvider({ children }) {
+  const { user } = useAuth();
   const [items, setItems] = useState([]);
-  // Pour une vraie app, utiliser l’ID utilisateur connecté. Ici, on utilise un ID anonyme local.
-  const cartId = localStorage.getItem('ibx_cart_id') || (() => {
-    const id = 'cart_' + Math.random().toString(36).slice(2, 12);
-    localStorage.setItem('ibx_cart_id', id);
-    return id;
-  })();
+  // Utilise l'UID Firebase comme identifiant du panier
+  const cartId = user?.uid;
 
   // Sauvegarde le panier dans Firestore
   async function saveCartToFirestore(newItems) {
+    if (!cartId) return;
     try {
-  await setDoc(doc(db, 'carts', cartId), {
+      await setDoc(doc(db, 'carts', cartId), {
         items: newItems,
         updatedAt: new Date().toISOString(),
       });
     } catch (e) {
-      // Optionnel : afficher une erreur ou logger
-      // console.error('Erreur Firestore :', e);
+      console.error('Erreur Firestore :', e);
     }
   }
 
   // Charger / sauver le panier dans localStorage (mock)
   useEffect(() => {
+    if (!cartId) return;
     let isMounted = true;
     async function loadCart() {
-      // Essayer de charger depuis Firestore d’abord
       try {
-  const snap = await getDoc(doc(db, 'carts', cartId));
+        const snap = await getDoc(doc(db, 'carts', cartId));
         if (snap.exists() && Array.isArray(snap.data().items)) {
-          console.log('[FIRESTORE] Panier chargé:', snap.data().items);
           if (isMounted) setItems(snap.data().items);
           return;
-        } else {
-          console.warn('[FIRESTORE] Document cart inexistant ou items non array', snap.data());
         }
       } catch (e) {
-        console.error('[FIRESTORE] Erreur de chargement du panier:', e);
+        console.error('Erreur Firestore :', e);
       }
-      // Sinon, fallback localStorage
+      // fallback localStorage si besoin
       const saved = localStorage.getItem("ibx_cart");
       if (saved && isMounted) setItems(JSON.parse(saved));
     }
     loadCart();
     return () => { isMounted = false; };
-  }, []);
+  }, [cartId]);
   useEffect(() => {
     localStorage.setItem("ibx_cart", JSON.stringify(items));
     saveCartToFirestore(items);

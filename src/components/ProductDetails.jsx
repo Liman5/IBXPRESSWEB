@@ -1,9 +1,16 @@
-import React from "react";
+
+import React, { useEffect, useState } from "react";
 import { useTranslation } from 'react-i18next';
 import AddComment from './AddComment';
+import { convertPrice, formatPrice } from '../utils/currency';
 
-export default function ProductDetails({ product }) {
+export default function ProductDetails({ product, preferences }) {
   const { t } = useTranslation();
+  const userCurrency = preferences?.currency || 'USD';
+  const [displayPrice, setDisplayPrice] = useState(product?.price || 0);
+  useEffect(() => {
+    if (product) setDisplayPrice(convertPrice(product.price, product.currency || 'USD', userCurrency));
+  }, [product, userCurrency]);
   if (!product) return <div className="text-center text-red-500 font-bold py-8">{t('Product not found')}</div>;
 
   return (
@@ -20,7 +27,7 @@ export default function ProductDetails({ product }) {
         <div className="flex-1 flex flex-col gap-2">
           <h1 className="text-3xl font-extrabold mb-1 text-orange-600 drop-shadow-sm animate-fade-in-up">{t(product.title) !== product.title ? t(product.title) : product.title}</h1>
           <div className="flex items-center gap-3 mb-2">
-            <span className="text-2xl font-bold text-green-600 bg-green-100 px-4 py-1 rounded-full shadow animate-pulse">{product.price} €</span>
+            <span className="text-2xl font-bold text-green-600 bg-green-100 px-4 py-1 rounded-full shadow animate-pulse">{formatPrice(displayPrice, userCurrency)}</span>
             {product.tags && product.tags.map((tag, i) => (
               <span key={i} className="bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full text-xs font-semibold shadow-sm animate-fade-in">#{t(tag) !== tag ? t(tag) : tag}</span>
             ))}

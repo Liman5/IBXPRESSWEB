@@ -1,7 +1,7 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 
-export default function UserProfileCard({ user, onPhotoChange }) {
+export default function UserProfileCard({ user, preferences, onPhotoChange }) {
   const { t } = useTranslation();
   return (
     <div className="flex flex-col items-center gap-3 p-6 bg-gradient-to-br from-blue-50 via-orange-50 to-pink-100 dark:from-gray-800 dark:via-gray-900 dark:to-gray-800 rounded-3xl shadow-2xl mb-8 border-2 border-orange-200 relative overflow-hidden animate-fade-in">
@@ -25,7 +25,13 @@ export default function UserProfileCard({ user, onPhotoChange }) {
         <div className="flex flex-col items-center gap-1 mt-1">
           <span className="inline-flex items-center gap-1 text-blue-700 dark:text-blue-300 text-sm font-medium"><span className="material-icons text-base align-middle">mail</span>{user.email || <span className="italic text-gray-400">{t("Email")}</span>}</span>
           <span className="inline-flex items-center gap-1 text-green-700 dark:text-green-300 text-sm font-medium"><span className="material-icons text-base align-middle">phone</span>{user.phone || <span className="italic text-gray-400">{t("Phone")}</span>}</span>
-          <span className="inline-flex items-center gap-1 text-pink-700 dark:text-pink-300 text-sm font-medium"><span className="material-icons text-base align-middle">location_on</span>{user.address?.country}, {user.address?.city} {user.address?.zip}</span>
+          <span className="inline-flex items-center gap-1 text-pink-700 dark:text-pink-300 text-sm font-medium"><span className="material-icons text-base align-middle">location_on</span>{preferences?.country || user.address?.country}, {user.address?.city} {user.address?.zip}</span>
+          {preferences?.currency && (
+            <span className="inline-flex items-center gap-1 text-yellow-700 dark:text-yellow-300 text-sm font-medium">
+              <span className="material-icons text-base align-middle">payments</span>
+              {t('Currency')}: {preferences.currency}
+            </span>
+          )}
         </div>
         <div className="mt-3 text-xs text-gray-500 italic animate-fade-in">{t('Welcome to your IBXpress personal space!')}</div>
       </div>

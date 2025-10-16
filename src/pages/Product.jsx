@@ -6,7 +6,10 @@ import ProductDetails from "../components/ProductDetails";
 import ProductComments from "../components/ProductComments";
 import { getProducts } from "../services/fetchProducts";
 
-export default function Product() {
+import { useEffect as useEffectReact, useState as useStateReact } from 'react';
+import { useLocation } from 'react-router-dom';
+
+export default function Product({ preferences }) {
   const { t } = useTranslation();
   const { id } = useParams();
   const [product, setProduct] = useState(null);
@@ -29,13 +32,13 @@ export default function Product() {
 
   return (
     <div>
-      <ProductDetails product={product} />
+      <ProductDetails product={product} preferences={preferences} />
       <div className="max-w-2xl mx-auto mt-6">
         <div className="flex items-center gap-3 mb-6">
           <span className="w-1 h-8 bg-gradient-to-b from-orange-400 to-pink-400 rounded-full animate-grow-in" />
           <h2 className="text-2xl font-extrabold text-orange-600 tracking-wide animate-fade-in-up">{t('User Reviews')}</h2>
         </div>
-  <ProductComments productId={id} adminIds={[]} />
+        <ProductComments productId={id} adminIds={[]} />
       </div>
     </div>
   );

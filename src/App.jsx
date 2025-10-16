@@ -19,6 +19,13 @@ import Cart from "./pages/Cart";
 import Register from "./pages/register.jsx";
 import Profile from "./pages/Profile.jsx";
 import Login from "./pages/login.jsx";
+import PrivacyPolicy from "./pages/PrivacyPolicy.jsx";
+import TermsOfUse from "./pages/TermsOfUse.jsx";
+import MyOrders from "./pages/MyOrders";
+import OrderDetails from './pages/OrderDetails.jsx';
+import VendorStore from './pages/VendorStore.jsx';
+import SellerSpace from "./pages/SellerSpace.jsx";
+import SellerDashboard from "./pages/SellerDashboard.jsx";
 
 const BlogPost = lazy(() => import("./pages/BlogPost.jsx"));
 
@@ -60,13 +67,13 @@ function App() {
         {/* La Navbar est maintenant gérée individuellement dans chaque page */}
         <main className="min-h-[60vh]">
           <Routes>
-            <Route path="/" element={<Home />} />
+            <Route path="/" element={<Home preferences={preferences} />} />
             <Route path="/category/:name" element={<Category />} />
             <Route path="/compare" element={<Compare />} />
-            <Route path="/product/:id" element={<Product />} />
+            <Route path="/product/:id" element={<Product preferences={preferences} />} />
             <Route path="/about" element={<About />} />
             <Route path="/contact" element={<Contact />} />
-            <Route path="/cart" element={<Cart />} />
+            <Route path="/cart" element={<Cart preferences={preferences} />} />
             <Route path="/register" element={<Register />} />
             <Route path="/login" element={<Login />} />
             <Route path="/profile" element={<Profile preferences={preferences} setPreferences={setPreferences} />} />
@@ -77,6 +84,13 @@ function App() {
               </Suspense>
             } />
             <Route path="/admin" element={<AdminPage />} />
+            <Route path="/PrivacyPolicy" element={<PrivacyPolicy />} />
+            <Route path="/TermsOfUse" element={<TermsOfUse />} />
+            <Route path="/my-orders" element={<MyOrders />} />
+            <Route path="/orders/:orderId" element={<OrderDetails />} />
+            <Route path="/store/:vendorId" element={<VendorStore />} />
+            <Route path="/seller-space" element={<SellerSpace />} />
+            <Route path="/seller-dashboard" element={<SellerDashboard />} />
           </Routes>
         </main>
         <BottomNavbar categories={categories} />
