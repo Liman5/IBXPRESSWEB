@@ -48,28 +48,34 @@ export default function OffersOfDay() {
 
   return (
     <section className="max-w-7xl mx-auto px-2 my-8">
-      <div className="bg-white dark:bg-gray-800 rounded-2xl p-4 shadow-md">
-        <div className="flex items-center justify-between">
+      <div className="rounded-2xl p-5 shadow-xl bg-gradient-to-r from-orange-100 via-yellow-50 to-pink-100 relative overflow-hidden">
+        <div className="flex items-center justify-between mb-2">
           <div>
-            <h3 className="text-xl font-extrabold text-gray-900 dark:text-white">Offres du jour</h3>
-            <p className="text-sm text-gray-600 dark:text-gray-300">Fin dans <Countdown end={end || Date.now()} /></p>
+            <h3 className="text-2xl font-extrabold text-gray-900 drop-shadow">Offres du jour</h3>
+            <div className="flex items-center gap-2 mt-1">
+              <span className="inline-block px-3 py-1 bg-gradient-to-r from-orange-400 to-pink-400 text-white text-xs font-bold rounded-full animate-pulse shadow">Fin dans <Countdown end={end || Date.now()} /></span>
+            </div>
           </div>
-          <div className="text-sm text-gray-700 dark:text-gray-200">Jusqu'à <strong className="text-lg text-red-600">-60%</strong></div>
+          <div className="flex items-center gap-2">
+            <span className="inline-block px-2 py-1 bg-red-500 text-white text-xs font-bold rounded-full animate-bounce">Jusqu'à -60%</span>
+          </div>
         </div>
 
         <div className="mt-4 w-full overflow-x-auto">
-          <div className="flex gap-4">
+          <div className="flex gap-5 pb-2">
             {!products ? Array.from({length:6}).map((_,i)=>(<div key={i} className="w-48"><SkeletonCard compact /></div>)) : (
               products.map(p => (
-                <div key={p.id} className="w-48 bg-white rounded-lg p-3 text-gray-800 dark:text-gray-900 shadow hover:shadow-lg transform hover:-translate-y-1 transition">
+                <div key={p.id} className="w-48 bg-white rounded-xl p-3 text-gray-800 shadow-lg hover:shadow-2xl transform hover:scale-105 hover:-translate-y-2 transition-all duration-300 relative">
                   <Link to={`/product/${p.id}`} className="block">
-                    <div className="h-28 w-full flex items-center justify-center overflow-hidden"><img src={p.image || (p.images && p.images[0])} alt={p.title} className="max-h-full object-contain" /></div>
+                    <div className="h-28 w-full flex items-center justify-center overflow-hidden relative">
+                      <img src={p.image || (p.images && p.images[0])} alt={p.title} className="max-h-full object-contain drop-shadow-lg" />
+                      <span className="absolute top-2 right-2 px-2 py-1 bg-gradient-to-r from-orange-400 to-pink-400 text-white text-xs font-bold rounded-full animate-pulse shadow-lg">-{p.discount}%</span>
+                    </div>
                     <div className="mt-2 text-sm font-semibold truncate">{p.title}</div>
                     <div className="flex items-center gap-2 mt-1">
-                      <div className="text-xs line-through text-gray-500">{p.originalPrice ? `${p.originalPrice} $` : ''}</div>
-                      <div className="text-lg font-bold text-red-600">{p.price ? `${p.price} $` : ''}</div>
+                      <div className="text-xs line-through text-gray-400">{p.originalPrice ? `${p.originalPrice} $` : ''}</div>
+                      <div className="text-lg font-bold text-red-500">{p.price ? `${p.price} $` : ''}</div>
                     </div>
-                    <div className="mt-1 text-xs text-green-600 font-bold">-{p.discount}%</div>
                   </Link>
                 </div>
               ))
