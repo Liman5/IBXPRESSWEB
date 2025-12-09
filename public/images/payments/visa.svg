@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" role="img" aria-label="Payment - card">
+	<rect width="24" height="24" rx="4" fill="none"/>
+	<g fill="none" fill-rule="evenodd">
+		<rect x="2" y="5" width="20" height="14" rx="2" fill="#0A2540" />
+		<rect x="3" y="7" width="18" height="3" rx="1" fill="#1E90FF" />
+		<rect x="3" y="12" width="10" height="4" rx="1" fill="#E6F2FF" />
+	</g>
+</svg>

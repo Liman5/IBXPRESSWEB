@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" role="img" aria-label="Payment - wallet">
+	<rect width="24" height="24" rx="4" fill="none"/>
+	<g fill="none" fill-rule="evenodd">
+		<rect x="1" y="5" width="16" height="12" rx="2" fill="#1F6FEB" />
+		<rect x="5" y="8" width="10" height="6" rx="1" fill="#EAF2FF" />
+		<circle cx="18" cy="11" r="3" fill="#94C0FF" />
+		<path d="M17 10c.55 0 1 .45 1 1s-.45 1-1 1v-2z" fill="#D7ECFF" />
+	</g>
+</svg>

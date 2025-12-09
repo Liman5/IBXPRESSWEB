@@ -3,9 +3,12 @@
   "type": "module",
   "version": "0.0.1",
   "scripts": {
+    "start": "npm run dev",
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "start:server": "node server/index.js",
+    "dev:all": "concurrently \"npm:dev\" \"cross-env PORT=4001 npm --prefix server run start\""
   },
   "dependencies": {
     "@mdx-js/react": "^3.1.0",
@@ -13,6 +16,7 @@
     "chart.js": "^4.5.1",
     "country-flag-icons": "^1.5.21",
     "firebase": "^12.0.0",
+    "html2pdf.js": "^0.12.1",
     "i18next": "^25.3.2",
     "lucide-react": "^0.539.0",
     "react": "^18.2.0",
@@ -23,10 +27,16 @@
     "react-router-dom": "^7.7.1",
     "react-select": "^5.10.2"
   },
+  "optionalDependencies": {
+    "html2canvas": "^1.4.1",
+    "jspdf": "^2.5.1"
+  },
   "devDependencies": {
     "@mdx-js/rollup": "^3.1.0",
     "@vitejs/plugin-react": "^4.0.0",
     "autoprefixer": "^10.4.0",
+  "concurrently": "^8.2.0",
+  "cross-env": "^7.0.3",
     "postcss": "^8.4.0",
     "tailwindcss": "^3.3.0",
     "vite": "^5.0.0"

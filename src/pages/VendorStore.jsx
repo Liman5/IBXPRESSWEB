@@ -1,5 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
+import { loadVendorProducts } from '../services/vendorStore';
+
+// helper to load persisted payment methods
+function loadPaymentMethods() {
+  try {
+    const raw = localStorage.getItem('ibx_payment_methods_v1');
+    return raw ? JSON.parse(raw) : [];
+  } catch (e) { return []; }
+}
 
 export default function VendorStore() {
   const { vendorId } = useParams();
@@ -8,6 +17,7 @@ export default function VendorStore() {
   const [sort, setSort] = useState('popular');
   const [followed, setFollowed] = useState(false);
   const [followMessage, setFollowMessage] = useState(false);
+  const [paymentMethodsFiltered, setPaymentMethodsFiltered] = useState([]);
 
   useEffect(() => {
     // MOCK vendor info
@@ -22,18 +32,30 @@ export default function VendorStore() {
       contactEmail: 'contact@lometec.tg'
     });
 
-    // Fetch products from fakestoreapi
+    // Load vendor products from localStorage first
+    const vendorProducts = loadVendorProducts();
+    // Map vendorProducts to store's expected shape
+    const vMapped = vendorProducts.map(p => ({
+      id: p.id,
+      name: p.title || p.name,
+      price: p.price,
+      image: (p.images && p.images[0]) || p.image || '/images/placeholder.png',
+      popularity: Math.floor(Math.random() * 100),
+      createdAt: p.createdAt || new Date().toISOString()
+    }));
+    // Fetch products from fakestoreapi and merge
     fetch('https://fakestoreapi.com/products')
       .then(res => res.json())
       .then(data => {
-        setProducts(data.map(p => ({
+        const remote = data.map(p => ({
           id: p.id,
           name: p.title,
           price: p.price,
           image: p.image,
           popularity: Math.floor(Math.random() * 100),
           createdAt: '2025-10-01'
-        })));
+        }));
+        setProducts([...vMapped, ...remote]);
       });
 
     // load follow state from localStorage
@@ -41,6 +63,37 @@ export default function VendorStore() {
       const f = localStorage.getItem(`follow_vendor_${vendorId || 'lometech'}`) === '1';
       setFollowed(f);
     } catch(e) {}
+
+  // load payment methods and set filtered (policy: show all international; show local only when client matches vendor)
+  const allMethods = loadPaymentMethods() || [];
+  // Infer client country from navigator.language (e.g., 'fr-TG' -> 'tg') as a best-effort fallback
+  let clientCountry = null;
+  try {
+    const lang = (navigator && navigator.language) ? navigator.language : null;
+    if (lang && lang.includes('-')) clientCountry = lang.split('-')[1].toLowerCase();
+  } catch(e) { clientCountry = null; }
+  // vendor country: try to read from persisted vendor profile stored in localStorage (if seller saved it), otherwise fallback to vendorId
+  let vendorCountry = null;
+  try {
+    const profileRaw = localStorage.getItem('ibx_vendor_profile_v1');
+    if (profileRaw) {
+      const prof = JSON.parse(profileRaw);
+      vendorCountry = prof && prof.country ? prof.country.toLowerCase() : null;
+    }
+  } catch(e) { vendorCountry = null; }
+  // fallback to vendorId last two letters if looks like a country code
+  if (!vendorCountry && vendorId && vendorId.length >= 2) vendorCountry = vendorId.slice(-2).toLowerCase();
+
+  const filtered = allMethods.filter(m => {
+    if (!m || !m.scope) return true; // keep if malformed
+    if (m.scope === 'international') return true;
+    if (m.scope === 'local') {
+      if (!vendorCountry) return true; // if we can't determine vendor country, be permissive
+      return clientCountry ? clientCountry === vendorCountry : true;
+    }
+    return true;
+  });
+  setPaymentMethodsFiltered(filtered);
   }, [vendorId]);
 
   const sorted = () => {
@@ -83,11 +136,28 @@ export default function VendorStore() {
             </div>
             <div className="text-sm text-gray-600 mb-1">{vendor.location}</div>
             <div className="text-xs text-gray-500">{vendor.contactEmail}</div>
+            {paymentMethodsFiltered.length > 0 && (
+              <div className="mt-3 flex items-center gap-2">
+                <div className="text-xs text-gray-500 mr-2">Moyens de paiement :</div>
+                {paymentMethodsFiltered.map(m => (
+                  <div key={m.id} className="w-10 h-6 bg-white rounded-md overflow-hidden border flex items-center justify-center">
+                    {m.logo ? <img src={m.logo} alt={m.name} className="object-contain h-full" /> : <span className="text-xs text-gray-400">{m.name}</span>}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>
 
       <main className="p-6 max-w-7xl mx-auto pt-10">
+        {/* Bouton retour vers le seller dashboard */}
+        <div className="mb-4">
+          <Link to="/seller-dashboard" className="inline-flex items-center gap-2 px-3 py-2 bg-gray-100 text-gray-800 rounded-full shadow-sm hover:bg-gray-200 transition">
+            <span className="material-icons">arrow_back</span>
+            Retour au dashboard
+          </Link>
+        </div>
         {/* actions */}
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-6 mb-8">
           <div>

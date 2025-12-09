@@ -77,13 +77,8 @@ export default function Navbar({ title = 'IBXpress', icon, variant = 'default', 
         )}
         <div className="flex flex-row items-center gap-2 absolute right-4 top-6">
           {!user ? (
-            <Link to="/register" className="flex flex-col items-center group" title={t('Create Account')}>
-              <span className="bg-gradient-to-r from-orange-400 to-pink-500 text-white font-bold w-8 h-8 flex items-center justify-center rounded-full shadow group-hover:scale-105 group-hover:from-orange-500 group-hover:to-pink-600 transition-all duration-200 border-2 border-white">
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4">
-                  <path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
-                </svg>
-              </span>
-              <span className="text-xs sm:text-sm text-pink-700 font-bold mt-1 leading-tight group-hover:text-orange-600 transition-all duration-200 drop-shadow">{t('Create Account')}</span>
+            <Link to="/register" className="flex items-center group" title={t('Create Account')}>
+              <span className="text-sm sm:text-base text-white font-bold px-3 py-1 rounded-md hover:bg-white hover:bg-opacity-10 transition-all duration-200">{t('Create Account')}</span>
             </Link>
           ) : (
             <button onClick={() => setShowLogoutConfirm(true)} className="bg-green-500 text-white font-bold w-8 h-8 flex items-center justify-center rounded-full shadow hover:bg-green-600 transition" title={t('Logout')}>
@@ -93,6 +88,21 @@ export default function Navbar({ title = 'IBXpress', icon, variant = 'default', 
             </button>
           )}
         </div>
+        {/* Panel de liens horizontaux (visible sur la page d'accueil) */}
+        {isHome && (
+          <div className="w-full mt-1">
+            <div className="max-w-7xl mx-auto px-2">
+              <div className="w-full overflow-x-auto no-scrollbar py-1">
+                <div className="flex items-center gap-2">
+                  <Link to="/global-products" className="flex-shrink-0 px-3 py-1 text-sm bg-gradient-to-r from-yellow-400 to-pink-500 text-black font-bold rounded-full shadow-md hover:scale-102 transform transition" title="Produits Mondiaux">Produits Mondiaux</Link>
+                  <Link to="/" className="hidden sm:inline-flex flex-shrink-0 px-2 py-1 text-sm bg-white/10 text-white rounded-md font-medium hover:bg-white/20 transition">Top Electronique</Link>
+                  <Link to="/" className="hidden sm:inline-flex flex-shrink-0 px-2 py-1 text-sm bg-white/10 text-white rounded-md font-medium hover:bg-white/20 transition">Top Mode</Link>
+                  <Link to="/" className="hidden sm:inline-flex flex-shrink-0 px-2 py-1 text-sm bg-white/10 text-white rounded-md font-medium hover:bg-white/20 transition">Top Maison</Link>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
         {/* Personnalisation pour les autres pages */}
         {/* Texte 'Navigation personnalisée' retiré */}
       </nav>

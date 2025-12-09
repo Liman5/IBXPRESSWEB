@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { addVendorProduct, loadVendorProducts } from "../services/vendorStore";
 import { Link } from "react-router-dom";
 import DashboardOverview from "../components/dashboard/DashboardOverview";
 import DashboardProducts from "../components/dashboard/DashboardProducts";
@@ -28,6 +29,8 @@ export default function SellerDashboard() {
     description: "Vente d’accessoires tech et téléphones. Garantie 12 mois, retours sous 14 jours.",
     rating: 4.7,
     reviews: 128,
+    // ISO country code for the vendor (used for payment filtering & locality)
+    country: 'tg',
   });
   const [products, setProducts] = useState([]);
   const [orders, setOrders] = useState([]);
@@ -50,10 +53,45 @@ export default function SellerDashboard() {
   // Thème & personnalisation
   const [currentTheme, setCurrentTheme] = useState(1);
 
+  // Vendor slug used for store link (basic slugify)
+    // Vendor slug used for store link (improved slugify: remove accents, keep alphanum and hyphens)
+    const vendorSlug = profile && profile.name
+      ? profile.name
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '') // remove diacritics
+          .replace(/[^\w\s-]/g, '') // remove punctuation except hyphen/space
+          .trim()
+          .replace(/\s+/g, '-') // spaces -> hyphens
+          .replace(/-+/g, '-') // collapse multiple hyphens
+      : 'vendor';
+
   useEffect(() => {
-    fetchProducts().then(setProducts);
+  // Load public + vendor products
+  fetchProducts().then(setProducts);
+  // Ensure local vendor products are loaded into state as well (if any)
+  const local = loadVendorProducts();
+  if (local && local.length) setProducts(prev => [...local, ...prev]);
     fetchOrders().then(setOrders);
   }, []);
+
+  // Load persisted vendor profile (if any) so we keep country and other settings
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('ibx_vendor_profile_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        setProfile(p => ({ ...p, ...parsed }));
+      }
+    } catch (e) { /* ignore */ }
+  }, []);
+
+  // Persist profile whenever it changes (debounced-ish by effect frequency)
+  useEffect(() => {
+    try {
+      localStorage.setItem('ibx_vendor_profile_v1', JSON.stringify(profile));
+    } catch (e) { /* ignore */ }
+  }, [profile]);
 
   // Mock data for overview
   const stats = {
@@ -72,7 +110,9 @@ export default function SellerDashboard() {
 
   // CRUD produits
   const handleCreateProduct = (prod) => {
-    setProducts([...products, { ...prod, id: Date.now() }]);
+  // persist in vendor store and update local state
+  const saved = addVendorProduct(prod);
+  setProducts(prev => [saved, ...prev]);
   };
   const handleUpdateProduct = (prod) => {
     setProducts(products.map(p => p.id === prod.id ? prod : p));
@@ -121,6 +161,13 @@ export default function SellerDashboard() {
           <span className="font-semibold text-orange-700 text-base md:text-lg">{profile.name}</span>
         </div>
       </nav>
+      {/* Bouton accéder à la boutique du vendeur */}
+      <div className="w-full max-w-7xl mx-auto px-2 md:px-6 mt-4 flex justify-end">
+        <Link to={`/store/${vendorSlug}`} className="inline-flex items-center gap-2 bg-indigo-600 text-white px-4 py-2 rounded-full shadow hover:bg-indigo-700 transition">
+          <span className="material-icons">store</span>
+          Accéder à ma boutique
+        </Link>
+      </div>
   <div className="w-full mt-8 px-1 md:px-2 lg:px-4">
         <div className="flex overflow-x-auto no-scrollbar gap-1 mb-6 bg-white rounded-xl shadow border border-orange-100 px-1 py-2 w-full max-w-3xl mx-auto sticky top-16 z-20"
           style={{ WebkitOverflowScrolling: 'touch' }}>

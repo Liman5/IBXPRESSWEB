@@ -26,6 +26,8 @@ import OrderDetails from './pages/OrderDetails.jsx';
 import VendorStore from './pages/VendorStore.jsx';
 import SellerSpace from "./pages/SellerSpace.jsx";
 import SellerDashboard from "./pages/SellerDashboard.jsx";
+import GlobalProductsPage from "./pages/GlobalProductsPage";
+import Recommended from "./pages/Recommended";
 
 const BlogPost = lazy(() => import("./pages/BlogPost.jsx"));
 
@@ -65,8 +67,9 @@ function App() {
     <CartProvider>
       <AuthProvider>
         {/* La Navbar est maintenant gérée individuellement dans chaque page */}
-        <main className="min-h-[60vh]">
-          <Routes>
+        <main className="min-h-screen flex flex-col">
+          <div className="flex-1">
+            <Routes>
             <Route path="/" element={<Home preferences={preferences} />} />
             <Route path="/category/:name" element={<Category />} />
             <Route path="/compare" element={<Compare />} />
@@ -88,10 +91,14 @@ function App() {
             <Route path="/TermsOfUse" element={<TermsOfUse />} />
             <Route path="/my-orders" element={<MyOrders />} />
             <Route path="/orders/:orderId" element={<OrderDetails />} />
+            <Route path="/store" element={<VendorStore />} />
             <Route path="/store/:vendorId" element={<VendorStore />} />
             <Route path="/seller-space" element={<SellerSpace />} />
             <Route path="/seller-dashboard" element={<SellerDashboard />} />
-          </Routes>
+            <Route path="/global-products" element={<GlobalProductsPage />} />
+            <Route path="/recommended" element={<Recommended preferences={preferences} />} />
+            </Routes>
+          </div>
         </main>
         <BottomNavbar categories={categories} />
         <Footer />
