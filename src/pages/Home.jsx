@@ -123,20 +123,27 @@ export default function Home({ preferences }) {
         userProfile={userProfile}
         onEditProfile={handleEditProfile}
       />
-      <div className="w-full flex items-center mt-2 mb-2 px-2 gap-2">
-        <Link to="/blog" className="inline-flex items-center gap-2 bg-orange-500 text-white px-4 py-2 rounded font-bold shadow hover:bg-orange-600 transition">
-          <span className="material-icons">article</span>
-          Blog
-        </Link>
-        <Link to="/compare" className="inline-flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded font-bold shadow hover:bg-blue-700 transition">
-          <span className="material-icons">compare</span>
-          {t('Compare')} ({compare.length})
-        </Link>
+      {/* Section Blog, Compare et Produits Mondiaux juste en dessous du Navbar */}
+      <div className="w-full bg-gradient-to-r from-gray-50 to-gray-100 dark:from-gray-800 dark:to-gray-900 border-b border-gray-200 dark:border-gray-700">
+        <div className="max-w-7xl mx-auto px-2 py-2 flex items-center justify-start gap-3">
+          <Link to="/blog" className="inline-flex items-center gap-1.5 bg-orange-500 text-white px-3 py-1.5 rounded text-sm font-semibold shadow hover:bg-orange-600 transition">
+            <span className="material-icons text-base">article</span>
+            Blog
+          </Link>
+          <Link to="/compare" className="inline-flex items-center gap-1.5 bg-blue-600 text-white px-3 py-1.5 rounded text-sm font-semibold shadow hover:bg-blue-700 transition">
+            <span className="material-icons text-base">compare</span>
+            Compare {compare.length > 0 && <span className="ml-0.5 bg-red-500 px-1.5 py-0 rounded-full text-xs">({compare.length})</span>}
+          </Link>
+          <Link to="/global-products" className="inline-flex items-center gap-1.5 bg-gradient-to-r from-yellow-400 to-orange-500 text-gray-900 px-3 py-1.5 rounded text-sm font-semibold shadow hover:from-yellow-500 hover:to-orange-600 transition">
+            <span className="material-icons text-base">public</span>
+            Mondiaux
+          </Link>
+        </div>
       </div>
       {/* Bannière Google Ads, non intrusive */}
       <GoogleAdsBanner />
-      <div className="bg-white dark:bg-gray-900 min-h-screen text-gray-900 dark:text-gray-100 max-w-7xl mx-auto px-2">
-        <h2 className="text-2xl font-bold my-4 text-center">{t('Find and compare the best products on IBXpress')}</h2>
+      <div className="bg-white dark:bg-gray-900 min-h-screen text-gray-900 dark:text-gray-100 w-full max-w-full mx-auto px-2 sm:px-4">
+        <h2 className="text-xl sm:text-2xl font-bold my-4 text-center px-2">{t('Find and compare the best products on IBXpress')}</h2>
         {/* Bannière produits en promotion */}
         <ProductBanner products={products} />
         {/* 1) Offres du jour - Section principale en haut */}

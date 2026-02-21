@@ -88,21 +88,6 @@ export default function Navbar({ title = 'IBXpress', icon, variant = 'default', 
             </button>
           )}
         </div>
-        {/* Panel de liens horizontaux (visible sur la page d'accueil) */}
-        {isHome && (
-          <div className="w-full mt-1">
-            <div className="max-w-7xl mx-auto px-2">
-              <div className="w-full overflow-x-auto no-scrollbar py-1">
-                <div className="flex items-center gap-2">
-                  <Link to="/global-products" className="flex-shrink-0 px-3 py-1 text-sm bg-gradient-to-r from-yellow-400 to-pink-500 text-black font-bold rounded-full shadow-md hover:scale-102 transform transition" title="Produits Mondiaux">Produits Mondiaux</Link>
-                  <Link to="/" className="hidden sm:inline-flex flex-shrink-0 px-2 py-1 text-sm bg-white/10 text-white rounded-md font-medium hover:bg-white/20 transition">Top Electronique</Link>
-                  <Link to="/" className="hidden sm:inline-flex flex-shrink-0 px-2 py-1 text-sm bg-white/10 text-white rounded-md font-medium hover:bg-white/20 transition">Top Mode</Link>
-                  <Link to="/" className="hidden sm:inline-flex flex-shrink-0 px-2 py-1 text-sm bg-white/10 text-white rounded-md font-medium hover:bg-white/20 transition">Top Maison</Link>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
         {/* Personnalisation pour les autres pages */}
         {/* Texte 'Navigation personnalisée' retiré */}
       </nav>

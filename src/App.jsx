@@ -99,9 +99,9 @@ function App() {
             <Route path="/recommended" element={<Recommended preferences={preferences} />} />
             </Routes>
           </div>
+          <Footer />
         </main>
         <BottomNavbar categories={categories} />
-        <Footer />
       </AuthProvider>
     </CartProvider>
   );
