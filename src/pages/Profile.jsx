@@ -151,20 +151,20 @@ export default function Profile({ preferences, setPreferences }) {
             </h1>
             <p className="text-gray-600 mt-1">Gérez vos informations et paramètres</p>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
             <button
               onClick={() => navigate('/seller-space')}
-              className="flex items-center gap-2 bg-white border-2 border-orange-200 hover:bg-orange-50 text-orange-600 font-semibold px-4 py-2 rounded-lg transition"
+              className="flex items-center justify-center sm:justify-start gap-2 bg-white border-2 border-orange-200 hover:bg-orange-50 text-orange-600 font-semibold px-4 py-2 rounded-lg transition flex-1 sm:flex-none"
             >
               <span className="material-icons">storefront</span>
-              <span className="hidden sm:inline">Espace vendeur</span>
+              <span>Espace vendeur</span>
             </button>
             <button
               onClick={() => navigate('/my-orders')}
-              className="flex items-center gap-2 bg-white border-2 border-blue-200 hover:bg-blue-50 text-blue-600 font-semibold px-4 py-2 rounded-lg transition"
+              className="flex items-center justify-center sm:justify-start gap-2 bg-white border-2 border-blue-200 hover:bg-blue-50 text-blue-600 font-semibold px-4 py-2 rounded-lg transition flex-1 sm:flex-none"
             >
               <span className="material-icons">receipt_long</span>
-              <span className="hidden sm:inline">Mes commandes</span>
+              <span>Mes commandes</span>
             </button>
           </div>
         </div>

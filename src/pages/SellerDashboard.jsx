@@ -1,99 +1,90 @@
-import React, { useState, useEffect } from "react";
-import { addVendorProduct, loadVendorProducts } from "../services/vendorStore";
-import { Link } from "react-router-dom";
-import DashboardOverview from "../components/dashboard/DashboardOverview";
-import DashboardProducts from "../components/dashboard/DashboardProducts";
-import DashboardOrders from "../components/dashboard/DashboardOrders";
-import DashboardShipping from "../components/dashboard/DashboardShipping";
-import DashboardPayments from "../components/dashboard/DashboardPayments";
-import DashboardTheme from "../components/dashboard/DashboardTheme";
-import DashboardSupport from "../components/dashboard/DashboardSupport";
+﻿// src/pages/SellerDashboard.jsx
+import React, { useState, useEffect } from 'react';
+import { addVendorProduct, loadVendorProducts } from '../services/vendorStore';
+import { Link } from 'react-router-dom';
+import Navbar from '../components/Navbar';
+import DashboardOverview from '../components/dashboard/DashboardOverview';
+import DashboardProducts from '../components/dashboard/DashboardProducts';
+import DashboardOrders from '../components/dashboard/DashboardOrders';
+import DashboardShipping from '../components/dashboard/DashboardShipping';
+import DashboardPayments from '../components/dashboard/DashboardPayments';
+import DashboardTheme from '../components/dashboard/DashboardTheme';
+import DashboardSupport from '../components/dashboard/DashboardSupport';
 
 // Mock API for products and orders
 const fetchProducts = async () => {
-  const res = await fetch("https://fakestoreapi.com/products");
+  const res = await fetch('https://fakestoreapi.com/products');
   return await res.json();
 };
 const fetchOrders = async () => {
   // Fake orders for demo
   return [
-    { id: "o1", customer: "Alice", product: "Casque Bluetooth", amount: 8500, status: "En attente" },
-    { id: "o2", customer: "Bob", product: "Clavier sans fil", amount: 12000, status: "Livré" },
+    { id: 'o1', customer: 'Alice', product: 'Casque Bluetooth', amount: 8500, status: 'En attente' },
+    { id: 'o2', customer: 'Bob', product: 'Clavier sans fil', amount: 12000, status: 'Livré' },
   ];
 };
 
 export default function SellerDashboard() {
   const [profile, setProfile] = useState({
-    name: "Lomé Tech Shop",
-    logo: "/images/logo.png",
-    description: "Vente d’accessoires tech et téléphones. Garantie 12 mois, retours sous 14 jours.",
+    name: 'Lomé Tech Shop',
+    logo: '/images/logo.png',
+    description: 'Vente d\'accessoires tech et téléphones. Garantie 12 mois, retours sous 14 jours.',
     rating: 4.7,
     reviews: 128,
-    // ISO country code for the vendor (used for payment filtering & locality)
     country: 'tg',
   });
   const [products, setProducts] = useState([]);
   const [orders, setOrders] = useState([]);
   const [editingProduct, setEditingProduct] = useState(null);
-  const [newProduct, setNewProduct] = useState({ name: "", price: "", image: "" });
-  // Gestion des étapes
-  const [step, setStep] = useState(1); // 1: Accueil, 2: Produits, 3: Commandes, 4: Livraison, 5: Paiements, 6: Thèmes, 7: Support
+  const [newProduct, setNewProduct] = useState({ name: '', price: '', image: '' });
+  const [step, setStep] = useState(1);
   const [shippingOptions, setShippingOptions] = useState([
-    { id: 1, type: "Standard", price: 2000, carrier: "DHL", tracking: "https://dhl.com/track/123" },
-    { id: 2, type: "Express", price: 4000, carrier: "FedEx", tracking: "https://fedex.com/track/456" },
+    { id: 1, type: 'Standard', price: 2000, carrier: 'DHL', tracking: 'https://dhl.com/track/123' },
+    { id: 2, type: 'Express', price: 4000, carrier: 'FedEx', tracking: 'https://fedex.com/track/456' },
   ]);
-  // Paiements
   const [payments, setPayments] = useState({
     balance: 45000,
     history: [
-      { date: "2025-10-01", amount: 20000, commission: 500, status: "Payé" },
-      { date: "2025-09-20", amount: 25000, commission: 600, status: "Payé" },
+      { date: '2025-10-01', amount: 20000, commission: 500, status: 'Payé' },
+      { date: '2025-09-20', amount: 25000, commission: 600, status: 'Payé' },
     ],
   });
-  // Thème & personnalisation
   const [currentTheme, setCurrentTheme] = useState(1);
 
-  // Vendor slug used for store link (basic slugify)
-    // Vendor slug used for store link (improved slugify: remove accents, keep alphanum and hyphens)
-    const vendorSlug = profile && profile.name
-      ? profile.name
-          .toLowerCase()
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '') // remove diacritics
-          .replace(/[^\w\s-]/g, '') // remove punctuation except hyphen/space
-          .trim()
-          .replace(/\s+/g, '-') // spaces -> hyphens
-          .replace(/-+/g, '-') // collapse multiple hyphens
-      : 'vendor';
+  const vendorSlug = profile && profile.name
+    ? profile.name
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^\w\s-]/g, '')
+        .trim()
+        .replace(/\s+/g, '-')
+        .replace(/-+/g, '-')
+    : 'vendor';
 
   useEffect(() => {
-  // Load public + vendor products
-  fetchProducts().then(setProducts);
-  // Ensure local vendor products are loaded into state as well (if any)
-  const local = loadVendorProducts();
-  if (local && local.length) setProducts(prev => [...local, ...prev]);
+    fetchProducts().then(setProducts);
+    const local = loadVendorProducts();
+    if (local && local.length) setProducts((prev) => [...local, ...prev]);
     fetchOrders().then(setOrders);
   }, []);
 
-  // Load persisted vendor profile (if any) so we keep country and other settings
   useEffect(() => {
     try {
       const raw = localStorage.getItem('ibx_vendor_profile_v1');
       if (raw) {
         const parsed = JSON.parse(raw);
-        setProfile(p => ({ ...p, ...parsed }));
+        setProfile((p) => ({ ...p, ...parsed }));
       }
-    } catch (e) { /* ignore */ }
+    } catch (e) { }
   }, []);
 
-  // Persist profile whenever it changes (debounced-ish by effect frequency)
   useEffect(() => {
     try {
       localStorage.setItem('ibx_vendor_profile_v1', JSON.stringify(profile));
-    } catch (e) { /* ignore */ }
+    } catch (e) { }
   }, [profile]);
 
-  // Mock data for overview
   const stats = {
     totalSales: 120000,
     orders: 34,
@@ -103,174 +94,224 @@ export default function SellerDashboard() {
   const popularProducts = products.slice(0, 4);
   const recentOrders = orders.slice(0, 4);
   const notifications = [
-    "Stock faible sur Casque Bluetooth",
-    "Nouvelle commande de Alice",
-    "Paiement reçu de Bob",
+    'Stock faible sur Casque Bluetooth',
+    'Nouvelle commande de Alice',
+    'Paiement reçu de Bob',
   ];
 
-  // CRUD produits
   const handleCreateProduct = (prod) => {
-  // persist in vendor store and update local state
-  const saved = addVendorProduct(prod);
-  setProducts(prev => [saved, ...prev]);
+    const saved = addVendorProduct(prod);
+    setProducts((prev) => [saved, ...prev]);
   };
   const handleUpdateProduct = (prod) => {
-    setProducts(products.map(p => p.id === prod.id ? prod : p));
+    setProducts(products.map((p) => (p.id === prod.id ? prod : p)));
   };
   const handleDeleteProduct = (id) => {
-    setProducts(products.filter(p => p.id !== id));
+    setProducts(products.filter((p) => p.id !== id));
   };
 
-  // Update order status
   const handleUpdateOrderStatus = (id, status) => {
-    setOrders(orders.map(o => o.id === id ? { ...o, status } : o));
+    setOrders(orders.map((o) => (o.id === id ? { ...o, status } : o)));
   };
 
-  // Shipping options
   const handleCreateShipping = (opt) => {
     setShippingOptions([...shippingOptions, { ...opt, id: Date.now() }]);
   };
   const handleUpdateShipping = (opt) => {
-    setShippingOptions(shippingOptions.map(o => o.id === opt.id ? opt : o));
+    setShippingOptions(shippingOptions.map((o) => (o.id === opt.id ? opt : o)));
   };
   const handleDeleteShipping = (id) => {
-    setShippingOptions(shippingOptions.filter(o => o.id !== id));
+    setShippingOptions(shippingOptions.filter((o) => o.id !== id));
   };
 
-  // Paiements
   const handleConnectStripe = () => {
-    alert("Connexion Stripe simulée");
+    alert('Connexion Stripe simulée');
   };
   const handleUpdateBank = (bankInfo) => {
-    alert("Infos bancaires enregistrées : " + JSON.stringify(bankInfo));
+    alert('Infos bancaires enregistrées : ' + JSON.stringify(bankInfo));
   };
   const handleChangeTheme = (themeId) => {
     setCurrentTheme(themeId);
   };
   const handleCustomize = (custom) => {
-    alert("Personnalisation enregistrée : " + JSON.stringify(custom));
+    alert('Personnalisation enregistrée : ' + JSON.stringify(custom));
   };
 
+  const tabs = [
+    { id: 1, label: 'Accueil', icon: 'dashboard' },
+    { id: 2, label: 'Produits', icon: 'inventory_2' },
+    { id: 3, label: 'Commandes', icon: 'receipt_long' },
+    { id: 4, label: 'Livraison', icon: 'local_shipping' },
+    { id: 5, label: 'Paiements', icon: 'payments' },
+    { id: 6, label: 'Thèmes', icon: 'palette' },
+    { id: 7, label: 'Support', icon: 'help_center' },
+  ];
+
   return (
-    <div className="min-h-screen w-full bg-gradient-to-br from-orange-50 via-white to-blue-50 flex flex-col items-center py-0 px-2">
-      {/* Navbar Dashboard */}
-      <nav className="w-full bg-white shadow-lg border-b border-orange-200 py-3 flex flex-wrap items-center justify-between sticky top-0 z-30 px-3 md:px-6">
-        <span className="text-xl md:text-2xl font-bold text-orange-600 tracking-wide">My Dashboard</span>
-        <div className="flex items-center gap-2 md:gap-3">
-          <img src={profile.logo} alt="logo" className="w-8 h-8 md:w-10 md:h-10 rounded-full border-2 border-orange-300 shadow" />
-          <span className="font-semibold text-orange-700 text-base md:text-lg">{profile.name}</span>
+    <div className="min-h-screen bg-gradient-to-b from-gray-50 to-gray-100">
+      <Navbar showSearchBar={false} />
+
+      {/* Header Section with Stats */}
+      <div className="bg-white border-b border-gray-200 shadow-sm sticky top-16 z-30">
+        <div className="max-w-7xl mx-auto px-4 py-6">
+          {/* Top Header */}
+          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 mb-6 pb-6 border-b border-gray-200">
+            <div className="flex items-center gap-4 w-full md:w-auto">
+              <img
+                src={profile.logo}
+                alt="logo"
+                className="w-12 h-12 md:w-14 md:h-14 rounded-full border-4 border-orange-300 shadow"
+              />
+              <div className="flex-1">
+                <h1 className="text-2xl md:text-3xl font-bold text-gray-900 flex items-center gap-2">
+                  <span className="material-icons">dashboard</span>
+                  <span className="line-clamp-1">{profile.name}</span>
+                </h1>
+                <p className="text-sm text-gray-600">Gestion de votre boutique</p>
+              </div>
+            </div>
+            <Link
+              to={`/store/${vendorSlug}`}
+              className="inline-flex items-center justify-center md:justify-start gap-2 bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white font-bold px-4 md:px-6 py-2 rounded-lg shadow-md transition whitespace-nowrap text-sm md:text-base w-full md:w-auto"
+            >
+              <span className="material-icons">storefront</span>
+              <span>Voir ma boutique</span>
+            </Link>
+          </div>
+
+          {/* Quick Stats */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4 mb-6">
+            <div className="bg-gradient-to-br from-orange-50 to-orange-100 rounded-lg p-3 md:p-4">
+              <div className="flex items-center gap-3">
+                <div className="bg-orange-500 rounded-full p-2 md:p-3">
+                  <span className="material-icons text-white text-lg md:text-2xl">trending_up</span>
+                </div>
+                <div>
+                  <p className="text-xs text-gray-600">Ventes totales</p>
+                  <p className="text-lg md:text-xl font-bold text-gray-900">{Math.round(stats.totalSales / 1000)}K</p>
+                </div>
+              </div>
+            </div>
+            <div className="bg-gradient-to-br from-blue-50 to-blue-100 rounded-lg p-3 md:p-4">
+              <div className="flex items-center gap-3">
+                <div className="bg-blue-500 rounded-full p-2 md:p-3">
+                  <span className="material-icons text-white text-lg md:text-2xl">shopping_bag</span>
+                </div>
+                <div>
+                  <p className="text-xs text-gray-600">Commandes</p>
+                  <p className="text-lg md:text-xl font-bold text-gray-900">{stats.orders}</p>
+                </div>
+              </div>
+            </div>
+            <div className="bg-gradient-to-br from-yellow-50 to-yellow-100 rounded-lg p-3 md:p-4">
+              <div className="flex items-center gap-3">
+                <div className="bg-yellow-500 rounded-full p-2 md:p-3">
+                  <span className="material-icons text-white text-lg md:text-2xl">star</span>
+                </div>
+                <div>
+                  <p className="text-xs text-gray-600">Note</p>
+                  <p className="text-lg md:text-xl font-bold text-gray-900">{stats.rating}</p>
+                </div>
+              </div>
+            </div>
+            <div className="bg-gradient-to-br from-red-50 to-red-100 rounded-lg p-3 md:p-4">
+              <div className="flex items-center gap-3">
+                <div className="bg-red-500 rounded-full p-2 md:p-3">
+                  <span className="material-icons text-white text-lg md:text-2xl">warning</span>
+                </div>
+                <div>
+                  <p className="text-xs text-gray-600">Stock faible</p>
+                  <p className="text-lg md:text-xl font-bold text-gray-900">{stats.lowStock}</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Tabs Navigation */}
+          <div className="overflow-x-auto no-scrollbar -mx-4 px-4">
+            <div className="flex gap-1 min-w-full">
+              {tabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  onClick={() => setStep(tab.id)}
+                  className={`flex items-center gap-2 px-3 md:px-4 py-3 font-medium text-xs md:text-sm border-b-2 transition whitespace-nowrap ${
+                    step === tab.id
+                      ? 'border-orange-500 text-orange-600 bg-orange-50'
+                      : 'border-transparent text-gray-600 hover:text-gray-900 hover:bg-gray-50'
+                  }`}
+                >
+                  <span className="material-icons text-base md:text-lg">{tab.icon}</span>
+                  <span className="hidden sm:inline">{tab.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
-      </nav>
-      {/* Bouton accéder à la boutique du vendeur */}
-      <div className="w-full max-w-7xl mx-auto px-2 md:px-6 mt-4 flex justify-end">
-        <Link to={`/store/${vendorSlug}`} className="inline-flex items-center gap-2 bg-indigo-600 text-white px-4 py-2 rounded-full shadow hover:bg-indigo-700 transition">
-          <span className="material-icons">store</span>
-          Accéder à ma boutique
-        </Link>
       </div>
-  <div className="w-full mt-8 px-1 md:px-2 lg:px-4">
-        <div className="flex overflow-x-auto no-scrollbar gap-1 mb-6 bg-white rounded-xl shadow border border-orange-100 px-1 py-2 w-full max-w-3xl mx-auto sticky top-16 z-20"
-          style={{ WebkitOverflowScrolling: 'touch' }}>
-          {/* Panel responsive, scroll horizontal sur mobile */}
-          <button
-            className={`flex flex-col items-center justify-center px-1 py-2 rounded-lg transition-all duration-150 min-w-[56px] md:min-w-[60px] ${step === 1 ? 'bg-orange-100 shadow text-orange-600' : 'hover:bg-gray-100 text-gray-700'}`}
-            onClick={() => setStep(1)}
-          >
-            <span className="material-icons text-xl md:text-2xl text-black mb-1">dashboard</span>
-            <span className="text-[10px] md:text-xs font-semibold">Accueil</span>
-          </button>
-          <button
-            className={`flex flex-col items-center justify-center px-1 py-2 rounded-lg transition-all duration-150 min-w-[56px] md:min-w-[60px] ${step === 2 ? 'bg-orange-100 shadow text-orange-600' : 'hover:bg-gray-100 text-gray-700'}`}
-            onClick={() => setStep(2)}
-          >
-            <span className="material-icons text-xl md:text-2xl text-black mb-1">inventory_2</span>
-            <span className="text-[10px] md:text-xs font-semibold">Produits</span>
-          </button>
-          <button
-            className={`flex flex-col items-center justify-center px-1 py-2 rounded-lg transition-all duration-150 min-w-[56px] md:min-w-[60px] ${step === 3 ? 'bg-orange-100 shadow text-orange-600' : 'hover:bg-gray-100 text-gray-700'}`}
-            onClick={() => setStep(3)}
-          >
-            <span className="material-icons text-xl md:text-2xl text-black mb-1">receipt_long</span>
-            <span className="text-[10px] md:text-xs font-semibold">Commandes</span>
-          </button>
-          <button
-            className={`flex flex-col items-center justify-center px-1 py-2 rounded-lg transition-all duration-150 min-w-[56px] md:min-w-[60px] ${step === 4 ? 'bg-orange-100 shadow text-orange-600' : 'hover:bg-gray-100 text-gray-700'}`}
-            onClick={() => setStep(4)}
-          >
-            <span className="material-icons text-xl md:text-2xl text-black mb-1">local_shipping</span>
-            <span className="text-[10px] md:text-xs font-semibold">Livraison</span>
-          </button>
-          <button
-            className={`flex flex-col items-center justify-center px-1 py-2 rounded-lg transition-all duration-150 min-w-[56px] md:min-w-[60px] ${step === 5 ? 'bg-orange-100 shadow text-orange-600' : 'hover:bg-gray-100 text-gray-700'}`}
-            onClick={() => setStep(5)}
-          >
-            <span className="material-icons text-xl md:text-2xl text-black mb-1">payments</span>
-            <span className="text-[10px] md:text-xs font-semibold">Paiements</span>
-          </button>
-          <button
-            className={`flex flex-col items-center justify-center px-1 py-2 rounded-lg transition-all duration-150 min-w-[56px] md:min-w-[60px] ${step === 6 ? 'bg-orange-100 shadow text-orange-600' : 'hover:bg-gray-100 text-gray-700'}`}
-            onClick={() => setStep(6)}
-          >
-            <span className="material-icons text-xl md:text-2xl text-black mb-1">palette</span>
-            <span className="text-[10px] md:text-xs font-semibold">Thèmes</span>
-          </button>
-          <button
-            className={`flex flex-col items-center justify-center px-1 py-2 rounded-lg transition-all duration-150 min-w-[56px] md:min-w-[60px] ${step === 7 ? 'bg-orange-100 shadow text-orange-600' : 'hover:bg-gray-100 text-gray-700'}`}
-            onClick={() => setStep(7)}
-          >
-            <span className="material-icons text-xl md:text-2xl text-black mb-1">help_center</span>
-            <span className="text-[10px] md:text-xs font-semibold">Support</span>
-          </button>
-        </div>
-        <div className="mt-2">
-          {step === 1 && (
+
+      {/* Content Section */}
+      <div className="max-w-7xl mx-auto px-4 py-8">
+        {step === 1 && (
+          <div>
             <DashboardOverview
               stats={stats}
               popularProducts={popularProducts}
               recentOrders={recentOrders}
               notifications={notifications}
             />
-          )}
-          {step === 2 && (
+          </div>
+        )}
+        {step === 2 && (
+          <div>
             <DashboardProducts
               products={products}
               onCreate={handleCreateProduct}
               onUpdate={handleUpdateProduct}
               onDelete={handleDeleteProduct}
             />
-          )}
-          {step === 3 && (
+          </div>
+        )}
+        {step === 3 && (
+          <div>
             <DashboardOrders
               orders={orders}
               onUpdateStatus={handleUpdateOrderStatus}
             />
-          )}
-          {step === 4 && (
+          </div>
+        )}
+        {step === 4 && (
+          <div>
             <DashboardShipping
               shippingOptions={shippingOptions}
               onCreate={handleCreateShipping}
               onUpdate={handleUpdateShipping}
               onDelete={handleDeleteShipping}
             />
-          )}
-          {step === 5 && (
+          </div>
+        )}
+        {step === 5 && (
+          <div>
             <DashboardPayments
               payments={payments}
               onConnectStripe={handleConnectStripe}
               onUpdateBank={handleUpdateBank}
             />
-          )}
-          {step === 6 && (
+          </div>
+        )}
+        {step === 6 && (
+          <div>
             <DashboardTheme
               currentTheme={currentTheme}
               onChangeTheme={handleChangeTheme}
               onCustomize={handleCustomize}
             />
-          )}
-          {step === 7 && (
+          </div>
+        )}
+        {step === 7 && (
+          <div>
             <DashboardSupport />
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );

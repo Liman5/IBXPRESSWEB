@@ -244,61 +244,82 @@ export default function DashboardOverview({ stats, popularProducts, recentOrders
       {/* Modern stat + bar chart */}
   <section ref={pdfRef} className="bg-white rounded-xl shadow p-4 md:p-6 mb-4">
         <div className="flex flex-col md:flex-row gap-4">
-          <div className="flex-1 grid grid-cols-2 md:grid-cols-1 gap-4">
-            <div className="flex items-center gap-4 bg-orange-50 rounded-lg p-4">
-              <div className="p-3 rounded-lg bg-white shadow">
-                <span className="material-icons text-3xl text-orange-600">trending_up</span>
-              </div>
-              <div
-                className={`relative flex flex-col gap-3 pr-1 no-scrollbar`}
-                style={{
-                  scrollBehavior: 'smooth',
-                  maxHeight: notificationsTest?.length > 3 ? '16rem' : 'auto',
-                  overflowY: notificationsTest?.length > 3 ? 'auto' : 'visible',
-                  minHeight: '3.5rem',
-                }}
-              >
+          <div className="flex-1 grid grid-cols-1 md:grid-cols-3 gap-3">
+            {/* Orders Card */}
+            <div className="bg-gradient-to-br from-blue-50 to-blue-100 rounded-lg p-2 shadow-sm border border-blue-200">
+              <div className="flex items-center gap-2">
+                <div className="bg-blue-500 rounded-full p-1.5">
+                  <span className="material-icons text-white text-xs">shopping_bag</span>
+                </div>
+                <div className="flex-1">
+                  <p className="text-xs text-blue-600 font-semibold">Commandes</p>
+                  <p className="text-lg font-bold text-blue-900"><CountUp value={stats?.orders ?? 0} /></p>
+                </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-3 md:grid-cols-3">
-              <div className="bg-white rounded-lg p-3 shadow flex flex-col items-start">
-                <span className="material-icons text-2xl text-green-600">shopping_cart</span>
-                <div className="text-sm text-gray-500">Commandes</div>
-                <div className="text-lg font-semibold"><CountUp value={stats?.orders ?? 0} /></div>
+            {/* Rating Card */}
+            <div className="bg-gradient-to-br from-yellow-50 to-yellow-100 rounded-lg p-2 shadow-sm border border-yellow-200">
+              <div className="flex items-center gap-2">
+                <div className="bg-yellow-500 rounded-full p-1.5">
+                  <span className="material-icons text-white text-xs">star</span>
+                </div>
+                <div className="flex-1">
+                  <p className="text-xs text-yellow-600 font-semibold">Note moyenne</p>
+                  <p className="text-lg font-bold text-yellow-900"><CountUp value={Math.round((stats?.rating ?? 0) * 10)} format={v => (v/10).toFixed(1)} /></p>
+                </div>
               </div>
-              <div className="bg-white rounded-lg p-3 shadow flex flex-col items-start">
-                <span className="material-icons text-2xl text-yellow-500">star</span>
-                <div className="text-sm text-gray-500">Note moyenne</div>
-                <div className="text-lg font-semibold"><CountUp value={Math.round((stats?.rating ?? 0) * 10)} format={v => (v/10).toFixed(1)} /></div>
-              </div>
-              <div className="bg-white rounded-lg p-3 shadow flex flex-col items-start">
-                <span className="material-icons text-2xl text-red-500">inventory_2</span>
-                <div className="text-sm text-gray-500">Stock faible</div>
-                <div className="text-lg font-semibold"><CountUp value={stats?.lowStock ?? 0} /></div>
+            </div>
+
+            {/* Stock Card */}
+            <div className="bg-gradient-to-br from-red-50 to-red-100 rounded-lg p-2 shadow-sm border border-red-200">
+              <div className="flex items-center gap-2">
+                <div className="bg-red-500 rounded-full p-1.5">
+                  <span className="material-icons text-white text-xs">inventory_2</span>
+                </div>
+                <div className="flex-1">
+                  <p className="text-xs text-red-600 font-semibold">Stock faible</p>
+                  <p className="text-lg font-bold text-red-900"><CountUp value={stats?.lowStock ?? 0} /></p>
+                </div>
               </div>
             </div>
           </div>
 
-          <div className="md:w-1/2 bg-white rounded-lg p-3 shadow">
-            <div className="flex items-center justify-between mb-3">
-              <div className="text-sm text-gray-500 font-semibold">Tendance</div>
-                <div className="flex gap-1">
-                  <button onClick={() => setPeriod('7d')} className={`text-xs px-2 py-1 rounded ${period==='7d' ? 'bg-orange-100 text-orange-700' : 'bg-gray-100 text-gray-700'}`}>7j</button>
-                  <button onClick={() => setPeriod('30d')} className={`text-xs px-2 py-1 rounded ${period==='30d' ? 'bg-orange-100 text-orange-700' : 'bg-gray-100 text-gray-700'}`}>30j</button>
-                  <button onClick={() => setPeriod('6m')} className={`text-xs px-2 py-1 rounded ${period==='6m' ? 'bg-orange-100 text-orange-700' : 'bg-gray-100 text-gray-700'}`}>6m</button>
-                  <button onClick={() => setPeriod('1y')} className={`text-xs px-2 py-1 rounded ${period==='1y' ? 'bg-orange-100 text-orange-700' : 'bg-gray-100 text-gray-700'}`}>1an</button>
+          <div className="md:w-1/2 bg-white rounded-lg p-4 md:p-6 shadow flex flex-col">
+            {/* Trending Header */}
+            <div className="flex items-center justify-between mb-4 pb-4 border-b border-gray-200">
+              <div className="flex items-center gap-2">
+                <span className="material-icons text-orange-600 text-2xl">trending_up</span>
+                <div>
+                  <h3 className="text-lg font-bold text-gray-900">Tendance</h3>
+                  <p className="text-xs text-gray-500">Visualisez vos ventes et commandes</p>
                 </div>
-                <div className="h-8 w-px bg-gray-200" />
-                <div className="flex gap-1">
-                  <button onClick={() => setMetric('both')} className={`text-xs px-2 py-1 rounded ${metric==='both' ? 'bg-orange-100 text-orange-700' : 'bg-gray-100 text-gray-700'}`}>Both</button>
-                  <button onClick={() => setMetric('revenue')} className={`text-xs px-2 py-1 rounded ${metric==='revenue' ? 'bg-orange-100 text-orange-700' : 'bg-gray-100 text-gray-700'}`}>Ventes</button>
-                  <button onClick={() => setMetric('orders')} className={`text-xs px-2 py-1 rounded ${metric==='orders' ? 'bg-orange-100 text-orange-700' : 'bg-gray-100 text-gray-700'}`}>Commandes</button>
-                </div>
-                <div className="h-8 w-px bg-gray-200" />
-                <button onClick={exportCSV} className="text-xs bg-gray-100 px-2 py-1 rounded">Export CSV</button>
-                <button onClick={exportPDF} className="text-xs bg-orange-100 text-orange-700 px-2 py-1 rounded ml-1">Export PDF</button>
               </div>
+            </div>
+
+            {/* Period Filters */}
+            <div className="mb-4 pb-4 border-b border-gray-200">
+              <p className="text-xs font-semibold text-gray-600 mb-3 uppercase tracking-wide">Période</p>
+              <div className="grid grid-cols-2 sm:flex gap-2">
+                <button onClick={() => setPeriod('7d')} className={`flex-1 sm:flex-none text-xs sm:text-sm px-3 py-2 rounded-lg font-medium transition ${period==='7d' ? 'bg-orange-500 text-white shadow-md' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>7j</button>
+                <button onClick={() => setPeriod('30d')} className={`flex-1 sm:flex-none text-xs sm:text-sm px-3 py-2 rounded-lg font-medium transition ${period==='30d' ? 'bg-orange-500 text-white shadow-md' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>30j</button>
+                <button onClick={() => setPeriod('6m')} className={`flex-1 sm:flex-none text-xs sm:text-sm px-3 py-2 rounded-lg font-medium transition ${period==='6m' ? 'bg-orange-500 text-white shadow-md' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>6m</button>
+                <button onClick={() => setPeriod('1y')} className={`flex-1 sm:flex-none text-xs sm:text-sm px-3 py-2 rounded-lg font-medium transition ${period==='1y' ? 'bg-orange-500 text-white shadow-md' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>1an</button>
+              </div>
+            </div>
+
+            {/* Metric Selection */}
+            <div className="mb-4 pb-4 border-b border-gray-200">
+              <p className="text-xs font-semibold text-gray-600 mb-3 uppercase tracking-wide">Métriques</p>
+              <div className="grid grid-cols-3 gap-2">
+                <button onClick={() => setMetric('both')} className={`text-xs sm:text-sm px-3 py-2 rounded-lg font-medium transition ${metric==='both' ? 'bg-orange-500 text-white shadow-md' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>Both</button>
+                <button onClick={() => setMetric('revenue')} className={`text-xs sm:text-sm px-3 py-2 rounded-lg font-medium transition ${metric==='revenue' ? 'bg-orange-500 text-white shadow-md' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>Ventes</button>
+                <button onClick={() => setMetric('orders')} className={`text-xs sm:text-sm px-3 py-2 rounded-lg font-medium transition ${metric==='orders' ? 'bg-orange-500 text-white shadow-md' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>Commandes</button>
+              </div>
+            </div>
+
+            {/* Chart */}
+            <div className="mb-4 flex-1">
               <div className="h-56 md:h-48">
                 <Bar data={{ ...chartData, datasets: chartData.datasets.filter(ds => {
                   if (metric === 'both') return true;
@@ -308,9 +329,25 @@ export default function DashboardOverview({ stats, popularProducts, recentOrders
                 }) }} options={chartOptions} />
               </div>
             </div>
+
+            {/* Export Actions */}
+            <div className="pt-4 border-t border-gray-200 flex gap-2">
+              <button onClick={exportCSV} className="flex-1 text-xs sm:text-sm bg-gradient-to-r from-blue-50 to-blue-100 hover:from-blue-100 hover:to-blue-200 text-blue-700 font-bold px-4 py-2 rounded-lg transition shadow-sm flex items-center justify-center gap-2">
+                <span className="material-icons text-base">download</span>
+                <span className="hidden sm:inline">Export CSV</span>
+                <span className="sm:hidden">CSV</span>
+              </button>
+              <button onClick={exportPDF} className="flex-1 text-xs sm:text-sm bg-gradient-to-r from-orange-500 to-orange-600 hover:from-orange-600 hover:to-orange-700 text-white font-bold px-4 py-2 rounded-lg transition shadow-md flex items-center justify-center gap-2">
+                <span className="material-icons text-base">picture_as_pdf</span>
+                <span className="hidden sm:inline">Export PDF</span>
+                <span className="sm:hidden">PDF</span>
+              </button>
+            </div>
+          </div>
         </div>
       </section>
-          {/* Produits populaires (carousel promo) */}
+
+      {/* Produits populaires (carousel promo) */}
           <section className="bg-white rounded-xl shadow p-4 md:p-6 mb-6">
             <div className="flex items-start justify-between mb-3">
               <div>
