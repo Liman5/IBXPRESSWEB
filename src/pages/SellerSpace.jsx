@@ -72,30 +72,39 @@ const SellerSpace = () => {
         </div>
 
         {/* Progress Indicator */}
-        <div className="mb-12">
-          <div className="flex justify-between items-center">
+        <div className="mb-8 md:mb-12">
+          <div className="flex justify-between items-center gap-1 md:gap-2">
             {steps.map((s, idx) => (
-              <div key={idx} className="flex flex-col items-center flex-1">
-                <div className={`flex items-center justify-center w-16 h-16 rounded-full font-bold text-lg mb-2 transition-all ${
-                  step === idx 
-                    ? 'bg-orange-500 text-white scale-110' 
-                    : step > idx 
-                      ? 'bg-green-500 text-white'
-                      : 'bg-gray-300 text-gray-500'
-                }`}>
-                  {step > idx ? (
-                    <span className="material-icons">check</span>
-                  ) : (
-                    <span>{s.number}</span>
-                  )}
+              <React.Fragment key={idx}>
+                {/* Étape */}
+                <div className="flex flex-col items-center flex-shrink-0">
+                  <div className={`flex items-center justify-center w-12 h-12 md:w-16 md:h-16 rounded-full font-bold text-sm md:text-lg mb-2 md:mb-3 transition-all ring-4 ${
+                    step === idx 
+                      ? 'bg-orange-500 text-white scale-110 ring-orange-200' 
+                      : step > idx 
+                        ? 'bg-green-500 text-white ring-green-200'
+                        : 'bg-gray-300 text-gray-500 ring-gray-200'
+                  }`}>
+                    {step > idx ? (
+                      <span className="material-icons text-sm md:text-base">check</span>
+                    ) : (
+                      <span>{s.number}</span>
+                    )}
+                  </div>
+                  <p className={`text-xs md:text-sm font-semibold text-center px-1 md:px-2 leading-tight ${step >= idx ? 'text-gray-900' : 'text-gray-500'}`}>
+                    {s.title}
+                  </p>
                 </div>
-                <p className={`text-sm font-semibold text-center ${step >= idx ? 'text-gray-900' : 'text-gray-500'}`}>
-                  {s.title}
-                </p>
+
+                {/* Trait de connexion */}
                 {idx < steps.length - 1 && (
-                  <div className={`absolute w-24 h-1 mt-8 ${step > idx ? 'bg-green-500' : 'bg-gray-300'}`} style={{marginLeft: '5rem'}}></div>
+                  <div className="flex items-center flex-grow h-1 mx-0.5 md:mx-2" style={{
+                    backgroundColor: step > idx ? '#22c55e' : '#d1d5db',
+                    transition: 'background-color 0.3s ease',
+                    minHeight: '4px'
+                  }}></div>
                 )}
-              </div>
+              </React.Fragment>
             ))}
           </div>
         </div>

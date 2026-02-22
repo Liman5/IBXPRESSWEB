@@ -1,20 +1,18 @@
 import { auth } from '../firebase';
-import LoginWithGoogle from '../components/LoginWithGoogle';
 import React, { useState, useEffect } from "react";
-import Footer from "../components/Footer";
 import { Link } from "react-router-dom";
-
-// Récupération des articles depuis Firestore
+import Navbar from '../components/Navbar';
 import { db } from '../firebase';
 import { collection, getDocs } from 'firebase/firestore';
 
-
 const mockCategories = ["Stratégie", "Marketing", "Logistique", "Tech", "Réseaux sociaux"];
-const mockPopular = [];
 
 export default function Blog() {
   const [user, setUser] = useState(null);
   const [posts, setPosts] = useState([]);
+  const [visible, setVisible] = useState(6);
+  const [selectedCategory, setSelectedCategory] = useState("");
+  const [searchTerm, setSearchTerm] = useState("");
 
   useEffect(() => {
     async function fetchPosts() {
@@ -45,154 +43,156 @@ export default function Blog() {
     const unsubscribe = auth.onAuthStateChanged(u => setUser(u));
     return () => unsubscribe();
   }, []);
-  const [visible, setVisible] = useState(6);
-  const [selectedCategory, setSelectedCategory] = useState("");
 
-  const filteredPosts = selectedCategory
-    ? posts.filter(p => p.category === selectedCategory)
-    : posts;
-const mockPopular = posts.slice(0, 2);
+  const filteredPosts = posts.filter(p => {
+    const matchCategory = !selectedCategory || p.category === selectedCategory;
+    const matchSearch = !searchTerm || p.title.toLowerCase().includes(searchTerm.toLowerCase());
+    return matchCategory && matchSearch;
+  });
 
   return (
-    <div className="bg-gradient-to-br from-orange-50 via-white to-orange-100 min-h-screen">
-      {/* Bannière personnalisée en haut comme Navbar */}
-      <div className="w-full fixed top-0 left-0 z-50 bg-blue-900 py-6 flex flex-col items-center justify-center shadow-lg">
-        <div className="w-full flex flex-row items-center justify-between px-4 md:px-8">
-          <h1 className="text-3xl md:text-4xl font-extrabold text-white tracking-wide drop-shadow-lg mb-2">Blog-IBXpress</h1>
-            <div className="ml-4">
-              {user ? (
-                <button onClick={() => window.location.pathname !== '/login' && window.location.replace('/login')} className="inline-flex items-center gap-1 bg-red-500 hover:bg-red-600 text-white px-2 py-1 rounded-full text-xs font-bold shadow transition">
-                  <span className="material-icons" style={{fontSize: '14px'}}>logout</span>
-                  Déconnecter
-                </button>
-              ) : (
-                <a href="/register" className="inline-flex items-center gap-1 bg-orange-500 text-white px-2 py-1 rounded-full text-xs font-bold shadow hover:bg-orange-600 transition">
-                  <span className="material-icons" style={{fontSize: '14px'}}>person_add</span>
-                  Créer un compte
-                </a>
-              )}
-            </div>
+    <div className="min-h-screen bg-gradient-to-b from-gray-50 to-gray-100">
+      <Navbar showSearchBar={true} />
+      
+      {/* Hero Section */}
+      <div className="relative bg-gradient-to-r from-orange-600 to-orange-500 py-12 md:py-20 shadow-lg overflow-hidden">
+        <div className="absolute inset-0 opacity-20">
+          <img src="https://images.pexels.com/photos/6995128/pexels-photo-6995128.jpeg?auto=compress&w=1200&q=80" alt="bg" className="w-full h-full object-cover" />
         </div>
-        <div className="flex overflow-x-auto gap-2 pb-1 scrollbar-thin scrollbar-thumb-blue-400 scrollbar-track-blue-900 mt-2">
-          <button
-            className={`px-4 py-2 rounded-full whitespace-nowrap border font-semibold transition-all duration-150 ${!selectedCategory ? 'bg-gradient-to-r from-blue-700 to-blue-500 text-white border-blue-700 shadow-lg' : 'hover:bg-blue-50 border-gray-200 text-blue-100'}`}
-            onClick={() => setSelectedCategory("")}
-          >
-            Toutes
-          </button>
-          {mockCategories.map(cat => (
-            <button
-              key={cat}
-              className={`px-4 py-2 rounded-full whitespace-nowrap border font-semibold transition-all duration-150 ${selectedCategory === cat ? 'bg-gradient-to-r from-blue-700 to-blue-500 text-white border-blue-700 shadow-lg' : 'hover:bg-blue-50 border-gray-200 text-blue-100'}`}
-              onClick={() => setSelectedCategory(cat)}
-            >
-              {cat}
-            </button>
-          ))}
+        <div className="relative max-w-7xl mx-auto px-4 text-center z-10">
+          <div className="mb-4 flex justify-center">
+            <span className="material-icons text-white text-5xl md:text-6xl">newspaper</span>
+          </div>
+          <h1 className="text-4xl md:text-5xl font-bold text-white mb-3">Blog IBXpress</h1>
+          <p className="text-lg md:text-xl text-orange-100">Actualités, conseils et tendances e-commerce pour développer votre boutique</p>
         </div>
       </div>
-      <div className="h-20 md:h-24"></div>
-      {/* Header Blog avec image de fond Pexels Kindel Media sans overlay */}
-      <header className="relative py-10 mb-8 rounded-b-3xl border-b border-orange-100 overflow-hidden">
-        <div className="absolute inset-0 w-full h-full">
-          <img src="https://images.pexels.com/photos/6995128/pexels-photo-6995128.jpeg?auto=compress&w=1200&q=80" alt="E-commerce background" className="w-full h-full object-cover opacity-60" style={{zIndex:1}} />
-        </div>
-        <div className="relative max-w-5xl mx-auto px-4 text-center z-10">
-          <h1 className="text-4xl font-extrabold text-orange-700 mb-2 drop-shadow-lg">Le Blog IBXpress</h1>
-          <p className="text-lg text-gray-800">Actualités, conseils et tendances e-commerce</p>
-        </div>
-      </header>
-      <div className="max-w-7xl mx-auto px-4 grid grid-cols-1 md:grid-cols-4 gap-8">
-        {/* Sidebar */}
-        <aside className="md:col-span-1">
-          {/* Barre de recherche */}
-          <div className="bg-white/70 backdrop-blur-md rounded-xl shadow-lg p-6 mb-8 border border-orange-100">
-            <input type="text" placeholder="Rechercher un article..." className="w-full px-3 py-2 border border-orange-200 rounded focus:outline-none focus:ring-2 focus:ring-orange-400" />
+
+      <div className="max-w-7xl mx-auto px-4 py-8 md:py-12">
+        {/* Search & Categories */}
+        <div className="mb-12">
+          {/* Search Bar */}
+          <div className="mb-6">
+            <div className="relative">
+              <span className="material-icons absolute left-4 top-3 text-gray-400">search</span>
+              <input 
+                type="text" 
+                placeholder="Rechercher un article..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="w-full pl-12 pr-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500"
+              />
+            </div>
           </div>
-          {/* Tags populaires */}
-          <div className="bg-white/70 backdrop-blur-md rounded-xl shadow-lg p-6 mb-8 border border-orange-100">
-            <h3 className="text-lg font-bold mb-4 text-orange-600">Tags populaires</h3>
+
+          {/* Categories Filter */}
+          <div>
+            <p className="text-sm font-semibold text-gray-600 mb-3 uppercase">Catégories</p>
             <div className="flex flex-wrap gap-2">
-              {['SEO', 'Conversion', 'Logistique', 'Shopify', 'Facebook Ads'].map(tag => (
-                <span key={tag} className="bg-gradient-to-r from-orange-200 to-orange-400 text-orange-900 px-2 py-1 rounded text-xs font-semibold shadow">#{tag}</span>
-              ))}
-            </div>
-          </div>
-          {/* Articles récents */}
-          <div className="bg-white/70 backdrop-blur-md rounded-xl shadow-lg p-6 mb-8 border border-orange-100">
-            <h3 className="text-lg font-bold mb-4 text-orange-600">Articles récents</h3>
-            <ul className="space-y-4">
-              {posts.slice(0, 3).map(post => (
-                <li key={post.id}>
-                  <Link to={`/blog/${post.id}`} className="font-semibold text-gray-800 hover:text-orange-600">
-                    {post.title}
-                  </Link>
-                  <div className="text-xs text-gray-400">{post.date}</div>
-                </li>
-              ))}
-            </ul>
-          </div>
-          {/* Encart pub */}
-          <div className="bg-white/70 backdrop-blur-md rounded-xl shadow-lg p-6 mb-8 border border-orange-100 flex items-center justify-center">
-            <span className="text-gray-400">[Publicité]</span>
-          </div>
-          {/* Newsletter */}
-          <div className="bg-white/70 backdrop-blur-md rounded-xl shadow-lg p-6 border border-orange-100">
-            <h3 className="text-lg font-bold mb-4 text-orange-600">Newsletter</h3>
-            <form className="space-y-2">
-              <input type="email" placeholder="Votre email" className="w-full px-3 py-2 border border-orange-200 rounded focus:outline-none focus:ring-2 focus:ring-orange-400" />
-              <button type="submit" className="w-full bg-gradient-to-r from-orange-500 to-orange-600 text-white py-2 rounded font-bold shadow hover:scale-105 transition">S'inscrire</button>
-            </form>
-          </div>
-        </aside>
-        {/* Grille d'articles */}
-        <main className="md:col-span-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8">
-            {filteredPosts.length === 0 ? (
-              <div className="col-span-3 text-center text-gray-500">Aucun article pour le moment.</div>
-            ) : (
-              filteredPosts.slice(0, visible).map(post => (
-                <BlogCard key={post.id} post={post} />
-              ))
-            )}
-          </div>
-          {/* Pagination / Load More */}
-          {visible < filteredPosts.length && (
-            <div className="flex justify-center mt-8">
               <button
-                onClick={() => setVisible(v => v + 6)}
-                className="px-6 py-2 bg-gradient-to-r from-orange-500 to-orange-600 text-white rounded font-bold shadow-lg hover:scale-105 transition"
+                className={`px-4 py-2 rounded-full font-semibold transition ${!selectedCategory ? 'bg-orange-500 text-white shadow-md' : 'bg-white border border-gray-300 text-gray-700 hover:border-orange-500'}`}
+                onClick={() => setSelectedCategory("")}
               >
-                Charger plus d'articles
+                Tous les articles
               </button>
-            </div>
-          )}
-        </main>
-      </div>
-      <div className="bg-gray-900 text-gray-200 py-8 mt-8">
-        <div className="max-w-7xl mx-auto px-4 grid grid-cols-1 md:grid-cols-3 gap-8">
-          <div>
-            <h4 className="font-bold mb-2">À propos</h4>
-            <p className="text-sm">IBXpress est le blog dédié à l’e-commerce, la logistique et le marketing digital.</p>
-          </div>
-          <div>
-            <h4 className="font-bold mb-2">Liens utiles</h4>
-            <ul className="text-sm space-y-1">
-              <li><a href="#" className="hover:underline">Contact</a></li>
-              <li><a href="#" className="hover:underline">Mentions légales</a></li>
-              <li><a href="#" className="hover:underline">Partenaires</a></li>
-            </ul>
-          </div>
-          <div>
-            <h4 className="font-bold mb-2">Suivez-nous</h4>
-            <div className="flex gap-3 mt-2">
-              <a href="#" className="hover:text-orange-500">Twitter</a>
-              <a href="#" className="hover:text-orange-500">LinkedIn</a>
-              <a href="#" className="hover:text-orange-500">Facebook</a>
+              {mockCategories.map(cat => (
+                <button
+                  key={cat}
+                  className={`px-4 py-2 rounded-full font-semibold transition ${selectedCategory === cat ? 'bg-orange-500 text-white shadow-md' : 'bg-white border border-gray-300 text-gray-700 hover:border-orange-500'}`}
+                  onClick={() => setSelectedCategory(cat)}
+                >
+                  {cat}
+                </button>
+              ))}
             </div>
           </div>
         </div>
-        <div className="text-center text-xs text-gray-500 mt-6">© 2025 IBXpress. Tous droits réservés.</div>
+
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
+          {/* Sidebar */}
+          <aside className="md:col-span-1">
+            {/* Popular Tags */}
+            <div className="bg-white rounded-xl shadow-md p-6 mb-6 border border-gray-200">
+              <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
+                <span className="material-icons text-orange-600">local_offer</span>
+                Tags populaires
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                {['SEO', 'Conversion', 'Logistique', 'Shopify', 'Facebook Ads'].map(tag => (
+                  <span key={tag} className="bg-orange-100 text-orange-700 px-3 py-1 rounded-full text-xs font-semibold hover:bg-orange-200 transition cursor-pointer">#{tag}</span>
+                ))}
+              </div>
+            </div>
+
+            {/* Recent Posts */}
+            <div className="bg-white rounded-xl shadow-md p-6 mb-6 border border-gray-200">
+              <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
+                <span className="material-icons text-orange-600">schedule</span>
+                Articles récents
+              </h3>
+              <ul className="space-y-4">
+                {posts.slice(0, 4).map(post => (
+                  <li key={post.id} className="border-b border-gray-100 pb-4 last:border-0">
+                    <Link to={`/blog/${post.id}`} className="block">
+                      <p className="font-semibold text-gray-800 hover:text-orange-600 transition line-clamp-2 text-sm">{post.title}</p>
+                      <p className="text-xs text-gray-500 mt-2">
+                        {post.createdAt ? new Date(post.createdAt.seconds ? post.createdAt.seconds * 1000 : post.createdAt).toLocaleDateString('fr-FR') : ''}
+                      </p>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {/* Newsletter */}
+            <div className="bg-gradient-to-br from-orange-500 to-orange-600 rounded-xl shadow-md p-6 border border-orange-400">
+              <h3 className="text-lg font-bold text-white mb-3 flex items-center gap-2">
+                <span className="material-icons">mail</span>
+                Newsletter
+              </h3>
+              <p className="text-orange-100 text-sm mb-4">Recevez nos derniers articles et conseils e-commerce</p>
+              <form className="space-y-3">
+                <input 
+                  type="email" 
+                  placeholder="Votre email" 
+                  className="w-full px-3 py-2 border border-orange-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-white text-sm"
+                />
+                <button type="submit" className="w-full bg-white text-orange-600 py-2 rounded-lg font-bold hover:bg-orange-50 transition shadow-md">S'inscrire</button>
+              </form>
+            </div>
+          </aside>
+
+          {/* Main Content */}
+          <main className="md:col-span-3">
+            {filteredPosts.length === 0 ? (
+              <div className="col-span-3 bg-white rounded-xl shadow-md p-12 text-center">
+                <span className="material-icons text-6xl text-gray-300 mx-auto block mb-4">search_off</span>
+                <p className="text-gray-500 text-lg">Aucun article trouvé. Essayez avec d'autres filtres.</p>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {filteredPosts.slice(0, visible).map(post => (
+                    <BlogCard key={post.id} post={post} />
+                  ))}
+                </div>
+
+                {/* Load More */}
+                {visible < filteredPosts.length && (
+                  <div className="flex justify-center mt-10">
+                    <button
+                      onClick={() => setVisible(v => v + 6)}
+                      className="inline-flex items-center gap-2 bg-orange-500 hover:bg-orange-600 text-white font-bold px-6 md:px-8 py-3 rounded-lg shadow-lg transition"
+                    >
+                      <span>Charger plus d'articles</span>
+                      <span className="material-icons">expand_more</span>
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </main>
+        </div>
       </div>
     </div>
   );
@@ -200,31 +200,53 @@ const mockPopular = posts.slice(0, 2);
 
 function BlogCard({ post }) {
   return (
-    <div className="bg-white/80 backdrop-blur-md rounded-2xl shadow-xl overflow-hidden flex flex-col border border-orange-100 hover:scale-[1.03] transition-all duration-200">
+    <div className="bg-white rounded-xl shadow-md hover:shadow-xl transition-all overflow-hidden border border-gray-200 group h-full flex flex-col">
+      {/* Image */}
       {post.imageUrl && (
-        <img src={post.imageUrl} alt={post.title} className="h-48 w-full object-cover" />
-      )}
-      <div className="p-6 flex-1 flex flex-col">
-        <span className="text-xs font-semibold text-orange-600 uppercase mb-2">{post.category}</span>
-        <h3 className="text-lg font-bold text-gray-900 mb-2">
-          <Link to={`/blog/${post.id}`} className="hover:underline">{post.title}</Link>
-        </h3>
-        <p className="mb-2 text-gray-700">{post.excerpt}</p>
-        <div className="flex items-center justify-between text-xs text-gray-400 mt-auto">
-          <span>IBXpress</span>
-          <span>{
-            post.createdAt
-              ? new Date(post.createdAt.seconds ? post.createdAt.seconds * 1000 : post.createdAt).toLocaleString('fr-FR', {
-                  day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'
-                })
-              : ''
-          }</span>
+        <div className="relative h-40 md:h-48 overflow-hidden bg-gray-100">
+          <img src={post.imageUrl} alt={post.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+          <span className="absolute top-3 right-3 bg-orange-500 text-white px-3 py-1 rounded-full text-xs font-semibold">{post.category}</span>
         </div>
+      )}
+      
+      {/* Content */}
+      <div className="p-4 md:p-5 flex-1 flex flex-col">
+        {/* Meta */}
+        <div className="flex items-center justify-between text-xs text-gray-500 mb-3">
+          <div className="flex items-center gap-1">
+            <span className="material-icons text-sm">person</span>
+            <span>{post.author || 'IBXpress'}</span>
+          </div>
+          <div className="flex items-center gap-1">
+            <span className="material-icons text-sm">event</span>
+            <span>{post.createdAt ? new Date(post.createdAt.seconds ? post.createdAt.seconds * 1000 : post.createdAt).toLocaleDateString('fr-FR') : ''}</span>
+          </div>
+        </div>
+
+        {/* Title */}
+        <h3 className="text-lg font-bold text-gray-900 mb-2 line-clamp-2 hover:text-orange-600 transition">
+          <Link to={`/blog/${post.id}`}>{post.title}</Link>
+        </h3>
+
+        {/* Excerpt */}
+        <p className="text-gray-600 text-sm mb-4 line-clamp-2 flex-grow">{post.excerpt}</p>
+
+        {/* Tags */}
+        {post.tags && post.tags.length > 0 && (
+          <div className="flex flex-wrap gap-1 mb-4">
+            {post.tags.slice(0, 2).map(tag => (
+              <span key={tag} className="bg-gray-100 text-gray-600 px-2 py-1 rounded text-xs">#{tag}</span>
+            ))}
+          </div>
+        )}
+
+        {/* Read More Link */}
         <Link
           to={`/blog/${post.id}`}
-          className="mt-4 inline-block text-orange-600 font-bold hover:underline hover:scale-105 transition"
+          className="inline-flex items-center gap-2 text-orange-600 font-bold hover:text-orange-700 transition mt-auto"
         >
           Lire la suite
+          <span className="material-icons text-sm">arrow_forward</span>
         </Link>
       </div>
     </div>
