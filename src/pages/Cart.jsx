@@ -270,7 +270,7 @@ export default function Cart({ preferences }) {
                         <p>Livraison</p>
                         {shipping === 0 && <p className="text-xs text-green-600">Offerte</p>}
                       </div>
-                      <span className={ont-semibold }>
+                      <span className={`font-semibold ${shipping === 0 ? 'text-green-600' : 'text-gray-900'}`}>
                         {shipping === 0 ? 'Gratuite' : formatPrice(shipping, userCurrency)}
                       </span>
                     </div>

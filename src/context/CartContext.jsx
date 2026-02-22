@@ -69,7 +69,10 @@ export function CartProvider({ children }) {
             title: product.title,
             image: product.images?.[0],
             priceSnapshot: product.price,
-            source: product.source,              // "affiliate" | "dropship"
+            currency: product.currency || 'USD',
+            source: product.source || 'dropship',
+            category: product.category || 'Général',
+            rating: product.rating || { rate: 0, count: 0 },
             affiliateUrl: product.affiliateUrl || null,
             qty,
           },
