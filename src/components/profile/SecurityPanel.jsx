@@ -4,29 +4,34 @@ import { useTranslation } from 'react-i18next';
 
 function SecurityPanel({ onChangePassword, onLogout }) {
   const { t, i18n } = useTranslation();
-  // Force re-render on language change
   const currentLang = i18n.language;
+  
   return (
-    <div className="bg-gradient-to-br from-yellow-50 via-red-50 to-orange-100 dark:from-gray-800 dark:via-gray-900 dark:to-gray-800 rounded-3xl shadow-xl p-6 mb-8 border border-orange-200 animate-fade-in">
-      <div className="font-extrabold text-xl mb-4 text-red-600 flex items-center gap-2">
-        <span className="material-icons text-yellow-500">security</span>
-        {t('Security')}
+    <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+      <div className="px-6 py-4 bg-gradient-to-r from-red-500 to-red-600">
+        <h3 className="text-lg font-bold text-white flex items-center gap-2">
+          <span className="material-icons">security</span>
+          {t('Security')}
+        </h3>
       </div>
-      <button
-        onClick={onChangePassword}
-        className="bg-gradient-to-r from-yellow-400 to-orange-400 text-white font-bold px-4 py-2 rounded-full shadow-lg hover:from-yellow-500 hover:to-orange-500 mb-3 w-full flex items-center justify-center gap-2 transition-all text-lg"
-      >
-        <span className="material-icons text-white">lock_reset</span>
-        {t('Change password')}
-      </button>
-      <button
-        onClick={onLogout}
-        className="bg-gradient-to-r from-red-500 to-pink-500 text-white font-bold px-4 py-2 rounded-full shadow-lg hover:from-red-600 hover:to-pink-600 w-full flex items-center justify-center gap-2 transition-all text-lg"
-      >
-        <span className="material-icons text-white">logout</span>
-        {t('Logout')}
-      </button>
-    </div>
+
+      <div className="p-6 space-y-3">
+        <button
+          onClick={onChangePassword}
+          className="w-full flex items-center justify-center gap-2 bg-yellow-50 hover:bg-yellow-100 border-2 border-yellow-200 text-yellow-700 font-semibold px-6 py-3 rounded-lg transition"
+        >
+          <span className="material-icons">lock_reset</span>
+          {t('Change password')}
+        </button>
+        
+        <button
+          onClick={onLogout}
+          className="w-full flex items-center justify-center gap-2 bg-red-50 hover:bg-red-100 border-2 border-red-200 text-red-700 font-semibold px-6 py-3 rounded-lg transition"
+        >
+          <span className="material-icons">logout</span>
+          {t('Logout')}
+        </button>
+      </div>    </div>
   );
 }
 

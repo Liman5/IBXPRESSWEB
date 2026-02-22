@@ -7,6 +7,9 @@ export default {
   ],
   theme: {
     extend: {
+      screens: {
+        'xs': '480px',
+      },
       keyframes: {
         fadein: {
           '0%': { opacity: 0 },

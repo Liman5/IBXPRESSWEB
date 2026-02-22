@@ -7,7 +7,7 @@ import SecurityPanel from '../components/profile/SecurityPanel';
 import InfoPanel from '../components/profile/InfoPanel';
 import { collection, query, where, getDocs } from 'firebase/firestore';
 import { getUser, updateUser } from '../services/auth';
-import { auth } from '../firebase';
+import { auth, db } from '../firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import Navbar from '../components/Navbar';
 import { Link, useNavigate } from 'react-router-dom';
@@ -138,61 +138,104 @@ export default function Profile({ preferences, setPreferences }) {
   };
 
   return (
-    <>
-      <Navbar title="Mon Profil" icon="person" variant="profile" position="left" style={{ background: 'linear-gradient(90deg, #ff8c00 0%, #ffb347 100%)', boxShadow: '0 4px 24px 0 rgba(255,140,0,0.15)' }} />
-      {/* Seller space compact button */}
-      <div className="flex justify-center gap-4 my-6">
-        <button
-          className="flex flex-col items-center gap-1 bg-white rounded-xl shadow border border-orange-200 px-4 py-3 hover:bg-orange-50 transition-all"
-          onClick={() => navigate('/seller-space')}
-        >
-          {/* Icône boutique style Material, noir */}
-          <span className="material-icons text-3xl text-black">storefront</span>
-          <span className="text-sm font-semibold text-orange-600">Espace vendeur</span>
-        </button>
-        <button
-          className="flex flex-col items-center gap-1 bg-white rounded-xl shadow border border-blue-200 px-4 py-3 hover:bg-blue-50 transition-all"
-          onClick={() => navigate('/my-orders')}
-        >
-          {/* Icône commandes style Material, noir */}
-          <span className="material-icons text-3xl text-black">receipt_long</span>
-          <span className="text-sm font-semibold text-blue-600">Voir mes commandes</span>
-        </button>
-      </div>
-      <div className="max-w-2xl mx-auto mt-10 p-4 relative">
+    <div className="min-h-screen bg-gradient-to-b from-gray-50 to-gray-100">
+      <Navbar showSearchBar={false} />
+      
+      <div className="max-w-7xl mx-auto px-4 py-8">
+        {/* Header */}
+        <div className="flex flex-col md:flex-row items-start md:items-center justify-between mb-8 gap-4">
+          <div>
+            <h1 className="text-3xl md:text-4xl font-bold text-gray-900 flex items-center gap-3">
+              <span className="material-icons text-4xl">person</span>
+              Mon Profil
+            </h1>
+            <p className="text-gray-600 mt-1">Gérez vos informations et paramètres</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={() => navigate('/seller-space')}
+              className="flex items-center gap-2 bg-white border-2 border-orange-200 hover:bg-orange-50 text-orange-600 font-semibold px-4 py-2 rounded-lg transition"
+            >
+              <span className="material-icons">storefront</span>
+              <span className="hidden sm:inline">Espace vendeur</span>
+            </button>
+            <button
+              onClick={() => navigate('/my-orders')}
+              className="flex items-center gap-2 bg-white border-2 border-blue-200 hover:bg-blue-50 text-blue-600 font-semibold px-4 py-2 rounded-lg transition"
+            >
+              <span className="material-icons">receipt_long</span>
+              <span className="hidden sm:inline">Mes commandes</span>
+            </button>
+          </div>
+        </div>
+
         {loading ? (
-          <div className="text-center py-10 text-lg animate-pulse text-orange-500">Chargement du profil...</div>
+          <div className="flex justify-center items-center py-16">
+            <div className="text-center">
+              <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-orange-500 mx-auto mb-4"></div>
+              <p className="text-gray-600 font-semibold">Chargement du profil...</p>
+            </div>
+          </div>
         ) : (
           <>
-            <h2 className="text-2xl font-bold mb-4 text-center animate-bounce text-orange-500 drop-shadow-lg">Mon IBXpress</h2>
+            {/* Success Message */}
             {showSuccess && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 animate-fade-in">
-                <div className="bg-white dark:bg-gray-900 rounded-2xl shadow-2xl px-8 py-6 flex flex-col items-center border-2 border-green-400 animate-fade-in-up">
-                  <span className="material-icons text-green-500 text-5xl mb-2">check_circle</span>
-                  <div className="text-lg font-bold text-green-700 mb-1">Modification enregistrée avec succès !</div>
-                  <div className="text-gray-500 text-sm">Vos informations ont bien été mises à jour.</div>
+              <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+                <div className="bg-white rounded-xl shadow-xl p-6 flex flex-col items-center gap-3 border-l-4 border-green-500 max-w-sm animate-pulse">
+                  <span className="material-icons text-green-500 text-5xl">check_circle</span>
+                  <h3 className="text-lg font-bold text-green-700">Succès!</h3>
+                  <p className="text-gray-600 text-center text-sm">Vos modifications ont été enregistrées.</p>
                 </div>
               </div>
             )}
-            <UserProfileCard user={user} preferences={preferences} onPhotoChange={handlePhotoChange} />
-            <EditProfileForm user={user} onChange={handleProfileChange} onSave={handleProfileSave} />
-            <SettingsPanel preferences={preferences} onPrefChange={handlePrefChange} />
-            <FavoritesList favorites={favorites} history={history} reviews={reviews} />
-            {/* Boutiques suivies */}
-            <FollowedShops />
-            
-            <SecurityPanel onChangePassword={handleChangePassword} onLogout={() => setShowLogoutConfirm(true)} />
-            {/* Nouveau panneau d'informations et règlements */}
-            <InfoPanel />
-            {/* Pop-up confirmation déconnexion */}
+
+            {/* Main Grid */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              {/* Left Column - Profile Card */}
+              <div className="lg:col-span-1">
+                <div className="sticky top-24">
+                  <UserProfileCard user={user} preferences={preferences} onPhotoChange={handlePhotoChange} />
+                </div>
+              </div>
+
+              {/* Right Column - Edit & Settings */}
+              <div className="lg:col-span-2 space-y-6">
+                <EditProfileForm user={user} onChange={handleProfileChange} onSave={handleProfileSave} />
+                
+                <SettingsPanel preferences={preferences} onPrefChange={handlePrefChange} />
+                
+                <FollowedShops />
+                
+                <FavoritesList favorites={favorites} history={history} reviews={reviews} />
+                
+                <SecurityPanel onChangePassword={handleChangePassword} onLogout={() => setShowLogoutConfirm(true)} />
+                
+                <InfoPanel />
+              </div>
+            </div>
+
+            {/* Logout Confirmation */}
             {showLogoutConfirm && (
-              <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50">
-                <div className="bg-white rounded-xl shadow-lg p-6 flex flex-col items-center gap-4 min-w-[300px]">
-                  <span className="material-icons text-red-500 text-4xl">logout</span>
-                  <div className="text-lg font-bold text-gray-800">Confirmer la déconnexion ?</div>
-                  <div className="flex gap-4 mt-2">
-                    <button onClick={handleLogout} className="bg-red-500 text-white px-4 py-2 rounded font-bold hover:bg-red-600 transition">Se déconnecter</button>
-                    <button onClick={() => setShowLogoutConfirm(false)} className="bg-gray-200 text-gray-700 px-4 py-2 rounded font-bold hover:bg-gray-300 transition">Annuler</button>
+              <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
+                <div className="bg-white rounded-xl shadow-2xl p-8 max-w-sm w-full">
+                  <div className="flex justify-center mb-4">
+                    <span className="material-icons text-red-500 text-5xl">logout</span>
+                  </div>
+                  <h3 className="text-xl font-bold text-gray-900 text-center mb-2">Confirmer la déconnexion ?</h3>
+                  <p className="text-gray-600 text-center mb-6">Vous serez déconnecté de votre compte.</p>
+                  <div className="flex gap-3">
+                    <button 
+                      onClick={() => setShowLogoutConfirm(false)}
+                      className="flex-1 bg-gray-200 hover:bg-gray-300 text-gray-900 font-semibold py-2 rounded-lg transition"
+                    >
+                      Annuler
+                    </button>
+                    <button 
+                      onClick={handleLogout}
+                      className="flex-1 bg-red-500 hover:bg-red-600 text-white font-semibold py-2 rounded-lg transition"
+                    >
+                      Déconnecter
+                    </button>
                   </div>
                 </div>
               </div>
@@ -200,7 +243,7 @@ export default function Profile({ preferences, setPreferences }) {
           </>
         )}
       </div>
-    </>
+    </div>
   );
 }
 
@@ -226,26 +269,55 @@ function FollowedShops() {
   };
 
   return (
-    <div className="bg-gradient-to-br from-blue-50 via-orange-50 to-pink-100 dark:from-gray-800 dark:via-gray-900 dark:to-gray-800 rounded-3xl shadow-xl p-6 mb-8 border border-orange-200 animate-fade-in">
-      <h3 className="text-xl font-bold mb-3 text-orange-600">Boutiques suivies</h3>
-      {shops.length === 0 ? (
-        <div className="text-gray-500">Vous ne suivez aucune boutique pour le moment.</div>
-      ) : (
-        <ul className="space-y-3">
-          {shops.map(id => (
-            <li key={id} className="flex items-center justify-between bg-white rounded-md p-3 shadow-sm">
-              <div>
-                <Link to={`/store/${id}`} className="font-medium text-blue-600 hover:underline">{id}</Link>
-                <div className="text-sm text-gray-500">Boutique suivie</div>
+    <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+      <div className="px-6 py-4 bg-gradient-to-r from-blue-500 to-blue-600">
+        <h3 className="text-lg font-bold text-white flex items-center gap-2">
+          <span className="material-icons">favorite</span>
+          Boutiques Suivies
+        </h3>
+      </div>
+      <div className="p-6">
+        {shops.length === 0 ? (
+          <div className="text-center py-8">
+            <span className="material-icons text-gray-400 text-5xl mb-3 inline-block">storefront</span>
+            <p className="text-gray-600">Vous ne suivez aucune boutique pour le moment.</p>
+            <Link to="/" className="inline-flex items-center gap-2 text-blue-600 hover:text-blue-700 font-semibold mt-3">
+              <span className="material-icons text-base">explore</span>
+              Découvrir des boutiques
+            </Link>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {shops.map(id => (
+              <div key={id} className="flex items-center justify-between p-4 bg-gray-50 rounded-lg hover:bg-gray-100 transition group">
+                <div>
+                  <Link to={`/store/${id}`} className="font-bold text-gray-900 hover:text-blue-600 flex items-center gap-2">
+                    <span className="material-icons text-base">store</span>
+                    {id}
+                  </Link>
+                  <p className="text-sm text-gray-500">Boutique suivie</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Link 
+                    to={`/store/${id}`}
+                    className="flex items-center gap-1 bg-blue-50 hover:bg-blue-100 text-blue-600 px-3 py-1 rounded text-sm font-semibold transition"
+                  >
+                    <span className="material-icons text-base">arrow_forward</span>
+                    <span className="hidden sm:inline">Visiter</span>
+                  </Link>
+                  <button 
+                    onClick={() => handleUnfollow(id)}
+                    className="flex items-center gap-1 bg-red-50 hover:bg-red-100 text-red-600 px-3 py-1 rounded text-sm font-semibold transition"
+                  >
+                    <span className="material-icons text-base">close</span>
+                    <span className="hidden sm:inline">Désabonner</span>
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <Link to={`/store/${id}`} className="text-sm text-gray-600 hover:underline">Voir</Link>
-                <button onClick={() => handleUnfollow(id)} className="px-3 py-1 text-sm bg-red-100 text-red-700 rounded">Se désabonner</button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
