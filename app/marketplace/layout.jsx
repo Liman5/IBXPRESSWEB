@@ -10,7 +10,7 @@ export default function MarketplaceLayout({ children }) {
     <div className="min-h-screen bg-gray-50">
       <TopNavbar />
       <Sidebar />
-      <main className="lg:pl-64 pt-16 min-h-screen">
+      <main className="lg:pl-64 pt-[120px] min-h-screen">
         <div className="max-w-screen-2xl mx-auto px-3 sm:px-4 lg:px-6 py-6">
           {children}
         </div>

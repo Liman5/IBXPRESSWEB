@@ -35,7 +35,8 @@ export default function TopNavbar() {
 
   return (
     <>
-      <header className="bg-white border-b border-gray-100 sticky top-0 z-40 shadow-sm">
+      <header className="bg-white sticky top-0 z-40 shadow-sm">
+        {/* ── Main row ── */}
         <div className="max-w-screen-2xl mx-auto px-3 sm:px-4 lg:px-6">
           <div className="flex items-center gap-3 h-16">
             <button onClick={() => setMobileOpen(true)} className="lg:hidden p-2 rounded-xl text-gray-500 hover:bg-gray-100 flex-shrink-0 transition-colors" aria-label="Open navigation">
@@ -46,21 +47,7 @@ export default function TopNavbar() {
                 <span className="text-orange-500">IB</span><span className="text-gray-800">Xpress</span>
               </span>
             </Link>
-            <form onSubmit={handleSearch} className="flex-1 min-w-0 hidden sm:flex max-w-2xl mx-auto">
-              <div className="flex w-full items-center bg-gray-50 border-2 border-gray-200 rounded-xl focus-within:border-orange-400 transition-colors overflow-hidden">
-                <span aria-hidden="true" className="material-icons text-gray-400 ml-3 text-xl flex-shrink-0">search</span>
-                <input type="search" value={query} onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search products, brands, sellers…"
-                  className="flex-1 bg-transparent px-3 py-2.5 text-sm text-gray-800 placeholder-gray-400 outline-none" />
-                <button type="submit" className="bg-orange-500 hover:bg-orange-600 text-white px-5 py-2.5 text-sm font-semibold transition-colors flex-shrink-0">
-                  Search
-                </button>
-              </div>
-            </form>
-            <div className="flex items-center gap-0.5 flex-shrink-0 ml-auto sm:ml-0">
-              <button className="sm:hidden p-2 rounded-xl text-gray-600 hover:bg-gray-100 transition-colors">
-                <span aria-hidden="true" className="material-icons text-2xl">search</span>
-              </button>
+            <div className="flex items-center gap-0.5 flex-shrink-0 ml-auto">
               <Link href="/cart" className="relative p-2 rounded-xl hover:bg-gray-100 transition-colors group" aria-label={`Cart, ${cartCount} items`}>
                 <span aria-hidden="true" className="material-icons text-2xl text-gray-600 group-hover:text-orange-500 transition-colors">shopping_cart</span>
                 {cartCount > 0 && (
@@ -77,6 +64,28 @@ export default function TopNavbar() {
                 <div className="w-8 h-8 rounded-full bg-gradient-to-br from-orange-400 to-orange-600 flex items-center justify-center text-white text-sm font-bold shadow-sm">U</div>
               </Link>
             </div>
+          </div>
+        </div>
+
+        {/* ── Search row – always visible on all screens ── */}
+        <div className="border-t border-gray-100 px-3 sm:px-4 lg:px-6 py-2 bg-white">
+          <div className="max-w-screen-2xl mx-auto">
+            <form onSubmit={handleSearch}>
+              <div className="flex items-center bg-gray-50 border-2 border-gray-200 rounded-xl focus-within:border-orange-400 transition-colors overflow-hidden">
+                <span aria-hidden="true" className="material-icons text-gray-400 ml-3 text-xl flex-shrink-0">search</span>
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Rechercher des produits, marques, vendeurs…"
+                  className="flex-1 bg-transparent px-3 py-2.5 text-sm text-gray-800 placeholder-gray-400 outline-none min-w-0"
+                />
+                <button type="submit" className="bg-orange-500 hover:bg-orange-600 text-white px-4 sm:px-5 py-2.5 text-sm font-semibold transition-colors flex-shrink-0 flex items-center gap-1">
+                  <span aria-hidden="true" className="material-icons text-base sm:hidden">search</span>
+                  <span className="hidden sm:inline">Rechercher</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       </header>
