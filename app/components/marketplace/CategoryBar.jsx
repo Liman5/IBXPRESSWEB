@@ -1,0 +1,77 @@
+"use client";
+import { useRef } from "react";
+import Link from "next/link";
+import { CATEGORIES } from "../../lib/mockMarketplace";
+
+/**
+ * Horizontal sticky category navigation bar (Alibaba / Pinduoduo style).
+ * Props:
+ *   activeCategory – the `value` string of the active category (e.g. "Electronics")
+ *   onSelect       – (category) => void  (optional, for in-page filtering)
+ *   useLinks       – boolean, if true render <Link> to /category/[slug] instead of calling onSelect
+ */
+export default function CategoryBar({ activeCategory = "All", onSelect, useLinks = false }) {
+  const scrollRef = useRef(null);
+
+  const handleClick = (cat) => {
+    if (onSelect) onSelect(cat);
+    // Scroll clicked item into view
+    const el = document.getElementById(`cat-bar-${cat.slug}`);
+    if (el) el.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+  };
+
+  return (
+    <div className="sticky top-16 z-30 bg-white border-b border-gray-100 shadow-sm">
+      <div
+        ref={scrollRef}
+        className="flex items-center gap-1 overflow-x-auto scrollbar-none px-3 py-2 max-w-7xl mx-auto"
+        role="navigation"
+        aria-label="Catégories"
+      >
+        {CATEGORIES.map((cat) => {
+          const isActive = activeCategory === cat.value;
+
+          const inner = (
+            <span
+              className={`flex flex-col items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all select-none min-w-[60px] ${
+                isActive
+                  ? "bg-orange-500 text-white shadow-sm"
+                  : "text-gray-600 hover:bg-orange-50 hover:text-orange-500"
+              }`}
+            >
+              <span className="material-icons text-lg leading-none" aria-hidden="true">
+                {cat.icon}
+              </span>
+              {cat.label}
+            </span>
+          );
+
+          if (useLinks) {
+            return (
+              <Link
+                key={cat.value}
+                id={`cat-bar-${cat.slug}`}
+                href={cat.slug === "all" ? "/dashboard" : `/category/${cat.slug}`}
+                onClick={() => handleClick(cat)}
+              >
+                {inner}
+              </Link>
+            );
+          }
+
+          return (
+            <button
+              key={cat.value}
+              id={`cat-bar-${cat.slug}`}
+              type="button"
+              onClick={() => handleClick(cat)}
+              aria-pressed={isActive}
+            >
+              {inner}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,354 @@
+"use client";
+
+import { useState, useEffect } from "react";
+import { useParams } from "next/navigation";
+import Link from "next/link";
+import { mockProducts, mockSellers } from "../../../lib/mockMarketplace";
+import StarRating from "../../../components/marketplace/StarRating";
+import ProductHighlight from "../../../components/marketplace/ProductHighlight";
+import ProductCard from "../../../components/marketplace/ProductCard";
+import EmptyState from "../../../components/marketplace/EmptyState";
+import ChatModal from "../../../components/marketplace/ChatModal";
+import { useAuth } from "../../../lib/AuthContext";
+
+export default function ProductDetailPage() {
+  const { id } = useParams();
+  const { user } = useAuth() || {};
+  const product = mockProducts.find((p) => p.id === id);
+  const seller = product ? mockSellers.find((s) => s.id === product.sellerId) : null;
+  const similar = product
+    ? mockProducts.filter((p) => p.category === product.category && p.id !== product.id).slice(0, 8)
+    : [];
+
+  const [mainImg, setMainImg] = useState(0);
+  const [qty, setQty] = useState(1);
+  const [cartMsg, setCartMsg] = useState(null);
+  const [imgErr, setImgErr] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+
+  // Track this product in recently viewed
+  useEffect(() => {
+    if (!product) return;
+    try {
+      const prev = JSON.parse(localStorage.getItem("ibx_recent") || "[]");
+      const updated = [product.id, ...prev.filter((i) => i !== product.id)].slice(0, 10);
+      localStorage.setItem("ibx_recent", JSON.stringify(updated));
+    } catch {
+      // ignore
+    }
+  }, [product]);
+
+  const addToCart = () => {
+    if (!product) return;
+    try {
+      const cart = JSON.parse(localStorage.getItem("ibx_cart") || "[]");
+      const idx = cart.findIndex((i) => i.id === product.id);
+      if (idx >= 0) {
+        cart[idx].qty = (cart[idx].qty || 1) + qty;
+      } else {
+        cart.push({ ...product, qty });
+      }
+      localStorage.setItem("ibx_cart", JSON.stringify(cart));
+      window.dispatchEvent(new Event("cart-updated"));
+      setCartMsg("Added to cart!");
+      setTimeout(() => setCartMsg(null), 2000);
+    } catch {
+      setCartMsg("Error. Try again.");
+    }
+  };
+
+  if (!product) {
+    return (
+      <EmptyState
+        icon="search_off"
+        title="Product not found"
+        description="This product doesn't exist or has been removed."
+        actionLabel="Browse products"
+        href="/dashboard"
+      />
+    );
+  }
+
+  const images = product.images?.length ? product.images : [product.image];
+  const savings = product.originalPrice > product.price
+    ? (product.originalPrice - product.price).toFixed(2)
+    : null;
+
+  return (
+    <div className="space-y-10">
+
+      {/* Breadcrumb */}
+      <nav className="text-xs text-gray-400 flex items-center gap-1 flex-wrap">
+        <Link href="/dashboard" className="hover:text-orange-500 transition-colors">Home</Link>
+        <span aria-hidden="true" className="material-icons text-xs">chevron_right</span>
+        <Link href={`/dashboard?q=${product.category}`} className="hover:text-orange-500 transition-colors">{product.category}</Link>
+        <span aria-hidden="true" className="material-icons text-xs">chevron_right</span>
+        <span className="text-gray-600 font-medium line-clamp-1">{product.name}</span>
+      </nav>
+
+      {/* Main layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 xl:gap-12">
+
+        {/* ── LEFT: Images ── */}
+        <div className="space-y-3">
+          {/* Main image */}
+          <div className="relative aspect-square bg-gray-50 rounded-2xl overflow-hidden border border-gray-100 shadow-sm">
+            <img
+              src={imgErr ? "https://placehold.co/600x600/f3f4f6/9ca3af?text=No+Image" : images[mainImg]}
+              alt={product.name}
+              className="w-full h-full object-contain p-4"
+              onError={() => setImgErr(true)}
+            />
+            {product.discount > 0 && (
+              <span className="absolute top-3 left-3 bg-red-500 text-white text-xs font-bold px-3 py-1 rounded-full shadow">
+                -{product.discount}%
+              </span>
+            )}
+            {seller?.isLive && (
+              <div className="absolute top-3 right-3 flex items-center gap-1.5 bg-red-600 text-white text-[11px] font-bold px-2.5 py-1.5 rounded-full shadow">
+                <span className="w-2 h-2 rounded-full bg-white animate-livePing" />
+                LIVE
+              </div>
+            )}
+          </div>
+
+          {/* Thumbnail strip */}
+          {images.length > 1 && (
+            <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none">
+              {images.map((img, i) => (
+                <button
+                  key={i}
+                  onClick={() => setMainImg(i)}
+                  className={`flex-shrink-0 w-16 h-16 rounded-xl overflow-hidden border-2 transition-all ${
+                    mainImg === i ? "border-orange-500 shadow" : "border-gray-200 hover:border-orange-300"
+                  }`}
+                >
+                  <img src={img} alt={`Thumbnail ${i + 1}`} className="w-full h-full object-cover" />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* ── RIGHT: Info ── */}
+        <div className="space-y-5">
+
+          {/* Category chip */}
+          <span className="inline-block text-xs font-semibold text-orange-500 bg-orange-50 px-3 py-1 rounded-full">
+            {product.category}
+          </span>
+
+          {/* Title */}
+          <h1 className="text-xl sm:text-2xl font-bold text-gray-900 leading-snug">
+            {product.name}
+          </h1>
+
+          {/* Rating + sold */}
+          <div className="flex items-center gap-3 flex-wrap">
+            <StarRating rating={product.rating} count={product.reviewCount} size="sm" />
+            <span className="text-xs text-gray-400">·</span>
+            <span className="text-xs text-gray-500 font-medium">{product.sold.toLocaleString()} sold</span>
+          </div>
+
+          {/* Highlight ticker */}
+          <ProductHighlight highlights={product.highlights} interval={2800} />
+
+          {/* Price block */}
+          <div className="bg-gray-50 rounded-2xl p-4 space-y-1">
+            <div className="flex items-baseline gap-3 flex-wrap">
+              <span className="text-3xl font-extrabold text-gray-900">${product.price.toFixed(2)}</span>
+              {product.originalPrice > product.price && (
+                <span className="text-base text-gray-400 line-through">${product.originalPrice.toFixed(2)}</span>
+              )}
+              {savings && (
+                <span className="text-sm font-bold text-green-600 bg-green-50 px-2.5 py-1 rounded-full">
+                  Save ${savings}
+                </span>
+              )}
+            </div>
+            {/* Stock */}
+            <p className={`text-sm font-semibold ${product.stock > 10 ? "text-green-600" : product.stock > 0 ? "text-amber-600" : "text-red-600"}`}>
+              {product.stock > 10
+                ? "✓ In stock"
+                : product.stock > 0
+                ? `⚠ Only ${product.stock} left!`
+                : "✗ Out of stock"}
+            </p>
+          </div>
+
+          {/* Quantity selector */}
+          <div className="flex items-center gap-3">
+            <label className="text-sm font-semibold text-gray-700">Quantity:</label>
+            <div className="flex items-center border border-gray-200 rounded-xl overflow-hidden shadow-sm">
+              <button
+                onClick={() => setQty((q) => Math.max(1, q - 1))}
+                className="w-9 h-9 flex items-center justify-center text-gray-600 hover:bg-gray-100 transition-colors text-lg font-bold"
+                aria-label="Decrease quantity"
+              >−</button>
+              <span className="w-10 h-9 flex items-center justify-center text-sm font-bold text-gray-900 border-x border-gray-200">{qty}</span>
+              <button
+                onClick={() => setQty((q) => Math.min(product.stock, q + 1))}
+                className="w-9 h-9 flex items-center justify-center text-gray-600 hover:bg-gray-100 transition-colors text-lg font-bold"
+                aria-label="Increase quantity"
+              >+</button>
+            </div>
+          </div>
+
+          {/* CTA buttons */}
+          <div className="flex gap-3 flex-wrap">
+            <button
+              onClick={addToCart}
+              disabled={product.stock === 0}
+              className="flex-1 min-w-[140px] flex items-center justify-center gap-2 bg-orange-500 hover:bg-orange-600 disabled:bg-gray-200 disabled:cursor-not-allowed text-white font-bold py-3 px-5 rounded-2xl shadow-sm transition-all duration-150 active:scale-95"
+            >
+              <span aria-hidden="true" className="material-icons text-sm">add_shopping_cart</span>
+              {cartMsg || "Add to Cart"}
+            </button>
+            <button
+              disabled={product.stock === 0}
+              className="flex-1 min-w-[140px] flex items-center justify-center gap-2 bg-gray-900 hover:bg-gray-700 disabled:bg-gray-200 disabled:cursor-not-allowed text-white font-bold py-3 px-5 rounded-2xl shadow-sm transition-all duration-150 active:scale-95"
+            >
+              <span aria-hidden="true" className="material-icons text-sm">bolt</span>
+              Buy Now
+            </button>
+          </div>
+
+          {/* Contact seller */}
+          {seller && (
+            <button
+              onClick={() => setChatOpen(true)}
+              className="w-full flex items-center justify-center gap-2 border-2 border-orange-400 text-orange-600 font-bold py-2.5 px-5 rounded-2xl hover:bg-orange-50 transition-colors text-sm"
+            >
+              <span className="material-icons text-base" aria-hidden="true">chat</span>
+              Contacter le vendeur
+            </button>
+          )}
+
+          {/* Delivery info */}
+          <div className="bg-blue-50 rounded-2xl p-4 space-y-2.5 text-sm">
+            <div className="flex items-center gap-2 text-gray-700">
+              <span className="material-icons text-blue-500 text-base" aria-hidden="true">local_shipping</span>
+              <span>
+                <strong>Livraison :</strong>{" "}
+                {product.freeShipping ? (
+                  <span className="text-green-600 font-semibold">Gratuite</span>
+                ) : (
+                  <span className="text-gray-600">{product.shippingCost ? `${product.shippingCost} $` : "Payante"}</span>
+                )}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-gray-700">
+              <span className="material-icons text-blue-500 text-base" aria-hidden="true">schedule</span>
+              <span>
+                <strong>Délai estimé :</strong>{" "}
+                {product.deliveryDays ? `${product.deliveryDays} jours` : "2–7 jours"}
+              </span>
+            </div>
+            {seller?.country && (
+              <div className="flex items-center gap-2 text-gray-700">
+                <span className="material-icons text-blue-500 text-base" aria-hidden="true">storefront</span>
+                <span>
+                  <strong>Expédié depuis :</strong> {seller.country}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ── Seller info card ── */}
+      {seller && (
+        <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+          <h2 className="text-sm font-bold text-gray-500 uppercase tracking-wider mb-4">Sold by</h2>
+          <div className="flex items-start gap-4 flex-wrap">
+            <img src={seller.logo} alt={seller.name} className="w-14 h-14 rounded-full object-cover border border-orange-100 flex-shrink-0" />
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold text-gray-900">{seller.name}</span>
+                {seller.verified && (
+                  <span className="flex items-center gap-0.5 text-[11px] font-semibold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full">
+                    <span aria-hidden="true" className="material-icons text-[13px]">verified</span>
+                    Verified
+                  </span>
+                )}
+              </div>
+              <StarRating rating={seller.rating} size="xs" />
+              <div className="flex gap-4 mt-2 flex-wrap text-xs text-gray-500">
+                <span><strong className="text-gray-800">{seller.sales.toLocaleString()}</strong> sales</span>
+                <span><strong className="text-gray-800">{seller.followers.toLocaleString()}</strong> followers</span>
+                <span><strong className="text-gray-800">{seller.productCount}</strong> products</span>
+                <span>Response: <strong className="text-gray-800">{seller.responseTime}</strong></span>
+              </div>
+            </div>
+            <Link
+              href={`/dashboard/vendor/${seller.id}`}
+              className="text-sm font-semibold text-orange-500 border border-orange-200 px-4 py-2 rounded-xl hover:bg-orange-50 transition-colors flex-shrink-0"
+            >
+              View Shop →
+            </Link>
+          </div>
+
+          {/* LIVE section */}
+          {seller.isLive && seller.liveUrl && (
+            <div className="mt-4 bg-red-50 border border-red-200 rounded-2xl p-4 flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-3">
+                <span className="w-3 h-3 rounded-full bg-red-500 animate-livePing" />
+                <div>
+                  <p className="text-sm font-bold text-red-700">Seller is LIVE right now!</p>
+                  <p className="text-xs text-red-500">Exclusive live deals available</p>
+                </div>
+              </div>
+              <a
+                href={seller.liveUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white text-sm font-bold px-4 py-2 rounded-xl transition-colors"
+              >
+                <span aria-hidden="true" className="material-icons text-base">live_tv</span>
+                Watch Live
+              </a>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ── Product description ── */}
+      <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+        <h2 className="text-sm font-bold text-gray-500 uppercase tracking-wider mb-4">Product Description</h2>
+        <div className="prose prose-sm max-w-none text-gray-700 whitespace-pre-line leading-relaxed">
+          {product.description}
+        </div>
+      </section>
+
+      {/* ── Similar products ── */}
+      {similar.length > 0 && (
+        <section>
+          <div className="flex items-center gap-2 mb-4">
+            <span aria-hidden="true" className="material-icons text-orange-500">grid_view</span>
+            <h2 className="text-base font-bold text-gray-900">Similar Products</h2>
+          </div>
+          <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none -mx-1 px-1">
+            {similar.map((p) => (
+              <div key={p.id} className="flex-shrink-0 w-44">
+                <ProductCard product={p} />
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Chat modal */}
+      {seller && (
+        <ChatModal
+          open={chatOpen}
+          onClose={() => setChatOpen(false)}
+          currentUserId={user?.uid || user?.id || null}
+          sellerId={seller.id}
+          sellerName={seller.name}
+          productId={product.id}
+          productName={product.name}
+        />
+      )}
+    </div>
+  );
+}
