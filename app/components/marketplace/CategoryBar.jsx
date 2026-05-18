@@ -24,7 +24,7 @@ export default function CategoryBar({ activeCategory = "All", onSelect, useLinks
     <div className="sticky top-[120px] z-30 bg-white border-b border-gray-100 shadow-sm">
       <div
         ref={scrollRef}
-        className="flex items-center gap-0.5 sm:gap-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden px-2 sm:px-3 py-1.5 sm:py-2 max-w-7xl mx-auto"
+        className="flex flex-nowrap items-center gap-0.5 sm:gap-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden px-2 sm:px-3 py-1.5 sm:py-2 max-w-7xl mx-auto"
         role="navigation"
         aria-label="Catégories"
         style={{ WebkitOverflowScrolling: "touch" }}
@@ -54,6 +54,7 @@ export default function CategoryBar({ activeCategory = "All", onSelect, useLinks
                 id={`cat-bar-${cat.slug}`}
                 href={cat.slug === "all" ? "/dashboard" : `/category/${cat.slug}`}
                 onClick={() => handleClick(cat)}
+                className="flex-shrink-0"
               >
                 {inner}
               </Link>
@@ -67,6 +68,7 @@ export default function CategoryBar({ activeCategory = "All", onSelect, useLinks
               type="button"
               onClick={() => handleClick(cat)}
               aria-pressed={isActive}
+              className="flex-shrink-0"
             >
               {inner}
             </button>
