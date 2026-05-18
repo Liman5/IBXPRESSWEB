@@ -354,7 +354,6 @@ export default function TopNavbar() {
     </>
   );
 }
-            <Link href="/dashboard" className="flex-shrink-0 flex items-center gap-1 select-none">
               <span className="text-xl sm:text-2xl font-extrabold tracking-tight leading-none">
                 <span className="text-orange-500">IB</span><span className="text-gray-800">Xpress</span>
               </span>
