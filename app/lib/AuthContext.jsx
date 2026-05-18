@@ -1,8 +1,6 @@
 "use client";
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { auth } from "./firebase";
-import { signInWithPopup, signOut, createUserWithEmailAndPassword } from "./supabaseAuth";
-import { provider } from "./supabaseAuth";
+import { auth, signInWithPopup, signOut, createUserWithEmailAndPassword, provider } from "./supabaseAuth";
 
 const AuthContext = createContext();
 

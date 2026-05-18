@@ -8,6 +8,7 @@ import MainLayout from "../components/layout/MainLayout";
 export default function RegisterPage() {
   const router = useRouter();
   const { loginWithGoogle } = useAuth() || {};
+  const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -28,12 +29,34 @@ export default function RegisterPage() {
     }
     setLoading(true);
     try {
-      const { createUserWithEmailAndPassword } = await import("firebase/auth");
-      const { auth } = await import("../lib/firebase");
-      await createUserWithEmailAndPassword(auth, email, password);
-      router.push("/login");
+      const { createUserWithEmailAndPassword, updateProfile, auth } = await import("../lib/supabaseAuth");
+      const { supabase } = await import("../lib/supabaseClient");
+
+      const result = await createUserWithEmailAndPassword(auth, email, password);
+
+      // Mettre à jour les métadonnées (full_name)
+      if (fullName.trim()) {
+        try {
+          await updateProfile(result?.user, {
+            full_name: fullName.trim(),
+            displayName: fullName.trim(),
+          });
+        } catch {}
+      }
+
+      // Créer le profil dans la table `profiles`
+      if (supabase && result?.user?.uid) {
+        await supabase.from("profiles").upsert({
+          id: result.user.uid,
+          email,
+          full_name: fullName.trim() || null,
+          role: "buyer",
+        });
+      }
+
+      router.push("/dashboard");
     } catch (err) {
-      setError(err.message?.replace("Firebase: ", "") || "Erreur lors de l'inscription");
+      setError(err.message || "Erreur lors de l'inscription");
     } finally {
       setLoading(false);
     }
@@ -95,6 +118,20 @@ export default function RegisterPage() {
               </div>
 
               <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+                <div>
+                  <label className="block text-sm font-semibold text-gray-700 mb-1.5">Nom complet</label>
+                  <div className="relative">
+                    <span className="material-icons absolute left-3 top-2.5 text-gray-400 text-lg" aria-hidden="true">person</span>
+                    <input
+                      type="text"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="Votre nom et prénom"
+                      className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-orange-400 text-sm"
+                    />
+                  </div>
+                </div>
+
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">Email</label>
                   <div className="relative">

@@ -1,4 +1,4 @@
-"use client";
+5"use client";
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -19,12 +19,11 @@ export default function LoginPage() {
     setError("");
     setLoading(true);
     try {
-      const { signInWithEmailAndPassword } = await import("firebase/auth");
-      const { auth } = await import("../lib/firebase");
+      const { signInWithEmailAndPassword, auth } = await import("../lib/supabaseAuth");
       await signInWithEmailAndPassword(auth, email, password);
       router.push("/dashboard");
     } catch (err) {
-      setError(err.message?.replace("Firebase: ", "") || "Identifiants incorrects");
+      setError(err.message || "Identifiants incorrects. Vérifiez votre email et mot de passe.");
     } finally {
       setLoading(false);
     }

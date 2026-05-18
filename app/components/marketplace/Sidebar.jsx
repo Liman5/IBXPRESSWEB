@@ -20,13 +20,7 @@ export default function Sidebar() {
   const isActive = (href) => href === "/dashboard" ? pathname === "/dashboard" : pathname.startsWith(href);
 
   return (
-    <aside className="hidden lg:flex flex-col fixed left-0 top-0 bottom-0 w-64 bg-white border-r border-gray-100 shadow-sm z-30 overflow-y-auto">
-      <div className="flex items-center gap-2 px-5 h-16 border-b border-gray-100 flex-shrink-0">
-        <Link href="/dashboard" className="flex items-center gap-1">
-          <span className="text-2xl font-extrabold leading-none"><span className="text-orange-500">IB</span><span className="text-gray-800">Xpress</span></span>
-        </Link>
-        <span className="ml-auto text-[10px] font-bold text-orange-500 bg-orange-50 px-2 py-0.5 rounded-full uppercase tracking-wide">Market</span>
-      </div>
+    <aside className="hidden lg:flex flex-col fixed left-0 top-[120px] bottom-0 w-64 bg-white border-r border-gray-100 shadow-sm z-30 overflow-y-auto">
       <nav className="flex-1 px-3 py-4 overflow-y-auto">
         <p className="px-3 mb-2 text-[10px] font-bold text-gray-400 uppercase tracking-widest">Navigation</p>
         <ul className="space-y-0.5">
