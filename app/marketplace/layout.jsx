@@ -11,7 +11,7 @@ export default function MarketplaceLayout({ children }) {
       <TopNavbar />
       <Sidebar />
       <main className="lg:pl-64 pt-[120px] min-h-screen">
-        <div className="max-w-screen-2xl mx-auto px-3 sm:px-4 lg:px-6 pb-6">
+        <div className="max-w-screen-2xl mx-auto px-3 sm:px-4 lg:px-6 pb-20 lg:pb-6">
           {children}
         </div>
       </main>
