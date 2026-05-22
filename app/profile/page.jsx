@@ -1,10 +1,10 @@
-"use client";
+ï»¿"use client";
 import { useState } from "react";
 import Link from "next/link";
 import { useAuth } from "../lib/AuthContext";
 import MainLayout from "../components/layout/MainLayout";
 
-const TABS = ["profil", "commandes", "paramètres"];
+const TABS = ["profil", "commandes", "paramÃ¨tres"];
 
 export default function ProfilePage() {
   const { user, logout } = useAuth() || {};
@@ -28,7 +28,7 @@ export default function ProfilePage() {
         {!user && (
           <div className="bg-orange-50 border border-orange-200 rounded-2xl p-4 mb-4 flex items-center gap-3">
             <span className="material-icons text-orange-400" aria-hidden="true">info</span>
-            <p className="text-sm text-orange-700 flex-1">Connectez-vous pour gérer votre compte et suivre vos commandes.</p>
+            <p className="text-sm text-orange-700 flex-1">Connectez-vous pour gÃ©rer votre compte et suivre vos commandes.</p>
             <Link href="/login" className="shrink-0 bg-orange-500 text-white text-sm font-bold px-4 py-2 rounded-xl hover:bg-orange-600 transition-colors">Se connecter</Link>
           </div>
         )}
@@ -43,11 +43,11 @@ export default function ProfilePage() {
           </div>
           <div className="text-center sm:text-left flex-1">
             <h1 className="text-2xl font-extrabold">{user?.displayName || (user ? "Utilisateur" : "Visiteur")}</h1>
-            <p className="text-orange-100">{user?.email || "Non connecté"}</p>
+            <p className="text-orange-100">{user?.email || "Non connectÃ©"}</p>
             <div className="flex flex-wrap gap-2 mt-3 justify-center sm:justify-start">
               <span className="bg-white/20 text-xs font-semibold px-3 py-1 rounded-full flex items-center gap-1">
                 <span className="material-icons text-sm" aria-hidden="true">badge</span>
-                {user ? "Acheteur IBXpress" : "Invité"}
+                {user ? "Acheteur IBXpress" : "InvitÃ©"}
               </span>
               <span className="bg-white/20 text-xs font-semibold px-3 py-1 rounded-full flex items-center gap-1">
                 <span className="material-icons text-sm" aria-hidden="true">local_shipping</span>
@@ -61,7 +61,7 @@ export default function ProfilePage() {
               className="shrink-0 px-5 py-2.5 bg-white/20 hover:bg-white/30 rounded-full text-sm font-bold transition-colors flex items-center gap-2"
             >
               <span className="material-icons text-base" aria-hidden="true">logout</span>
-              Déconnexion
+              DÃ©connexion
             </button>
           )}
         </div>
@@ -82,10 +82,10 @@ export default function ProfilePage() {
 
         {tab === "profil" && (
           <div className="bg-white rounded-2xl border border-gray-100 p-6">
-            <h2 className="font-bold text-gray-900 mb-6">Détails du compte</h2>
+            <h2 className="font-bold text-gray-900 mb-6">DÃ©tails du compte</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-semibold text-gray-600 mb-1.5">Nom affiché</label>
+                <label className="block text-sm font-semibold text-gray-600 mb-1.5">Nom affichÃ©</label>
                 <input
                   value={displayName}
                   onChange={(e) => { setDisplayName(e.target.value); setSaved(false); }}
@@ -109,7 +109,7 @@ export default function ProfilePage() {
               <div>
                 <label className="block text-sm font-semibold text-gray-600 mb-1.5">Adresse de livraison</label>
                 <div className="px-4 py-2.5 rounded-xl border border-gray-100 bg-gray-50 text-sm text-gray-500">
-                  Gérez vos adresses dans la section adresses.
+                  GÃ©rez vos adresses dans la section adresses.
                 </div>
               </div>
             </div>
@@ -123,7 +123,7 @@ export default function ProfilePage() {
               {saved && (
                 <span className="flex items-center gap-2 text-green-600 text-sm font-medium">
                   <span className="material-icons text-base">check_circle</span>
-                  Modifications enregistrées
+                  Modifications enregistrÃ©es
                 </span>
               )}
             </div>
@@ -141,16 +141,16 @@ export default function ProfilePage() {
           </div>
         )}
 
-        {tab === "paramètres" && (
+        {tab === "paramÃ¨tres" && (
           <div className="bg-white rounded-2xl border border-gray-100 p-6">
-            <h2 className="font-bold text-gray-900 mb-6">Paramètres du compte</h2>
+            <h2 className="font-bold text-gray-900 mb-6">ParamÃ¨tres du compte</h2>
             <div className="grid gap-4">
               <div className="flex items-center justify-between p-4 rounded-xl bg-gray-50">
                 <div className="flex items-center gap-3">
                   <span className="material-icons text-gray-500">notifications</span>
                   <div>
                     <div className="font-semibold text-sm text-gray-800">Alertes de commande</div>
-                    <div className="text-xs text-gray-500">Recevez une alerte lorsque votre commande est expédiée.</div>
+                    <div className="text-xs text-gray-500">Recevez une alerte lorsque votre commande est expÃ©diÃ©e.</div>
                   </div>
                 </div>
                 <label className="relative inline-flex items-center cursor-pointer">
@@ -188,7 +188,7 @@ export default function ProfilePage() {
                   <span className="material-icons text-gray-500">language</span>
                   <div>
                     <div className="font-semibold text-sm text-gray-800">Langue</div>
-                    <div className="text-xs text-gray-500">Interface en Français ou Anglais.</div>
+                    <div className="text-xs text-gray-500">Interface en FranÃ§ais ou Anglais.</div>
                   </div>
                 </div>
                 <select
@@ -196,7 +196,7 @@ export default function ProfilePage() {
                   onChange={(e) => setLanguage(e.target.value)}
                   className="text-sm border border-gray-200 rounded-xl px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-orange-400 bg-white"
                 >
-                  <option value="fr">Français</option>
+                  <option value="fr">FranÃ§ais</option>
                   <option value="en">English</option>
                 </select>
               </div>
@@ -215,8 +215,8 @@ export default function ProfilePage() {
                   <div className="flex items-center gap-3 text-orange-600">
                     <span className="material-icons">security</span>
                     <div>
-                      <p className="font-semibold text-sm">Sécurité du compte</p>
-                      <p className="text-xs text-orange-600/80">Mettez à jour votre mot de passe et vos connexions.</p>
+                      <p className="font-semibold text-sm">SÃ©curitÃ© du compte</p>
+                      <p className="text-xs text-orange-600/80">Mettez Ã  jour votre mot de passe et vos connexions.</p>
                     </div>
                   </div>
                 </Link>
@@ -226,7 +226,7 @@ export default function ProfilePage() {
                 <span className="material-icons">delete_forever</span>
                 <div>
                   <p className="font-semibold text-sm">Supprimer mon compte</p>
-                  <p className="text-xs text-red-400">Cette action est irréversible.</p>
+                  <p className="text-xs text-red-400">Cette action est irrÃ©versible.</p>
                 </div>
               </button>
             </div>
