@@ -75,6 +75,8 @@ prisma/sql/23_delivery_returns_disputes.sql -- retours, incidents, litiges (Phas
 prisma/sql/24_pickup_points.sql           -- points relais (Phase 13)
 prisma/sql/25_notifications.sql           -- notifications (§35, Phase 14)
 prisma/sql/26_admins.sql                  -- administrateurs de la plateforme (§30, Phase 15)
+prisma/sql/27_orders_real.sql              -- commandes réelles (order_items complétée, RPC create_order)
+prisma/sql/28_seller_shop.sql              -- boutique du vendeur : vitrine + promotions (partagées mobile/web)
 ```
 
 Notes :
@@ -1048,4 +1050,53 @@ Deux politiques héritées de la phase 1 ouvraient une écriture directe par le 
 > des données de démonstration (`app/lib/mockMarketplace.js`). Ces articles ne peuvent pas être
 > commandés — l'interface le dit explicitement au lieu de simuler une commande. Migrer la vitrine
 > vers `public.products` est un chantier distinct, à décider séparément.
+
+---
+
+## 19. Boutique du vendeur : vitrine et promotions partagées (migration 28)
+
+### Le problème constaté
+
+`app/my-shop/page.jsx` stockait toute la boutique (bannière, slogan, thème, photos, TikTok Live,
+moyens de paiement, délais) et les promotions **dans le `localStorage` du navigateur** : aucune
+table, aucune API. Conséquence : configuration perdue au vidage du cache, invisible depuis un autre
+appareil, et impossible à exploiter par l'application mobile.
+
+### Ce qui a été ajouté
+
+| Objet | Rôle |
+|---|---|
+| `public.seller_shop_settings` | une ligne par vendeur (clé primaire = `seller_id`) : identité, thème, photos, paiements, délais, zones annoncées, seuil de livraison offerte |
+| `public.seller_promos` | promotions `flash` / `coupon` / `bundle` : libellé, remise 1-100 %, code, commande minimum, produits concernés, date de fin, activation |
+| `GET/POST /api/seller/shop` | lecture et enregistrement de la vitrine (créée à la volée si absente) |
+| `GET/POST/DELETE /api/seller/promos` | liste, création, modification, suppression (ciblée par `?promoId=`) |
+
+**Sécurité** : lecture publique (comme `seller_profiles` et `products`) pour que les acheteurs et
+la boutique voient la vitrine ; **écriture réservée au vendeur propriétaire** (ou à l'administration).
+Le `sellerId` est toujours déduit du jeton : une requête ne peut pas viser la boutique d'un autre
+vendeur, et modifier/supprimer une promotion d'un autre vendeur renvoie `404`.
+
+### Côté mobile
+
+Le hub `/seller` de l'application (projet `IBSpressMobile`) expose une section **Boutique** avec
+trois sous-onglets — *Vitrine*, *Promotions*, *Aperçu* — qui utilisent ces deux routes. La
+configuration est donc **la même sur le site et sur l'application**.
+
+> À faire (non automatisable ici) : `app/my-shop/page.jsx` continue d'utiliser le `localStorage`.
+> Le branchement du site sur ces deux routes est volontairement laissé à une étape ultérieure pour
+> ne pas modifier le comportement actuel de la page sans validation.
+
+### Vérification
+
+```sql
+-- les deux tables existent
+select count(*) from public.seller_shop_settings;
+select count(*) from public.seller_promos;
+
+-- l'écriture est bien réservée au propriétaire
+select policyname, cmd from pg_policies
+ where tablename in ('seller_shop_settings','seller_promos');
+```
+Attendu : `select` publique + `ALL`/`INSERT/UPDATE/DELETE` liées au vendeur propriétaire.
+
 
