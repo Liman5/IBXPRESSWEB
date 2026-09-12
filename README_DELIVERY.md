@@ -77,6 +77,8 @@ prisma/sql/25_notifications.sql           -- notifications (§35, Phase 14)
 prisma/sql/26_admins.sql                  -- administrateurs de la plateforme (§30, Phase 15)
 prisma/sql/27_orders_real.sql              -- commandes réelles (order_items complétée, RPC create_order)
 prisma/sql/28_seller_shop.sql              -- boutique du vendeur : vitrine + promotions (partagées mobile/web)
+prisma/sql/29_seller_application_guard.sql  -- candidatures vendeurs : interdiction de s'auto-approuver (§33)
+prisma/sql/30_contact_messages.sql          -- messages de contact réellement enregistrés
 ```
 
 Notes :
