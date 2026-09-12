@@ -57,19 +57,47 @@ export default function SellerSpacePage() {
       created_at: new Date().toISOString(),
     };
 
-    if (supabase && user?.uid) {
-      const { error } = await supabase.from("seller_profiles").upsert({
-        user_id: user.uid,
-        shop_name: form.shopName,
-        description: form.description,
-        contact_phone: form.phone,
-        application_country: form.country,
-        country: form.country,
-        application_status: "pending",
-        is_verified: false,
-      }, { onConflict: "user_id" });
-      if (error) {
-        alert(`Impossible d'envoyer la candidature : ${error.message}`);
+    if (user?.uid) {
+      /**
+       * Envoi via l'API serveur : elle valide les champs et force le statut
+       * « pending » + `is_verified = false`. Auparavant la page écrivait
+       * directement dans `seller_profiles`, ce qui permettait à un compte de
+       * s'auto-approuver comme vendeur vérifié.
+       */
+      try {
+        // Jeton de session : l'API exige un utilisateur authentifié.
+        const sessionResult = supabase ? await supabase.auth.getSession() : null;
+        const accessToken = sessionResult?.data?.session?.access_token ?? null;
+        if (!accessToken) {
+          alert("Session expirée : reconnectez-vous puis renvoyez votre candidature.");
+          return;
+        }
+
+        const response = await fetch("/api/seller/apply", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({
+            shopName: form.shopName,
+            description: form.description,
+            phone: form.phone,
+            country: form.country,
+          }),
+        });
+
+        const payload = await response.json().catch(() => null);
+        if (!response.ok || !payload?.ok) {
+          alert(
+            payload?.error
+              ? `Impossible d'envoyer la candidature : ${payload.error}`
+              : "Impossible d'envoyer la candidature. Réessayez dans un instant.",
+          );
+          return;
+        }
+      } catch {
+        alert("Serveur injoignable : candidature non envoyée. Vérifiez votre connexion.");
         return;
       }
     }

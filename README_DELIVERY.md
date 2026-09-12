@@ -79,6 +79,7 @@ prisma/sql/27_orders_real.sql              -- commandes réelles (order_items co
 prisma/sql/28_seller_shop.sql              -- boutique du vendeur : vitrine + promotions (partagées mobile/web)
 prisma/sql/29_seller_application_guard.sql  -- candidatures vendeurs : interdiction de s'auto-approuver (§33)
 prisma/sql/30_contact_messages.sql          -- messages de contact réellement enregistrés
+prisma/sql/31_push_tokens.sql               -- jetons push des appareils mobiles (API Expo Push)
 ```
 
 Notes :

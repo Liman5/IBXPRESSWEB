@@ -147,6 +147,110 @@ async function dispatchWebhook(
   }
 }
 
+/* ─────────────────────────── Push (Expo, §35) ──────────────────────────── */
+
+/**
+ * Jetons Expo des appareils de l'utilisateur (migration 31). Lecture en base :
+ * aucune clé n'est nécessaire, l'API Expo Push étant publique.
+ */
+async function loadPushTokens(userId: string): Promise<string[]> {
+  const { createServiceClient } = await import("../../supabaseServer");
+  const supabase = createServiceClient();
+
+  const { data, error } = await supabase
+    .from("push_tokens")
+    .select("token")
+    .eq("user_id", userId)
+    .eq("is_active", true);
+
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as Array<{ token: string }>).map((row) => row.token);
+}
+
+async function deactivatePushToken(token: string): Promise<void> {
+  try {
+    const { createServiceClient } = await import("../../supabaseServer");
+    const supabase = createServiceClient();
+    await supabase.from("push_tokens").update({ is_active: false }).eq("token", token);
+  } catch {
+    // Sans conséquence : le jeton sera simplement retenté plus tard.
+  }
+}
+
+/**
+ * Envoi push réel via l'API publique Expo (`https://exp.host/--/api/v2/push/send`).
+ * Aucune clé secrète : le jeton de l'appareil suffit. Un appareil désinstallé est
+ * désactivé automatiquement (`DeviceNotRegistered`).
+ */
+async function dispatchPush(payload: ChannelPayload): Promise<ChannelResult> {
+  let tokens: string[] = [];
+  try {
+    tokens = await loadPushTokens(payload.to);
+  } catch (error) {
+    return {
+      status: "skipped",
+      reason: `Jetons push illisibles (${error instanceof Error ? error.message : "erreur inconnue"}) : aucun push envoyé.`,
+    };
+  }
+
+  if (tokens.length === 0) {
+    const webhookConfigured = readEnv("NOTIFICATION_PUSH_WEBHOOK_URL").length > 0;
+    if (webhookConfigured) {
+      return dispatchWebhook("push", payload, "NOTIFICATION_PUSH_WEBHOOK_URL");
+    }
+    return {
+      status: "skipped",
+      reason:
+        "Aucun appareil enregistré pour le push : la notification reste disponible dans l'application.",
+    };
+  }
+
+  const messages = tokens.map((token) => ({
+    to: token,
+    title: payload.title,
+    body: payload.body,
+    data: payload.metadata ?? {},
+  }));
+
+  try {
+    const response = await fetch("https://exp.host/--/api/v2/push/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(messages),
+    });
+
+    if (!response.ok) {
+      return { status: "failed", reason: `Refus du service push (HTTP ${response.status}).` };
+    }
+
+    const result = (await response.json()) as {
+      data?: Array<{ status: string; id?: string; details?: { error?: string } }>;
+    };
+
+    const tickets = result.data ?? [];
+    let accepted = 0;
+    for (let index = 0; index < tickets.length; index += 1) {
+      const ticket = tickets[index];
+      if (ticket?.status === "ok") {
+        accepted += 1;
+      } else if (ticket?.details?.error === "DeviceNotRegistered") {
+        await deactivatePushToken(tokens[index]);
+      }
+    }
+
+    if (accepted === 0) {
+      return { status: "failed", reason: "Aucun appareil n'a accepté la notification." };
+    }
+
+    return { status: "sent", providerReference: `expo:${accepted}` };
+  } catch (error) {
+    return {
+      status: "failed",
+      reason: `Service push injoignable (${error instanceof Error ? error.message : "erreur réseau"}).`,
+    };
+  }
+}
+
 /* ─────────────────────────────── Routage ───────────────────────────────── */
 
 export async function dispatchChannel(
@@ -161,7 +265,7 @@ export async function dispatchChannel(
     case NOTIFICATION_CHANNELS.SMS:
       return dispatchWebhook("sms", payload, "NOTIFICATION_SMS_WEBHOOK_URL");
     case NOTIFICATION_CHANNELS.PUSH:
-      return dispatchWebhook("push", payload, "NOTIFICATION_PUSH_WEBHOOK_URL");
+      return dispatchPush(payload);
     default:
       return { status: "skipped", reason: "Canal inconnu." };
   }
@@ -200,10 +304,10 @@ export function describeChannels(): Array<{
     },
     {
       channel: NOTIFICATION_CHANNELS.PUSH,
-      configured: pushConfigured,
+      configured: true,
       note: pushConfigured
-        ? "Push configuré via webhook."
-        : "Non configuré : aucune notification push n'est envoyée (clés VAPID/OneSignal requises).",
+        ? "Push configuré : appareils enregistrés + webhook de secours."
+        : "Push prêt (API Expo) : envoyé dès qu'un appareil enregistre son jeton ; sinon la notification reste visible dans l'application.",
     },
   ];
 }

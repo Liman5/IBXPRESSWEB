@@ -19,10 +19,46 @@ export default function ContactPage() {
   const [form, setForm] = useState({ name: "", email: "", subject: "", message: "" });
   const [sent, setSent] = useState(false);
   const [open, setOpen] = useState(null);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
 
-  function handleSubmit(e) {
+  /**
+   * Envoi RÉEL du message : `POST /api/contact` enregistre le message dans
+   * `public.contact_messages` (migration 30). Auparavant cette page affichait
+   * « Message envoyé ! » sans rien transmettre ni enregistrer.
+   */
+  async function handleSubmit(e) {
     e.preventDefault();
-    setSent(true);
+    setError("");
+    setSending(true);
+
+    try {
+      const response = await fetch("/api/contact", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fullName: form.name,
+          email: form.email,
+          subject: form.subject,
+          message: form.message,
+          source: "web",
+        }),
+      });
+
+      const payload = await response.json().catch(() => null);
+
+      if (!response.ok || !payload?.ok) {
+        const details = payload?.errors?.length ? ` ${payload.errors.join(" ")}` : "";
+        setError(payload?.error ? `${payload.error}${details}` : "Message non envoyé. Réessayez.");
+        return;
+      }
+
+      setSent(true);
+    } catch {
+      setError("Serveur injoignable. Vérifiez votre connexion puis réessayez.");
+    } finally {
+      setSending(false);
+    }
   }
 
   return (
@@ -104,6 +140,12 @@ export default function ContactPage() {
             ) : (
               <>
                 <h2 className="text-xl font-extrabold text-gray-900 mb-6">Envoyez-nous un message</h2>
+                {error && (
+                  <div className="flex items-center gap-2 bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 text-sm mb-4">
+                    <span className="material-icons text-base" aria-hidden="true">error</span>
+                    {error}
+                  </div>
+                )}
                 <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-sm font-semibold text-gray-700 mb-1.5">Nom complet</label>
@@ -156,10 +198,11 @@ export default function ContactPage() {
                   <div className="sm:col-span-2">
                     <button
                       type="submit"
-                      className="w-full py-3 bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-xl transition-colors flex items-center justify-center gap-2"
+                      disabled={sending}
+                      className="w-full py-3 bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-xl transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
                     >
                       <span className="material-icons text-base" aria-hidden="true">send</span>
-                      Envoyer le message
+                      {sending ? "Envoi…" : "Envoyer le message"}
                     </button>
                   </div>
                 </form>
