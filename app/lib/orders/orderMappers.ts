@@ -52,7 +52,9 @@ export function mapOrderItemRow(row: Row): OrderItemView {
     productName: String(row.product_name ?? ""),
     quantity: Math.trunc(asNumber(row.quantity)),
     unitPrice: asNumber(row.unit_price),
-    lineTotal: asNumber(row.line_total),
+    // La colonne historique s'appelle `total_price` (06_order_items.sql) ; le nom
+    // exposé par l'API reste `lineTotal` pour les clients web et mobile.
+    lineTotal: asNumber(row.total_price ?? row.line_total),
     currency: String(row.currency ?? "XOF"),
   };
 }

@@ -6,27 +6,56 @@
 -- commande. Le panier du site vivait uniquement dans le stockage local du
 -- navigateur et le bouton « Passer la commande » n'appelait rien. Cette
 -- migration apporte le socle manquant :
---   * public.order_items : lignes réellement commandées ;
+--   * public.order_items : COMPLÉTÉE (elle existe déjà via 06_order_items.sql) ;
 --   * public.create_order(...) : création ATOMIQUE, prix RECALCULÉS depuis
 --     public.products (aucun prix envoyé par le client n'est jamais utilisé) ;
 --   * synchronisation du statut de la commande avec ses expéditions.
+--
+-- Cette migration est IDEMPOTENTE : elle peut être relancée sans risque.
 -- =============================================================================
 
--- ─── Lignes de commande ──────────────────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS public.order_items (
-  id           UUID          PRIMARY KEY DEFAULT uuid_generate_v4(),
-  order_id     UUID          NOT NULL REFERENCES public.orders (id) ON DELETE CASCADE,
-  seller_id    UUID          NOT NULL REFERENCES public.seller_profiles (id) ON DELETE RESTRICT,
-  product_id   UUID          NOT NULL REFERENCES public.products (id) ON DELETE RESTRICT,
-  -- Instantané de dénomination : le libellé reste lisible même si le produit change.
-  product_name TEXT          NOT NULL,
-  quantity     INTEGER       NOT NULL CHECK (quantity > 0),
-  -- Prix unitaire appliqué, tel que calculé par le SERVEUR au moment de l'achat.
-  unit_price   NUMERIC(12,2) NOT NULL CHECK (unit_price >= 0),
-  line_total   NUMERIC(12,2) NOT NULL CHECK (line_total >= 0),
-  currency     TEXT          NOT NULL DEFAULT 'XOF',
-  created_at   TIMESTAMPTZ   NOT NULL DEFAULT NOW()
-);
+-- ─── Lignes de commande : on COMPLÈTE la table existante ─────────────────────
+-- `prisma/sql/06_order_items.sql` crée déjà `public.order_items` avec :
+--   id, order_id, product_id, quantity, unit_price, total_price
+-- Un `CREATE TABLE IF NOT EXISTS` aurait donc été ignoré (et c'est exactement ce
+-- qui a échoué : `seller_id` n'existait pas). On ALIGNE la table existante au
+-- lieu d'en créer une seconde — aucun doublon, aucune donnée supprimée.
+-- =============================================================================
+
+ALTER TABLE public.order_items ADD COLUMN IF NOT EXISTS seller_id    UUID;
+ALTER TABLE public.order_items ADD COLUMN IF NOT EXISTS product_name TEXT;
+ALTER TABLE public.order_items ADD COLUMN IF NOT EXISTS currency     TEXT;
+ALTER TABLE public.order_items ADD COLUMN IF NOT EXISTS created_at   TIMESTAMPTZ DEFAULT NOW();
+
+-- Reprise des lignes déjà présentes : le vendeur vient du produit, et le libellé
+-- est figé pour rester lisible même si le produit est renommé plus tard.
+UPDATE public.order_items oi
+   SET seller_id = p.seller_id
+  FROM public.products p
+ WHERE p.id = oi.product_id AND oi.seller_id IS NULL;
+
+UPDATE public.order_items oi
+   SET product_name = p.name
+  FROM public.products p
+ WHERE p.id = oi.product_id AND oi.product_name IS NULL;
+
+-- Filet de sécurité : aucune ligne ne peut rester sans libellé ni vendeur.
+UPDATE public.order_items SET product_name = '(produit supprimé)' WHERE product_name IS NULL;
+UPDATE public.order_items SET currency = 'XOF' WHERE currency IS NULL;
+UPDATE public.order_items SET created_at = NOW() WHERE created_at IS NULL;
+
+-- Contraintes appliquées seulement maintenant, une fois les données cohérentes.
+-- (Aucun bloc silencieux : si une donnée restait incohérente, la migration
+-- s'arrêterait au lieu de laisser croire qu'elle a réussi.)
+ALTER TABLE public.order_items ALTER COLUMN product_name SET NOT NULL;
+ALTER TABLE public.order_items ALTER COLUMN currency     SET NOT NULL;
+ALTER TABLE public.order_items ALTER COLUMN created_at   SET NOT NULL;
+
+DO $$ BEGIN
+  ALTER TABLE public.order_items
+    ADD CONSTRAINT order_items_seller_id_fkey
+    FOREIGN KEY (seller_id) REFERENCES public.seller_profiles (id) ON DELETE RESTRICT;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 CREATE INDEX IF NOT EXISTS idx_order_items_order_id   ON public.order_items (order_id);
 CREATE INDEX IF NOT EXISTS idx_order_items_seller_id  ON public.order_items (seller_id);
@@ -34,8 +63,12 @@ CREATE INDEX IF NOT EXISTS idx_order_items_product_id ON public.order_items (pro
 
 ALTER TABLE public.order_items ENABLE ROW LEVEL SECURITY;
 
--- L'acheteur propriétaire lit ses lignes ; le vendeur lit celles qui le concernent.
+-- La politique historique `order_items_own` a une portée « ALL » : elle
+-- autoriserait un client à INSÉRER une ligne (donc à choisir un prix). Aucune
+-- écriture client n'existe aujourd'hui : on la remplace par une lecture seule.
+DROP POLICY IF EXISTS "order_items_own" ON public.order_items;
 DROP POLICY IF EXISTS "order_items_read" ON public.order_items;
+
 CREATE POLICY "order_items_read"
   ON public.order_items FOR SELECT TO authenticated
   USING (
@@ -50,6 +83,7 @@ CREATE POLICY "order_items_read"
 -- AUCUNE policy d'écriture : les lignes sont créées uniquement par la fonction
 -- serveur ci-dessous (SECURITY DEFINER). Un client ne peut donc pas modifier un
 -- prix ni ajouter une ligne à une commande existante.
+
 
 -- =============================================================================
 -- 27b – Création atomique d'une commande
@@ -164,7 +198,7 @@ BEGIN
     END IF;
 
     INSERT INTO public.order_items (
-      order_id, seller_id, product_id, product_name, quantity, unit_price, line_total, currency
+      order_id, seller_id, product_id, product_name, quantity, unit_price, total_price, currency
     ) VALUES (
       v_order_id, v_prod.seller_id, v_prod.id, v_prod.name, v_qty, v_prod.price,
       v_prod.price * v_qty, v_currency

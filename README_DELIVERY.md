@@ -1000,12 +1000,25 @@ Avant la migration 27, **la plateforme ne créait aucune commande** :
 
 | Élément | Rôle |
 |---|---|
-| `public.order_items` | lignes réellement commandées (vendeur, produit, quantité, prix unitaire appliqué, total de ligne) |
+| `public.order_items` | lignes réellement commandées — table **existante complétée** (voir ci-dessous) |
 | `public.create_order(...)` | création **atomique** : commande + lignes + stock dans une seule transaction |
 | Politiques `orders_own_read` / `orders_seller_read` / `orders_admin_read` | lecture seule côté client : l'acheteur voit ses commandes, le vendeur celles qui contiennent ses articles |
 | `public.refresh_order_status()` + trigger | le statut de la commande suit l'avancement réel des expéditions |
 | `POST /api/orders` | création par un utilisateur authentifié |
 | `GET /api/orders` · `GET /api/orders/{id}` | suivi (acheteur propriétaire, vendeurs concernés, administration) |
+
+### Alignement sur l'existant (important)
+
+`prisma/sql/06_order_items.sql` créait **déjà** `public.order_items` avec
+`id, order_id, product_id, quantity, unit_price, total_price`. La migration 27 **ne crée donc pas
+une seconde table** : elle **complète** l'existante (`seller_id`, `product_name`, `currency`,
+`created_at`), reprend les lignes déjà présentes, puis applique les contraintes.
+Le nom d'API reste `lineTotal`, mappé depuis la colonne historique `total_price`.
+
+Deux politiques héritées de la phase 1 ouvraient une écriture directe par le client
+(`orders_own` et `order_items_own`, portée `ALL`) : elles sont remplacées par des politiques de
+**lecture seule**, la création passant désormais par la fonction serveur.
+
 
 ### Règles de sécurité appliquées
 
