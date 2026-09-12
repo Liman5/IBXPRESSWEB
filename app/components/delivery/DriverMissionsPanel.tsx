@@ -1,0 +1,332 @@
+"use client";
+
+/**
+ * IBXpress – Livraison : missions du livreur (§11, §12, §28).
+ *
+ * - « Missions disponibles » : uniquement celles pour lesquelles le serveur a
+ *   confirmé l'éligibilité. Les coordonnées et contacts sont masqués avant
+ *   acceptation.
+ * - « Missions en cours » : détails complets + journal.
+ *
+ * L'acceptation est atomique côté serveur : en cas de conflit (mission prise
+ * entre-temps), l'interface affiche le message renvoyé et recharge la liste.
+ */
+
+import { useCallback, useEffect, useState } from "react";
+
+import MissionTimeline from "./MissionTimeline";
+import DriverPickupControls from "./DriverPickupControls";
+import DriverLocationTracker from "./DriverLocationTracker";
+import DriverDeliveryControls from "./DriverDeliveryControls";
+import MissionIssuePanel from "./MissionIssuePanel";
+import { deliveryApiFetch, formatApiDetails } from "../../lib/delivery/clientApi";
+import {
+  DELIVERY_MODE_LABELS,
+  DELIVERY_STATUS_LABELS,
+  type DeliveryMode,
+  type DeliveryStatus,
+} from "../../lib/delivery/constants";
+import { MISSION_RISK_LABELS, type MissionRiskLevel } from "../../lib/delivery/missionVisibility";
+import type {
+  DriverMissionRespondResponse,
+  DriverMissionsResponse,
+  DriverMissionView,
+} from "../../lib/delivery/apiTypes";
+
+const RISK_STYLES: Record<string, string> = {
+  low: "bg-green-100 text-green-700",
+  medium: "bg-amber-100 text-amber-700",
+  high: "bg-red-100 text-red-700",
+};
+
+function formatAmount(amount: number | null, currency: string): string {
+  if (amount === null) return "non défini";
+  return `${amount.toLocaleString("fr-FR")} ${currency}`;
+}
+
+export default function DriverMissionsPanel() {
+  const [data, setData] = useState<DriverMissionsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setError("");
+    const result = await deliveryApiFetch<DriverMissionsResponse>(
+      "/api/delivery/driver/missions",
+    );
+    if (!result.ok) {
+      if (result.status !== 401 && result.status !== 404) {
+        setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
+      }
+      setData(null);
+    } else {
+      setData(result.data);
+    }
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function respond(missionId: string, action: "accept" | "decline") {
+    setBusyId(missionId);
+    setError("");
+    setInfo("");
+
+    const result = await deliveryApiFetch<DriverMissionRespondResponse>(
+      `/api/delivery/driver/missions/${missionId}/respond`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          action,
+          reason: action === "decline" ? reasons[missionId]?.trim() || null : null,
+        }),
+      },
+    );
+
+    setBusyId(null);
+
+    if (!result.ok) {
+      setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
+      await load();
+      return;
+    }
+
+    setInfo(
+      action === "accept"
+        ? "Mission acceptée. Récupérez le colis chez le vendeur : le code de collecte arrive avec la Phase 5."
+        : "Mission refusée et retirée de votre liste.",
+    );
+    await load();
+  }
+
+  return (
+    <div className="bg-white rounded-2xl border border-gray-100 p-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+        <div>
+          <h2 className="font-bold text-gray-900 flex items-center gap-2">
+            <span className="material-icons text-orange-500 text-xl" aria-hidden="true">
+              delivery_dining
+            </span>
+            Missions de livraison
+          </h2>
+          <p className="text-xs text-gray-400 mt-1">
+            Seules les missions compatibles avec votre niveau, votre zone et votre capacité vous
+            sont proposées.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={load}
+          className="shrink-0 text-xs font-bold px-3 py-1.5 rounded-lg bg-gray-100 text-gray-700 hover:bg-gray-200"
+        >
+          Actualiser
+        </button>
+      </div>
+
+      {error && (
+        <div className="mb-4 text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl px-4 py-2.5">
+          {error}
+        </div>
+      )}
+      {info && (
+        <div className="mb-4 text-sm text-green-700 bg-green-50 border border-green-100 rounded-xl px-4 py-2.5">
+          {info}
+        </div>
+      )}
+
+      {loading && <p className="text-sm text-gray-500">Chargement de vos missions…</p>}
+
+      {!loading && data && !data.activeForMissions && (
+        <div className="text-sm text-gray-600 bg-gray-50 border border-gray-200 rounded-xl px-4 py-2.5">
+          Votre compte livreur n&apos;est pas approuvé : aucune mission ne peut vous être proposée.
+        </div>
+      )}
+
+      {!loading && data && data.activeForMissions && !data.isAvailable && (
+        <div className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5">
+          Vous êtes actuellement indisponible : activez votre disponibilité pour accepter des
+          missions.
+        </div>
+      )}
+
+      {!loading && data && data.activeForMissions && data.locationBlocked && (
+        <div className="mb-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl px-4 py-2.5">
+          <p className="font-bold">La localisation est requise pour cette mission.</p>
+          <p className="mt-1 text-xs">
+            Tant que votre appareil ne fournit pas de position, aucune nouvelle mission ne vous est
+            proposée.
+            {data.locationBlockReason ? ` Motif enregistré : ${data.locationBlockReason}.` : ""}{" "}
+            Rétablissez la localisation puis utilisez « Rétablir la localisation » ci-dessous. Un
+            incident a été signalé au support IBXpress.
+          </p>
+        </div>
+      )}
+
+      {!loading && data && data.activeForMissions && (
+        <DriverLocationTracker
+          activeMissionIds={data.active.map((view) => view.mission.id)}
+          onChanged={load}
+        />
+      )}
+
+      {!loading && data && (
+        <div className="flex flex-col gap-3 mt-4">
+          <p className="text-xs font-bold text-gray-700">
+            Missions disponibles ({data.available.length})
+            {data.rejectedCount > 0 ? ` · ${data.rejectedCount} écartée(s) par votre niveau` : ""}
+          </p>
+
+          {data.available.length === 0 && (
+            <p className="text-sm text-gray-500">Aucune mission disponible pour le moment.</p>
+          )}
+
+          {data.available.map((view: DriverMissionView) => {
+            const { mission, risk, payoutAmount } = view;
+            return (
+              <div
+                key={mission.id}
+                className="border border-gray-100 rounded-xl px-4 py-3 flex flex-col gap-3"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-gray-900">
+                      Commande #{mission.orderId.slice(0, 8)}
+                      <span
+                        className={`ml-2 text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          RISK_STYLES[risk.level] ?? "bg-gray-100 text-gray-600"
+                        }`}
+                      >
+                        {MISSION_RISK_LABELS[risk.level as MissionRiskLevel] ?? risk.level}
+                      </span>
+                    </p>
+                    <p className="text-xs text-gray-500 mt-1">
+                      {DELIVERY_MODE_LABELS[mission.mode as DeliveryMode] ?? mission.mode} ·
+                      collecte {mission.pickup.city ?? mission.pickup.address} → livraison{" "}
+                      {mission.dropoff.city ?? mission.dropoff.address}
+                    </p>
+                    <p className="text-xs text-gray-400 mt-1">
+                      Rémunération : {formatAmount(payoutAmount, mission.pricing.currency)}
+                      {mission.parcel.weightKg !== null ? ` · ${mission.parcel.weightKg} kg` : ""}
+                      {mission.parcel.value > 0
+                        ? ` · colis déclaré ${mission.parcel.value.toLocaleString("fr-FR")} ${
+                            mission.pricing.currency
+                          }`
+                        : ""}
+                      {mission.parcel.isFragile ? " · fragile" : ""}
+                    </p>
+                    {risk.reasons.length > 0 && (
+                      <p className="text-[11px] text-gray-400 mt-1">{risk.reasons.join(" · ")}</p>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-gray-400 shrink-0">
+                    Distance et durée estimées : disponibles avec la cartographie (Phase 8)
+                  </p>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    value={reasons[mission.id] ?? ""}
+                    onChange={(event) =>
+                      setReasons((current) => ({ ...current, [mission.id]: event.target.value }))
+                    }
+                    placeholder="Motif du refus (optionnel)"
+                    className="flex-1 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-orange-400"
+                  />
+                  <button
+                    type="button"
+                    disabled={busyId === mission.id || !data.isAvailable}
+                    onClick={() => respond(mission.id, "accept")}
+                    className="shrink-0 text-xs font-bold px-4 py-2 rounded-xl bg-orange-500 text-white hover:bg-orange-600 disabled:opacity-50"
+                  >
+                    {busyId === mission.id ? "Traitement…" : "Accepter la mission"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === mission.id}
+                    onClick={() => respond(mission.id, "decline")}
+                    className="shrink-0 text-xs font-bold px-4 py-2 rounded-xl bg-gray-100 text-gray-700 hover:bg-gray-200 disabled:opacity-50"
+                  >
+                    Refuser
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {!loading && data && data.active.length > 0 && (
+        <div className="flex flex-col gap-3 mt-6">
+          <p className="text-xs font-bold text-gray-700">
+            Missions en cours ({data.active.length})
+          </p>
+
+          {data.active.map((view: DriverMissionView) => {
+            const { mission, events, payoutAmount } = view;
+            const open = expandedId === mission.id;
+            return (
+              <div
+                key={mission.id}
+                className="border border-orange-200 bg-orange-50/40 rounded-xl px-4 py-3"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-gray-900">
+                      Commande #{mission.orderId.slice(0, 8)}
+                      <span className="ml-2 text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">
+                        {DELIVERY_STATUS_LABELS[mission.status as DeliveryStatus] ?? mission.status}
+                      </span>
+                    </p>
+                    <p className="text-xs text-gray-600 mt-1">
+                      Collecte : {mission.pickup.address}
+                      {mission.pickup.city ? `, ${mission.pickup.city}` : ""}
+                      {mission.pickup.contactPhone ? ` · ${mission.pickup.contactPhone}` : ""}
+                    </p>
+                    <p className="text-xs text-gray-600">
+                      Livraison : {mission.dropoff.address}
+                      {mission.dropoff.city ? `, ${mission.dropoff.city}` : ""}
+                      {mission.dropoff.contactPhone ? ` · ${mission.dropoff.contactPhone}` : ""}
+                    </p>
+                    {mission.dropoff.instructions && (
+                      <p className="text-[11px] text-gray-500 mt-1">
+                        Instructions : {mission.dropoff.instructions}
+                      </p>
+                    )}
+                    <p className="text-xs text-gray-400 mt-1">
+                      Rémunération : {formatAmount(payoutAmount, mission.pricing.currency)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setExpandedId(open ? null : mission.id)}
+                    className="shrink-0 text-xs font-bold px-3 py-1.5 rounded-lg bg-white border border-orange-200 text-orange-700 hover:bg-orange-50"
+                  >
+                    {open ? "Masquer le suivi" : "Voir le suivi"}
+                  </button>
+                </div>
+
+                {open && (
+                  <div className="mt-3 pt-3 border-t border-orange-100">
+                    <MissionTimeline events={events} title="Journal de la mission" />
+                  </div>
+                )}
+
+                <DriverPickupControls view={view} onChanged={load} />
+                <DriverDeliveryControls view={view} onChanged={load} />
+                <MissionIssuePanel missionId={mission.id} />
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+

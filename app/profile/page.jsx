@@ -1,25 +1,54 @@
 ﻿"use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "../lib/AuthContext";
 import MainLayout from "../components/layout/MainLayout";
+import { supabase } from "../lib/supabaseClient";
 
 const TABS = ["profil", "commandes", "paramètres"];
 
 export default function ProfilePage() {
-  const { user, logout } = useAuth() || {};
+  const { user, logout, saveProfile } = useAuth() || {};
   const [tab, setTab] = useState("profil");
   const [displayName, setDisplayName] = useState(user?.displayName || "");
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [sellerProfile, setSellerProfile] = useState(null);
   const [language, setLanguage] = useState("fr");
   const [orderAlerts, setOrderAlerts] = useState(true);
   const [promoEmails, setPromoEmails] = useState(false);
 
   const initials = user ? (user.displayName || user.email || "U").slice(0, 2).toUpperCase() : "?";
 
-  const handleSaveProfile = () => {
-    setSaved(true);
-    setTimeout(() => setSaved(false), 3000);
+  useEffect(() => {
+    setDisplayName(user?.displayName || "");
+  }, [user?.displayName]);
+
+  useEffect(() => {
+    if (!supabase || !user?.uid) return;
+    supabase
+      .from("seller_profiles")
+      .select("application_status, is_verified, is_banned, shop_name")
+      .eq("user_id", user.uid)
+      .maybeSingle()
+      .then(({ data }) => setSellerProfile(data || null));
+  }, [user?.uid]);
+
+  const handleSaveProfile = async () => {
+    if (!user || !saveProfile) return;
+    setSaving(true);
+    setSaved(false);
+    setError("");
+    try {
+      await saveProfile({ full_name: displayName.trim(), displayName: displayName.trim() });
+      setSaved(true);
+      setTimeout(() => setSaved(false), 3000);
+    } catch (err) {
+      setError(err.message || "Impossible d'enregistrer le nom du profil.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -47,7 +76,7 @@ export default function ProfilePage() {
             <div className="flex flex-wrap gap-2 mt-3 justify-center sm:justify-start">
               <span className="bg-white/20 text-xs font-semibold px-3 py-1 rounded-full flex items-center gap-1">
                 <span className="material-icons text-sm" aria-hidden="true">badge</span>
-                {user ? "Acheteur IBXpress" : "Invité"}
+                {sellerProfile?.application_status === "approved" && !sellerProfile.is_banned ? "Vendeur IBXpress" : user ? "Acheteur IBXpress" : "Invité"}
               </span>
               <span className="bg-white/20 text-xs font-semibold px-3 py-1 rounded-full flex items-center gap-1">
                 <span className="material-icons text-sm" aria-hidden="true">local_shipping</span>
@@ -83,6 +112,7 @@ export default function ProfilePage() {
         {tab === "profil" && (
           <div className="bg-white rounded-2xl border border-gray-100 p-6">
             <h2 className="font-bold text-gray-900 mb-6">Détails du compte</h2>
+            {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-semibold text-gray-600 mb-1.5">Nom affiché</label>
@@ -103,7 +133,7 @@ export default function ProfilePage() {
               <div>
                 <label className="block text-sm font-semibold text-gray-600 mb-1.5">Type de compte</label>
                 <div className="px-4 py-2.5 rounded-xl border border-gray-100 bg-gray-50 text-sm text-gray-700">
-                  Acheteur
+                  {sellerProfile?.application_status === "approved" && !sellerProfile.is_banned ? "Vendeur" : "Acheteur"}
                 </div>
               </div>
               <div>
@@ -116,9 +146,10 @@ export default function ProfilePage() {
             <div className="flex flex-col sm:flex-row items-center gap-3 mt-6">
               <button
                 onClick={handleSaveProfile}
+                disabled={saving || !user}
                 className="px-6 py-2.5 bg-orange-500 text-white font-bold rounded-xl hover:bg-orange-600 transition-colors"
               >
-                Enregistrer
+                {saving ? "Enregistrement..." : "Enregistrer"}
               </button>
               {saved && (
                 <span className="flex items-center gap-2 text-green-600 text-sm font-medium">
@@ -127,6 +158,21 @@ export default function ProfilePage() {
                 </span>
               )}
             </div>
+            {sellerProfile?.application_status === "approved" && !sellerProfile.is_banned && (
+              <Link
+                href="/seller-dashboard"
+                className="mt-5 flex items-center justify-center gap-2 w-full sm:w-fit px-6 py-2.5 bg-green-500 text-white font-bold rounded-xl hover:bg-green-600 transition-colors"
+              >
+                <span className="material-icons text-base" aria-hidden="true">storefront</span>
+                Accéder à mon espace vendeur
+              </Link>
+            )}
+            {sellerProfile?.application_status === "pending" && (
+              <p className="mt-5 text-sm text-orange-600">Votre candidature vendeur est en cours d&apos;examen.</p>
+            )}
+            {sellerProfile?.is_banned && (
+              <p className="mt-5 text-sm text-red-600">Votre statut vendeur a été suspendu par l&apos;administration.</p>
+            )}
           </div>
         )}
 
@@ -239,6 +285,8 @@ export default function ProfilePage() {
             { href: "/addresses", icon: "location_on", label: "Adresses" },
             { href: "/cart", icon: "shopping_cart", label: "Panier" },
             { href: "/seller-space", icon: "storefront", label: "Vendre" },
+            { href: "/driver-dashboard", icon: "delivery_dining", label: "Espace livreur" },
+            { href: "/notifications", icon: "notifications", label: "Notifications" },
           ].map((link) => (
             <Link
               key={link.href}

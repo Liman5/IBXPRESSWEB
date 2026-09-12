@@ -1,0 +1,606 @@
+/**
+ * IBXpress – Livraison : incidents, retours et litiges (SERVEUR, §23 à §26).
+ *
+ * Aucune responsabilité n'est décidée par le système : l'administration fixe
+ * `responsible_party` avec une décision écrite, et le dossier reste consultable
+ * par les parties concernées.
+ */
+
+import { HttpError } from "../http";
+import { assertDbOk } from "../supabaseServer";
+import { DELIVERY_EVENT_TYPES } from "./constants";
+import {
+  INCIDENT_SEVERITIES,
+  INCIDENT_TYPES,
+  RETURN_REASONS,
+  RETURN_STATUS,
+  canAdvanceReturn,
+  canAssignResponsibility,
+  canTransitionDispute,
+  isIncidentType,
+  resolveResponsibility,
+  returnIsChargeable,
+  validateDisputeInput,
+  validateResolution,
+  validateReturnInput,
+  type ReturnStatus,
+} from "./casePolicy";
+import type { ServiceClient } from "./missionService";
+import type { DbRow } from "./mappers";
+import type { DeliveryOrder } from "./types";
+
+function asText(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+export interface IncidentRecord {
+  id: string;
+  deliveryId: string;
+  driverId: string | null;
+  incidentType: string;
+  incidentTypeLabel: string;
+  severity: string;
+  status: string;
+  responsibleParty: string;
+  description: string | null;
+  evidence: Record<string, unknown>;
+  detectedBy: string;
+  resolution: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+}
+
+export function mapIncidentRow(row: DbRow): IncidentRecord {
+  const incidentType = String(row.incident_type ?? "other");
+  return {
+    id: String(row.id),
+    deliveryId: String(row.delivery_id),
+    driverId: asText(row.driver_id),
+    incidentType,
+    incidentTypeLabel: INCIDENT_TYPES[incidentType] ?? incidentType,
+    severity: String(row.severity ?? "medium"),
+    status: String(row.status ?? "open"),
+    responsibleParty: String(row.responsible_party ?? "unknown"),
+    description: asText(row.description),
+    evidence:
+      row.evidence && typeof row.evidence === "object"
+        ? (row.evidence as Record<string, unknown>)
+        : {},
+    detectedBy: String(row.detected_by ?? "system"),
+    resolution: asText(row.resolution),
+    resolvedAt: asText(row.resolved_at),
+    createdAt: asText(row.created_at) ?? "",
+  };
+}
+
+export interface ReturnRecord {
+  id: string;
+  deliveryId: string;
+  reason: string;
+  reasonLabel: string;
+  status: ReturnStatus;
+  feeAmount: number | null;
+  currency: string;
+  notes: string | null;
+  createdAt: string;
+  closedAt: string | null;
+}
+
+export function mapReturnRow(row: DbRow): ReturnRecord {
+  const reason = String(row.reason ?? "other");
+  return {
+    id: String(row.id),
+    deliveryId: String(row.delivery_id),
+    reason,
+    reasonLabel: RETURN_REASONS[reason] ?? reason,
+    status: String(row.status ?? RETURN_STATUS.REQUIRED) as ReturnStatus,
+    feeAmount:
+      row.fee_amount === null || row.fee_amount === undefined ? null : Number(row.fee_amount),
+    currency: asText(row.currency) ?? "XOF",
+    notes: asText(row.notes),
+    createdAt: asText(row.created_at) ?? "",
+    closedAt: asText(row.closed_at),
+  };
+}
+
+export interface DisputeRecord {
+  id: string;
+  deliveryId: string;
+  openerRole: string;
+  category: string;
+  subject: string;
+  status: string;
+  responsibleParty: string;
+  financialImpact: number | null;
+  resolution: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+}
+
+export function mapDisputeRow(row: DbRow): DisputeRecord {
+  return {
+    id: String(row.id),
+    deliveryId: String(row.delivery_id),
+    openerRole: String(row.opener_role ?? "buyer"),
+    category: String(row.category ?? "other"),
+    subject: String(row.subject ?? ""),
+    status: String(row.status ?? "open"),
+    responsibleParty: String(row.responsible_party ?? "unknown"),
+    financialImpact:
+      row.financial_impact === null || row.financial_impact === undefined
+        ? null
+        : Number(row.financial_impact),
+    resolution: asText(row.resolution),
+    resolvedAt: asText(row.resolved_at),
+    createdAt: asText(row.created_at) ?? "",
+  };
+}
+
+export interface MissionCases {
+  incidents: IncidentRecord[];
+  disputes: DisputeRecord[];
+  returns: ReturnRecord[];
+}
+
+async function loadCases(
+  supabase: ServiceClient,
+  filter: { deliveryId?: string; limit: number },
+): Promise<MissionCases> {
+  const [incidentsRes, disputesRes, returnsRes] = await Promise.all([
+    filter.deliveryId
+      ? supabase.from("delivery_incidents").select("*").eq("delivery_id", filter.deliveryId).order("created_at", { ascending: false })
+      : supabase.from("delivery_incidents").select("*").order("created_at", { ascending: false }).limit(filter.limit),
+    filter.deliveryId
+      ? supabase.from("delivery_disputes").select("*").eq("delivery_id", filter.deliveryId).order("created_at", { ascending: false })
+      : supabase.from("delivery_disputes").select("*").order("created_at", { ascending: false }).limit(filter.limit),
+    filter.deliveryId
+      ? supabase.from("delivery_returns").select("*").eq("delivery_id", filter.deliveryId).order("created_at", { ascending: false })
+      : supabase.from("delivery_returns").select("*").order("created_at", { ascending: false }).limit(filter.limit),
+  ]);
+
+  assertDbOk(incidentsRes.error, "delivery_incidents");
+  assertDbOk(disputesRes.error, "delivery_disputes");
+  assertDbOk(returnsRes.error, "delivery_returns");
+
+  return {
+    incidents: ((incidentsRes.data ?? []) as DbRow[]).map(mapIncidentRow),
+    disputes: ((disputesRes.data ?? []) as DbRow[]).map(mapDisputeRow),
+    returns: ((returnsRes.data ?? []) as DbRow[]).map(mapReturnRow),
+  };
+}
+
+export async function listMissionCases(
+  supabase: ServiceClient,
+  deliveryId: string,
+): Promise<MissionCases> {
+  return loadCases(supabase, { deliveryId, limit: 200 });
+}
+
+export async function listAdminCases(supabase: ServiceClient): Promise<MissionCases> {
+  return loadCases(supabase, { limit: 200 });
+}
+
+/* ─────────────────────────── Création de dossiers ───────────────────────── */
+
+export async function createIncident(
+  supabase: ServiceClient,
+  params: {
+    mission: DeliveryOrder;
+    actorId: string;
+    actorRole: string;
+    incidentType: unknown;
+    description: unknown;
+    severity?: unknown;
+  },
+): Promise<IncidentRecord> {
+  if (!isIncidentType(params.incidentType)) {
+    throw new HttpError(400, "Type d'incident inconnu.", {
+      allowed: Object.keys(INCIDENT_TYPES),
+    });
+  }
+
+  const description =
+    typeof params.description === "string" && params.description.trim().length > 0
+      ? params.description.trim().slice(0, 2000)
+      : null;
+
+  if (!description) {
+    throw new HttpError(400, "Décrivez l'incident (le support doit pouvoir le comprendre).");
+  }
+
+  const severity =
+    typeof params.severity === "string" &&
+    (INCIDENT_SEVERITIES as readonly string[]).includes(params.severity)
+      ? params.severity
+      : "medium";
+
+  const { data, error } = await supabase
+    .from("delivery_incidents")
+    .insert({
+      delivery_id: params.mission.id,
+      driver_id: params.mission.driverId,
+      seller_id: params.mission.sellerId,
+      buyer_id: params.mission.buyerId,
+      incident_type: params.incidentType,
+      severity,
+      status: "open",
+      // §23/§24 : aucune culpabilité automatique.
+      responsible_party: "unknown",
+      description,
+      evidence: {},
+      detected_by: params.actorRole,
+      reported_by: params.actorId,
+    })
+    .select("*")
+    .maybeSingle();
+
+  assertDbOk(error, "delivery_incidents");
+  if (!data) throw new HttpError(500, "L'incident n'a pas pu être enregistré.");
+
+  await logCaseEvent(supabase, {
+    missionId: params.mission.id,
+    orderId: params.mission.orderId,
+    eventType: DELIVERY_EVENT_TYPES.INCIDENT_CREATED,
+    actorType: params.actorRole,
+    actorId: params.actorId,
+    metadata: { incidentType: params.incidentType, severity },
+  });
+
+  return mapIncidentRow(data as DbRow);
+}
+
+export async function openDispute(
+  supabase: ServiceClient,
+  params: {
+    mission: DeliveryOrder;
+    actorId: string;
+    actorRole: string;
+    subject: unknown;
+    category: unknown;
+    body: unknown;
+  },
+): Promise<DisputeRecord> {
+  const validation = validateDisputeInput({
+    subject: params.subject,
+    category: params.category,
+    body: params.body,
+  });
+
+  if (!validation.ok) {
+    throw new HttpError(400, validation.errors[0] ?? "Litige invalide.", {
+      errors: validation.errors,
+    });
+  }
+
+  const { data, error } = await supabase
+    .from("delivery_disputes")
+    .insert({
+      delivery_id: params.mission.id,
+      opened_by: params.actorId,
+      opener_role: params.actorRole,
+      category: validation.category,
+      subject: validation.subject,
+      status: "open",
+      responsible_party: "unknown",
+    })
+    .select("*")
+    .maybeSingle();
+
+  assertDbOk(error, "delivery_disputes");
+  if (!data) throw new HttpError(500, "Le litige n'a pas pu être ouvert.");
+
+  if (validation.body && validation.body.length > 0) {
+    await addDisputeNote(supabase, {
+      disputeId: String((data as DbRow).id),
+      actorId: params.actorId,
+      actorRole: params.actorRole,
+      body: validation.body,
+    });
+  }
+
+  await logCaseEvent(supabase, {
+    missionId: params.mission.id,
+    orderId: params.mission.orderId,
+    eventType: DELIVERY_EVENT_TYPES.DISPUTE_OPENED,
+    actorType: params.actorRole,
+    actorId: params.actorId,
+    metadata: { category: validation.category, subject: validation.subject },
+  });
+
+  return mapDisputeRow(data as DbRow);
+}
+
+export async function addDisputeNote(
+  supabase: ServiceClient,
+  params: { disputeId: string; actorId: string; actorRole: string; body: string },
+): Promise<void> {
+  const body = params.body.trim().slice(0, 2000);
+  if (body.length === 0) throw new HttpError(400, "Message vide.");
+
+  const { error } = await supabase.from("delivery_dispute_notes").insert({
+    dispute_id: params.disputeId,
+    author_id: params.actorId,
+    author_role: params.actorRole,
+    body,
+  });
+
+  assertDbOk(error, "delivery_dispute_notes");
+}
+
+/* ─────────────────────────── Retours (§25) ──────────────────────────────── */
+
+export async function createReturn(
+  supabase: ServiceClient,
+  params: { mission: DeliveryOrder; actorId: string; reason: unknown; notes: unknown },
+): Promise<ReturnRecord> {
+  const validation = validateReturnInput({ reason: params.reason, notes: params.notes });
+  if (!validation.ok) {
+    throw new HttpError(400, validation.errors[0] ?? "Retour invalide.", {
+      errors: validation.errors,
+    });
+  }
+
+  const { data, error } = await supabase
+    .from("delivery_returns")
+    .insert({
+      delivery_id: params.mission.id,
+      reason: validation.reason,
+      status: RETURN_STATUS.REQUIRED,
+      currency: params.mission.pricing.currency,
+      notes: validation.notes ?? null,
+      created_by: params.actorId,
+    })
+    .select("*")
+    .maybeSingle();
+
+  assertDbOk(error, "delivery_returns");
+  if (!data) throw new HttpError(500, "Le retour n'a pas pu être enregistré.");
+
+  await logCaseEvent(supabase, {
+    missionId: params.mission.id,
+    orderId: params.mission.orderId,
+    eventType: DELIVERY_EVENT_TYPES.RETURN_REQUIRED,
+    actorType: "admin",
+    actorId: params.actorId,
+    metadata: { reason: validation.reason, chargeable: returnIsChargeable() },
+  });
+
+  return mapReturnRow(data as DbRow);
+}
+
+export async function advanceReturn(
+  supabase: ServiceClient,
+  params: { returnId: string; actorId: string; to: unknown },
+): Promise<ReturnRecord> {
+  const { data: current, error: readError } = await supabase
+    .from("delivery_returns")
+    .select("*")
+    .eq("id", params.returnId)
+    .maybeSingle();
+
+  assertDbOk(readError, "delivery_returns");
+  if (!current) throw new HttpError(404, "Retour introuvable.");
+
+  const row = current as DbRow;
+  const from = String(row.status) as ReturnStatus;
+  const to = String(params.to) as ReturnStatus;
+
+  if (!(Object.values(RETURN_STATUS) as readonly string[]).includes(String(params.to))) {
+    throw new HttpError(400, "Statut de retour inconnu.");
+  }
+
+  if (!canAdvanceReturn(from, to)) {
+    throw new HttpError(409, `Étape impossible : ${from} → ${to} (workflow §25).`, { from, to });
+  }
+
+  const closedAt =
+    to === RETURN_STATUS.RETURNED || to === RETURN_STATUS.CANCELLED
+      ? new Date().toISOString()
+      : null;
+
+  const { data, error } = await supabase
+    .from("delivery_returns")
+    .update({ status: to, closed_at: closedAt })
+    .eq("id", params.returnId)
+    .select("*")
+    .maybeSingle();
+
+  assertDbOk(error, "delivery_returns");
+  if (!data) throw new HttpError(500, "La mise à jour du retour n'a pas abouti.");
+
+  const deliveryId = String(row.delivery_id);
+
+  const { data: missionRow } = await supabase
+    .from("delivery_orders")
+    .select("order_id")
+    .eq("id", deliveryId)
+    .maybeSingle();
+
+  await logCaseEvent(supabase, {
+    missionId: deliveryId,
+    orderId: missionRow?.order_id ? String(missionRow.order_id) : null,
+    eventType:
+      to === RETURN_STATUS.RETURNED
+        ? DELIVERY_EVENT_TYPES.RETURNED_TO_SELLER
+        : DELIVERY_EVENT_TYPES.RETURN_REQUIRED,
+    actorType: "admin",
+    actorId: params.actorId,
+    metadata: { from, to },
+  });
+
+  return mapReturnRow(data as DbRow);
+}
+
+/* ─────────────────────── Décisions du support (§23, §24, §26) ───────────── */
+
+export async function resolveIncident(
+  supabase: ServiceClient,
+  params: {
+    incidentId: string;
+    actorId: string;
+    resolution: unknown;
+    responsibleParty: unknown;
+    hasEvidence: boolean;
+  },
+): Promise<IncidentRecord> {
+  const resolution =
+    typeof params.resolution === "string" ? params.resolution.trim().slice(0, 2000) : "";
+
+  const party = resolveResponsibility(params.responsibleParty);
+
+  const decision = canAssignResponsibility({
+    hasEvidence: params.hasEvidence,
+    hasResolutionNote: resolution.length > 0,
+    party,
+  });
+
+  if (!decision.allowed) {
+    throw new HttpError(400, decision.reason ?? "Décision invalide.", { reason: "responsibility" });
+  }
+
+  const { data, error } = await supabase
+    .from("delivery_incidents")
+    .update({
+      status: "resolved",
+      resolution: resolution.length > 0 ? resolution : null,
+      responsible_party: party,
+      resolved_at: new Date().toISOString(),
+    })
+    .eq("id", params.incidentId)
+    .select("*")
+    .maybeSingle();
+
+  assertDbOk(error, "delivery_incidents");
+  if (!data) throw new HttpError(404, "Incident introuvable.");
+
+  const row = data as DbRow;
+
+  await logCaseEvent(supabase, {
+    missionId: String(row.delivery_id),
+    orderId: null,
+    eventType: DELIVERY_EVENT_TYPES.INCIDENT_RESOLVED,
+    actorType: "admin",
+    actorId: params.actorId,
+    metadata: { responsibleParty: party, resolution },
+  });
+
+  return mapIncidentRow(row);
+}
+
+export async function resolveDispute(
+  supabase: ServiceClient,
+  params: {
+    disputeId: string;
+    actorId: string;
+    status: unknown;
+    resolution: unknown;
+    responsibleParty: unknown;
+    financialImpact: number | null;
+  },
+): Promise<DisputeRecord> {
+  const { data: current, error: readError } = await supabase
+    .from("delivery_disputes")
+    .select("*")
+    .eq("id", params.disputeId)
+    .maybeSingle();
+
+  assertDbOk(readError, "delivery_disputes");
+  if (!current) throw new HttpError(404, "Litige introuvable.");
+
+  const row = current as DbRow;
+  const currentStatus = String(row.status);
+
+  const validation = validateResolution({
+    status: params.status,
+    resolution: params.resolution,
+  });
+
+  if (!validation.ok || !validation.status) {
+    throw new HttpError(400, validation.errors[0] ?? "Décision invalide.");
+  }
+
+  const finalStatus = validation.status;
+
+  if (!canTransitionDispute(currentStatus as never, finalStatus)) {
+    throw new HttpError(
+      409,
+      `Transition de litige impossible : ${currentStatus} → ${finalStatus}.`,
+    );
+  }
+
+  const party = resolveResponsibility(params.responsibleParty);
+
+  if (finalStatus === "resolved") {
+    const decision = canAssignResponsibility({
+      hasEvidence: true,
+      hasResolutionNote: (validation.resolution ?? "").length > 0,
+      party,
+    });
+    if (!decision.allowed) {
+      throw new HttpError(400, decision.reason ?? "Responsabilité non déterminable.");
+    }
+  }
+
+  const { data, error } = await supabase
+    .from("delivery_disputes")
+    .update({
+      status: finalStatus,
+      resolution: validation.resolution ?? null,
+      responsible_party: party,
+      financial_impact: params.financialImpact,
+      resolved_by: params.actorId,
+      resolved_at: new Date().toISOString(),
+    })
+    .eq("id", params.disputeId)
+    .select("*")
+    .maybeSingle();
+
+  assertDbOk(error, "delivery_disputes");
+  if (!data) throw new HttpError(500, "La décision n'a pas pu être enregistrée.");
+
+  await logCaseEvent(supabase, {
+    missionId: String(row.delivery_id),
+    orderId: null,
+    eventType: DELIVERY_EVENT_TYPES.DISPUTE_RESOLVED,
+    actorType: "admin",
+    actorId: params.actorId,
+    metadata: {
+      from: currentStatus,
+      to: finalStatus,
+      responsibleParty: party,
+      financialImpact: params.financialImpact,
+    },
+  });
+
+  return mapDisputeRow(data as DbRow);
+}
+
+/* ───────────────────────── Journalisation (§27) ─────────────────────────── */
+
+async function logCaseEvent(
+  supabase: ServiceClient,
+  params: {
+    missionId: string;
+    orderId: string | null;
+    eventType: string;
+    actorType: string;
+    actorId: string | null;
+    metadata: Record<string, unknown>;
+  },
+): Promise<void> {
+  const { error } = await supabase.from("delivery_events").insert({
+    delivery_id: params.missionId,
+    order_id: params.orderId,
+    event_type: params.eventType,
+    actor_type: params.actorType,
+    actor_id: params.actorId,
+    source: "api",
+    metadata: params.metadata,
+  });
+
+  if (error) {
+    console.error("[delivery-api] case event:", error.message);
+  }
+}
+
+

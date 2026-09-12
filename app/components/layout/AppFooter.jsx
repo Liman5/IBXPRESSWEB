@@ -34,6 +34,9 @@ export default function AppFooter() {
               <li><Link href="/my-orders" className="hover:text-orange-400 transition-colors">Mes commandes</Link></li>
               <li><Link href="/cart" className="hover:text-orange-400 transition-colors">Panier</Link></li>
               <li><Link href="/seller-space" className="hover:text-orange-400 transition-colors">Espace vendeur</Link></li>
+              <li><Link href="/driver-space" className="hover:text-orange-400 transition-colors">Devenir livreur</Link></li>
+              <li><Link href="/driver-dashboard" className="hover:text-orange-400 transition-colors">Espace livreur</Link></li>
+              <li><Link href="/notifications" className="hover:text-orange-400 transition-colors">Notifications</Link></li>
             </ul>
           </div>
 

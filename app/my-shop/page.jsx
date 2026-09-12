@@ -28,6 +28,8 @@ const DEFAULT_SHOP = {
   verified: false,
 };
 
+const DEFAULT_DELIVERY = { minDays: 1, maxDays: 5, zones: "", freeAbove: "" };
+
 const DEFAULT_PROMO = { type: "flash", label: "", discount: 10, code: "", minOrder: 0, productIds: [], endDate: "", active: true };
 
 const THEMES = [
@@ -104,6 +106,7 @@ export default function MyShopPage() {
   /* ── persistent state ── */
   const [settings,  setSettings]  = useState({ shopName: "Ma Boutique", shopDescription: "", shopLogo: "", contactPhone: "", contactEmail: "" });
   const [shop,      setShop]      = useState(DEFAULT_SHOP);
+  const [delivery,  setDelivery]  = useState(DEFAULT_DELIVERY);
   const [products,  setProducts]  = useState([]);
   const [promos,    setPromos]    = useState([]);
 
@@ -129,6 +132,7 @@ export default function MyShopPage() {
     const loadedSettings = load(SETTINGS_KEY, settings);
     setSettings(loadedSettings);
     setShop(load(SHOP_KEY, DEFAULT_SHOP));
+    setDelivery(load("ibx_seller_delivery", DEFAULT_DELIVERY));
     setProducts(load(PRODUCTS_KEY, []));
     setPromos(load(PROMOS_KEY, []));
     /* auto-computed stats */
@@ -142,6 +146,7 @@ export default function MyShopPage() {
   /* ── persist helpers ── */
   const saveSettings = (s) => { setSettings(s); localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); };
   const saveShop     = (sh) => { setShop(sh);   localStorage.setItem(SHOP_KEY,      JSON.stringify(sh)); };
+  const saveDelivery = (d) => { setDelivery(d); localStorage.setItem("ibx_seller_delivery", JSON.stringify(d)); };
   const saveProducts = (p)  => { setProducts(p); localStorage.setItem(PRODUCTS_KEY, JSON.stringify(p)); };
   const savePromos   = (pr) => { setPromos(pr);  localStorage.setItem(PROMOS_KEY,   JSON.stringify(pr)); };
 
@@ -511,6 +516,52 @@ export default function MyShopPage() {
                           className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" />
                       </div>
                     </div>
+                  </div>
+                </div>
+
+                {/* Boutique, coordonnées, réseaux et livraison */}
+                <div className="bg-white rounded-2xl border border-gray-100 p-6">
+                  <h2 className="font-bold text-gray-900 mb-5 flex items-center gap-2">
+                    <span className="material-icons text-orange-500">storefront</span>
+                    Informations de la boutique
+                  </h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 mb-1">Catégorie</label>
+                      <input value={settings.category || ""} onChange={(e) => saveSettings({ ...settings, category: e.target.value })} className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 mb-1">Adresse</label>
+                      <input value={settings.address || ""} onChange={(e) => saveSettings({ ...settings, address: e.target.value })} className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm" />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-gray-100 p-6">
+                  <h2 className="font-bold text-gray-900 mb-5 flex items-center gap-2">
+                    <span className="material-icons text-orange-500">share</span>
+                    Réseaux sociaux
+                  </h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {["facebook", "instagram", "tiktok", "whatsapp"].map((network) => (
+                      <div key={network}>
+                        <label className="block text-xs font-semibold text-gray-600 mb-1 capitalize">{network}</label>
+                        <input value={settings[network] || ""} onChange={(e) => saveSettings({ ...settings, [network]: e.target.value })} className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm" />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-gray-100 p-6">
+                  <h2 className="font-bold text-gray-900 mb-5 flex items-center gap-2">
+                    <span className="material-icons text-orange-500">local_shipping</span>
+                    Livraison
+                  </h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div><label className="block text-xs font-semibold text-gray-600 mb-1">Délai min (jours)</label><input type="number" min="0" value={delivery.minDays} onChange={(e) => saveDelivery({ ...delivery, minDays: e.target.value })} className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm" /></div>
+                    <div><label className="block text-xs font-semibold text-gray-600 mb-1">Délai max (jours)</label><input type="number" min="0" value={delivery.maxDays} onChange={(e) => saveDelivery({ ...delivery, maxDays: e.target.value })} className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm" /></div>
+                    <div><label className="block text-xs font-semibold text-gray-600 mb-1">Zones de livraison</label><input value={delivery.zones} onChange={(e) => saveDelivery({ ...delivery, zones: e.target.value })} className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm" /></div>
+                    <div><label className="block text-xs font-semibold text-gray-600 mb-1">Livraison gratuite dès (FCFA)</label><input type="number" min="0" value={delivery.freeAbove} onChange={(e) => saveDelivery({ ...delivery, freeAbove: e.target.value })} className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm" /></div>
                   </div>
                 </div>
 

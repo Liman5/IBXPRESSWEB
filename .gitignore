@@ -6,4 +6,6 @@ node_modules/
 .next/
 out/
 dist/
+# Cache TypeScript (tsc --incremental)
+*.tsbuildinfo
 # ...autres fichiers ou dossiers à ignorer...

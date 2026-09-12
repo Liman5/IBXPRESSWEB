@@ -1,0 +1,261 @@
+"use client";
+
+/**
+ * IBXpress – Livraison : espace livreur (§8 à §10, §28 « Profil »).
+ *
+ * Affiche UNIQUEMENT ce que le serveur renvoie : statut du dossier, documents,
+ * véhicule, niveau et score. Le score et le niveau ne sont jamais calculés ni
+ * modifiables ici (§10).
+ *
+ * Les missions (attribution, collecte, livraison) arrivent en Phase 4 et
+ * suivantes : aucun écran de mission n'est simulé.
+ */
+
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+
+import MainLayout from "../components/layout/MainLayout";
+import DriverDocumentsPanel from "../components/delivery/DriverDocumentsPanel";
+import DriverMissionsPanel from "../components/delivery/DriverMissionsPanel";
+import DriverEarningsPanel from "../components/delivery/DriverEarningsPanel";
+import { deliveryApiFetch, formatApiDetails } from "../lib/delivery/clientApi";
+import { DRIVER_STATUS_LABELS, type DriverStatus } from "../lib/delivery/constants";
+import type { DriverMeResponse } from "../lib/delivery/apiTypes";
+
+const STATUS_STYLES: Record<string, string> = {
+  pending: "bg-orange-100 text-orange-700",
+  under_review: "bg-blue-100 text-blue-700",
+  approved: "bg-green-100 text-green-700",
+  rejected: "bg-red-100 text-red-700",
+  suspended: "bg-red-100 text-red-700",
+  expired: "bg-gray-200 text-gray-700",
+};
+
+export default function DriverDashboardPage() {
+  const [me, setMe] = useState<DriverMeResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [notFound, setNotFound] = useState(false);
+  const [unauthorized, setUnauthorized] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    setError("");
+    const result = await deliveryApiFetch<DriverMeResponse>("/api/delivery/drivers/me");
+
+    if (result.ok) {
+      setMe(result.data);
+      setNotFound(false);
+      setUnauthorized(false);
+    } else if (result.status === 404) {
+      setNotFound(true);
+      setMe(null);
+    } else if (result.status === 401) {
+      setUnauthorized(true);
+      setMe(null);
+    } else {
+      setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
+    }
+
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function toggleAvailability() {
+    if (!me) return;
+    setBusy(true);
+    setError("");
+    const result = await deliveryApiFetch<{ updated: string[] }>("/api/delivery/drivers/me", {
+      method: "PATCH",
+      body: JSON.stringify({ isAvailable: !me.driver.isAvailable }),
+    });
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    await load();
+  }
+
+  if (loading) {
+    return (
+      <MainLayout>
+        <div className="max-w-4xl mx-auto px-4 py-10">
+          <div className="bg-white rounded-2xl border border-gray-100 p-6 text-sm text-gray-500">
+            Chargement de votre espace livreur…
+          </div>
+        </div>
+      </MainLayout>
+    );
+  }
+
+  if (unauthorized && !me) {
+    return (
+      <MainLayout>
+        <div className="max-w-xl mx-auto px-4 py-16 text-center">
+          <h1 className="text-2xl font-extrabold text-gray-900 mb-3">Connexion requise</h1>
+          <p className="text-gray-500 mb-6">Connectez-vous pour accéder à votre espace livreur.</p>
+          <Link
+            href="/login"
+            className="inline-block px-6 py-3 bg-orange-500 text-white font-bold rounded-xl hover:bg-orange-600"
+          >
+            Se connecter
+          </Link>
+        </div>
+      </MainLayout>
+    );
+  }
+
+  if (notFound || !me) {
+    return (
+      <MainLayout>
+        <div className="max-w-xl mx-auto px-4 py-16 text-center">
+          {error && (
+            <div className="mb-6 text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl px-4 py-2.5">
+              {error}
+            </div>
+          )}
+          <h1 className="text-2xl font-extrabold text-gray-900 mb-3">Aucune candidature livreur</h1>
+          <p className="text-gray-500 mb-6">
+            Vous n&apos;avez pas encore de dossier livreur IBXpress.
+          </p>
+          <Link
+            href="/driver-space"
+            className="inline-block px-6 py-3 bg-orange-500 text-white font-bold rounded-xl hover:bg-orange-600"
+          >
+            Devenir livreur
+          </Link>
+        </div>
+      </MainLayout>
+    );
+  }
+
+  const { driver, levelDefinition, score, vehicles } = me;
+  const activeVehicle = vehicles.find((vehicle) => vehicle.isActive) ?? vehicles[0] ?? null;
+
+  return (
+    <MainLayout>
+      <div className="max-w-4xl mx-auto px-4 py-10 flex flex-col gap-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-extrabold text-gray-900">Espace livreur</h1>
+            <p className="text-gray-500 text-sm">
+              Dossier de {driver.fullName || "—"} · {driver.phone || "téléphone non renseigné"}
+            </p>
+          </div>
+          <span
+            className={`inline-block text-xs font-bold px-3 py-1.5 rounded-full ${
+              STATUS_STYLES[driver.status] ?? "bg-gray-100 text-gray-600"
+            }`}
+          >
+            {DRIVER_STATUS_LABELS[driver.status as DriverStatus] ?? driver.status}
+          </span>
+        </div>
+
+        {error && (
+          <div className="text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl px-4 py-2.5">
+            {error}
+          </div>
+        )}
+
+        {driver.reviewNote && (
+          <div className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5">
+            Message d&apos;IBXpress : {driver.reviewNote}
+          </div>
+        )}
+
+        {!me.activeForMissions && (
+          <div className="text-sm text-gray-600 bg-gray-50 border border-gray-200 rounded-xl px-4 py-2.5">
+            Votre compte n&apos;est pas encore approuvé : aucune mission ne peut vous être proposée.
+            IBXpress examine votre dossier et vos documents.
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="bg-white rounded-2xl border border-gray-100 p-5">
+            <p className="text-xs text-gray-500 mb-1">Niveau</p>
+            <p className="text-xl font-extrabold text-gray-900">
+              {levelDefinition
+                ? `${levelDefinition.level} · ${levelDefinition.name}`
+                : `Niveau ${driver.level}`}
+            </p>
+            <p className="text-xs text-gray-400 mt-1">
+              {levelDefinition
+                ? `Colis jusqu'à ${levelDefinition.maxParcelValue.toLocaleString("fr-FR")} ${
+                    levelDefinition.currency ?? "XOF"
+                  } · ${levelDefinition.maxActiveDeliveries} mission(s) simultanée(s)`
+                : "Niveau attribué par IBXpress"}
+            </p>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-gray-100 p-5">
+            <p className="text-xs text-gray-500 mb-1">Score de performance</p>
+            <p className="text-xl font-extrabold text-gray-900">
+              {score.score ? `${Math.round(score.score)}/100` : "—"}
+            </p>
+            <p className="text-xs text-gray-400 mt-1">
+              {score.deliveriesCompleted} livraison(s) · réussite {Math.round(score.successRate)}% ·
+              incidents {score.incidentsCount}
+            </p>
+            <p className="text-[11px] text-gray-400 mt-1">
+              Score calculé par IBXpress : non modifiable par le livreur.
+            </p>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-gray-100 p-5">
+            <p className="text-xs text-gray-500 mb-1">Disponibilité</p>
+            <p className="text-xl font-extrabold text-gray-900">
+              {driver.isAvailable ? "Disponible" : "Indisponible"}
+            </p>
+            <button
+              type="button"
+              onClick={toggleAvailability}
+              disabled={busy}
+              className="mt-2 text-xs font-bold px-3 py-1.5 rounded-lg bg-orange-50 text-orange-600 hover:bg-orange-100 disabled:opacity-50"
+            >
+              {driver.isAvailable ? "Me rendre indisponible" : "Me rendre disponible"}
+            </button>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-gray-100 p-6">
+          <h2 className="font-bold text-gray-900 mb-4 flex items-center gap-2">
+            <span className="material-icons text-orange-500 text-xl" aria-hidden="true">
+              two_wheeler
+            </span>
+            Mon véhicule
+          </h2>
+          {activeVehicle ? (
+            <p className="text-sm text-gray-700">
+              {activeVehicle.vehicleType}
+              {activeVehicle.brand ? ` · ${activeVehicle.brand}` : ""}
+              {activeVehicle.model ? ` ${activeVehicle.model}` : ""}
+              {activeVehicle.plateNumber ? ` · ${activeVehicle.plateNumber}` : ""}
+              {activeVehicle.capacityWeightKg !== null
+                ? ` · ${activeVehicle.capacityWeightKg} kg`
+                : ""}
+            </p>
+          ) : (
+            <p className="text-sm text-gray-500">Aucun véhicule enregistré.</p>
+          )}
+          <p className="text-xs text-gray-400 mt-2">
+            Les informations de véhicule se modifient depuis la page de candidature.
+          </p>
+        </div>
+
+        <DriverDocumentsPanel
+          documents={me.documents}
+          canUpload={me.canUploadDocuments}
+          onChanged={load}
+        />
+
+        <DriverMissionsPanel />
+
+        <DriverEarningsPanel />
+      </div>
+    </MainLayout>
+  );
+}

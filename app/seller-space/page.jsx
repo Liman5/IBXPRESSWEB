@@ -3,6 +3,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useAuth } from "../lib/AuthContext";
 import MainLayout from "../components/layout/MainLayout";
+import { supabase } from "../lib/supabaseClient";
 
 const BENEFITS = [
   { icon: "trending_up", title: "Croissance rapide", desc: "Accédez à des milliers d'acheteurs dès votre premier jour." },
@@ -25,12 +26,10 @@ export default function SellerSpacePage() {
   const [form, setForm] = useState({ shopName: "", description: "", phone: "", country: "Maroc" });
   const [submitted, setSubmitted] = useState(false);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    // Save seller application in localStorage so dashboard is accessible
     const sellerId = user?.uid || ("ibx_" + form.shopName.toLowerCase().replace(/[^a-z0-9]/g, "_") + "_" + Date.now());
-    localStorage.setItem("ibx_seller_status", "pending");
-    localStorage.setItem("ibx_seller_settings", JSON.stringify({
+    const settings = {
       shopName: form.shopName,
       shopDescription: form.description,
       contactPhone: form.phone,
@@ -41,7 +40,44 @@ export default function SellerSpacePage() {
       facebook: "",
       sellerId,
       registrationDate: new Date().toLocaleDateString("fr-FR", { month: "long", year: "numeric" }),
-    }));
+    };
+
+    localStorage.setItem("ibx_seller_status", "pending");
+    localStorage.setItem("ibx_seller_settings", JSON.stringify(settings));
+    const applications = JSON.parse(localStorage.getItem("ibx_seller_applications") || "[]");
+    const application = {
+      id: sellerId,
+      user_id: user?.uid || sellerId,
+      shop_name: form.shopName,
+      description: form.description,
+      contact_phone: form.phone,
+      application_country: form.country,
+      application_status: "pending",
+      is_verified: false,
+      created_at: new Date().toISOString(),
+    };
+
+    if (supabase && user?.uid) {
+      const { error } = await supabase.from("seller_profiles").upsert({
+        user_id: user.uid,
+        shop_name: form.shopName,
+        description: form.description,
+        contact_phone: form.phone,
+        application_country: form.country,
+        country: form.country,
+        application_status: "pending",
+        is_verified: false,
+      }, { onConflict: "user_id" });
+      if (error) {
+        alert(`Impossible d'envoyer la candidature : ${error.message}`);
+        return;
+      }
+    }
+
+    localStorage.setItem("ibx_seller_applications", JSON.stringify([
+      ...applications.filter((item) => item.user_id !== application.user_id),
+      application,
+    ]));
     setSubmitted(true);
   };
 
@@ -55,19 +91,12 @@ export default function SellerSpacePage() {
           <h1 className="text-2xl font-extrabold text-gray-900 mb-3">Demande envoyée !</h1>
           <p className="text-gray-500 mb-8">
             Notre équipe va examiner votre candidature et vous contactera dans les 48h par email.
-            En attendant, vous pouvez déjà accéder à votre tableau de bord vendeur.
+            Vous pourrez accéder à votre tableau de bord vendeur dès son approbation.
           </p>
           <div className="flex flex-col sm:flex-row gap-3 justify-center">
             <Link
-              href="/seller-dashboard"
-              className="flex items-center justify-center gap-2 bg-orange-500 text-white font-bold px-8 py-3 rounded-full hover:bg-orange-600 transition-colors"
-            >
-              <span className="material-icons text-base" aria-hidden="true">dashboard</span>
-              Accéder à mon tableau de bord
-            </Link>
-            <Link
               href="/dashboard"
-              className="flex items-center justify-center gap-2 bg-white border border-gray-200 text-gray-700 font-semibold px-8 py-3 rounded-full hover:bg-gray-50 transition-colors"
+              className="flex items-center justify-center gap-2 bg-orange-500 text-white font-bold px-8 py-3 rounded-full hover:bg-orange-600 transition-colors"
             >
               Retour à la marketplace
             </Link>

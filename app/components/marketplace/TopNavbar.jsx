@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { useAuth } from "../../lib/AuthContext";
+import NotificationsBell from "../delivery/NotificationsBell";
 
 const BOTTOM_NAV = [
   { href: "/dashboard", icon: "home", label: "Accueil" },
@@ -124,11 +125,8 @@ export default function TopNavbar() {
                 )}
               </Link>
 
-              {/* Notifications */}
-              <button className="relative p-2 rounded-xl hover:bg-gray-100 transition-colors group" aria-label="Notifications">
-                <span className="material-icons text-2xl text-gray-600 group-hover:text-orange-500 transition-colors">notifications</span>
-                <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-red-500 rounded-full border-2 border-white" />
-              </button>
+              {/* Notifications – compteur réel (§35) */}
+              <NotificationsBell />
 
               {/* Zone Auth */}
               {user ? (

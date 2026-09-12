@@ -1,53 +1,20 @@
 "use client";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { useAuth } from "./AuthContext";
-import { db } from "./firebase";
-import { doc, setDoc, getDoc } from "./supabaseFirestore";
 
 const CartContext = createContext();
 
 export function CartProvider({ children }) {
-  const authState = useAuth() || {};
-  const { user } = authState;
   const [items, setItems] = useState([]);
-  const cartId = user?.uid;
-
-  async function saveCartToFirestore(newItems) {
-    if (!cartId) return;
-    try {
-      await setDoc(doc(db, "carts", cartId), {
-        items: newItems,
-        updatedAt: new Date().toISOString(),
-      });
-    } catch (e) {
-      console.error("Erreur Firestore :", e);
-    }
-  }
 
   useEffect(() => {
-    if (!cartId) return;
-    let isMounted = true;
-    async function loadCart() {
-      try {
-        const snap = await getDoc(doc(db, "carts", cartId));
-        if (snap.exists() && Array.isArray(snap.data().items)) {
-          if (isMounted) setItems(snap.data().items);
-          return;
-        }
-      } catch (e) {
-        console.error("Erreur Firestore :", e);
-      }
+    try {
       const saved = localStorage.getItem("ibx_cart");
-      if (saved && isMounted) setItems(JSON.parse(saved));
-    }
-    loadCart();
-    return () => { isMounted = false; };
-  }, [cartId]);
+      if (saved) setItems(JSON.parse(saved));
+    } catch {}
+  }, []);
 
   useEffect(() => {
     localStorage.setItem("ibx_cart", JSON.stringify(items));
-    saveCartToFirestore(items);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items]);
 
   const addItem = (product, qty = 1) => {

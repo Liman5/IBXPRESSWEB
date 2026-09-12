@@ -19,9 +19,21 @@ export default function LoginPage() {
     setError("");
     setLoading(true);
     try {
-      const { signInWithEmailAndPassword, auth } = await import("../lib/supabaseAuth");
-      await signInWithEmailAndPassword(auth, email, password);
-      router.push("/dashboard");
+      const { signInWithEmailAndPassword, auth, resolveUserLanding } = await import(
+        "../lib/supabaseAuth"
+      );
+      await signInWithEmailAndPassword(auth, email.trim(), password);
+
+      // §8 : un livreur doit arriver dans SON espace, un vendeur dans le sien.
+      // En cas d'échec (mode local sans Supabase), on retombe sur l'accueil.
+      let destination = "/dashboard";
+      try {
+        const landing = await resolveUserLanding();
+        destination = landing.path;
+      } catch (landingError) {
+        console.error("[login] redirection:", landingError?.message || landingError);
+      }
+      router.push(destination);
     } catch (err) {
       setError(err.message || "Identifiants incorrects. Vérifiez votre email et mot de passe.");
     } finally {
@@ -34,7 +46,15 @@ export default function LoginPage() {
     setLoading(true);
     try {
       await loginWithGoogle?.();
-      router.push("/dashboard");
+      let destination = "/dashboard";
+      try {
+        const { resolveUserLanding } = await import("../lib/supabaseAuth");
+        const landing = await resolveUserLanding();
+        destination = landing.path;
+      } catch (landingError) {
+        console.error("[login] redirection Google:", landingError?.message || landingError);
+      }
+      router.push(destination);
     } catch (err) {
       setError(err.message?.replace("Firebase: ", "") || "Erreur connexion Google");
     } finally {

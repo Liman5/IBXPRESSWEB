@@ -1,0 +1,127 @@
+/**
+ * IBXpress – Livraison : code de livraison côté ACHETEUR (§18).
+ *
+ * GET  : affiche le code du client (généré automatiquement dès que le colis est
+ *        pris en charge, réémis s'il a expiré) — réservé à l'acheteur de la
+ *        commande et à IBXpress.
+ * POST : régénère le code (perdu, expiré, verrouillé) — même autorisation.
+ *
+ * Le code n'est JAMAIS renvoyé au livreur : c'est le client qui le lui donne
+ * de vive voix une fois le colis remis (§18). Le vendeur n'y a pas accès.
+ */
+
+import { handleApiError, jsonError, jsonOk } from "../../../../../lib/http";
+import {
+  createServiceClient,
+  isAdminUser,
+  requireUser,
+} from "../../../../../lib/supabaseServer";
+import {
+  isDeliveryCodeAvailableStatus,
+  issueDeliveryCode,
+  loadDeliveryCode,
+} from "../../../../../lib/delivery/deliveryService";
+import { loadMission } from "../../../../../lib/delivery/missionService";
+
+export const dynamic = "force-dynamic";
+
+interface RouteContext {
+  params: Promise<{ missionId: string }>;
+}
+
+async function assertBuyerOrAdmin(request: Request, missionId: string) {
+  const user = await requireUser(request);
+  const supabase = createServiceClient();
+
+  const mission = await loadMission(supabase, missionId);
+  if (!mission) throw new Error("MISSION_NOT_FOUND");
+
+  const isAdmin = await isAdminUser(request);
+  if (!isAdmin && mission.buyerId !== user.id) {
+    throw new Error("NOT_ALLOWED");
+  }
+
+  return { supabase, mission, userId: user.id, isAdmin };
+}
+
+function mapAccessError(error: unknown): Response | null {
+  if (error instanceof Error && error.message === "MISSION_NOT_FOUND") {
+    return jsonError(404, "Expédition introuvable.");
+  }
+  if (error instanceof Error && error.message === "NOT_ALLOWED") {
+    return jsonError(403, "Seul l'acheteur de cette commande peut consulter ce code.");
+  }
+  return null;
+}
+
+export async function GET(request: Request, context: RouteContext): Promise<Response> {
+  try {
+    const { missionId } = await context.params;
+
+    let contextData;
+    try {
+      contextData = await assertBuyerOrAdmin(request, missionId);
+    } catch (error) {
+      const mapped = mapAccessError(error);
+      if (mapped) return mapped;
+      throw error;
+    }
+
+    const { supabase, mission, userId, isAdmin } = contextData;
+
+    if (!isDeliveryCodeAvailableStatus(mission.status)) {
+      return jsonError(
+        409,
+        "Le code de livraison sera disponible dès que le colis aura été pris en charge.",
+        { status: mission.status },
+      );
+    }
+
+    const existing = await loadDeliveryCode(supabase, mission.id, true);
+    // Un code consommé reste consultable en lecture seule : l'acheteur doit
+    // pouvoir vérifier ce qui a été utilisé.
+    if (existing && existing.consumedAt !== null) {
+      return jsonOk({ code: existing, consumed: true });
+    }
+    if (existing) return jsonOk({ code: existing, consumed: false });
+
+    const created = await issueDeliveryCode(supabase, {
+      mission,
+      actorId: isAdmin ? userId : null,
+      actorType: isAdmin ? "admin" : "system",
+      reissue: false,
+    });
+
+    return jsonOk({ code: created, consumed: false });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+export async function POST(request: Request, context: RouteContext): Promise<Response> {
+  try {
+    const { missionId } = await context.params;
+
+    let contextData;
+    try {
+      contextData = await assertBuyerOrAdmin(request, missionId);
+    } catch (error) {
+      const mapped = mapAccessError(error);
+      if (mapped) return mapped;
+      throw error;
+    }
+
+    const { supabase, mission, userId, isAdmin } = contextData;
+
+    const code = await issueDeliveryCode(supabase, {
+      mission,
+      actorId: userId,
+      actorType: isAdmin ? "admin" : "buyer",
+      reissue: true,
+    });
+
+    return jsonOk({ code, consumed: false });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}

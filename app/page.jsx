@@ -17,10 +17,18 @@ function HomeHero() {
             <span className="material-icons text-base" aria-hidden="true">bolt</span>
             Marketplace #1 en Afrique
           </div>
-          <h1 className="text-4xl md:text-5xl lg:text-6xl font-extrabold text-white leading-tight mb-6">
-            Achetez et vendez<br/>
-            <span className="text-amber-200">sans frontières</span>
-          </h1>
+          <div className="flex items-center justify-center md:justify-start gap-3 mb-6">
+            <h1 className="text-4xl md:text-5xl lg:text-6xl font-extrabold text-white leading-tight">
+              Achetez et vendez<br/>
+              <span className="text-amber-200">sans frontières</span>
+            </h1>
+            <img
+              src="/wired-lineal-981-avatars-chatting-hover-conversation.webp"
+              alt=""
+              aria-hidden="true"
+              className="w-16 h-16 md:w-24 md:h-24 lg:w-28 lg:h-28 object-contain shrink-0"
+            />
+          </div>
           <p className="text-lg text-orange-100 mb-8 max-w-lg">
             Des milliers de produits, des vendeurs vérifiés, des prix imbattables. Livraison partout en Afrique.
           </p>

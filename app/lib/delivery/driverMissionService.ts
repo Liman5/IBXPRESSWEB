@@ -1,0 +1,303 @@
+/**
+ * IBXpress – Livraison : missions côté livreur (SERVEUR UNIQUEMENT).
+ *
+ * - liste les missions ouvertes pour lesquelles le livreur est ÉLIGIBLE (§11) ;
+ * - masque les données sensibles tant que la mission n'est pas acceptée (§12) ;
+ * - accepte / refuse via les RPC SQL atomiques (§33).
+ *
+ * L'éligibilité est recalculée à chaque appel depuis la base : un livreur
+ * suspendu ou au-delà de sa capacité ne voit aucune mission.
+ */
+
+import { HttpError } from "../http";
+import { assertDbOk } from "../supabaseServer";
+import { DELIVERY_STATUS, type DeliveryStatus } from "./constants";
+import { checkDriverEligibility, computeProximityRank } from "./eligibility";
+import { getDriverLevelDefinition } from "./driverLevels";
+import { mapDriverRow } from "./driverMappers";
+import { isDriverLocationBlocked } from "./locationPolicy";
+import { assertDriverLocationAvailable } from "./locationService";
+import { mapDeliveryEventRow, mapDeliveryOrderRow } from "./missionMappers";
+import type { ServiceClient } from "./missionService";
+import {
+  assessMissionRisk,
+  maskMissionForDriver,
+  type MissionRiskAssessment,
+} from "./missionVisibility";
+import type { DbRow } from "./mappers";
+import type { DeliveryEvent, DeliveryOrder, DriverProfile } from "./types";
+
+/** Statuts correspondant à une mission « en cours » pour le livreur. */
+export const DRIVER_ACTIVE_STATUSES: readonly DeliveryStatus[] = [
+  DELIVERY_STATUS.DRIVER_ASSIGNED,
+  DELIVERY_STATUS.DRIVER_ACCEPTED,
+  DELIVERY_STATUS.DRIVER_EN_ROUTE_TO_PICKUP,
+  DELIVERY_STATUS.DRIVER_ARRIVED_PICKUP,
+  DELIVERY_STATUS.PICKUP_VERIFICATION,
+  DELIVERY_STATUS.PICKED_UP,
+  DELIVERY_STATUS.IN_TRANSIT,
+  DELIVERY_STATUS.DRIVER_ARRIVED_DELIVERY,
+  DELIVERY_STATUS.DELIVERY_VERIFICATION,
+];
+
+export interface DriverMissionView {
+  mission: DeliveryOrder;
+  events: DeliveryEvent[];
+  risk: MissionRiskAssessment;
+  payoutAmount: number | null;
+  proximityRank: number | null;
+}
+
+export interface DriverMissionsResult {
+  driver: DriverProfile;
+  activeForMissions: boolean;
+  /** §16 : localisation indisponible → aucune nouvelle mission proposée. */
+  locationBlocked: boolean;
+  locationBlockReason: string | null;
+  active: DriverMissionView[];
+  available: DriverMissionView[];
+  /** Nombre de missions ouvertes écartées par le contrôle d'éligibilité. */
+  rejectedCount: number;
+}
+
+export async function loadDriverProfile(
+  supabase: ServiceClient,
+  driverId: string,
+): Promise<DriverProfile | null> {
+  const { data, error } = await supabase
+    .from("delivery_drivers")
+    .select("*")
+    .eq("id", driverId)
+    .maybeSingle();
+
+  assertDbOk(error, "delivery_drivers");
+  return data ? mapDriverRow(data) : null;
+}
+
+async function loadMissionEventsMap(
+  supabase: ServiceClient,
+  missionIds: string[],
+): Promise<Map<string, DeliveryEvent[]>> {
+  const map = new Map<string, DeliveryEvent[]>();
+  if (missionIds.length === 0) return map;
+
+  for (const id of missionIds) map.set(id, []);
+
+  const { data, error } = await supabase
+    .from("delivery_events")
+    .select("*")
+    .in("delivery_id", missionIds)
+    .order("created_at", { ascending: true });
+  assertDbOk(error, "delivery_events");
+
+  for (const row of (data ?? []) as DbRow[]) {
+    const event = mapDeliveryEventRow(row);
+    map.get(event.deliveryId)?.push(event);
+  }
+  return map;
+}
+
+/** Codes de zone pour un ensemble de missions (une seule requête). */
+async function loadZoneCodes(
+  supabase: ServiceClient,
+  zoneIds: string[],
+): Promise<Map<string, string | null>> {
+  const map = new Map<string, string | null>();
+  const unique = [...new Set(zoneIds.filter((id) => id.length > 0))];
+  if (unique.length === 0) return map;
+
+  const { data, error } = await supabase
+    .from("delivery_zones")
+    .select("id, zone_code")
+    .in("id", unique);
+  assertDbOk(error, "delivery_zones");
+
+  for (const row of (data ?? []) as DbRow[]) {
+    map.set(
+      String(row.id),
+      row.zone_code === null || row.zone_code === undefined ? null : String(row.zone_code),
+    );
+  }
+  return map;
+}
+
+/* ─────────────────────── Missions du livreur (§11, §12) ─────────────────── */
+
+export async function listDriverMissions(
+  supabase: ServiceClient,
+  driverId: string,
+): Promise<DriverMissionsResult> {
+  const driver = await loadDriverProfile(supabase, driverId);
+  if (!driver) throw new HttpError(404, "Aucune fiche livreur pour ce compte.");
+
+  // §16 : tant que la localisation est indisponible, aucune mission n'est
+  // proposée — la règle est appliquée côté serveur, pas dans l'interface.
+  const locationBlocked = isDriverLocationBlocked(driver);
+
+  const level = getDriverLevelDefinition(driver.level);
+
+  const driverSnapshot = {
+    id: driver.id,
+    userId: driver.userId,
+    status: driver.status,
+    level: driver.level,
+    verificationLevel: driver.verificationLevel,
+    isAvailable: driver.isAvailable,
+    activeDeliveries: driver.activeDeliveries,
+    countryCode: driver.countryCode,
+    zones: null,
+  };
+
+  const activeRes = await supabase
+    .from("delivery_orders")
+    .select("*")
+    .eq("driver_id", driverId)
+    .in("status", DRIVER_ACTIVE_STATUSES as unknown as string[])
+    .order("created_at", { ascending: false });
+  assertDbOk(activeRes.error, "delivery_orders");
+
+  const activeMissions = ((activeRes.data ?? []) as DbRow[]).map((row) => mapDeliveryOrderRow(row));
+
+  const openRes = await supabase
+    .from("delivery_orders")
+    .select("*")
+    .eq("status", DELIVERY_STATUS.WAITING_FOR_DRIVER)
+    .order("created_at", { ascending: true })
+    .limit(100);
+  assertDbOk(openRes.error, "delivery_orders");
+
+  const openMissions = ((openRes.data ?? []) as DbRow[]).map((row) => mapDeliveryOrderRow(row));
+
+  const zoneCodes = await loadZoneCodes(
+    supabase,
+    openMissions.map((mission) => mission.zoneId ?? ""),
+  );
+
+  const eventsMap = await loadMissionEventsMap(supabase, [
+    ...activeMissions.map((mission) => mission.id),
+    ...openMissions.map((mission) => mission.id),
+  ]);
+
+  let rejectedCount = 0;
+  const available: DriverMissionView[] = [];
+
+  for (const mission of locationBlocked ? [] : openMissions) {
+    const zoneCode = mission.zoneId ? zoneCodes.get(mission.zoneId) ?? null : null;
+
+    const eligibility = checkDriverEligibility(driverSnapshot, level, {
+      id: mission.id,
+      countryCode: mission.countryCode,
+      zoneCode,
+      coverageLevel: mission.coverageLevel,
+      parcelValue: mission.parcel.value,
+      weightKg: mission.parcel.weightKg,
+      requiresFragileHandling: mission.parcel.isFragile,
+    });
+
+    if (!eligibility.eligible) {
+      rejectedCount += 1;
+      continue;
+    }
+
+    available.push({
+      // §12 : les coordonnées et contacts restent masqués avant l'acceptation.
+      mission: maskMissionForDriver(mission, { accepted: false }),
+      events: [],
+      risk: assessMissionRisk(mission, level),
+      payoutAmount: mission.pricing.driverAmount,
+      proximityRank: computeProximityRank({
+        driverCity: driver.city,
+        driverZone: null,
+        pickupCity: mission.pickup.city,
+        missionZone: zoneCode,
+      }),
+    });
+  }
+
+  // File d'attente : les plus proches d'abord, puis les plus anciennes (FIFO).
+  available.sort((a, b) => {
+    const proximityA = a.proximityRank ?? Number.POSITIVE_INFINITY;
+    const proximityB = b.proximityRank ?? Number.POSITIVE_INFINITY;
+    if (proximityA !== proximityB) return proximityA - proximityB;
+    return a.mission.createdAt.localeCompare(b.mission.createdAt);
+  });
+
+  return {
+    driver,
+    activeForMissions: driver.status === "approved",
+    locationBlocked,
+    locationBlockReason: driver.locationBlockReason,
+    active: activeMissions.map((mission) => ({
+      mission: maskMissionForDriver(mission, { accepted: true }),
+      events: eventsMap.get(mission.id) ?? [],
+      risk: assessMissionRisk(mission, level),
+      payoutAmount: mission.pricing.driverAmount,
+      proximityRank: null,
+    })),
+    available,
+    rejectedCount,
+  };
+}
+
+/* ─────────────────────── Actions atomiques (§33) ─────────────────────────── */
+
+function translateRpcError(message: string, fallback: string): HttpError {
+  if (message.includes("CONFLIT_LIVRAISON")) {
+    const parts = message.split("CONFLIT_LIVRAISON:");
+    const detail = parts.length > 1 ? parts[1].trim() : "";
+    return new HttpError(409, detail.length > 0 ? detail : fallback);
+  }
+  console.error("[delivery-api] rpc:", message);
+  return new HttpError(500, fallback);
+}
+
+function firstRow(data: unknown): DbRow | null {
+  const rows = Array.isArray(data) ? data : data ? [data] : [];
+  const row = rows[0] as DbRow | undefined;
+  return row ?? null;
+}
+
+export async function acceptDriverMission(
+  supabase: ServiceClient,
+  params: { missionId: string; driverId: string },
+): Promise<DeliveryOrder> {
+  // §16 : contrôle serveur AVANT la RPC — un livreur sans localisation ne peut
+  // pas accepter de nouvelle mission.
+  await assertDriverLocationAvailable(supabase, params.driverId);
+
+  const { data, error } = await supabase.rpc("delivery_accept_mission", {
+    p_delivery_id: params.missionId,
+    p_driver_id: params.driverId,
+  });
+
+  if (error) {
+    throw translateRpcError(
+      error.message,
+      "La mission n'a pas pu être acceptée. Actualisez la liste et réessayez.",
+    );
+  }
+
+  const row = firstRow(data);
+  if (!row) throw new HttpError(500, "L'acceptation de la mission n'a pas abouti.");
+  return mapDeliveryOrderRow(row);
+}
+
+export async function declineDriverMission(
+  supabase: ServiceClient,
+  params: { missionId: string; driverId: string; reason: string | null },
+): Promise<DeliveryOrder> {
+  const { data, error } = await supabase.rpc("delivery_decline_mission", {
+    p_delivery_id: params.missionId,
+    p_driver_id: params.driverId,
+    p_reason: params.reason,
+  });
+
+  if (error) {
+    throw translateRpcError(error.message, "Le refus de la mission n'a pas pu être enregistré.");
+  }
+
+  const row = firstRow(data);
+  if (!row) throw new HttpError(500, "Le refus de la mission n'a pas abouti.");
+  return mapDeliveryOrderRow(row);
+}
+

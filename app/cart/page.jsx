@@ -3,12 +3,40 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import MainLayout from "../components/layout/MainLayout";
 import { convertPrice, formatPrice, RATES } from "../lib/currency";
+import { deliveryApiFetch, formatApiDetails } from "../lib/delivery/clientApi";
+
+/**
+ * Le panier du site vit dans le stockage local du navigateur (comme avant).
+ * NOUVEAU : « Passer la commande » appelle réellement le serveur
+ * (`POST /api/orders`), qui relit les prix en base et crée la commande de façon
+ * atomique. Seuls les articles réellement présents dans `public.products`
+ * peuvent être commandés : les articles de démonstration de la vitrine sont
+ * signalés comme tels et bloquent la validation (jamais de fausse commande).
+ */
+
+const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+function itemKey(item) {
+  return String(item.productId ?? item.id ?? "");
+}
+
+function isOrderable(item) {
+  return UUID_RE.test(itemKey(item));
+}
+
+function itemPrice(item) {
+  const value = item.priceSnapshot ?? item.price ?? 0;
+  return Number.isFinite(value) ? value : 0;
+}
 
 export default function CartPage() {
   const [items, setItems] = useState([]);
   const [coupon, setCoupon] = useState("");
   const [couponApplied, setCouponApplied] = useState(false);
   const [currency, setCurrency] = useState("USD");
+  const [submitting, setSubmitting] = useState(false);
+  const [checkoutError, setCheckoutError] = useState("");
+  const [orderResult, setOrderResult] = useState(null);
 
   useEffect(() => {
     const load = () => {
@@ -29,11 +57,11 @@ export default function CartPage() {
   }
 
   function updateQty(productId, qty) {
-    save(items.map((i) => (i.productId === productId ? { ...i, qty: Math.max(1, qty) } : i)));
+    save(items.map((i) => (itemKey(i) === productId ? { ...i, qty: Math.max(1, qty) } : i)));
   }
 
   function removeItem(productId) {
-    save(items.filter((i) => i.productId !== productId));
+    save(items.filter((i) => itemKey(i) !== productId));
   }
 
   function applyCoupon() {
@@ -44,7 +72,51 @@ export default function CartPage() {
     }
   }
 
-  const subtotalUSD = items.reduce((s, i) => s + i.priceSnapshot * i.qty, 0);
+  /**
+   * Commande réelle : le serveur recalcule les prix et le total. Aucun montant
+   * n'est envoyé depuis le navigateur.
+   */
+  async function placeOrder() {
+    setCheckoutError("");
+    setOrderResult(null);
+
+    const orderable = items.filter(isOrderable);
+    if (orderable.length === 0) {
+      setCheckoutError(
+        "Aucun article commandable dans le panier : les articles affichés sont des articles de démonstration de la vitrine.",
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    const result = await deliveryApiFetch("/api/orders", {
+      method: "POST",
+      body: JSON.stringify({
+        items: orderable.map((item) => ({ productId: itemKey(item), quantity: item.qty || 1 })),
+      }),
+    });
+    setSubmitting(false);
+
+    if (!result.ok) {
+      if (result.status === 401) {
+        setCheckoutError(
+          "Connectez-vous avec votre compte IBXpress pour passer commande (le panier est conservé).",
+        );
+      } else {
+        setCheckoutError(`${result.error} ${formatApiDetails(result.details)}`.trim());
+      }
+      return;
+    }
+
+    // Le panier est vidé uniquement après confirmation du serveur.
+    save([]);
+    setOrderResult(result.data.order);
+  }
+
+  const demoItems = items.filter((item) => !isOrderable(item));
+  const canOrder = items.length > 0 && demoItems.length === 0;
+
+  const subtotalUSD = items.reduce((s, i) => s + itemPrice(i) * i.qty, 0);
   const discount = couponApplied ? subtotalUSD * 0.1 : 0;
   const shipping = subtotalUSD > 50 ? 0 : 4.99;
   const totalUSD = subtotalUSD - discount + shipping;
@@ -52,6 +124,7 @@ export default function CartPage() {
 
   const affiliateItems = items.filter((i) => i.source === "affiliate");
   const dropshipItems = items.filter((i) => i.source !== "affiliate");
+
 
   return (
     <MainLayout>
@@ -182,9 +255,44 @@ export default function CartPage() {
                   <span className="text-orange-500">{formatPrice(total, currency)}</span>
                 </div>
 
-                <button className="w-full mt-6 py-3 bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-xl transition-colors flex items-center justify-center gap-2">
+                {orderResult && (
+                  <div className="bg-green-50 border border-green-200 rounded-xl p-3 text-sm mb-4">
+                    <p className="font-bold text-green-800">Commande enregistrée</p>
+                    <p className="text-green-700 mt-1 break-all">
+                      N° {orderResult.id} · {formatPrice(orderResult.totalAmount, orderResult.currency)} ·{" "}
+                      {orderResult.items?.length ?? 0} ligne(s)
+                    </p>
+                    <Link href="/my-orders" className="inline-block mt-2 text-green-800 font-bold underline">
+                      Suivre mes commandes
+                    </Link>
+                  </div>
+                )}
+
+                {checkoutError && (
+                  <div className="bg-red-50 border border-red-100 text-red-700 rounded-xl p-3 text-sm mb-4">
+                    {checkoutError}
+                  </div>
+                )}
+
+                {demoItems.length > 0 && (
+                  <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-3 text-xs mb-4">
+                    {demoItems.length} article(s) de démonstration dans ce panier : ils proviennent de la
+                    vitrine et n&apos;existent pas dans la base IBXpress. Retirez-les pour pouvoir
+                    commander les articles réels.
+                  </div>
+                )}
+
+                <button
+                  onClick={placeOrder}
+                  disabled={submitting || !canOrder}
+                  className={`w-full mt-6 py-3 font-bold rounded-xl transition-colors flex items-center justify-center gap-2 ${
+                    submitting || !canOrder
+                      ? "bg-gray-200 text-gray-500 cursor-not-allowed"
+                      : "bg-orange-500 hover:bg-orange-600 text-white"
+                  }`}
+                >
                   <span className="material-icons text-base" aria-hidden="true">lock</span>
-                  Passer la commande
+                  {submitting ? "Enregistrement…" : "Passer la commande"}
                 </button>
 
                 <div className="flex items-center justify-center gap-2 mt-4 text-xs text-gray-400">
@@ -201,12 +309,13 @@ export default function CartPage() {
 }
 
 function CartItem({ item, currency, updateQty, removeItem, isAffiliate }) {
-  const price = convertPrice(item.priceSnapshot, item.currency || "USD", currency);
+  const price = convertPrice(itemPrice(item), item.currency || "USD", currency);
   const total = price * item.qty;
+  const key = itemKey(item);
 
   return (
     <div className="bg-white rounded-2xl border border-gray-100 p-4 flex gap-4 hover:shadow-md transition-shadow">
-      <Link href={`/marketplace/product/${item.productId}`} className="shrink-0">
+      <Link href={`/marketplace/product/${key}`} className="shrink-0">
         <img
           src={item.image || "https://via.placeholder.com/80"}
           alt={item.title}
@@ -214,13 +323,21 @@ function CartItem({ item, currency, updateQty, removeItem, isAffiliate }) {
         />
       </Link>
       <div className="flex-1 min-w-0">
-        <Link href={`/marketplace/product/${item.productId}`} className="text-sm font-semibold text-gray-800 hover:text-orange-500 line-clamp-2 block">
+        <Link href={`/marketplace/product/${key}`} className="text-sm font-semibold text-gray-800 hover:text-orange-500 line-clamp-2 block">
           {item.title}
         </Link>
         <div className="flex items-center gap-2 mt-1">
           <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">{item.category}</span>
           {isAffiliate && (
             <span className="text-xs px-2 py-0.5 rounded-full bg-purple-100 text-purple-600">Affilié</span>
+          )}
+          {!isOrderable(item) && (
+            <span
+              className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700"
+              title="Article de démonstration : il n'existe pas dans la base IBXpress et ne peut pas être commandé."
+            >
+              Démo — non commandable
+            </span>
           )}
         </div>
         <div className="flex items-center justify-between mt-3">
@@ -237,14 +354,14 @@ function CartItem({ item, currency, updateQty, removeItem, isAffiliate }) {
           ) : (
             <div className="flex items-center gap-2">
               <button
-                onClick={() => updateQty(item.productId, item.qty - 1)}
+                onClick={() => updateQty(key, item.qty - 1)}
                 className="w-7 h-7 rounded-full border border-gray-200 flex items-center justify-center hover:bg-gray-100 transition-colors"
               >
                 <span className="material-icons text-base" aria-hidden="true">remove</span>
               </button>
               <span className="text-sm font-bold text-gray-800 w-6 text-center">{item.qty}</span>
               <button
-                onClick={() => updateQty(item.productId, item.qty + 1)}
+                onClick={() => updateQty(key, item.qty + 1)}
                 className="w-7 h-7 rounded-full border border-gray-200 flex items-center justify-center hover:bg-gray-100 transition-colors"
               >
                 <span className="material-icons text-base" aria-hidden="true">add</span>
@@ -254,7 +371,7 @@ function CartItem({ item, currency, updateQty, removeItem, isAffiliate }) {
           <div className="flex items-center gap-3">
             <span className="font-extrabold text-orange-500">{formatPrice(total, currency)}</span>
             <button
-              onClick={() => removeItem(item.productId)}
+              onClick={() => removeItem(key)}
               className="w-8 h-8 rounded-full hover:bg-red-50 flex items-center justify-center transition-colors"
             >
               <span className="material-icons text-base text-red-400" aria-hidden="true">delete</span>
@@ -265,3 +382,4 @@ function CartItem({ item, currency, updateQty, removeItem, isAffiliate }) {
     </div>
   );
 }
+

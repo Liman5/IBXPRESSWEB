@@ -1,0 +1,238 @@
+"use client";
+
+/**
+ * IBXpress – Livraison : remise du colis au client (§18, §19, §28).
+ *
+ * Le livreur :
+ *  1. part en transit après la collecte ;
+ *  2. signale son arrivée chez le client ;
+ *  3. saisit le code communiqué par le CLIENT (jamais le sien) ;
+ *  4. peut joindre une preuve de livraison (facultative par défaut, §19).
+ *
+ * Le code saisi est vérifié côté serveur ; l'interface ne décide rien.
+ */
+
+import { useState } from "react";
+
+import { deliveryApiFetch, deliveryApiUpload } from "../../lib/delivery/clientApi";
+import { DELIVERY_STATUS, type DeliveryStatus } from "../../lib/delivery/constants";
+import type {
+  DriverMissionView,
+  MissionProofsResponse,
+  PickupVerifyResponse,
+} from "../../lib/delivery/apiTypes";
+
+interface Props {
+  view: DriverMissionView;
+  onChanged: () => void;
+}
+
+const DELIVERY_PROOF_OPTIONS = [
+  { value: "delivery_photo", label: "Photo du colis livré" },
+  { value: "signature", label: "Signature du client" },
+  { value: "package_number", label: "Numéro de colis" },
+];
+
+function DeliveryProofForm({ missionId, onChanged }: { missionId: string; onChanged: () => void }) {
+  const [kind, setKind] = useState("delivery_photo");
+  const [file, setFile] = useState<File | null>(null);
+  const [valueText, setValueText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
+  async function submit() {
+    setBusy(true);
+    setMessage("");
+    try {
+      const form = new FormData();
+      form.append("kind", kind);
+      if (file) form.append("file", file);
+      if (valueText.trim()) form.append("valueText", valueText.trim());
+
+      const result = await deliveryApiUpload<MissionProofsResponse>(
+        `/api/delivery/driver/missions/${missionId}/proofs`,
+        form,
+      );
+
+      if (!result.ok) {
+        setMessage(result.error);
+        return;
+      }
+      setMessage("Preuve enregistrée.");
+      setFile(null);
+      setValueText("");
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-3 border-t border-orange-100 pt-3">
+      <p className="text-[11px] font-bold text-gray-700 mb-2">
+        Preuve de livraison (facultative)
+      </p>
+      <div className="flex flex-col sm:flex-row gap-2">
+        <select
+          value={kind}
+          onChange={(event) => setKind(event.target.value)}
+          className="border border-gray-200 rounded-lg px-2 py-2 text-xs"
+        >
+          {DELIVERY_PROOF_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+
+        {kind === "package_number" ? (
+          <input
+            value={valueText}
+            onChange={(event) => setValueText(event.target.value)}
+            placeholder="Numéro de colis"
+            className="flex-1 border border-gray-200 rounded-lg px-2 py-2 text-xs"
+          />
+        ) : (
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+            className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-xs"
+          />
+        )}
+
+        <button
+          type="button"
+          onClick={submit}
+          disabled={busy || (!file && valueText.trim().length === 0)}
+          className="shrink-0 text-xs font-bold px-3 py-2 rounded-lg bg-white border border-orange-200 text-orange-700 hover:bg-orange-50 disabled:opacity-50"
+        >
+          {busy ? "Envoi…" : "Ajouter"}
+        </button>
+      </div>
+      {message && <p className="text-[11px] text-gray-600 mt-2">{message}</p>}
+    </div>
+  );
+}
+
+export default function DriverDeliveryControls({ view, onChanged }: Props) {
+  const { mission } = view;
+  const status = mission.status as DeliveryStatus;
+
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  async function progress(action: string) {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await deliveryApiFetch<{ mission: typeof mission }>(
+        `/api/delivery/driver/missions/${mission.id}/progress`,
+        { method: "POST", body: JSON.stringify({ action }) },
+      );
+
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setMessage("Étape enregistrée.");
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verify() {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const result = await deliveryApiFetch<PickupVerifyResponse>(
+        `/api/delivery/driver/missions/${mission.id}/delivery-code`,
+        { method: "POST", body: JSON.stringify({ code }) },
+      );
+
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setCode("");
+      setMessage("Livraison confirmée par le code du client.");
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const showProofForm =
+    status === DELIVERY_STATUS.DRIVER_ARRIVED_DELIVERY ||
+    status === DELIVERY_STATUS.DELIVERY_VERIFICATION ||
+    status === DELIVERY_STATUS.DELIVERED;
+
+  const canGoTransit = status === DELIVERY_STATUS.PICKED_UP;
+  const canArrive = status === DELIVERY_STATUS.PICKED_UP || status === DELIVERY_STATUS.IN_TRANSIT;
+  const canVerify =
+    status === DELIVERY_STATUS.DRIVER_ARRIVED_DELIVERY ||
+    status === DELIVERY_STATUS.DELIVERY_VERIFICATION;
+
+  return (
+    <div className="mt-3 border-t border-orange-100 pt-3">
+      <p className="text-[11px] font-bold text-gray-700 mb-2">Remise au client</p>
+
+      {(error || message) && (
+        <p className={`text-[11px] mb-2 ${error ? "text-red-600" : "text-green-700"}`}>
+          {error || message}
+        </p>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        {canGoTransit && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => progress("in_transit")}
+            className="text-xs font-bold px-3 py-2 rounded-lg bg-orange-500 text-white hover:bg-orange-600 disabled:opacity-50"
+          >
+            Je pars vers le client
+          </button>
+        )}
+        {canArrive && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => progress("arrived_delivery")}
+            className="text-xs font-bold px-3 py-2 rounded-lg bg-white border border-orange-200 text-orange-700 hover:bg-orange-50 disabled:opacity-50"
+          >
+            Je suis arrivé chez le client
+          </button>
+        )}
+      </div>
+
+      {canVerify && (
+        <div className="mt-3 flex flex-col sm:flex-row gap-2">
+          <input
+            value={code}
+            onChange={(event) => setCode(event.target.value.replace(/[^0-9]/g, ""))}
+            inputMode="numeric"
+            maxLength={10}
+            placeholder="Code de livraison donné par le client"
+            className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm tracking-widest focus:outline-none focus:ring-2 focus:ring-orange-400"
+          />
+          <button
+            type="button"
+            disabled={busy || code.length < 4}
+            onClick={verify}
+            className="shrink-0 text-xs font-bold px-4 py-2 rounded-xl bg-green-600 text-white hover:bg-green-700 disabled:opacity-50"
+          >
+            {busy ? "Vérification…" : "Valider la livraison"}
+          </button>
+        </div>
+      )}
+
+      {showProofForm && <DeliveryProofForm missionId={mission.id} onChanged={onChanged} />}
+    </div>
+  );
+}

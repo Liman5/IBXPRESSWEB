@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import MainLayout from "../components/layout/MainLayout";
 
@@ -19,35 +19,6 @@ export default function BlogPage() {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
   const [visible, setVisible] = useState(6);
-
-  // Try to load from Firestore in background
-  useEffect(() => {
-    async function loadFromFirestore() {
-      try {
-        const { db } = await import("../lib/firebase");
-        const { collection, getDocs } = await import("firebase/firestore");
-        const snap = await getDocs(collection(db, "posts"));
-        if (snap.docs.length > 0) {
-          const articles = snap.docs.map((doc) => {
-            const d = doc.data();
-            return {
-              id: doc.id,
-              title: d.title,
-              imageUrl: d.imageUrl,
-              category: d.category,
-              author: d.author,
-              createdAt: d.createdAt?.toDate ? d.createdAt.toDate() : d.createdAt,
-              excerpt: d.excerpt,
-              tags: d.tags || [],
-              views: d.views || 0,
-            };
-          });
-          setPosts(articles);
-        }
-      } catch {}
-    }
-    loadFromFirestore();
-  }, []);
 
   const filtered = posts.filter((p) => {
     const matchCat = !category || p.category === category;

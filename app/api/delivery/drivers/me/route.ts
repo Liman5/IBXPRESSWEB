@@ -1,0 +1,125 @@
+/**
+ * IBXpress – Livraison : espace livreur (§8, §9, §10).
+ *
+ * GET   : état complet du dossier du livreur connecté (profil, documents,
+ *         véhicules, score, niveau, ce qu'il reste à fournir).
+ * PATCH : mise à jour des SEULS champs autorisés par le statut courant.
+ *
+ * Aucun `storage_path` de document n'est renvoyé : la consultation passe par
+ * /api/delivery/drivers/me/documents (URL signée temporaire).
+ */
+
+import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../../../lib/http";
+import { assertDbOk, createServiceClient, requireDriver } from "../../../../lib/supabaseServer";
+import { loadDriverBundle } from "../../../../lib/delivery/driverQueries";
+import {
+  DRIVER_EDITABLE_FIELDS,
+  canDriverEditField,
+  canDriverSubmitApplication,
+  canDriverUploadDocuments,
+  isDriverActiveForMissions,
+  type DriverProfileField,
+} from "../../../../lib/delivery/driverWorkflow";
+import { isDriverStatus } from "../../../../lib/delivery/driverWorkflow";
+import { validateDriverContactInput } from "../../../../lib/delivery/validation";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(request: Request): Promise<Response> {
+  try {
+    const { driverId } = await requireDriver(request);
+    const supabase = createServiceClient();
+
+    const bundle = await loadDriverBundle(supabase, driverId);
+    if (!bundle) return jsonError(404, "Aucune candidature livreur n'existe pour ce compte.");
+
+    const status = bundle.driver.status;
+
+    return jsonOk({
+      driver: bundle.driver,
+      levelDefinition: bundle.levelDefinition,
+      vehicles: bundle.vehicles,
+      documents: bundle.documents,
+      score: bundle.score,
+      missingDocuments: bundle.missingDocuments,
+      submittedDocuments: bundle.submittedDocuments,
+      application: {
+        complete: bundle.missingDocuments.length === 0,
+        missing: bundle.missingDocuments,
+      },
+      editableFields: DRIVER_EDITABLE_FIELDS[status] ?? [],
+      canUploadDocuments: canDriverUploadDocuments(status),
+      canSubmitApplication: canDriverSubmitApplication(status),
+      activeForMissions: isDriverActiveForMissions(status),
+    });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
+export async function PATCH(request: Request): Promise<Response> {
+  try {
+    const { driverId } = await requireDriver(request);
+    const payload = await readJsonBody(request);
+
+    const validation = validateDriverContactInput(payload);
+    if (!validation.ok || !validation.value) {
+      return jsonError(400, "Informations invalides.", validation.errors);
+    }
+    const value = validation.value;
+
+    const supabase = createServiceClient();
+
+    const currentRes = await supabase
+      .from("delivery_drivers")
+      .select("status")
+      .eq("id", driverId)
+      .maybeSingle();
+    assertDbOk(currentRes.error, "delivery_drivers");
+    if (!currentRes.data) return jsonError(404, "Fiche livreur introuvable.");
+
+    const rawStatus = currentRes.data.status;
+    if (!isDriverStatus(rawStatus)) {
+      return jsonError(500, "Statut de livreur incohérent.");
+    }
+
+    // Seuls les champs autorisés pour ce statut sont écrits (§8).
+    const update: Record<string, unknown> = {};
+    const rejected: string[] = [];
+
+    const assignments: Array<[DriverProfileField, unknown]> = [
+      ["phone", value.phone],
+      ["city", value.city],
+    ];
+
+    for (const [field, fieldValue] of assignments) {
+      if (fieldValue === null || fieldValue === undefined) continue;
+      if (!canDriverEditField(rawStatus, field)) {
+        rejected.push(field);
+        continue;
+      }
+      update[field] = fieldValue;
+    }
+
+    if (value.isAvailable !== null) {
+      update.is_available = value.isAvailable;
+    }
+
+    if (rejected.length > 0 && Object.keys(update).length === 0) {
+      return jsonError(403, "Ces informations ne sont pas modifiables avec votre statut actuel.", {
+        rejectedFields: rejected,
+      });
+    }
+
+    if (Object.keys(update).length === 0) {
+      return jsonError(400, "Aucune modification fournie.");
+    }
+
+    const { error } = await supabase.from("delivery_drivers").update(update).eq("id", driverId);
+    assertDbOk(error, "delivery_drivers");
+
+    return jsonOk({ updated: Object.keys(update), rejectedFields: rejected });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}

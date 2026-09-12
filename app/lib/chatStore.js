@@ -1,6 +1,6 @@
 /**
  * Lightweight localStorage-backed chat store.
- * In production, replace with Supabase real-time subscriptions.
+ * In production, replace with a server-side real-time subscription.
  *
  * Message shape:
  *   { id, conversationId, senderId, receiverId, productId, text, createdAt }

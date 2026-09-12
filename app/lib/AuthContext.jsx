@@ -1,6 +1,6 @@
 "use client";
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { auth, signInWithPopup, signOut, createUserWithEmailAndPassword, provider } from "./supabaseAuth";
+import { auth, signInWithPopup, signOut, createUserWithEmailAndPassword, updateProfile, provider } from "./supabaseAuth";
 
 const AuthContext = createContext();
 
@@ -32,7 +32,9 @@ export function AuthProvider({ children }) {
     await createUserWithEmailAndPassword(auth, email, password);
   };
 
-  const value = { user, loading, loginWithGoogle, logout, register };
+  const saveProfile = async (data) => updateProfile(user, data);
+
+  const value = { user, loading, loginWithGoogle, logout, register, saveProfile };
 
   return (
     <AuthContext.Provider value={value}>

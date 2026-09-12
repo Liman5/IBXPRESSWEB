@@ -5,20 +5,79 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "../lib/AuthContext";
 import MainLayout from "../components/layout/MainLayout";
 
+const ROLES = [
+  {
+    value: "buyer",
+    label: "Acheteur",
+    icon: "shopping_bag",
+    hint: "Commander et se faire livrer.",
+  },
+  {
+    value: "seller",
+    label: "Vendeur",
+    icon: "storefront",
+    hint: "Vendre des produits : un dossier vendeur sera à compléter.",
+  },
+  {
+    value: "delivery_driver",
+    label: "Livreur IBXpress",
+    icon: "delivery_dining",
+    hint: "Livrer des colis : dossier, véhicule et documents seront demandés.",
+  },
+];
+
+const ROLE_REDIRECT = {
+  buyer: "/dashboard",
+  seller: "/seller-space",
+  delivery_driver: "/driver-space",
+};
+
+function normalizePhone(raw) {
+  return String(raw ?? "").replace(/[^\d+]/g, "");
+}
+
+function isPlausiblePhone(raw) {
+  const digits = normalizePhone(raw).replace(/\+/g, "");
+  return digits.length >= 8 && digits.length <= 15;
+}
+
 export default function RegisterPage() {
   const router = useRouter();
   const { loginWithGoogle } = useAuth() || {};
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [role, setRole] = useState("buyer");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [acceptTerms, setAcceptTerms] = useState(false);
   const [showPwd, setShowPwd] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
+  const [confirmationSent, setConfirmationSent] = useState(false);
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError("");
+    setInfo("");
+
+    const cleanName = fullName.trim();
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanPhone = normalizePhone(phone);
+
+    if (cleanName.length < 3) {
+      setError("Indiquez votre nom complet (3 caractères minimum).");
+      return;
+    }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanEmail)) {
+      setError("Adresse e-mail invalide.");
+      return;
+    }
+    if (cleanPhone.length > 0 && !isPlausiblePhone(cleanPhone)) {
+      setError("Numéro de téléphone invalide (8 à 15 chiffres).");
+      return;
+    }
     if (password !== confirm) {
       setError("Les mots de passe ne correspondent pas.");
       return;
@@ -27,36 +86,79 @@ export default function RegisterPage() {
       setError("Le mot de passe doit contenir au moins 6 caractères.");
       return;
     }
+    if (!acceptTerms) {
+      setError(
+        "Vous devez accepter les conditions d'utilisation et la politique de confidentialité.",
+      );
+      return;
+    }
+
     setLoading(true);
     try {
-      const { createUserWithEmailAndPassword, updateProfile, auth } = await import("../lib/supabaseAuth");
-      const { supabase } = await import("../lib/supabaseClient");
+      const { createUserWithEmailAndPassword, updateOwnProfile, auth: authRef } = await import(
+        "../lib/supabaseAuth"
+      );
 
-      const result = await createUserWithEmailAndPassword(auth, email, password);
+      const result = await createUserWithEmailAndPassword(authRef, cleanEmail, password, {
+        full_name: cleanName,
+        displayName: cleanName,
+        phone: cleanPhone || null,
+        role,
+      });
 
-      // Mettre à jour les métadonnées (full_name)
-      if (fullName.trim()) {
+      /**
+       * Le téléphone et le rôle vivent dans `public.profiles` : ils sont
+       * indispensables au contact de livraison et à l'orientation de l'espace.
+       * Si l'e-mail doit être confirmé, aucune session n'existe encore : le
+       * profil sera complété à la première connexion.
+       */
+      if (result?.session) {
         try {
-          await updateProfile(result?.user, {
-            full_name: fullName.trim(),
-            displayName: fullName.trim(),
-          });
-        } catch {}
+          await updateOwnProfile({ fullName: cleanName, phone: cleanPhone, role });
+        } catch (profileError) {
+          console.error("[register] profil:", profileError?.message || profileError);
+        }
       }
 
-      // Créer le profil dans la table `profiles`
-      if (supabase && result?.user?.uid) {
-        await supabase.from("profiles").upsert({
-          id: result.user.uid,
-          email,
-          full_name: fullName.trim() || null,
-          role: "buyer",
-        });
+      if (result?.needsEmailConfirmation) {
+        setConfirmationSent(true);
+        setInfo(
+          "Compte créé. Confirmez votre adresse e-mail (un message vient de vous être envoyé) "
+            + `pour activer votre espace ${role === "delivery_driver" ? "livreur" : role === "seller" ? "vendeur" : "acheteur"}.`,
+        );
+        return;
       }
 
-      router.push("/dashboard");
+      // Vérification : la destination dépend du rôle réellement enregistré.
+      try {
+        const { resolveUserLanding } = await import("../lib/supabaseAuth");
+        const landing = await resolveUserLanding();
+        router.push(landing.path === "/dashboard" ? (ROLE_REDIRECT[role] ?? "/dashboard") : landing.path);
+      } catch {
+        router.push(ROLE_REDIRECT[role] ?? "/dashboard");
+      }
     } catch (err) {
-      setError(err.message || "Erreur lors de l'inscription");
+      const message = String(err?.message ?? "");
+      setError(
+        /already registered|already exists|user already/i.test(message)
+          ? "Un compte existe déjà avec cette adresse e-mail."
+          : message || "Erreur lors de l'inscription.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function resendConfirmation() {
+    setError("");
+    setInfo("");
+    setLoading(true);
+    try {
+      const { resendConfirmationEmail } = await import("../lib/supabaseAuth");
+      await resendConfirmationEmail(email.trim().toLowerCase());
+      setInfo("Un nouvel e-mail de confirmation vient d'être envoyé.");
+    } catch (err) {
+      setError(err?.message || "Impossible de renvoyer l'e-mail de confirmation.");
     } finally {
       setLoading(false);
     }
@@ -67,7 +169,7 @@ export default function RegisterPage() {
     setLoading(true);
     try {
       await loginWithGoogle?.();
-      router.push("/dashboard");
+      router.push(ROLE_REDIRECT[role] ?? "/dashboard");
     } catch (err) {
       setError(err.message?.replace("Firebase: ", "") || "Erreur connexion Google");
     } finally {
@@ -98,6 +200,39 @@ export default function RegisterPage() {
                 <div className="flex items-center gap-2 bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 text-sm mb-6">
                   <span className="material-icons text-base" aria-hidden="true">error</span>
                   {error}
+                </div>
+              )}
+
+              {info && (
+                <div className="flex items-start gap-2 bg-green-50 border border-green-200 text-green-800 rounded-xl p-3 text-sm mb-6">
+                  <span className="material-icons text-base" aria-hidden="true">mark_email_read</span>
+                  <span>{info}</span>
+                </div>
+              )}
+
+              {confirmationSent && (
+                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 mb-6">
+                  <p className="text-sm font-bold text-amber-900 mb-1">
+                    Confirmation de votre e-mail requise
+                  </p>
+                  <p className="text-xs text-amber-800 mb-3">
+                    Nous avons envoyé un lien de confirmation à <strong>{email}</strong>. Sans cette
+                    confirmation, votre compte n&apos;est pas actif et vous ne pourrez pas vous
+                    connecter. Pensez à vérifier vos courriers indésirables.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={resendConfirmation}
+                      disabled={loading}
+                      className="text-xs font-bold px-4 py-2 rounded-xl bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 disabled:opacity-60"
+                    >
+                      Renvoyer l&apos;e-mail
+                    </button>
+                    <Link href="/login" className="text-xs font-bold text-orange-600 hover:underline">
+                      Aller à la connexion
+                    </Link>
+                  </div>
                 </div>
               )}
 
@@ -148,6 +283,67 @@ export default function RegisterPage() {
                 </div>
 
                 <div>
+                  <label className="block text-sm font-semibold text-gray-700 mb-1.5">
+                    Téléphone <span className="text-gray-400 font-normal">(recommandé)</span>
+                  </label>
+                  <div className="relative">
+                    <span className="material-icons absolute left-3 top-2.5 text-gray-400 text-lg" aria-hidden="true">phone</span>
+                    <input
+                      type="tel"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="+228 90 00 00 00"
+                      className={`w-full pl-10 pr-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-orange-400 text-sm ${
+                        phone && !isPlausiblePhone(phone) ? "border-red-300 bg-red-50" : "border-gray-200"
+                      }`}
+                    />
+                  </div>
+                  <p className="text-xs text-gray-400 mt-1">
+                    Utilisé comme contact de livraison : le livreur doit pouvoir vous joindre.
+                  </p>
+                  {phone && !isPlausiblePhone(phone) && (
+                    <p className="text-xs text-red-500 mt-1">Numéro invalide (8 à 15 chiffres).</p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-sm font-semibold text-gray-700 mb-1.5">
+                    Je m&apos;inscris comme
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {ROLES.map((option) => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => setRole(option.value)}
+                        aria-pressed={role === option.value}
+                        className={`text-left rounded-xl border px-3 py-2.5 transition-colors ${
+                          role === option.value
+                            ? "border-orange-400 bg-orange-50"
+                            : "border-gray-200 hover:bg-gray-50"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <span className="material-icons text-base text-orange-500" aria-hidden="true">
+                            {option.icon}
+                          </span>
+                          <span className="text-xs font-bold text-gray-800">{option.label}</span>
+                        </span>
+                        <span className="block text-[11px] text-gray-500 mt-1">{option.hint}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {role !== "buyer" && (
+                    <p className="text-xs text-gray-500 mt-2">
+                      Après l&apos;inscription, un dossier à compléter vous sera présenté
+                      {role === "delivery_driver"
+                        ? " (identité, véhicule, documents, conditions). Un livreur non approuvé ne reçoit aucune mission."
+                        : " (activité, documents)."}
+                    </p>
+                  )}
+                </div>
+
+                <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">Mot de passe</label>
                   <div className="relative">
                     <span className="material-icons absolute left-3 top-2.5 text-gray-400 text-lg" aria-hidden="true">lock</span>
@@ -195,9 +391,31 @@ export default function RegisterPage() {
                   )}
                 </div>
 
+                <div className="flex items-start gap-2.5 bg-gray-50 border border-gray-200 rounded-xl p-3">
+                  <input
+                    id="accept-terms"
+                    type="checkbox"
+                    checked={acceptTerms}
+                    onChange={(e) => setAcceptTerms(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-orange-500"
+                  />
+                  <label htmlFor="accept-terms" className="text-xs text-gray-600 leading-relaxed">
+                    J&apos;accepte les{" "}
+                    <Link href="/terms-of-use" className="text-orange-600 font-semibold hover:underline">
+                      conditions d&apos;utilisation
+                    </Link>{" "}
+                    et la{" "}
+                    <Link href="/privacy-policy" className="text-orange-600 font-semibold hover:underline">
+                      politique de confidentialité
+                    </Link>
+                    , y compris le traitement des données nécessaires à la livraison (adresses et,
+                    pour les livreurs, position pendant une mission active).
+                  </label>
+                </div>
+
                 <button
                   type="submit"
-                  disabled={loading || (confirm && confirm !== password)}
+                  disabled={loading || !acceptTerms || (confirm && confirm !== password)}
                   className="w-full py-3 bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-xl transition-colors disabled:opacity-60 mt-2"
                 >
                   {loading ? "Inscription…" : "Créer mon compte"}

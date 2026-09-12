@@ -1,8 +1,15 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "../lib/AuthContext";
 import MainLayout from "../components/layout/MainLayout";
 import Link from "next/link";
+import { supabase } from "../lib/supabaseClient";
+import AdminDriversPanel from "../components/delivery/AdminDriversPanel";
+import AdminPayoutsPanel from "../components/delivery/AdminPayoutsPanel";
+import AdminCasesPanel from "../components/delivery/AdminCasesPanel";
+import AdminPartnersPanel from "../components/delivery/AdminPartnersPanel";
+import AdminPickupPointsPanel from "../components/delivery/AdminPickupPointsPanel";
+import AdminTeamPanel from "../components/delivery/AdminTeamPanel";
 
 const ADMIN_EMAILS = ["admin@ibxpress.com"];
 
@@ -22,6 +29,12 @@ const ADMIN_SECTIONS = [
   { id: "orders", icon: "receipt_long", label: "Commandes" },
   { id: "payments", icon: "payments", label: "Paiements" },
   { id: "sellers", icon: "store", label: "Vendeurs" },
+  { id: "drivers", icon: "delivery_dining", label: "Livreurs" },
+  { id: "payouts", icon: "payments", label: "Rémunérations" },
+  { id: "cases", icon: "report", label: "Incidents & litiges" },
+  { id: "partners", icon: "local_shipping", label: "Transporteurs" },
+  { id: "relay", icon: "store", label: "Points relais" },
+  { id: "team", icon: "admin_panel_settings", label: "Administrateurs" },
   { id: "logs", icon: "history", label: "Logs d'audit" },
 ];
 
@@ -35,9 +48,72 @@ const MOCK_USERS = [
 export default function AdminPage() {
   const { user } = useAuth() || {};
   const [section, setSection] = useState("overview");
+  const [applications, setApplications] = useState([]);
+  const [applicationsLoading, setApplicationsLoading] = useState(false);
+  const [applicationsError, setApplicationsError] = useState("");
 
   // TODO: re-enable admin guard before production
   // const isAdmin = user && (ADMIN_EMAILS.includes(user.email) || user.email?.endsWith("@ibxpress.com"));
+
+  useEffect(() => {
+    if (section !== "sellers") return;
+    let active = true;
+    setApplicationsLoading(true);
+    setApplicationsError("");
+    async function loadApplications() {
+      if (supabase) {
+        const { data, error } = await supabase
+          .from("seller_profiles")
+          .select("id, user_id, shop_name, description, contact_phone, application_country, application_status, is_verified, is_banned, created_at")
+          .order("created_at", { ascending: false });
+        if (!active) return;
+        if (!error) {
+          let localApplications = [];
+          try {
+            localApplications = JSON.parse(localStorage.getItem("ibx_seller_applications") || "[]");
+          } catch {}
+          setApplications(data?.length ? data : localApplications);
+          setApplicationsLoading(false);
+          return;
+        }
+        setApplicationsError(error.message);
+      }
+      try {
+        setApplications(JSON.parse(localStorage.getItem("ibx_seller_applications") || "[]"));
+      } catch {
+        setApplicationsError("Impossible de charger les candidatures.");
+      }
+      setApplicationsLoading(false);
+    }
+    loadApplications();
+    return () => { active = false; };
+  }, [section]);
+
+  async function reviewApplication(id, action) {
+    const approved = action === "approved";
+    const banned = action === "banned";
+    const updated = applications.map((application) => application.id === id
+      ? { ...application, application_status: approved ? "approved" : "rejected", is_verified: approved, is_banned: banned }
+      : application);
+    setApplications(updated);
+    localStorage.setItem("ibx_seller_applications", JSON.stringify(updated));
+    if (supabase) {
+      const { error } = await supabase
+        .from("seller_profiles")
+        .update({ application_status: approved ? "approved" : "rejected", is_verified: approved, is_banned: banned })
+        .eq("id", id);
+      if (error) setApplicationsError(error.message);
+
+      const application = applications.find((item) => item.id === id);
+      if (application?.user_id) {
+        const { error: profileError } = await supabase
+          .from("profiles")
+          .update({ role: approved ? "seller" : "buyer" })
+          .eq("id", application.user_id);
+        if (profileError) setApplicationsError(profileError.message);
+      }
+    }
+  }
 
   return (
     <MainLayout>
@@ -178,6 +254,79 @@ export default function AdminPage() {
             )}
 
             {!["overview", "users"].includes(section) && (
+              <>{section === "sellers" && (
+                <div className="bg-white rounded-2xl border border-gray-100 p-6">
+                  <h2 className="font-bold text-gray-900 mb-5">Candidatures vendeurs</h2>
+                  {applicationsLoading && <p className="text-sm text-gray-500">Chargement des candidatures...</p>}
+                  {applicationsError && <p className="text-sm text-red-600 mb-4">{applicationsError}</p>}
+                  {!applicationsLoading && !applications.length && <p className="text-sm text-gray-500">Aucune candidature trouvée.</p>}
+                  {applications.map((application) => (
+                    <div key={application.id} className="border border-gray-100 rounded-xl p-4 mb-3 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                      <div>
+                        <h3 className="font-bold text-gray-900">{application.shop_name}</h3>
+                        <p className="text-sm text-gray-500">{application.description || "Sans description"}</p>
+                        <p className="text-xs text-gray-400 mt-1">{application.application_country || "Pays non précisé"} · {application.contact_phone || "Téléphone non précisé"}</p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${application.is_banned ? "bg-red-100 text-red-700" : application.application_status === "approved" ? "bg-green-100 text-green-700" : "bg-orange-100 text-orange-700"}`}>
+                          {application.is_banned ? "Banni" : application.application_status}
+                        </span>
+                        {application.application_status === "pending" && <>
+                          <button onClick={() => reviewApplication(application.id, "approved")} className="px-3 py-2 rounded-lg bg-green-500 text-white text-xs font-bold">Approuver</button>
+                          <button onClick={() => reviewApplication(application.id, "rejected")} className="px-3 py-2 rounded-lg bg-red-50 text-red-600 text-xs font-bold">Refuser</button>
+                        </>}
+                        {application.application_status === "approved" && !application.is_banned && <>
+                          <button onClick={() => reviewApplication(application.id, "rejected")} className="px-3 py-2 rounded-lg bg-orange-50 text-orange-700 text-xs font-bold">Révoquer</button>
+                          <button onClick={() => reviewApplication(application.id, "banned")} className="px-3 py-2 rounded-lg bg-red-500 text-white text-xs font-bold">Bannir</button>
+                        </>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+            )}</>)}
+
+            {/* LIVREURS IBXpress – vérification des dossiers (§8, §30) */}
+            {section === "drivers" && (
+              <div className="flex flex-col gap-5">
+                <div className="bg-white rounded-2xl border border-gray-100 p-6">
+                  <h2 className="font-bold text-gray-900 mb-1">Dossiers livreurs</h2>
+                  <p className="text-xs text-gray-400">
+                    Examiner, approuver, demander une correction, refuser ou suspendre un livreur.
+                    Un livreur non approuvé ne peut recevoir aucune mission.
+                  </p>
+                </div>
+                <AdminDriversPanel />
+              </div>
+            )}
+
+            {/* RÉMUNÉRATIONS DES LIVREURS – §21, §30 */}
+            {section === "payouts" && (
+              <div className="flex flex-col gap-5">
+                <div className="bg-white rounded-2xl border border-gray-100 p-6">
+                  <h2 className="font-bold text-gray-900 mb-1">Rémunérations des livreurs</h2>
+                  <p className="text-xs text-gray-400">
+                    Mettre à disposition selon le délai de sécurité, enregistrer un versement réel
+                    (référence obligatoire) ou retenir avec un motif. Aucun paiement n&apos;est
+                    simulé par la plateforme.
+                  </p>
+                </div>
+                <AdminPayoutsPanel />
+              </div>
+            )}
+
+            {/* INCIDENTS & LITIGES – §23 à §26 */}
+            {section === "cases" && <AdminCasesPanel />}
+
+            {/* ADMINISTRATEURS – §30 */}
+            {section === "team" && <AdminTeamPanel />}
+
+            {/* TRANSPORTEURS & PARTENAIRES – §31 */}
+            {section === "partners" && <AdminPartnersPanel />}
+
+            {/* POINTS RELAIS – §32 */}
+            {section === "relay" && <AdminPickupPointsPanel />}
+
+            {!['overview', 'users', 'sellers', 'drivers', 'payouts', 'cases', 'partners', 'relay', 'team'].includes(section) && (
               <div className="flex flex-col items-center justify-center py-24 gap-4 bg-white rounded-2xl border border-gray-100">
                 <span className="material-icons text-5xl text-gray-300" aria-hidden="true">
                   {ADMIN_SECTIONS.find((s) => s.id === section)?.icon || "settings"}

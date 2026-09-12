@@ -3,6 +3,9 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useAuth } from "../lib/AuthContext";
 import MainLayout from "../components/layout/MainLayout";
+import SellerDeliverySettings from "../components/delivery/SellerDeliverySettings";
+import SellerShipmentsPanel from "../components/delivery/SellerShipmentsPanel";
+import SellerDeliveryTeamPanel from "../components/delivery/SellerDeliveryTeamPanel";
 
 const PRODUCT_CATEGORIES = [
   "Electronique", "Mode & Vetements", "Maison & Meubles", "Beaute & Sante",
@@ -69,6 +72,8 @@ const NAV_ITEMS = [
   { id: "overview",  icon: "dashboard",    label: "Tableau de bord" },
   { id: "products",  icon: "inventory_2",  label: "Produits"        },
   { id: "orders",    icon: "receipt_long", label: "Commandes"       },
+  { id: "shipments", icon: "local_shipping", label: "Livraisons"    },
+  { id: "delivery",  icon: "settings_suggest", label: "Param. livraison" },
   { id: "analytics", icon: "analytics",    label: "Analytics"       },
   { id: "settings",  icon: "settings",     label: "Parametres"      },
 ];
@@ -438,6 +443,33 @@ export default function SellerDashboardPage() {
               </div>
             )}
 
+            {/* SHIPMENTS – Expéditions du vendeur (§6, §29) */}
+            {activeTab === "shipments" && (
+              <div className="flex flex-col gap-6">
+                <div>
+                  <h2 className="text-xl font-extrabold text-gray-900">Livraisons</h2>
+                  <p className="text-gray-500 text-sm">
+                    Préparez, confirmez et suivez les expéditions de vos commandes.
+                  </p>
+                </div>
+                <SellerShipmentsPanel />
+              </div>
+            )}
+
+            {/* DELIVERY – Paramètres → Livraison (§2, §3, §6) */}
+            {activeTab === "delivery" && (
+              <div className="flex flex-col gap-6">
+                <div>
+                  <h2 className="text-xl font-extrabold text-gray-900">Configuration de la livraison</h2>
+                  <p className="text-gray-500 text-sm">
+                    Choisissez vos modes de livraison, vos zones desservies, vos tarifs et votre point de collecte.
+                  </p>
+                </div>
+                <SellerDeliverySettings />
+                <SellerDeliveryTeamPanel />
+              </div>
+            )}
+
             {/* ANALYTICS */}
             {activeTab === "analytics" && (
               <div className="flex flex-col gap-6">
@@ -517,76 +549,6 @@ export default function SellerDashboardPage() {
             {activeTab === "settings" && (
               <div className="flex flex-col gap-6">
 
-                {/* Informations boutique */}
-                <div className="bg-white rounded-2xl border border-gray-100 p-6">
-                  <h2 className="font-bold text-gray-900 mb-5 flex items-center gap-2">
-                    <span className="material-icons text-orange-500 text-xl" aria-hidden="true">storefront</span>
-                    Informations de la boutique
-                  </h2>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1">Nom de la boutique</label>
-                      <input className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300" value={settings.shopName || ""} onChange={e => setSettings(s => ({ ...s, shopName: e.target.value }))} />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1">Catégorie</label>
-                      <input className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300" value={settings.category || ""} onChange={e => setSettings(s => ({ ...s, category: e.target.value }))} />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-semibold text-gray-600 mb-1">Description</label>
-                      <textarea rows={3} className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300" value={settings.description || ""} onChange={e => setSettings(s => ({ ...s, description: e.target.value }))} />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Coordonnées */}
-                <div className="bg-white rounded-2xl border border-gray-100 p-6">
-                  <h2 className="font-bold text-gray-900 mb-5 flex items-center gap-2">
-                    <span className="material-icons text-orange-500 text-xl" aria-hidden="true">contact_phone</span>
-                    Coordonnées
-                  </h2>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1">Téléphone</label>
-                      <input className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300" value={settings.phone || ""} onChange={e => setSettings(s => ({ ...s, phone: e.target.value }))} />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1">Email</label>
-                      <input type="email" className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300" value={settings.email || ""} onChange={e => setSettings(s => ({ ...s, email: e.target.value }))} />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-semibold text-gray-600 mb-1">Adresse</label>
-                      <input className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300" value={settings.address || ""} onChange={e => setSettings(s => ({ ...s, address: e.target.value }))} />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Réseaux sociaux */}
-                <div className="bg-white rounded-2xl border border-gray-100 p-6">
-                  <h2 className="font-bold text-gray-900 mb-5 flex items-center gap-2">
-                    <span className="material-icons text-orange-500 text-xl" aria-hidden="true">share</span>
-                    Réseaux sociaux
-                  </h2>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1">Facebook</label>
-                      <input className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300" value={settings.facebook || ""} onChange={e => setSettings(s => ({ ...s, facebook: e.target.value }))} />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1">Instagram</label>
-                      <input className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300" value={settings.instagram || ""} onChange={e => setSettings(s => ({ ...s, instagram: e.target.value }))} />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1">TikTok</label>
-                      <input className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300" value={settings.tiktok || ""} onChange={e => setSettings(s => ({ ...s, tiktok: e.target.value }))} />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1">WhatsApp</label>
-                      <input className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300" value={settings.whatsapp || ""} onChange={e => setSettings(s => ({ ...s, whatsapp: e.target.value }))} />
-                    </div>
-                  </div>
-                </div>
-
                 {/* Notifications */}
                 <div className="bg-white rounded-2xl border border-gray-100 p-6">
                   <h2 className="font-bold text-gray-900 mb-5 flex items-center gap-2">
@@ -613,32 +575,6 @@ export default function SellerDashboardPage() {
                         </button>
                       </div>
                     ))}
-                  </div>
-                </div>
-
-                {/* Livraison */}
-                <div className="bg-white rounded-2xl border border-gray-100 p-6">
-                  <h2 className="font-bold text-gray-900 mb-5 flex items-center gap-2">
-                    <span className="material-icons text-orange-500 text-xl" aria-hidden="true">local_shipping</span>
-                    Livraison
-                  </h2>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1">Délai min (jours)</label>
-                      <input type="number" min={0} className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300" value={delivery.minDays} onChange={e => setDelivery(d => ({ ...d, minDays: e.target.value }))} />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1">Délai max (jours)</label>
-                      <input type="number" min={0} className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300" value={delivery.maxDays} onChange={e => setDelivery(d => ({ ...d, maxDays: e.target.value }))} />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1">Zones de livraison</label>
-                      <input className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300" value={delivery.zones} onChange={e => setDelivery(d => ({ ...d, zones: e.target.value }))} />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1">Livraison gratuite dès (FCFA)</label>
-                      <input type="number" min={0} className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-300" placeholder="ex: 10000" value={delivery.freeAbove} onChange={e => setDelivery(d => ({ ...d, freeAbove: e.target.value }))} />
-                    </div>
                   </div>
                 </div>
 

@@ -1,0 +1,91 @@
+/**
+ * IBXpress – Livraison : géométrie PURE (aucun réseau, testable) (§7).
+ *
+ * L'estimation « à vol d'oiseau » sert uniquement de repli lorsqu'aucun
+ * fournisseur cartographique n'est configuré. Elle est TOUJOURS identifiée
+ * comme `straight_line` : elle ne doit jamais être présentée comme un
+ * itinéraire réel ni servir à contester une mesure du fournisseur officiel.
+ */
+
+import { DELIVERY_CONFIG } from "../config";
+import type { GeoPoint, RouteEstimate } from "./types";
+
+const EARTH_RADIUS_KM = 6371.0088;
+
+function toRadians(value: number): number {
+  return (value * Math.PI) / 180;
+}
+
+export function isValidPoint(point: unknown): point is GeoPoint {
+  const candidate = point as GeoPoint | null | undefined;
+  return (
+    !!candidate &&
+    typeof candidate.lat === "number" &&
+    typeof candidate.lng === "number" &&
+    Number.isFinite(candidate.lat) &&
+    Number.isFinite(candidate.lng) &&
+    candidate.lat >= -90 &&
+    candidate.lat <= 90 &&
+    candidate.lng >= -180 &&
+    candidate.lng <= 180
+  );
+}
+
+/** Distance orthodromique (km) entre deux points, arrondie à 0,1 km. */
+export function haversineKm(from: GeoPoint, to: GeoPoint): number {
+  const dLat = toRadians(to.lat - from.lat);
+  const dLng = toRadians(to.lng - from.lng);
+  const lat1 = toRadians(from.lat);
+  const lat2 = toRadians(to.lat);
+
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return roundKm(EARTH_RADIUS_KM * c);
+}
+
+export function roundKm(km: number): number {
+  if (!Number.isFinite(km)) return 0;
+  return Math.round(km * 10) / 10;
+}
+
+export interface StraightLineOptions {
+  detourFactor?: number;
+  averageSpeedKmh?: number;
+}
+
+/**
+ * Estimation de repli : distance géométrique majorée d'un facteur de détour,
+ * durée déduite d'une vitesse moyenne. Étiquetée `straight_line`.
+ */
+export function straightLineEstimate(
+  from: GeoPoint,
+  to: GeoPoint,
+  options: StraightLineOptions = {},
+): RouteEstimate | null {
+  if (!isValidPoint(from) || !isValidPoint(to)) return null;
+
+  const detour = options.detourFactor ?? DELIVERY_CONFIG.maps.straightLineDetourFactor;
+  const speed = options.averageSpeedKmh ?? DELIVERY_CONFIG.maps.averageSpeedKmh;
+
+  const distanceKm = roundKm(haversineKm(from, to) * (detour > 0 ? detour : 1));
+  const durationMinutes =
+    speed > 0 ? Math.max(1, Math.round((distanceKm / speed) * 60)) : 0;
+
+  return {
+    distanceKm,
+    durationMinutes,
+    kind: "straight_line",
+    provider: "none",
+  };
+}
+
+/** Libellé destiné à l'interface : jamais de chiffre présenté comme exact. */
+export function describeEstimate(estimate: RouteEstimate): string {
+  if (estimate.kind === "route") {
+    return `${estimate.distanceKm} km · environ ${estimate.durationMinutes} min (itinéraire ${estimate.provider}).`;
+  }
+  return `${estimate.distanceKm} km · environ ${estimate.durationMinutes} min — estimation à vol d'oiseau (aucun fournisseur cartographique configuré).`;
+}
