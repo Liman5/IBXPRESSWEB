@@ -3,6 +3,16 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useAuth } from "../lib/AuthContext";
 import MainLayout from "../components/layout/MainLayout";
+import {
+  loadPromos as loadRemotePromos,
+  loadShop as loadRemoteShop,
+  payloadToDelivery,
+  payloadToPromo,
+  payloadToShop,
+  pushPromos,
+  saveShop as saveRemoteShop,
+  shopToPayload,
+} from "../lib/seller/shopClient";
 
 /* ─── Storage keys ─── */
 const PRODUCTS_KEY  = "ibx_seller_products";
@@ -125,6 +135,8 @@ export default function MyShopPage() {
   const [prodModal,      setProdModal]      = useState(false);
   const [prodForm,       setProdForm]       = useState({});
   const [editProdId,     setEditProdId]     = useState(null);
+  /** Motif affiché si la boutique n'a pas pu être publiée / lue côté serveur. */
+  const [remoteNotice,   setRemoteNotice]   = useState("");
 
   /* ── load from localStorage ── */
   useEffect(() => {
@@ -143,12 +155,89 @@ export default function MyShopPage() {
     setAutoFollowers(loadedSettings.sellerId ? (followsMap[loadedSettings.sellerId] || 0) : 0);
   }, []);
 
+  /**
+   * Réglages partagés : dès qu'un vendeur est connecté, la boutique et les
+   * promotions enregistrées en base (migrations 28 et 32) remplacent le cache
+   * local. Elles sont donc les mêmes sur le site et dans l'application mobile.
+   */
+  useEffect(() => {
+    if (!user?.uid) return;
+    let active = true;
+
+    const sync = async () => {
+      const shopResult = await loadRemoteShop();
+      if (!active) return;
+
+      if (!shopResult.ok) {
+        setRemoteNotice(
+          shopResult.reason === "signed_out"
+            ? ""
+            : `Boutique serveur illisible : ${shopResult.reason}`,
+        );
+        return;
+      }
+
+      const remoteShop = shopResult.data?.shop;
+      if (remoteShop) {
+        setShop(payloadToShop(remoteShop, DEFAULT_SHOP));
+        setDelivery(payloadToDelivery(remoteShop, DEFAULT_DELIVERY));
+      }
+
+      const promosResult = await loadRemotePromos();
+      if (!active || !promosResult.ok) return;
+      setPromos((promosResult.data?.promos ?? []).map(payloadToPromo));
+    };
+
+    void sync();
+    return () => { active = false; };
+  }, [user?.uid]);
+
   /* ── persist helpers ── */
   const saveSettings = (s) => { setSettings(s); localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); };
-  const saveShop     = (sh) => { setShop(sh);   localStorage.setItem(SHOP_KEY,      JSON.stringify(sh)); };
+  const saveShop     = (sh) => { setShop(sh);   localStorage.setItem(SHOP_KEY,      JSON.stringify(sh)); void syncShop(sh); };
   const saveDelivery = (d) => { setDelivery(d); localStorage.setItem("ibx_seller_delivery", JSON.stringify(d)); };
   const saveProducts = (p)  => { setProducts(p); localStorage.setItem(PRODUCTS_KEY, JSON.stringify(p)); };
-  const savePromos   = (pr) => { setPromos(pr);  localStorage.setItem(PROMOS_KEY,   JSON.stringify(pr)); };
+
+  /**
+   * Promotions : enregistrées localement PUIS publiées sur le serveur (création,
+   * mise à jour, suppression). Sans session, la modification reste locale et la
+   * page le signale explicitement.
+   */
+  const savePromos   = (pr) => {
+    const previous = [...promos];
+    setPromos(pr);
+    localStorage.setItem(PROMOS_KEY, JSON.stringify(pr));
+
+    if (!user?.uid) {
+      setRemoteNotice("Connectez-vous pour publier vos promotions : elles ne sont pour l'instant que sur cet appareil.");
+      return;
+    }
+
+    void pushPromos(previous, pr).then((result) => {
+      if (!result.ok) {
+        setRemoteNotice(`Promotions non publiées : ${result.reason}`);
+        return;
+      }
+      setRemoteNotice("");
+      setPromos([...pr]);
+    });
+  };
+
+  /** Envoi des réglages de la vitrine vers le serveur (partagés avec le mobile). */
+  const syncShop = async (sh) => {
+    if (!user?.uid) {
+      setRemoteNotice("Connectez-vous pour publier votre boutique : ces réglages ne sont pour l'instant que sur cet appareil.");
+      return false;
+    }
+
+    const result = await saveRemoteShop(shopToPayload({ shop: sh, settings, delivery }));
+    if (!result.ok) {
+      setRemoteNotice(`Boutique non publiée : ${result.reason}`);
+      return false;
+    }
+    setRemoteNotice("");
+    return true;
+  };
 
   const handleSave = () => { setSaved(true); setTimeout(() => setSaved(false), 2500); };
 
@@ -433,6 +522,12 @@ export default function MyShopPage() {
 
       {/* ══ Page ══ */}
       <div className="max-w-7xl mx-auto px-4 py-8">
+        {remoteNotice && (
+          <div className="flex items-center gap-2 bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-3 text-sm mb-6">
+            <span className="material-icons text-base" aria-hidden="true">info</span>
+            {remoteNotice}
+          </div>
+        )}
         {/* Header */}
         <div className="flex items-center justify-between mb-8 flex-wrap gap-4">
           <div className="flex items-center gap-3">
@@ -450,12 +545,12 @@ export default function MyShopPage() {
               <span className="material-icons text-base" aria-hidden="true">preview</span>
               Aperçu client
             </button>
-            <button onClick={() => { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); localStorage.setItem(SHOP_KEY, JSON.stringify(shop)); handleSave(); }}
+            <button onClick={() => { saveSettings(settings); saveShop(shop); saveDelivery(delivery); handleSave(); }}
               className="flex items-center gap-2 px-5 py-2.5 bg-orange-500 text-white font-bold rounded-xl hover:bg-orange-600 transition-colors">
               <span className="material-icons text-base" aria-hidden="true">save</span>
               Enregistrer
             </button>
-            {saved && <span className="flex items-center gap-1 text-green-600 text-sm font-semibold self-center"><span className="material-icons text-base">check_circle</span>Enregistré !</span>}
+            {saved && <span className="flex items-center gap-1 text-green-600 text-sm font-semibold self-center"><span className="material-icons text-base">check_circle</span>{user?.uid ? "Publié sur le site et le mobile !" : "Enregistré sur cet appareil !"}</span>}
           </div>
         </div>
 

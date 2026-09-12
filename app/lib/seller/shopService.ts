@@ -29,6 +29,10 @@ export interface ShopSettingsView {
   country: string | null;
   countryCode: string;
   verified: boolean;
+  /** Produits mis en avant sur la vitrine (migration 32). */
+  featuredIds: string[];
+  /** Collections nommées de la boutique (migration 32). */
+  collections: Array<{ name: string; productIds: string[] }>;
   deliveryMinDays: number | null;
   deliveryMaxDays: number | null;
   deliveryZones: string | null;
@@ -88,6 +92,17 @@ export function mapShopRow(row: Row): ShopSettingsView {
     country: text(row.country, 80),
     countryCode: String(row.country_code ?? "TG"),
     verified: row.verified === true,
+    featuredIds: Array.isArray(row.featured_ids) ? (row.featured_ids as string[]) : [],
+    collections: Array.isArray(row.collections)
+      ? (row.collections as Array<{ name?: unknown; productIds?: unknown }>)
+          .filter((item) => item !== null && typeof item === "object")
+          .map((item) => ({
+            name: typeof item.name === "string" ? item.name : "",
+            productIds: Array.isArray(item.productIds)
+              ? (item.productIds as string[]).filter((id) => typeof id === "string")
+              : [],
+          }))
+      : [],
     deliveryMinDays: integer(row.delivery_min_days),
     deliveryMaxDays: integer(row.delivery_max_days),
     deliveryZones: text(row.delivery_zones, 300),
@@ -155,13 +170,39 @@ export function validateShopSettings(payload: unknown): ShopValidation {
   const theme = text(body.theme, 20) ?? "orange";
   if (!(SHOP_THEMES as readonly string[]).includes(theme)) errors.push("Thème de couleur inconnu.");
 
-  const countryCode = (text(body.countryCode, 2) ?? "TG").toUpperCase();
+  // Le code pays est validé AVANT toute troncature : « TGO » doit être refusé,
+  // pas silencieusement réduit à « TG ».
+  const rawCountryCode = typeof body.countryCode === "string" ? body.countryCode.trim() : "TG";
+  const countryCode = rawCountryCode.toUpperCase();
   if (!/^[A-Z]{2}$/.test(countryCode)) errors.push("Code pays invalide (2 lettres).");
 
   const photos = Array.isArray(body.shopPhotos)
     ? (body.shopPhotos as unknown[])
         .filter((item): item is string => typeof item === "string")
         .slice(0, 6)
+    : [];
+
+  const uuidRe = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+  const featuredIds = Array.isArray(body.featuredIds)
+    ? (body.featuredIds as unknown[])
+        .filter((item): item is string => typeof item === "string" && uuidRe.test(item))
+        .slice(0, 60)
+    : [];
+
+  const collections = Array.isArray(body.collections)
+    ? (body.collections as unknown[])
+        .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
+        .slice(0, 20)
+        .map((item) => ({
+          name: typeof item.name === "string" ? item.name.trim().slice(0, 80) : "",
+          productIds: Array.isArray(item.productIds)
+            ? (item.productIds as unknown[])
+                .filter((id): id is string => typeof id === "string" && uuidRe.test(id))
+                .slice(0, 60)
+            : [],
+        }))
+        .filter((item) => item.name.length > 0)
     : [];
 
   const payments: Record<string, boolean> = {};
@@ -173,29 +214,40 @@ export function validateShopSettings(payload: unknown): ShopValidation {
 
   if (errors.length > 0) return { ok: false, errors };
 
-  return {
-    ok: true,
-    errors: [],
-    value: {
-      banner_url: text(body.bannerUrl, 500),
-      tagline: text(body.tagline, 120) ?? "Bienvenue dans ma boutique",
-      theme,
-      tiktok_url: text(body.tiktokUrl, 500),
-      is_live: body.isLive === true,
-      location: text(body.location, 200),
-      location_url: text(body.locationUrl, 500),
-      shop_photos: photos,
-      payments,
-      response_time: text(body.responseTime, 60),
-      country: text(body.country, 80),
-      country_code: countryCode,
-      delivery_min_days: integer(body.deliveryMinDays),
-      delivery_max_days: integer(body.deliveryMaxDays),
-      delivery_zones: text(body.deliveryZones, 300),
-      free_delivery_above: num(body.freeDeliveryAbove),
-      notes: text(body.notes, 1000),
-    },
-  };
+  /**
+   * MISE À JOUR PARTIELLE : seules les clés réellement envoyées sont écrites.
+   * Sans cela, le site (qui n'envoie pas `notes`) écraserait les notes saisies
+   * depuis le mobile, et le mobile écraserait les collections et les produits
+   * mis en avant définis sur le site.
+   */
+  const has = (key: string) => Object.prototype.hasOwnProperty.call(body, key);
+  const value: Record<string, unknown> = {};
+
+  if (has("bannerUrl")) value.banner_url = text(body.bannerUrl, 500);
+  if (has("tagline")) value.tagline = text(body.tagline, 120) ?? "Bienvenue dans ma boutique";
+  if (has("theme")) value.theme = theme;
+  if (has("tiktokUrl")) value.tiktok_url = text(body.tiktokUrl, 500);
+  if (has("isLive")) value.is_live = body.isLive === true;
+  if (has("location")) value.location = text(body.location, 200);
+  if (has("locationUrl")) value.location_url = text(body.locationUrl, 500);
+  if (has("shopPhotos")) value.shop_photos = photos;
+  if (has("payments")) value.payments = payments;
+  if (has("featuredIds")) value.featured_ids = featuredIds;
+  if (has("collections")) value.collections = collections;
+  if (has("responseTime")) value.response_time = text(body.responseTime, 60);
+  if (has("country")) value.country = text(body.country, 80);
+  if (has("countryCode")) value.country_code = countryCode;
+  if (has("deliveryMinDays")) value.delivery_min_days = integer(body.deliveryMinDays);
+  if (has("deliveryMaxDays")) value.delivery_max_days = integer(body.deliveryMaxDays);
+  if (has("deliveryZones")) value.delivery_zones = text(body.deliveryZones, 300);
+  if (has("freeDeliveryAbove")) value.free_delivery_above = num(body.freeDeliveryAbove);
+  if (has("notes")) value.notes = text(body.notes, 1000);
+
+  if (Object.keys(value).length === 0) {
+    return { ok: false, errors: ["Aucun réglage reconnu dans la requête."] };
+  }
+
+  return { ok: true, errors: [], value };
 }
 
 export interface PromoValidation {

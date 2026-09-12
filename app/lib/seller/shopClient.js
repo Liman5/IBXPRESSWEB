@@ -1,0 +1,192 @@
+"use client";
+
+/**
+ * IBXpress – client de la boutique du vendeur (`/my-shop`).
+ *
+ * Ces réglages vivaient uniquement dans le `localStorage` du navigateur : la
+ * vitrine était perdue au vidage du cache et invisible depuis l'application
+ * mobile. Ils sont maintenant synchronisés avec `seller_shop_settings` et
+ * `seller_promos` (migrations 28 et 32) via les routes serveur :
+ *   GET/POST   /api/seller/shop
+ *   GET/POST   /api/seller/promos   (DELETE ?promoId=…)
+ *
+ * Le `localStorage` reste utilisé comme cache local : si le vendeur n'est pas
+ * connecté, la page fonctionne exactement comme avant (et le signale).
+ */
+
+import { supabase } from "../supabaseClient";
+
+const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+async function authHeaders() {
+  if (!supabase) return null;
+  const { data } = await supabase.auth.getSession();
+  const token = data?.session?.access_token ?? null;
+  if (!token) return null;
+  return { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
+}
+
+async function call(path, options = {}) {
+  const headers = await authHeaders();
+  if (!headers) return { ok: false, reason: "signed_out" };
+
+  try {
+    const response = await fetch(path, { ...options, headers });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || !payload?.ok) {
+      return { ok: false, reason: payload?.error || `HTTP ${response.status}` };
+    }
+    return { ok: true, data: payload };
+  } catch {
+    return { ok: false, reason: "Serveur injoignable" };
+  }
+}
+
+/* ───────────────────────── Vitrine : correspondance ───────────────────────── */
+
+export function shopToPayload({ shop, settings, delivery }) {
+  const photos = (shop.shopPhotos || []).filter(
+    (item) => typeof item === "string" && item.length > 0,
+  );
+
+  return {
+    bannerUrl: shop.banner || null,
+    tagline: shop.tagline || "Bienvenue dans ma boutique",
+    theme: shop.theme || "orange",
+    tiktokUrl: shop.tiktokUrl || null,
+    isLive: shop.isLive === true,
+    location: shop.location || null,
+    locationUrl: shop.locationUrl || null,
+    shopPhotos: photos.slice(0, 6),
+    payments: shop.payments || {},
+    responseTime: shop.responseTime || null,
+    country: shop.country || settings?.country || null,
+    countryCode: (settings?.countryCode || "TG").toUpperCase(),
+    // Les identifiants NON UUID (produits de démonstration locaux) sont ignorés
+    // par le serveur : ils restent visibles localement, jamais inventés en base.
+    featuredIds: (shop.featured || []).filter((id) => UUID_RE.test(id)),
+    collections: (shop.collections || []).map((collection) => ({
+      name: collection.name,
+      productIds: (collection.productIds || []).filter((id) => UUID_RE.test(id)),
+    })),
+    deliveryMinDays: delivery?.minDays ?? null,
+    deliveryMaxDays: delivery?.maxDays ?? null,
+    deliveryZones: delivery?.zones || null,
+    freeDeliveryAbove:
+      delivery?.freeAbove === "" || delivery?.freeAbove === undefined
+        ? null
+        : Number(delivery.freeAbove),
+  };
+}
+
+/** Réglages serveur → objet `shop` local (l'interface n'a pas besoin de changer). */
+export function payloadToShop(remote, defaults) {
+  return {
+    ...defaults,
+    banner: remote.bannerUrl || "",
+    tagline: remote.tagline || defaults.tagline,
+    theme: remote.theme || defaults.theme,
+    featured: remote.featuredIds || [],
+    collections: remote.collections || [],
+    tiktokUrl: remote.tiktokUrl || "",
+    isLive: remote.isLive === true,
+    location: remote.location || "",
+    locationUrl: remote.locationUrl || "",
+    shopPhotos:
+      Array.isArray(remote.shopPhotos) && remote.shopPhotos.length > 0
+        ? remote.shopPhotos
+        : defaults.shopPhotos,
+    payments:
+      remote.payments && Object.keys(remote.payments).length > 0
+        ? remote.payments
+        : defaults.payments,
+    responseTime: remote.responseTime || defaults.responseTime,
+    country: remote.country || "",
+    verified: remote.verified === true,
+  };
+}
+
+export function payloadToDelivery(remote, defaults) {
+  return {
+    minDays: remote.deliveryMinDays ?? defaults.minDays,
+    maxDays: remote.deliveryMaxDays ?? defaults.maxDays,
+    zones: remote.deliveryZones || "",
+    freeAbove: remote.freeDeliveryAbove === null ? "" : String(remote.freeDeliveryAbove),
+  };
+}
+
+
+/* ─────────────────────────── Promotions ─────────────────────────── */
+
+export function promoToPayload(promo) {
+  return {
+    promoType: promo.type || "flash",
+    label: promo.label || "",
+    discount: Number(promo.discount) || 0,
+    code: promo.code ? String(promo.code).toUpperCase() : null,
+    minOrder: Number(promo.minOrder) || 0,
+    productIds: (promo.productIds || []).filter((id) => UUID_RE.test(id)),
+    endDate: promo.endDate || null,
+    isActive: promo.active !== false,
+  };
+}
+
+export function payloadToPromo(row) {
+  return {
+    id: row.id,
+    remoteId: row.id,
+    type: row.promoType || "flash",
+    label: row.label || "",
+    discount: row.discount ?? 0,
+    code: row.code || "",
+    minOrder: row.minOrder ?? 0,
+    productIds: row.productIds || [],
+    endDate: row.endDate || "",
+    active: row.isActive !== false,
+  };
+}
+
+export async function loadShop() {
+  return call("/api/seller/shop", { method: "GET" });
+}
+
+export async function saveShop(payload) {
+  return call("/api/seller/shop", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function loadPromos() {
+  return call("/api/seller/promos", { method: "GET" });
+}
+
+/**
+ * Synchronise la liste locale avec le serveur : créations, mises à jour et
+ * suppressions. La liste locale est enrichie des identifiants serveur, pour que
+ * les enregistrements suivants soient des mises à jour (jamais des doublons).
+ */
+export async function pushPromos(previous, next) {
+  const keptRemoteIds = new Set();
+
+  for (const promo of next) {
+    const result = await call("/api/seller/promos", {
+      method: "POST",
+      body: JSON.stringify({ ...promoToPayload(promo), promoId: promo.remoteId ?? null }),
+    });
+
+    if (!result.ok) return { ok: false, reason: result.reason };
+    const promoId = result.data?.promoId ?? promo.remoteId ?? null;
+    if (promoId) {
+      promo.remoteId = promoId;
+      keptRemoteIds.add(promoId);
+    }
+  }
+
+  for (const promo of previous) {
+    if (promo.remoteId && !keptRemoteIds.has(promo.remoteId)) {
+      await call(`/api/seller/promos?promoId=${encodeURIComponent(promo.remoteId)}`, {
+        method: "DELETE",
+      });
+    }
+  }
+
+  return { ok: true };
+}

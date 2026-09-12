@@ -80,6 +80,7 @@ prisma/sql/28_seller_shop.sql              -- boutique du vendeur : vitrine + pr
 prisma/sql/29_seller_application_guard.sql  -- candidatures vendeurs : interdiction de s'auto-approuver (§33)
 prisma/sql/30_contact_messages.sql          -- messages de contact réellement enregistrés
 prisma/sql/31_push_tokens.sql               -- jetons push des appareils mobiles (API Expo Push)
+prisma/sql/32_shop_collections.sql          -- collections et produits mis en avant de la boutique
 ```
 
 Notes :
@@ -1088,6 +1089,18 @@ configuration est donc **la même sur le site et sur l'application**.
 > À faire (non automatisable ici) : `app/my-shop/page.jsx` continue d'utiliser le `localStorage`.
 > Le branchement du site sur ces deux routes est volontairement laissé à une étape ultérieure pour
 > ne pas modifier le comportement actuel de la page sans validation.
+
+**MISE À JOUR — la page `/my-shop` est désormais branchée.** Elle charge la boutique et les
+promotions depuis ces routes dès qu'un vendeur est connecté (`app/lib/seller/shopClient.js`),
+et publie les enregistrements côté serveur :
+- le `localStorage` est conservé comme **cache local** ; sans session, la page fonctionne comme
+  avant et affiche un bandeau « Connectez-vous pour publier votre boutique » ;
+- `featured` (produits mis en avant) et `collections` sont conservés en base grâce à la
+  **migration 32** — sans ces colonnes, rebrancher la page les aurait fait disparaître ;
+- la validation de `/api/seller/shop` est désormais **partielle** : seules les clés réellement
+  envoyées sont écrites. C'est indispensable pour que le site et l'application mobile ne
+  s'écrasent pas mutuellement (le site n'envoie pas `notes`, le mobile n'envoie pas
+  `collections`). Six tests unitaires couvrent cette règle (`tests/seller/shopService.test.ts`).
 
 ### Vérification
 
