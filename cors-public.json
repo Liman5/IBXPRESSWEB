@@ -1,0 +1,16 @@
+[
+  {
+    "AllowedOrigins": [
+      "http://localhost:3000",
+      "http://127.0.0.1:3000",
+      "http://localhost:8081",
+      "https://ibxpress.com",
+      "https://www.ibxpress.com",
+      "https://ibxpress.vercel.app"
+    ],
+    "AllowedMethods": ["GET", "HEAD", "PUT"],
+    "AllowedHeaders": ["*"],
+    "ExposeHeaders": ["ETag", "Content-Length", "Content-Type", "Last-Modified"],
+    "MaxAgeSeconds": 3600
+  }
+]
