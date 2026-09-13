@@ -14,7 +14,15 @@
 
 import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../../lib/http";
 import { createServiceClient, requireUser } from "../../../lib/supabaseServer";
-import { STORAGE_SCOPES, objectKeyBelongsTo, removeFile, verifyUploadedFile } from "../../../lib/storage";
+import {
+  STORAGE_BUCKETS,
+  STORAGE_SCOPES,
+  analyzeStoredUrl,
+  objectKeyBelongsTo,
+  publicUrlFor,
+  removeFile,
+  verifyUploadedFile,
+} from "../../../lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -31,8 +39,45 @@ export async function GET(request: Request): Promise<Response> {
 
     if (error) return jsonError(500, `Lecture du profil impossible : ${error.message}`);
 
+    const stored = typeof data?.avatar_url === "string" ? data.avatar_url : null;
+
+    /**
+     * RÉPARATION AUTOMATIQUE.
+     *
+     * Une URL signée (ou un point d'accès S3) s'affiche quelques minutes puis
+     * cesse de fonctionner : c'est le symptôme « la photo disparaît après
+     * rechargement ». On recalcule donc l'URL PERMANENTE à partir de la clé
+     * d'objet déduite du chemin, et on corrige la valeur en base une fois pour
+     * toutes. Le fichier lui-même n'est jamais touché.
+     */
+    let avatarUrl = stored;
+    const analysis = stored ? analyzeStoredUrl(stored) : null;
+
+    if (analysis && analysis.kind !== "public_permanent" && analysis.objectKey) {
+      const belongsToUser = objectKeyBelongsTo(analysis.objectKey, {
+        scope: STORAGE_SCOPES.PROFILE_AVATAR,
+        resourceId: user.id,
+      });
+      const canonical = belongsToUser
+        ? publicUrlFor(STORAGE_BUCKETS.PUBLIC, analysis.objectKey)
+        : null;
+
+      if (canonical) {
+        avatarUrl = canonical;
+        const { error: repairError } = await supabase
+          .from("profiles")
+          .update({ avatar_url: canonical })
+          .eq("id", user.id);
+        if (repairError) {
+          console.error("[profile] réparation de l'URL de la photo:", repairError.message);
+        }
+      }
+    }
+
     return jsonOk({
-      avatarUrl: typeof data?.avatar_url === "string" ? data.avatar_url : null,
+      avatarUrl,
+      repaired: avatarUrl !== stored,
+      storedKind: analysis?.kind ?? null,
       fullName: data?.full_name ?? null,
       email: data?.email ?? user.email ?? null,
     });
@@ -64,6 +109,22 @@ export async function POST(request: Request): Promise<Response> {
       return jsonError(
         503,
         "CLOUDFLARE_R2_PUBLIC_URL n'est pas configurée : l'URL publique de la photo ne peut pas être calculée.",
+      );
+    }
+
+    /**
+     * GARDE-FOU : on n'enregistre JAMAIS en base une URL qui expirera.
+     * Une URL signée ou pointant vers le point d'accès S3 fonctionne quelques
+     * minutes puis casse (image invisible après rechargement) : on refuse la
+     * valeur et on explique quoi corriger.
+     */
+    const urlAnalysis = analyzeStoredUrl(stored.publicUrl);
+    if (urlAnalysis.kind !== "public_permanent") {
+      return jsonError(
+        503,
+        urlAnalysis.kind === "signed"
+          ? "CLOUDFLARE_R2_PUBLIC_URL contient une signature (URL temporaire) : utilisez le domaine public permanent du bucket, sinon la photo disparaîtra."
+          : "CLOUDFLARE_R2_PUBLIC_URL n'est pas un domaine public exploitable (point d'accès S3 ou valeur invalide) : renseignez le domaine public du bucket (r2.dev ou cdn.ibxpress.com).",
       );
     }
 

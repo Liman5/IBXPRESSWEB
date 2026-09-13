@@ -20,13 +20,33 @@ export default function AvatarUploader({
   name,
   size = 80,
   onUploaded,
+  onRefresh,
 }) {
   const inputRef = useRef(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [preview, setPreview] = useState("");
+  const [failed, setFailed] = useState(false);
+  const [retried, setRetried] = useState(false);
 
   const shown = preview || url || "";
+
+  /**
+   * Si l'image ne se charge plus (URL expirée, bucket non public…), on demande une
+   * URL fraîche au serveur UNE seule fois, puis on affiche un message clair au lieu
+   * d'un cadre vide.
+   */
+  async function handleImageError() {
+    setFailed(true);
+    if (retried || !onRefresh) return;
+    setRetried(true);
+
+    const fresh = await onRefresh();
+    if (fresh) {
+      setPreview(fresh);
+      setFailed(false);
+    }
+  }
 
   async function handleFile(file) {
     setError("");
@@ -79,7 +99,12 @@ export default function AvatarUploader({
       >
         {shown ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={shown} alt={name || "Photo de profil"} className="w-full h-full object-cover" />
+          <img
+            src={shown}
+            alt={name || "Photo de profil"}
+            className="w-full h-full object-cover"
+            onError={() => void handleImageError()}
+          />
         ) : (
           initials
         )}
@@ -96,6 +121,12 @@ export default function AvatarUploader({
       <span className="text-[11px] text-orange-100">
         {busy ? "Envoi…" : "Changer la photo"}
       </span>
+      {failed && !preview && (
+        <span className="text-[11px] text-red-100 font-semibold max-w-[140px] text-center">
+          Photo indisponible. Vérifiez le domaine public du stockage, puis
+          <span className="underline"> /api/storage/diagnose</span>.
+        </span>
+      )}
       {error && <span className="text-[11px] text-red-100 font-semibold">{error}</span>}
     </div>
   );

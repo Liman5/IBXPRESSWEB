@@ -94,6 +94,17 @@ export default function ProfilePage() {
             initials={initials}
             name={user?.displayName}
             onUploaded={(next) => setAvatarUrl(next || "")}
+            onRefresh={async () => {
+              try {
+                const response = await fetch("/api/profile/avatar", { cache: "no-store" });
+                const payload = await response.json().catch(() => null);
+                const fresh = payload?.data?.avatarUrl ?? "";
+                if (fresh) setAvatarUrl(fresh);
+                return fresh;
+              } catch {
+                return "";
+              }
+            }}
           />
           <div className="text-center sm:text-left flex-1">
             <h1 className="text-2xl font-extrabold">{user?.displayName || (user ? "Utilisateur" : "Visiteur")}</h1>

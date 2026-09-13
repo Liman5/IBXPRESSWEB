@@ -27,6 +27,13 @@ export {
 } from "./config";
 
 export {
+  analyzeStoredUrl,
+  stripQuery,
+  type StoredUrlAnalysis,
+  type StoredUrlKind,
+} from "./urlHealth";
+
+export {
   STORAGE_SCOPES,
   type SignedFileUrl,
   type StorageScope,

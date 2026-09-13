@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import {
   STORAGE_BUCKETS,
   STORAGE_SCOPES,
+  analyzeStoredUrl,
   buildObjectKey,
   bucketForScope,
   expectedPrefix,
@@ -198,6 +199,34 @@ test("§5 – le bucket privé n'est jamais remplacé par le bucket public", () 
     id: STORAGE_BUCKETS.PRIVATE,
     name: "ibxpress-private",
   });
+});
+
+test("§9 – une URL signée est détectée : elle ne doit jamais aller en base", () => {
+  // URL signée typique d'un stockage objet : elle EXPIRE.
+  const signed = analyzeStoredUrl(
+    "https://pub-abc123.r2.dev/avatars/u1/photo.jpg?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=deadbeef&X-Amz-Date=20260101T100000Z&X-Amz-Expires=300",
+  );
+  assert.equal(signed.kind, "signed");
+  assert.equal(signed.objectKey, "avatars/u1/photo.jpg");
+  assert.ok(signed.expiresAt, "la date d'expiration est déduite de la signature");
+
+  // Point d'accès S3 : exige une signature, donc non affichable.
+  const s3 = analyzeStoredUrl(
+    "https://account.r2.cloudflarestorage.com/ibxpress/products/p1/images/a.jpg",
+  );
+  assert.equal(s3.kind, "s3_endpoint");
+  assert.equal(s3.objectKey, "ibxpress/products/p1/images/a.jpg");
+
+  // URL publique permanente : le cas attendu.
+  const permanent = analyzeStoredUrl("https://cdn.ibxpress.com/avatars/u1/photo.jpg");
+  assert.equal(permanent.kind, "public_permanent");
+  assert.equal(permanent.objectKey, "avatars/u1/photo.jpg");
+  assert.equal(permanent.expiresAt, null);
+
+  // Valeurs inutilisables.
+  assert.equal(analyzeStoredUrl(null).kind, "invalid");
+  assert.equal(analyzeStoredUrl("").kind, "invalid");
+  assert.equal(analyzeStoredUrl("pas-une-url").kind, "invalid");
 });
 
 test("§9 – la photo de profil va dans le dossier de l'utilisateur", () => {
