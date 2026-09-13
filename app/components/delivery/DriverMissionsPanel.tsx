@@ -29,11 +29,24 @@ import {
   type DeliveryStatus,
 } from "../../lib/delivery/constants";
 import { MISSION_RISK_LABELS, type MissionRiskLevel } from "../../lib/delivery/missionVisibility";
+import { DELIVERY_STATUS } from "../../lib/delivery/constants";
 import type {
   DriverMissionRespondResponse,
   DriverMissionsResponse,
   DriverMissionView,
 } from "../../lib/delivery/apiTypes";
+
+/**
+ * §6/§20.5 – états pendant lesquels le livreur peut encore libérer la mission.
+ * Après la collecte, le colis est chez lui : c'est un retour (§16).
+ */
+const RELEASABLE_STATUSES: string[] = [
+  DELIVERY_STATUS.DRIVER_ASSIGNED,
+  DELIVERY_STATUS.DRIVER_ACCEPTED,
+  DELIVERY_STATUS.DRIVER_EN_ROUTE_TO_PICKUP,
+  DELIVERY_STATUS.DRIVER_ARRIVED_PICKUP,
+  DELIVERY_STATUS.PICKUP_VERIFICATION,
+];
 
 const RISK_STYLES: Record<string, string> = {
   low: "bg-green-100 text-green-700",
@@ -134,6 +147,38 @@ export default function DriverMissionsPanel() {
       action === "accept"
         ? "Mission acceptée. Récupérez le colis chez le vendeur : le code de collecte arrive avec la Phase 5."
         : "Mission refusée et retirée de votre liste.",
+    );
+    await load();
+  }
+
+  /**
+   * §6/§20.5 – le livreur ne peut plus assurer la collecte. La mission repart
+   * dans le pool : l'affectation précédente reste dans l'historique et un
+   * événement est écrit côté serveur.
+   */
+  async function release(missionId: string) {
+    setBusyId(missionId);
+    setError("");
+    setInfo("");
+
+    const result = await deliveryApiFetch<DriverMissionsResponse>(
+      `/api/delivery/driver/missions/${missionId}/release`,
+      {
+        method: "POST",
+        body: JSON.stringify({ reason: reasons[missionId]?.trim() || null }),
+      },
+    );
+
+    setBusyId(null);
+
+    if (!result.ok) {
+      setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
+      await load();
+      return;
+    }
+
+    setInfo(
+      "Mission libérée et immédiatement reproposée aux autres livreurs. L'affectation reste dans l'historique.",
     );
     await load();
   }
@@ -369,6 +414,29 @@ export default function DriverMissionsPanel() {
 
                 <DriverPickupControls view={view} onChanged={load} />
                 <DriverDeliveryControls view={view} onChanged={load} />
+
+                {/* §6/§20.5 – libération possible uniquement AVANT la collecte. */}
+                {RELEASABLE_STATUSES.includes(mission.status) && (
+                  <div className="mt-3 pt-3 border-t border-orange-100 flex flex-col sm:flex-row gap-2">
+                    <input
+                      value={reasons[mission.id] ?? ""}
+                      onChange={(event) =>
+                        setReasons((current) => ({ ...current, [mission.id]: event.target.value }))
+                      }
+                      placeholder="Motif (ex : véhicule en panne)"
+                      className="flex-1 border border-orange-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-orange-400"
+                    />
+                    <button
+                      type="button"
+                      disabled={busyId === mission.id}
+                      onClick={() => release(mission.id)}
+                      className="shrink-0 text-xs font-bold px-4 py-2 rounded-xl bg-white border border-orange-300 text-orange-700 hover:bg-orange-50 disabled:opacity-50"
+                    >
+                      {busyId === mission.id ? "Libération…" : "Je ne peux plus récupérer le colis"}
+                    </button>
+                  </div>
+                )}
+
                 <MissionIssuePanel missionId={mission.id} />
               </div>
             );

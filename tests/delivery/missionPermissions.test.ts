@@ -174,3 +174,81 @@ test("la validation d'un devis exige un montant positif et l'état « créée »
     false,
   );
 });
+
+/* ───────── §6/§20.5 – libération d'une affectation (réattribution) ───────── */
+
+test("seul le livreur affecté (ou IBXpress) peut libérer une mission", () => {
+  const releaseContext = () =>
+    context({
+      status: DELIVERY_STATUS.DRIVER_ACCEPTED,
+      targetStatus: DELIVERY_STATUS.REASSIGNMENT_REQUIRED,
+    });
+
+  assert.equal(
+    canPerformMissionAction(MISSION_ACTORS.DRIVER, MISSION_ACTIONS.RELEASE, releaseContext()).allowed,
+    true,
+  );
+  assert.equal(
+    canPerformMissionAction(MISSION_ACTORS.ADMIN, MISSION_ACTIONS.RELEASE, releaseContext()).allowed,
+    true,
+  );
+
+  // Ni l'acheteur ni le vendeur ne peuvent retirer une mission à un livreur.
+  for (const actor of [MISSION_ACTORS.BUYER, MISSION_ACTORS.SELLER]) {
+    assert.equal(
+      canPerformMissionAction(actor, MISSION_ACTIONS.RELEASE, releaseContext()).allowed,
+      false,
+    );
+  }
+});
+
+test("la libération est possible avant la collecte, jamais après", () => {
+  const releaseContext = (status: string) =>
+    context({
+      status: status as MissionActionContext["status"],
+      targetStatus: DELIVERY_STATUS.REASSIGNMENT_REQUIRED,
+    });
+
+  for (const status of [
+    DELIVERY_STATUS.DRIVER_ASSIGNED,
+    DELIVERY_STATUS.DRIVER_ACCEPTED,
+    DELIVERY_STATUS.DRIVER_EN_ROUTE_TO_PICKUP,
+    DELIVERY_STATUS.DRIVER_ARRIVED_PICKUP,
+    DELIVERY_STATUS.PICKUP_VERIFICATION,
+  ]) {
+    assert.equal(
+      canPerformMissionAction(MISSION_ACTORS.DRIVER, MISSION_ACTIONS.RELEASE, releaseContext(status))
+        .allowed,
+      true,
+      `libération attendue autorisée depuis ${status}`,
+    );
+  }
+
+  // Après la collecte, le colis est chez le livreur : circuit de retour (§16).
+  for (const status of [
+    DELIVERY_STATUS.PICKED_UP,
+    DELIVERY_STATUS.IN_TRANSIT,
+    DELIVERY_STATUS.DRIVER_ARRIVED_DELIVERY,
+    DELIVERY_STATUS.DELIVERED,
+  ]) {
+    const decision = canPerformMissionAction(
+      MISSION_ACTORS.DRIVER,
+      MISSION_ACTIONS.RELEASE,
+      releaseContext(status),
+    );
+    assert.equal(decision.allowed, false, `libération interdite depuis ${status}`);
+    assert.match(decision.reason ?? "", /collecté|retour/i);
+  }
+});
+
+test("une mission sans livreur affecté n'est pas libérable", () => {
+  const decision = canPerformMissionAction(MISSION_ACTORS.DRIVER, MISSION_ACTIONS.RELEASE, {
+    status: DELIVERY_STATUS.WAITING_FOR_DRIVER,
+    requiresQuote: false,
+    deliveryFee: 2000,
+    targetStatus: DELIVERY_STATUS.REASSIGNMENT_REQUIRED,
+  });
+
+  assert.equal(decision.allowed, false);
+});
+

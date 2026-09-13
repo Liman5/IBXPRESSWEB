@@ -243,6 +243,13 @@ export const DELIVERY_EVENT_TYPES = {
   DRIVER_ASSIGNED: "DRIVER_ASSIGNED",
   DRIVER_ACCEPTED: "DRIVER_ACCEPTED",
   DRIVER_REJECTED: "DRIVER_REJECTED",
+  /**
+   * §6/§20.5 – le livreur affecté ne peut plus assurer la collecte : la mission
+   * repart dans le pool. L'affectation précédente reste dans `delivery_offers`.
+   */
+  REASSIGNMENT_REQUIRED: "REASSIGNMENT_REQUIRED",
+  /** La mission est remise à disposition des livreurs (après réattribution). */
+  MISSION_REQUEUED: "MISSION_REQUEUED",
   DRIVER_EN_ROUTE: "DRIVER_EN_ROUTE",
   DRIVER_ARRIVED_PICKUP: "DRIVER_ARRIVED_PICKUP",
   PICKUP_CODE_FAILED: "PICKUP_CODE_FAILED",

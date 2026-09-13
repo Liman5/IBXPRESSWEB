@@ -301,3 +301,57 @@ export async function declineDriverMission(
   return mapDeliveryOrderRow(row);
 }
 
+/**
+ * §6 / §20.5 – le livreur affecté ne peut plus assurer la collecte.
+ *
+ * Deux étapes atomiques en base, jamais un simple effacement de `driver_id` :
+ *   1. `delivery_release_assignment` → statut `reassignment_required`, le livreur
+ *      est détaché, la ligne acceptée de `delivery_offers` est conservée avec la
+ *      date et le motif de libération, événement `REASSIGNMENT_REQUIRED` ;
+ *   2. `delivery_requeue_mission` → la mission repart immédiatement dans le pool
+ *      (`waiting_for_driver`) et redevient visible des autres livreurs,
+ *      événement `MISSION_REQUEUED`.
+ *
+ * Refus après collecte : le colis est déjà chez le livreur, cela relève du
+ * circuit de retour (§16), pas d'une réattribution.
+ */
+export async function releaseDriverMission(
+  supabase: ServiceClient,
+  params: { missionId: string; driverId: string; actorId?: string | null; reason: string | null },
+): Promise<{ released: DeliveryOrder; requeued: DeliveryOrder | null }> {
+  const { data, error } = await supabase.rpc("delivery_release_assignment", {
+    p_delivery_id: params.missionId,
+    p_driver_id: params.driverId,
+    p_actor_id: params.actorId ?? null,
+    p_reason: params.reason,
+  });
+
+  if (error) {
+    throw translateRpcError(
+      error.message,
+      "La mission n'a pas pu être libérée. Actualisez la liste et réessayez.",
+    );
+  }
+
+  const releasedRow = firstRow(data);
+  if (!releasedRow) throw new HttpError(500, "La libération de la mission n'a pas abouti.");
+  const released = mapDeliveryOrderRow(releasedRow);
+
+  // Re-diffusion immédiate : sans elle, la mission resterait bloquée en
+  // `reassignment_required` et aucun livreur ne pourrait la reprendre.
+  const { data: requeueData, error: requeueError } = await supabase.rpc("delivery_requeue_mission", {
+    p_delivery_id: params.missionId,
+    p_actor_id: params.actorId ?? null,
+    p_actor_type: "driver",
+  });
+
+  if (requeueError) {
+    // La libération a réussi : on signale le blocage sans la perdre.
+    console.error("[delivery-api] requeue:", requeueError.message);
+    return { released, requeued: null };
+  }
+
+  const requeuedRow = firstRow(requeueData);
+  return { released, requeued: requeuedRow ? mapDeliveryOrderRow(requeuedRow) : null };
+}
+

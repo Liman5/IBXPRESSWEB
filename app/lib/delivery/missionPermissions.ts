@@ -32,6 +32,11 @@ export const MISSION_ACTIONS = {
   CONFIRM: "confirm",
   CANCEL: "cancel",
   VALIDATE_QUOTE: "validate_quote",
+  /**
+   * §6/§20.5 – libération d'une affectation : le livreur affecté ne peut plus
+   * assurer la collecte, la mission repart dans le pool.
+   */
+  RELEASE: "release",
 } as const;
 
 export type MissionAction = (typeof MISSION_ACTIONS)[keyof typeof MISSION_ACTIONS];
@@ -65,6 +70,18 @@ const CANCEL_ALLOWED_STATUSES: Record<MissionActor, readonly DeliveryStatus[]> =
   driver: [],
   system: [S.CREATED, S.WAITING_FOR_DRIVER, S.DRIVER_ASSIGNED, S.DRIVER_ACCEPTED],
 };
+
+/**
+ * §6/§20.5 – états pendant lesquels une affectation peut encore être libérée.
+ * Le colis N'A PAS encore été remis au livreur : la réattribution est possible.
+ */
+const RELEASABLE_STATUSES: readonly DeliveryStatus[] = [
+  S.DRIVER_ASSIGNED,
+  S.DRIVER_ACCEPTED,
+  S.DRIVER_EN_ROUTE_TO_PICKUP,
+  S.DRIVER_ARRIVED_PICKUP,
+  S.PICKUP_VERIFICATION,
+];
 
 /**
  * Décide si `actor` peut exécuter `action` sur la mission décrite par `context`.
@@ -118,6 +135,23 @@ export function canPerformMissionAction(
       const amount = context.quoteAmount ?? null;
       if (amount === null || !Number.isFinite(amount) || amount <= 0) {
         return denied("Le montant du devis doit être supérieur à 0.");
+      }
+      return ALLOWED;
+    }
+
+    case MISSION_ACTIONS.RELEASE: {
+      // Seul le livreur affecté (ou IBXpress pour débloquer) peut libérer.
+      if (actor !== MISSION_ACTORS.DRIVER && actor !== MISSION_ACTORS.ADMIN) {
+        return denied("Seul le livreur affecté ou IBXpress peut libérer cette mission.");
+      }
+      // Après la collecte, le colis est chez le livreur : c'est un retour (§16).
+      if (!RELEASABLE_STATUSES.includes(context.status)) {
+        return denied(
+          "Le colis a déjà été collecté : déclarez un incident ou un retour au lieu d'une réattribution.",
+        );
+      }
+      if (!canTransition(context.status, S.REASSIGNMENT_REQUIRED)) {
+        return denied(`Transition interdite : ${context.status} → reassignment_required.`);
       }
       return ALLOWED;
     }
