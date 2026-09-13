@@ -81,6 +81,8 @@ prisma/sql/29_seller_application_guard.sql  -- candidatures vendeurs : interdict
 prisma/sql/30_contact_messages.sql          -- messages de contact réellement enregistrés
 prisma/sql/31_push_tokens.sql               -- jetons push des appareils mobiles (API Expo Push)
 prisma/sql/32_shop_collections.sql          -- collections et produits mis en avant de la boutique
+prisma/sql/33_addresses_position.sql        -- position GPS exacte des adresses de livraison
+prisma/sql/34_addresses_contact.sql         -- nom et téléphone du destinataire
 ```
 
 Notes :
