@@ -201,6 +201,82 @@ export async function deleteProductMedia(
 }
 
 /**
+ * Supprime un produit ET ses fichiers stockés dans le bucket public R2.
+ *
+ * ORDRE VOLONTAIRE — la base est la source de vérité :
+ *   1. les clés d'objet sont relevées avant toute modification ;
+ *   2. la ligne produit est supprimée (les lignes `product_media` partent en
+ *      cascade) ; si la base refuse, AUCUN fichier n'est touché ;
+ *   3. les fichiers sont ensuite retirés du bucket.
+ *
+ * Un produit déjà commandé ne peut pas être supprimé : `order_items.product_id`
+ * est en `ON DELETE RESTRICT`, l'historique des commandes doit rester intact.
+ * Le message le dit clairement et propose de masquer le produit.
+ */
+export async function deleteProductWithMedia(
+  supabase: ServiceClient,
+  params: { productId: string; sellerId: string },
+): Promise<{ deleted: boolean; filesRemoved: number; filesFailed: number }> {
+  // 1. Le produit doit appartenir au vendeur connecté (sinon 404).
+  await loadOwnedProduct(supabase, { productId: params.productId, sellerId: params.sellerId });
+
+  const media = await listProductMedia(supabase, params.productId);
+  const objectKeys = media
+    .filter((item) => item.mediaType === "image" || item.mediaType === "video")
+    .map((item) => item.objectKey)
+    .filter((key) => objectKeyBelongsTo(key, { scope: STORAGE_SCOPES.PRODUCT_IMAGE, resourceId: params.productId }) ||
+      objectKeyBelongsTo(key, { scope: STORAGE_SCOPES.PRODUCT_VIDEO, resourceId: params.productId }));
+
+  // 2. Suppression en base (cascade sur product_media).
+  const { data, error } = await supabase
+    .from("products")
+    .delete()
+    .eq("id", params.productId)
+    .eq("seller_id", params.sellerId)
+    .select("id");
+
+  if (error) {
+    const message = String(error.message ?? "");
+    if (error.code === "23503" || /foreign key|violates/i.test(message)) {
+      throw new HttpError(
+        409,
+        "Ce produit figure dans des commandes : il ne peut pas être supprimé car l'historique des commandes doit rester intact. Masquez-le à la place (statut « masqué »).",
+      );
+    }
+    throw new HttpError(500, `Suppression du produit impossible : ${message}`);
+  }
+
+  if (!data || data.length === 0) {
+    throw new HttpError(404, "Produit introuvable.");
+  }
+
+  // 3. Nettoyage du stockage : uniquement après le succès de la base.
+  let filesRemoved = 0;
+  let filesFailed = 0;
+  for (const objectKey of objectKeys) {
+    try {
+      await removeFile({ bucket: "public", objectKey });
+      filesRemoved += 1;
+    } catch (cleanupError) {
+      filesFailed += 1;
+      console.error(
+        "[products] nettoyage R2:",
+        objectKey,
+        cleanupError instanceof Error ? cleanupError.message : cleanupError,
+      );
+    }
+  }
+
+  if (filesFailed > 0) {
+    console.error(
+      `[products] ${filesFailed} fichier(s) du produit ${params.productId} n'ont pas pu être supprimés du stockage.`,
+    );
+  }
+
+  return { deleted: true, filesRemoved, filesFailed };
+}
+
+/**
  * Resynchronise les colonnes historiques du produit à partir des médias :
  *   image_url  ← première image
  *   images     ← toutes les images (ordre d'affichage)

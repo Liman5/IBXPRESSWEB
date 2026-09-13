@@ -15,6 +15,7 @@ import {
   STORAGE_SCOPES,
   buildObjectKey,
   bucketForScope,
+  expectedPrefix,
   isKnownScope,
   isSafeObjectKey,
   objectKeyBelongsTo,
@@ -197,4 +198,34 @@ test("§5 – le bucket privé n'est jamais remplacé par le bucket public", () 
     id: STORAGE_BUCKETS.PRIVATE,
     name: "ibxpress-private",
   });
+});
+
+test("§7 – le nettoyage d'un produit ne touche jamais les fichiers d'un autre", () => {
+  const otherProduct = "22222222-3333-4444-8555-666666666666";
+
+  // Les images ET la vidéo d'un produit partagent le préfixe de ce produit :
+  // le nettoyage peut donc les identifier sans ambiguïté.
+  const image = `products/${PRODUCT_ID}/images/${FILE_ID}.jpg`;
+  const video = `products/${PRODUCT_ID}/videos/${FILE_ID}.mp4`;
+
+  for (const key of [image, video]) {
+    assert.equal(
+      objectKeyBelongsTo(key, { scope: STORAGE_SCOPES.PRODUCT_IMAGE, resourceId: PRODUCT_ID }) ||
+        objectKeyBelongsTo(key, { scope: STORAGE_SCOPES.PRODUCT_VIDEO, resourceId: PRODUCT_ID }),
+      true,
+    );
+
+    // …et ne sont PAS considérés comme appartenant à un autre produit.
+    assert.equal(
+      objectKeyBelongsTo(key, { scope: STORAGE_SCOPES.PRODUCT_IMAGE, resourceId: otherProduct }) ||
+        objectKeyBelongsTo(key, { scope: STORAGE_SCOPES.PRODUCT_VIDEO, resourceId: otherProduct }),
+      false,
+    );
+  }
+
+  // Les préfixes de dossiers sont bien distincts entre deux produits.
+  assert.notEqual(
+    expectedPrefix({ scope: STORAGE_SCOPES.PRODUCT_IMAGE, resourceId: PRODUCT_ID }),
+    expectedPrefix({ scope: STORAGE_SCOPES.PRODUCT_IMAGE, resourceId: otherProduct }),
+  );
 });

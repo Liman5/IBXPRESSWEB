@@ -150,3 +150,46 @@ Document privé  : URL signée temporaire (CORS requis)
 ```
 
 Voir `README_STORAGE.md` pour l'architecture complète du stockage.
+
+---
+
+## 6. Supprimer un produit ou un fichier : **aucune règle CORS à ajouter**
+
+Question fréquente : « faut-il ajouter `DELETE` au CORS pour que les vendeurs
+puissent supprimer leurs produits ? »
+
+**Non.** Le CORS ne concerne que les requêtes émises **par le navigateur vers le
+bucket**. Or les suppressions de fichiers ne sont **jamais** faites par le
+navigateur : elles sont exécutées **par le serveur IBXpress**, avec les clés
+d'accès S3 (`CLOUDFLARE_R2_ACCESS_KEY_ID` / `SECRET_ACCESS_KEY`). Un appel
+serveur n'envoie pas d'en-tête `Origin` : le CORS ne s'applique donc pas et
+**n'est pas nécessaire**.
+
+La suppression d'un produit suit ce chemin :
+
+```
+Vendeur (site web ou mobile)
+   │  DELETE /api/seller/products/{productId}      ← requête vers l'API IBXpress
+   ▼
+API IBXpress
+   │  1. vérifie la session et la PROPRIÉTÉ du produit
+   │  2. supprime la ligne produit (les lignes product_media partent en cascade)
+   │  3. supprime les fichiers du bucket public R2 (appel S3 côté serveur)
+   ▼
+   │  refus si le produit figure dans une commande (l'historique doit rester intact)
+   ▼
+R2  DeleteObject  ← appel serveur : AUCUN CORS requis
+```
+
+**Pourquoi ne pas l'ajouter quand même ?** Ajouter `DELETE` (ou `POST`) à
+`AllowedMethods` autoriserait un navigateur à tenter des suppressions directes sur
+le bucket. Comme les seules écritures autorisées le sont par URL présignée, cela
+n'apporte aucune fonctionnalité supplémentaire tout en élargissant inutilement la
+surface d'attaque. On garde donc `GET`, `HEAD` et `PUT` uniquement.
+
+| Besoin | Mécanisme réel | `DELETE` dans le CORS ? |
+|---|---|---|
+| Supprimer une image d'un produit | API (`DELETE /api/seller/products/{id}/media`) → suppression R2 côté serveur | non |
+| Supprimer un produit et ses médias | API (`DELETE /api/seller/products/{id}`) → suppression R2 côté serveur | non |
+| Remplacer un document livreur | API (multipart) → ancien fichier retiré côté serveur | non |
+| Supprimer son compte / ses données | support IBXpress (procédure) → suppression côté serveur | non |

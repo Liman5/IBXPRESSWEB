@@ -161,3 +161,34 @@ export async function deleteProductMediaFile(productId, mediaId) {
     return { ok: false, reason: "Serveur injoignable." };
   }
 }
+
+/**
+ * Suppression complète d'un produit : la ligne en base ET ses fichiers dans le
+ * bucket public R2 (aucun fichier orphelin). Un produit déjà commandé est refusé
+ * par le serveur avec un message explicite.
+ */
+export async function deleteProductFile(productId) {
+  const headers = await authHeaders();
+  if (!headers) return { ok: false, reason: "Connectez-vous." };
+
+  try {
+    const response = await fetch(`/api/seller/products/${productId}`, {
+      method: "DELETE",
+      headers,
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || !payload?.ok) {
+      return {
+        ok: false,
+        reason: payload?.error || `Suppression refusée (HTTP ${response.status})`,
+      };
+    }
+    return {
+      ok: true,
+      filesRemoved: payload.data?.filesRemoved ?? 0,
+      warning: payload.data?.warning ?? null,
+    };
+  } catch {
+    return { ok: false, reason: "Serveur injoignable." };
+  }
+}
