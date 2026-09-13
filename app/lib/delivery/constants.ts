@@ -71,6 +71,13 @@ export const DELIVERY_STATUS = {
   DRIVER_EN_ROUTE_TO_PICKUP: "driver_en_route_to_pickup",
   DRIVER_ARRIVED_PICKUP: "driver_arrived_pickup",
   PICKUP_VERIFICATION: "pickup_verification",
+  /**
+   * §6/§20.5 – le livreur affecté ne peut pas assurer la collecte (indisponible,
+   * abandon, empêchement). La mission repart dans le pool : la nouvelle
+   * affectation est enregistrée dans `delivery_offers`, l'ancienne reste dans
+   * l'historique (aucun écrasement de `driver_id` sans trace).
+   */
+  REASSIGNMENT_REQUIRED: "reassignment_required",
   PICKED_UP: "picked_up",
   IN_TRANSIT: "in_transit",
   DRIVER_ARRIVED_DELIVERY: "driver_arrived_delivery",
@@ -112,6 +119,7 @@ export const DELIVERY_STATUS_LABELS: Record<DeliveryStatus, string> = {
   returned_to_seller: "Retourné au vendeur",
   disputed: "En litige",
   incident: "Incident",
+  reassignment_required: "Réattribution nécessaire",
   suspended: "Suspendue",
 };
 
@@ -138,8 +146,26 @@ export const DELIVERY_STATUS_SPEC_CODES: Record<DeliveryStatus, string> = {
   returned_to_seller: "RETURNED_TO_SELLER",
   disputed: "DISPUTED",
   incident: "INCIDENT",
+  reassignment_required: "REASSIGNMENT_REQUIRED",
   suspended: "SUSPENDED",
 };
+
+/**
+ * États dans lesquels une mission est « vivante » pour le livreur affecté.
+ * `reassignment_required` en est exclu : le livreur n'est plus responsable de
+ * cette mission tant qu'elle n'a pas été réaffectée.
+ */
+export const ACTIVE_DELIVERY_STATUSES: readonly DeliveryStatus[] = [
+  DELIVERY_STATUS.DRIVER_ASSIGNED,
+  DELIVERY_STATUS.DRIVER_ACCEPTED,
+  DELIVERY_STATUS.DRIVER_EN_ROUTE_TO_PICKUP,
+  DELIVERY_STATUS.DRIVER_ARRIVED_PICKUP,
+  DELIVERY_STATUS.PICKUP_VERIFICATION,
+  DELIVERY_STATUS.PICKED_UP,
+  DELIVERY_STATUS.IN_TRANSIT,
+  DELIVERY_STATUS.DRIVER_ARRIVED_DELIVERY,
+  DELIVERY_STATUS.DELIVERY_VERIFICATION,
+];
 
 /** États finaux : plus aucune transition n'est autorisée. */
 export const TERMINAL_DELIVERY_STATUSES: readonly DeliveryStatus[] = [

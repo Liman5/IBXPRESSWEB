@@ -120,3 +120,56 @@ test("tous les statuts connus sont déclarés dans la machine d'état", () => {
   }
   assert.equal(isDeliveryStatus("statut_inconnu"), false);
 });
+
+/* ─────────────── Réattribution (§6, §20.5) ─────────────── */
+
+test("un livreur qui ne peut plus collecter bascule en réattribution", () => {
+  // Avant la remise du colis, la réattribution est autorisée.
+  assert.equal(
+    canTransition(DELIVERY_STATUS.DRIVER_ASSIGNED, DELIVERY_STATUS.REASSIGNMENT_REQUIRED),
+    true,
+  );
+  assert.equal(
+    canTransition(DELIVERY_STATUS.DRIVER_ACCEPTED, DELIVERY_STATUS.REASSIGNMENT_REQUIRED),
+    true,
+  );
+  assert.equal(
+    canTransition(DELIVERY_STATUS.DRIVER_ARRIVED_PICKUP, DELIVERY_STATUS.REASSIGNMENT_REQUIRED),
+    true,
+  );
+});
+
+test("la mission réattribuée repart dans le pool sans sauter la collecte", () => {
+  // Retour au pool : une nouvelle affectation peut être proposée.
+  assert.equal(
+    canTransition(DELIVERY_STATUS.REASSIGNMENT_REQUIRED, DELIVERY_STATUS.WAITING_FOR_DRIVER),
+    true,
+  );
+  // Aucun colis n'a été remis : impossible de prétendre qu'il est collecté.
+  assert.equal(
+    canTransition(DELIVERY_STATUS.REASSIGNMENT_REQUIRED, DELIVERY_STATUS.PICKED_UP),
+    false,
+  );
+  assert.equal(
+    canTransition(DELIVERY_STATUS.REASSIGNMENT_REQUIRED, DELIVERY_STATUS.DELIVERED),
+    false,
+  );
+});
+
+test("après collecte, on ne réattribue plus : c'est un retour", () => {
+  assert.equal(
+    canTransition(DELIVERY_STATUS.PICKED_UP, DELIVERY_STATUS.REASSIGNMENT_REQUIRED),
+    false,
+  );
+  assert.equal(
+    canTransition(DELIVERY_STATUS.IN_TRANSIT, DELIVERY_STATUS.REASSIGNMENT_REQUIRED),
+    false,
+  );
+});
+
+test("la réattribution exige toujours une trace et reste non terminale", () => {
+  assert.equal(isTerminalStatus(DELIVERY_STATUS.REASSIGNMENT_REQUIRED), false);
+  assert.equal(canTransition(DELIVERY_STATUS.REASSIGNMENT_REQUIRED, DELIVERY_STATUS.INCIDENT), true);
+  assert.equal(canTransition(DELIVERY_STATUS.REASSIGNMENT_REQUIRED, DELIVERY_STATUS.CANCELLED), true);
+});
+

@@ -33,7 +33,7 @@ export const DELIVERY_TRANSITIONS: Record<DeliveryStatus, readonly DeliveryStatu
 
   waiting_for_driver: [S.DRIVER_ASSIGNED, S.SUSPENDED, S.CANCELLED, S.FAILED],
 
-  driver_assigned: [S.DRIVER_ACCEPTED, S.WAITING_FOR_DRIVER, S.CANCELLED, S.FAILED],
+  driver_assigned: [S.DRIVER_ACCEPTED, S.WAITING_FOR_DRIVER, S.REASSIGNMENT_REQUIRED, S.CANCELLED, S.FAILED],
 
   /**
    * Le livreur peut se rendre directement chez le vendeur (l'état « en route »
@@ -44,15 +44,25 @@ export const DELIVERY_TRANSITIONS: Record<DeliveryStatus, readonly DeliveryStatu
     S.DRIVER_EN_ROUTE_TO_PICKUP,
     S.DRIVER_ARRIVED_PICKUP,
     S.WAITING_FOR_DRIVER,
+    S.REASSIGNMENT_REQUIRED,
     S.INCIDENT,
     S.FAILED,
   ],
 
-  driver_en_route_to_pickup: [S.DRIVER_ARRIVED_PICKUP, S.INCIDENT, S.FAILED],
+  driver_en_route_to_pickup: [S.DRIVER_ARRIVED_PICKUP, S.REASSIGNMENT_REQUIRED, S.INCIDENT, S.FAILED],
 
-  driver_arrived_pickup: [S.PICKUP_VERIFICATION, S.INCIDENT, S.FAILED],
+  driver_arrived_pickup: [S.PICKUP_VERIFICATION, S.REASSIGNMENT_REQUIRED, S.INCIDENT, S.FAILED],
 
-  pickup_verification: [S.PICKED_UP, S.DRIVER_ARRIVED_PICKUP, S.INCIDENT, S.FAILED],
+  pickup_verification: [S.PICKED_UP, S.DRIVER_ARRIVED_PICKUP, S.REASSIGNMENT_REQUIRED, S.INCIDENT, S.FAILED],
+
+  /**
+   * §6/§20.5 – le livreur affecté ne peut plus assurer la collecte. La mission
+   * repart dans le pool (`waiting_for_driver`) ; l'affectation précédente reste
+   * dans `delivery_offers` (aucun `driver_id` écrasé sans trace).
+   * L'état ne peut PAS mener directement à `picked_up` : le colis n'a jamais été
+   * remis, aucune preuve de collecte n'existe.
+   */
+  reassignment_required: [S.WAITING_FOR_DRIVER, S.INCIDENT, S.CANCELLED, S.FAILED],
 
   picked_up: [S.IN_TRANSIT, S.RETURN_REQUIRED, S.INCIDENT, S.FAILED],
 

@@ -21,6 +21,12 @@ import {
   type DriverProfileField,
 } from "../../../../lib/delivery/driverWorkflow";
 import { isDriverStatus } from "../../../../lib/delivery/driverWorkflow";
+import {
+  ALL_DRIVER_DOCUMENT_TYPES,
+  DRIVER_DOCUMENT_LABELS,
+  OPTIONAL_DRIVER_DOCUMENTS,
+  REQUIRED_DRIVER_DOCUMENTS,
+} from "../../../../lib/delivery/driverDocuments";
 import { validateDriverContactInput } from "../../../../lib/delivery/validation";
 
 export const dynamic = "force-dynamic";
@@ -51,6 +57,25 @@ export async function GET(request: Request): Promise<Response> {
       canUploadDocuments: canDriverUploadDocuments(status),
       canSubmitApplication: canDriverSubmitApplication(status),
       activeForMissions: isDriverActiveForMissions(status),
+      /**
+       * Politique documentaire exposée telle quelle : l'application mobile
+       * affiche ainsi EXACTEMENT la même liste que le site (une seule source de
+       * vérité, aucun doublon de règle métier côté client).
+       */
+      requiredDocuments: REQUIRED_DRIVER_DOCUMENTS.map((docType) => ({
+        docType,
+        label: DRIVER_DOCUMENT_LABELS[docType],
+        required: true,
+      })),
+      optionalDocuments: OPTIONAL_DRIVER_DOCUMENTS.map((docType) => ({
+        docType,
+        label: DRIVER_DOCUMENT_LABELS[docType],
+        required: false,
+      })),
+      allDocumentTypes: ALL_DRIVER_DOCUMENT_TYPES.map((docType) => ({
+        docType,
+        label: DRIVER_DOCUMENT_LABELS[docType],
+      })),
     });
   } catch (error) {
     return handleApiError(error);
