@@ -38,6 +38,8 @@ export default function DriverDashboardPage() {
   const [unauthorized, setUnauthorized] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  /** Sections de l'espace livreur : les documents ont leur propre onglet. */
+  const [tab, setTab] = useState<"accueil" | "missions" | "documents" | "gains">("accueil");
 
   const load = useCallback(async () => {
     setError("");
@@ -174,6 +176,34 @@ export default function DriverDashboardPage() {
           </div>
         )}
 
+        <div className="flex gap-1 bg-gray-100 rounded-2xl p-1 overflow-x-auto">
+          {[
+            { id: "accueil", label: "Accueil", icon: "dashboard" },
+            { id: "missions", label: "Missions", icon: "delivery_dining" },
+            { id: "documents", label: "Documents", icon: "folder_shared" },
+            { id: "gains", label: "Gains", icon: "payments" },
+          ].map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id as typeof tab)}
+              className={`flex-1 shrink-0 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-bold transition-colors ${
+                tab === item.id ? "bg-white text-gray-900 shadow-sm" : "text-gray-500 hover:text-gray-700"
+              }`}
+            >
+              <span className="material-icons text-base" aria-hidden="true">{item.icon}</span>
+              {item.label}
+              {item.id === "documents" && me.missingDocuments.length > 0 && (
+                <span className="text-[10px] font-extrabold bg-orange-500 text-white px-1.5 py-0.5 rounded-full">
+                  {me.missingDocuments.length}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+
+        {tab === "accueil" && (
+          <>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="bg-white rounded-2xl border border-gray-100 p-5">
             <p className="text-xs text-gray-500 mb-1">Niveau</p>
@@ -245,16 +275,20 @@ export default function DriverDashboardPage() {
             Les informations de véhicule se modifient depuis la page de candidature.
           </p>
         </div>
+          </>
+        )}
 
-        <DriverDocumentsPanel
-          documents={me.documents}
-          canUpload={me.canUploadDocuments}
-          onChanged={load}
-        />
+        {tab === "missions" && <DriverMissionsPanel />}
 
-        <DriverMissionsPanel />
+        {tab === "documents" && (
+          <DriverDocumentsPanel
+            documents={me.documents}
+            canUpload={me.canUploadDocuments}
+            onChanged={load}
+          />
+        )}
 
-        <DriverEarningsPanel />
+        {tab === "gains" && <DriverEarningsPanel />}
       </div>
     </MainLayout>
   );

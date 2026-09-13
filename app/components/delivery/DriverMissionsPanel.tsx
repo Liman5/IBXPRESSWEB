@@ -19,6 +19,8 @@ import DriverPickupControls from "./DriverPickupControls";
 import DriverLocationTracker from "./DriverLocationTracker";
 import DriverDeliveryControls from "./DriverDeliveryControls";
 import MissionIssuePanel from "./MissionIssuePanel";
+import MissionRadar from "./MissionRadar";
+import MissionAcceptDialog from "./MissionAcceptDialog";
 import { deliveryApiFetch, formatApiDetails } from "../../lib/delivery/clientApi";
 import {
   DELIVERY_MODE_LABELS,
@@ -52,6 +54,11 @@ export default function DriverMissionsPanel() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  /** Mission ouverte dans la fenêtre de confirmation. */
+  const [selected, setSelected] = useState<DriverMissionView | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  /** Missions apparues lors du dernier rafraîchissement (mise en évidence). */
+  const [newIds, setNewIds] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     setError("");
@@ -72,6 +79,32 @@ export default function DriverMissionsPanel() {
   useEffect(() => {
     load();
   }, [load]);
+
+  /**
+   * Surveillance des missions : tant que le livreur est approuvé ET disponible,
+   * la page interroge le serveur régulièrement. C'est ce qui fait « apparaître »
+   * une mission dans le radar — le serveur reste seul juge (§11, §33). Aucune
+   * interrogation n'a lieu si le livreur n'est pas disponible.
+   */
+  useEffect(() => {
+    if (!data?.activeForMissions || !data.isAvailable) return;
+
+    const interval = setInterval(() => {
+      void load();
+    }, 20000);
+
+    return () => clearInterval(interval);
+  }, [data?.activeForMissions, data?.isAvailable, load]);
+
+  /** Met en évidence les missions qui viennent d'apparaître. */
+  useEffect(() => {
+    const available = data?.available ?? [];
+    if (available.length === 0) return;
+
+    setNewIds(available.map((view) => view.mission.id));
+    const timer = setTimeout(() => setNewIds([]), 2600);
+    return () => clearTimeout(timer);
+  }, [data?.available]);
 
   async function respond(missionId: string, action: "accept" | "decline") {
     setBusyId(missionId);
@@ -175,6 +208,20 @@ export default function DriverMissionsPanel() {
         />
       )}
 
+      {!loading && data && data.activeForMissions && (
+        <div className="mt-4">
+          <MissionRadar
+            missions={data.available}
+            searching={data.isAvailable === true}
+            newIds={newIds}
+            onSelect={(view) => {
+              setSelected(view);
+              setConfirmOpen(true);
+            }}
+          />
+        </div>
+      )}
+
       {!loading && data && (
         <div className="flex flex-col gap-3 mt-4">
           <p className="text-xs font-bold text-gray-700">
@@ -241,10 +288,13 @@ export default function DriverMissionsPanel() {
                   <button
                     type="button"
                     disabled={busyId === mission.id || !data.isAvailable}
-                    onClick={() => respond(mission.id, "accept")}
+                    onClick={() => {
+                      setSelected(view);
+                      setConfirmOpen(true);
+                    }}
                     className="shrink-0 text-xs font-bold px-4 py-2 rounded-xl bg-orange-500 text-white hover:bg-orange-600 disabled:opacity-50"
                   >
-                    {busyId === mission.id ? "Traitement…" : "Accepter la mission"}
+                    {busyId === mission.id ? "Traitement…" : "Voir et accepter"}
                   </button>
                   <button
                     type="button"
@@ -325,6 +375,31 @@ export default function DriverMissionsPanel() {
           })}
         </div>
       )}
+
+      <MissionAcceptDialog
+        view={selected}
+        open={confirmOpen}
+        busy={selected !== null && busyId === selected.mission.id}
+        declineReason={selected ? (reasons[selected.mission.id] ?? "") : ""}
+        onDeclineReasonChange={(value) => {
+          if (!selected) return;
+          setReasons((current) => ({ ...current, [selected.mission.id]: value }));
+        }}
+        onClose={() => setConfirmOpen(false)}
+        onConfirm={async () => {
+          if (!selected) return;
+          const missionId = selected.mission.id;
+          setConfirmOpen(false);
+          await respond(missionId, "accept");
+        }}
+        onDecline={async () => {
+          if (!selected) return;
+          const missionId = selected.mission.id;
+          setConfirmOpen(false);
+          await respond(missionId, "decline");
+        }}
+      />
+
     </div>
   );
 }
