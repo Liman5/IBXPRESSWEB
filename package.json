@@ -13,6 +13,8 @@
     "dev:all": "concurrently \"npm:dev\" \"cross-env PORT=4001 npm --prefix server run start\""
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1131.0",
+    "@aws-sdk/s3-request-presigner": "^3.1131.0",
     "@mdx-js/react": "^3.1.0",
     "@supabase/supabase-js": "^2.116.0",
     "axios": "^1.11.0",

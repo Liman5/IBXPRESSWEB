@@ -1,0 +1,165 @@
+/**
+ * IBXpress – Stockage : autorisation d'upload (§12).
+ *
+ * POST /api/storage/uploads
+ *   { scope, resourceId?, mimeType, sizeBytes }
+ *   → { ticket: { bucket, objectKey, uploadUrl, headers, publicUrl, … } }
+ *
+ * Le client envoie ensuite le fichier DIRECTEMENT au stockage avec `uploadUrl`
+ * (PUT) : le contenu ne transite pas par Next.js. Aucune écriture en base n'est
+ * faite ici : l'enregistrement est vérifié dans un second appel
+ * (`/api/seller/products/{id}/media`, etc.), qui relit la taille réelle du
+ * fichier dans R2.
+ *
+ * SÉCURITÉ : le bucket est imposé par la politique du scope ; le propriétaire est
+ * toujours déduit de la session (jamais du corps de la requête).
+ */
+
+import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../../lib/http";
+import { createServiceClient, requireDriver, requireSeller, requireUser } from "../../../lib/supabaseServer";
+import {
+  STORAGE_SCOPES,
+  getStorageStatus,
+  isKnownScope,
+  prepareUpload,
+  validateProductVideo,
+  type StorageScope,
+} from "../../../lib/storage";
+import { loadOwnedProduct } from "../../../lib/products/productMediaService";
+import { loadSellerIdForUser } from "../../../lib/delivery/missionService";
+import { HttpError } from "../../../lib/http";
+
+export const dynamic = "force-dynamic";
+
+/** Scopes réservés au vendeur, au livreur ou à l'administration. */
+const SELLER_SCOPES: StorageScope[] = [
+  STORAGE_SCOPES.PRODUCT_IMAGE,
+  STORAGE_SCOPES.PRODUCT_VIDEO,
+  STORAGE_SCOPES.SHOP_BANNER,
+  STORAGE_SCOPES.SHOP_LOGO,
+  STORAGE_SCOPES.SHOP_GALLERY,
+  STORAGE_SCOPES.SELLER_AVATAR,
+  STORAGE_SCOPES.SELLER_DOCUMENT,
+];
+const DRIVER_SCOPES: StorageScope[] = [
+  STORAGE_SCOPES.DRIVER_DOCUMENT,
+  STORAGE_SCOPES.ORDER_PROOF,
+];
+
+export async function GET(): Promise<Response> {
+  // État du stockage : sert au front pour afficher ce qui manque (sans secret).
+  return jsonOk({ storage: getStorageStatus() });
+}
+
+export async function POST(request: Request): Promise<Response> {
+  try {
+    const payload = await readJsonBody(request);
+    const scope = payload.scope;
+
+    if (!isKnownScope(scope)) {
+      return jsonError(400, "Type de fichier non géré.");
+    }
+
+    const mimeType = typeof payload.mimeType === "string" ? payload.mimeType : "";
+    const sizeBytes = Number(payload.sizeBytes);
+
+    // Vidéo produit : la limite de 30 secondes est vérifiée AVANT de signer.
+    if (scope === STORAGE_SCOPES.PRODUCT_VIDEO) {
+      const video = validateProductVideo({
+        mimeType,
+        sizeBytes,
+        durationSeconds: payload.durationSeconds,
+      });
+      if (!video.ok) return jsonError(400, "Vidéo refusée.", video.errors);
+    }
+
+    const supabase = createServiceClient();
+
+    // ── Propriétaire déduit de la SESSION, jamais du corps de la requête ──────
+    let resourceId: string;
+    let slug: string | null = null;
+
+    if (SELLER_SCOPES.includes(scope)) {
+      const seller = await requireSeller(request);
+
+      if (scope === STORAGE_SCOPES.PRODUCT_IMAGE || scope === STORAGE_SCOPES.PRODUCT_VIDEO) {
+        const productId = typeof payload.productId === "string" ? payload.productId : "";
+        // Le produit doit appartenir au vendeur connecté.
+        await loadOwnedProduct(supabase, { productId, sellerId: seller.sellerId });
+        resourceId = productId;
+      } else {
+        // Bannière, logo, galerie, avatar, document vendeur : dossier du vendeur.
+        resourceId = seller.sellerId;
+      }
+    } else if (DRIVER_SCOPES.includes(scope)) {
+      const driver = await requireDriver(request);
+      resourceId = driver.driverId;
+    } else if (scope === STORAGE_SCOPES.DISPUTE_FILE) {
+      // Pièces jointes d'un litige : réservées aux PARTIES de la livraison
+      // (acheteur, vendeur concerné, livreur assigné) ou à l'administration.
+      const user = await requireUser(request);
+      const deliveryId = typeof payload.deliveryId === "string" ? payload.deliveryId : "";
+      if (!deliveryId) return jsonError(400, "Livraison concernée manquante.");
+
+      const { data: delivery, error: deliveryError } = await supabase
+        .from("delivery_orders")
+        .select("id, buyer_id, seller_id, driver_id")
+        .eq("id", deliveryId)
+        .maybeSingle();
+      if (deliveryError) {
+        return jsonError(500, "Vérification de la livraison impossible.");
+      }
+      if (!delivery) return jsonError(404, "Livraison introuvable.");
+
+      const sellerId = await loadSellerIdForUser(supabase, user.id);
+      let isParty = String(delivery.buyer_id) === user.id;
+
+      if (!isParty && sellerId && String(delivery.seller_id) === sellerId) isParty = true;
+
+      if (!isParty && delivery.driver_id) {
+        const { data: driver } = await supabase
+          .from("delivery_drivers")
+          .select("user_id")
+          .eq("id", String(delivery.driver_id))
+          .maybeSingle();
+        if (driver && String(driver.user_id) === user.id) isParty = true;
+      }
+
+      if (!isParty) {
+        const admin = await supabase
+          .from("admins")
+          .select("id, is_active")
+          .eq("user_id", user.id)
+          .maybeSingle();
+        isParty = Boolean(admin.data && admin.data.is_active === true);
+      }
+
+      if (!isParty) throw new HttpError(403, "Vous ne faites pas partie de ce litige.");
+      resourceId = deliveryId;
+    } else {
+      // `admin_file` : réservé à l'administration.
+      const user = await requireUser(request);
+      const admin = await supabase
+        .from("admins")
+        .select("id, is_active")
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (!admin.data || admin.data.is_active !== true) {
+        throw new HttpError(403, "Réservé à l'administration IBXpress.");
+      }
+      resourceId = user.id;
+    }
+
+    const ticket = await prepareUpload({
+      scope,
+      resourceId,
+      slug,
+      mimeType,
+      sizeBytes,
+    });
+
+    return jsonOk({ ticket }, 201);
+  } catch (error) {
+    return handleApiError(error);
+  }
+}

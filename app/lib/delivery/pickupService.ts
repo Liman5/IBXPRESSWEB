@@ -33,7 +33,8 @@ import {
   hashDeliveryCode,
   isCodeServiceConfigured,
 } from "./deliveryCodeCrypto";
-import { createSignedPathUrl, ensurePrivateBucket } from "./driverQueries";
+import { createSignedPathUrl } from "./driverQueries";
+import { STORAGE_BUCKETS, STORAGE_SCOPES, uploadFile } from "../storage";
 import { mapDeliveryOrderRow } from "./missionMappers";
 import type { ServiceClient } from "./missionService";
 import type { DbRow } from "./mappers";
@@ -340,31 +341,27 @@ export async function uploadProofFile(
     });
   }
 
-  const storagePath = buildProofStoragePath(params.mission.id, params.kind, params.mimeType);
-  if (!storagePath) throw new HttpError(400, "Type de fichier non supporté.");
-
-  const bucket = await ensurePrivateBucket(
-    supabase,
-    DELIVERY_CONFIG.proof.pickup.storageBucket,
-  );
-
-  const upload = await supabase.storage
-    .from(bucket)
-    .upload(storagePath, params.buffer, { contentType: params.mimeType, upsert: false });
-  if (upload.error) {
-    console.error("[delivery-api] upload preuve:", upload.error.message);
-    throw new HttpError(500, "La preuve n'a pas pu être stockée.");
-  }
+  // STOCKAGE : Cloudflare R2, bucket privé « IBXpress Private ». La clé d'objet
+  // est construite par le serveur (dossier `orders/{commande}/proofs/`), le type
+  // est imposé par la politique et la taille réelle est relue depuis le stockage.
+  const stored = await uploadFile({
+    scope: STORAGE_SCOPES.ORDER_PROOF,
+    resourceId: params.mission.orderId,
+    body: params.buffer,
+    mimeType: params.mimeType,
+    sizeBytes: params.sizeBytes,
+    originalName: null,
+  });
 
   const { data, error } = await supabase
     .from("delivery_proofs")
     .insert({
       delivery_id: params.mission.id,
       kind: params.kind,
-      storage_bucket: bucket,
-      storage_path: storagePath,
-      mime_type: params.mimeType,
-      size_bytes: params.sizeBytes,
+      storage_bucket: stored.bucket,
+      storage_path: stored.objectKey,
+      mime_type: stored.mimeType,
+      size_bytes: stored.sizeBytes,
       captured_by: params.actorId,
       lat: params.lat ?? null,
       lng: params.lng ?? null,

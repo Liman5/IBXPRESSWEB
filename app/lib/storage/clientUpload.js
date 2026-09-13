@@ -1,0 +1,163 @@
+"use client";
+
+/**
+ * IBXpress – Stockage : téléversement depuis le navigateur (client).
+ *
+ * Flux (§12) — le fichier ne transite PAS par Next.js :
+ *   1. POST /api/storage/uploads        → autorisation (URL présignée PUT)
+ *   2. PUT  {uploadUrl}                 → envoi DIRECT vers Cloudflare R2
+ *   3. POST {registerPath}              → le serveur relit la taille réelle et
+ *                                         enregistre les métadonnées
+ *
+ * Aucun secret n'est présent côté client : les clés R2 restent sur le serveur.
+ */
+
+import { supabase } from "../supabaseClient";
+
+async function authHeaders() {
+  if (!supabase) return null;
+  const { data } = await supabase.auth.getSession();
+  const token = data?.session?.access_token ?? null;
+  if (!token) return null;
+  return { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
+}
+
+/** Durée d'une vidéo côté navigateur (sert au contrôle des 30 secondes). */
+export function readVideoDurationSeconds(file) {
+  return new Promise((resolve) => {
+    if (typeof document === "undefined") return resolve(null);
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    video.preload = "metadata";
+    video.onloadedmetadata = () => {
+      const duration = Number.isFinite(video.duration) ? video.duration : null;
+      URL.revokeObjectURL(url);
+      resolve(duration);
+    };
+    video.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(null);
+    };
+    video.src = url;
+  });
+}
+
+/**
+ * Envoie un fichier vers R2 puis l'enregistre côté serveur.
+ *
+ * @param {object} options
+ * @param {string} options.scope       scope de stockage (product_image, shop_banner…)
+ * @param {string} [options.productId] produit concerné (médias produit)
+ * @param {string} [options.kind]      type de média de boutique (banner, logo, gallery)
+ * @param {number} [options.replaceIndex] index remplacé (galerie)
+ * @param {string} [options.registerPath] route d'enregistrement
+ * @param {File}   options.file
+ * @returns {Promise<{ok: boolean, reason?: string, mediaList?: any, publicUrl?: string|null}>}
+ */
+export async function uploadToStorage(options) {
+  const { file, scope, registerPath } = options;
+  if (!file) return { ok: false, reason: "Aucun fichier sélectionné." };
+
+  const headers = await authHeaders();
+  if (!headers) return { ok: false, reason: "Connectez-vous pour téléverser un fichier." };
+
+  let durationSeconds = null;
+  if (scope === "product_video") {
+    durationSeconds = await readVideoDurationSeconds(file);
+    if (durationSeconds === null) {
+      return { ok: false, reason: "Durée de la vidéo illisible : choisissez un autre fichier." };
+    }
+  }
+
+  // 1) Autorisation (le serveur décide du chemin et vérifie les droits).
+  let ticket = null;
+  try {
+    const response = await fetch("/api/storage/uploads", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        scope,
+        productId: options.productId ?? null,
+        kind: options.kind ?? null,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        durationSeconds,
+      }),
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || !payload?.ok) {
+      const details = Array.isArray(payload?.details) ? ` ${payload.details.join(" · ")}` : "";
+      return { ok: false, reason: `${payload?.error || `HTTP ${response.status}`}${details}` };
+    }
+    ticket = payload.data?.ticket ?? null;
+  } catch {
+    return { ok: false, reason: "Serveur injoignable." };
+  }
+
+  if (!ticket?.uploadUrl) return { ok: false, reason: "Autorisation d'upload invalide." };
+
+  // 2) Envoi DIRECT vers R2 (pas de transit complet par l'API).
+  try {
+    const put = await fetch(ticket.uploadUrl, {
+      method: "PUT",
+      headers: ticket.headers || { "Content-Type": file.type },
+      body: file,
+    });
+    if (!put.ok) {
+      return { ok: false, reason: `Stockage : envoi refusé (HTTP ${put.status}).` };
+    }
+  } catch {
+    return {
+      ok: false,
+      reason:
+        "Envoi vers le stockage impossible. Vérifiez la configuration du bucket (CORS) et votre connexion.",
+    };
+  }
+
+  // 3) Enregistrement vérifié côté serveur.
+  const path = registerPath || "/api/seller/shop/media";
+  try {
+    const response = await fetch(path, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        objectKey: ticket.objectKey,
+        mediaType: scope === "product_video" ? "video" : "image",
+        durationSeconds,
+        kind: options.kind ?? null,
+        replaceIndex: options.replaceIndex ?? null,
+      }),
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || !payload?.ok) {
+      return { ok: false, reason: payload?.error || `Enregistrement refusé (HTTP ${response.status})` };
+    }
+    return {
+      ok: true,
+      mediaList: payload.data?.mediaList ?? null,
+      publicUrl: payload.data?.publicUrl ?? ticket.publicUrl ?? null,
+    };
+  } catch {
+    return { ok: false, reason: "Enregistrement du fichier impossible." };
+  }
+}
+
+/** Suppression d'un média produit (ligne en base + fichier du bucket). */
+export async function deleteProductMediaFile(productId, mediaId) {
+  const headers = await authHeaders();
+  if (!headers) return { ok: false, reason: "Connectez-vous." };
+
+  try {
+    const response = await fetch(
+      `/api/seller/products/${productId}/media?mediaId=${encodeURIComponent(mediaId)}`,
+      { method: "DELETE", headers },
+    );
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || !payload?.ok) {
+      return { ok: false, reason: payload?.error || `HTTP ${response.status}` };
+    }
+    return { ok: true, mediaList: payload.data?.mediaList ?? [] };
+  } catch {
+    return { ok: false, reason: "Serveur injoignable." };
+  }
+}

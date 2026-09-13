@@ -1,0 +1,200 @@
+/**
+ * §5, §6, §7, §18 – Stockage R2 : chemins, validation des fichiers, buckets.
+ *
+ * Tests PURS : aucune connexion réseau, aucune écriture. Ils garantissent que
+ *   * un fichier privé n'est jamais écrit dans le bucket public ;
+ *   * un chemin fourni par le client ne permet pas de sortir de son dossier ;
+ *   * la vidéo produit est limitée à 30 secondes.
+ */
+
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  STORAGE_BUCKETS,
+  STORAGE_SCOPES,
+  buildObjectKey,
+  bucketForScope,
+  isKnownScope,
+  isSafeObjectKey,
+  objectKeyBelongsTo,
+  resolveBucketName,
+  validateFileForScope,
+  validateProductVideo,
+  MAX_VIDEO_DURATION_SECONDS,
+  type R2Settings,
+} from "../../app/lib/storage";
+
+const PRODUCT_ID = "11111111-2222-4333-8444-555555555555";
+const SELLER_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+const DRIVER_ID = "99999999-8888-4777-8666-555555555555";
+const ORDER_ID = "12345678-1234-4123-8123-123456789012";
+const FILE_ID = "abcdef0123456789abcdef0123456789";
+
+test("les chemins publics respectent la convention par ressource", () => {
+  assert.equal(
+    buildObjectKey({ scope: STORAGE_SCOPES.PRODUCT_IMAGE, resourceId: PRODUCT_ID }, FILE_ID, "image/jpeg"),
+    `products/${PRODUCT_ID}/images/${FILE_ID}.jpg`,
+  );
+  assert.equal(
+    buildObjectKey({ scope: STORAGE_SCOPES.PRODUCT_VIDEO, resourceId: PRODUCT_ID }, FILE_ID, "video/mp4"),
+    `products/${PRODUCT_ID}/videos/${FILE_ID}.mp4`,
+  );
+  assert.equal(
+    buildObjectKey({ scope: STORAGE_SCOPES.SHOP_BANNER, resourceId: SELLER_ID }, FILE_ID, "image/png"),
+    `shops/${SELLER_ID}/banners/${FILE_ID}.png`,
+  );
+  assert.equal(
+    buildObjectKey(
+      { scope: STORAGE_SCOPES.CATEGORY_IMAGE, resourceId: "electronics", slug: "electronics" },
+      FILE_ID,
+      "image/webp",
+    ),
+    `categories/electronics/${FILE_ID}.webp`,
+  );
+});
+
+test("les chemins privés restent dans le dossier propriétaire", () => {
+  assert.equal(
+    buildObjectKey({ scope: STORAGE_SCOPES.DRIVER_DOCUMENT, resourceId: DRIVER_ID }, FILE_ID, "application/pdf"),
+    `drivers/${DRIVER_ID}/documents/${FILE_ID}.pdf`,
+  );
+  assert.equal(
+    buildObjectKey({ scope: STORAGE_SCOPES.ORDER_PROOF, resourceId: ORDER_ID }, FILE_ID, "image/jpeg"),
+    `orders/${ORDER_ID}/proofs/${FILE_ID}.jpg`,
+  );
+});
+
+test("un identifiant invalide ne peut pas produire de chemin", () => {
+  for (const bad of ["", "..", "../../etc", "p1", "not-a-uuid"]) {
+    assert.throws(
+      () => buildObjectKey({ scope: STORAGE_SCOPES.PRODUCT_IMAGE, resourceId: bad }, FILE_ID, "image/png"),
+      /invalide/i,
+      `chemin refusé attendu pour ${bad}`,
+    );
+  }
+});
+
+test("§33 – une clé d'objet dangereuse est refusée", () => {
+  assert.equal(isSafeObjectKey(`products/${PRODUCT_ID}/images/${FILE_ID}.jpg`), true);
+  assert.equal(isSafeObjectKey("/etc/passwd"), false);
+  assert.equal(isSafeObjectKey("products/../../admin/x.png"), false);
+  assert.equal(isSafeObjectKey("products//double.png"), false);
+  assert.equal(isSafeObjectKey("products\\windows.png"), false);
+  assert.equal(isSafeObjectKey(""), false);
+  assert.equal(isSafeObjectKey(null), false);
+});
+
+test("§18 – un livreur ne peut pas enregistrer le fichier d'un autre", () => {
+  const otherDriver = "00000000-0000-4000-8000-000000000000";
+
+  assert.equal(
+    objectKeyBelongsTo(`drivers/${DRIVER_ID}/documents/${FILE_ID}.jpg`, {
+      scope: STORAGE_SCOPES.DRIVER_DOCUMENT,
+      resourceId: DRIVER_ID,
+    }),
+    true,
+  );
+
+  assert.equal(
+    objectKeyBelongsTo(`drivers/${DRIVER_ID}/documents/${FILE_ID}.jpg`, {
+      scope: STORAGE_SCOPES.DRIVER_DOCUMENT,
+      resourceId: otherDriver,
+    }),
+    false,
+  );
+
+  assert.equal(
+    objectKeyBelongsTo(`products/${PRODUCT_ID}/videos/${FILE_ID}.mp4`, {
+      scope: STORAGE_SCOPES.PRODUCT_VIDEO,
+      resourceId: "22222222-3333-4444-8555-666666666666",
+    }),
+    false,
+  );
+});
+
+test("le bucket vient de la politique du scope, jamais du client", () => {
+  assert.equal(bucketForScope(STORAGE_SCOPES.PRODUCT_IMAGE), STORAGE_BUCKETS.PUBLIC);
+  assert.equal(bucketForScope(STORAGE_SCOPES.SHOP_BANNER), STORAGE_BUCKETS.PUBLIC);
+  assert.equal(bucketForScope(STORAGE_SCOPES.SELLER_DOCUMENT), STORAGE_BUCKETS.PRIVATE);
+  assert.equal(bucketForScope(STORAGE_SCOPES.DRIVER_DOCUMENT), STORAGE_BUCKETS.PRIVATE);
+  assert.equal(bucketForScope(STORAGE_SCOPES.ORDER_PROOF), STORAGE_BUCKETS.PRIVATE);
+});
+
+test("seuls les scopes connus et les formats autorisés sont acceptés", () => {
+  assert.equal(isKnownScope("product_image"), true);
+  assert.equal(isKnownScope("driver_document"), true);
+  assert.equal(isKnownScope("n_importe_quoi"), false);
+
+  assert.equal(
+    validateFileForScope(STORAGE_SCOPES.PRODUCT_IMAGE, {
+      mimeType: "application/x-msdownload",
+      sizeBytes: 1000,
+    }).ok,
+    false,
+  );
+
+  const tooBig = validateFileForScope(STORAGE_SCOPES.PRODUCT_IMAGE, {
+    mimeType: "image/jpeg",
+    sizeBytes: 6 * 1024 * 1024,
+  });
+  assert.equal(tooBig.ok, false);
+  assert.match(tooBig.errors[0] ?? "", /volumineux/i);
+});
+
+test("§7 – la vidéo produit est limitée à 30 secondes", () => {
+  assert.equal(MAX_VIDEO_DURATION_SECONDS, 30);
+
+  assert.equal(
+    validateProductVideo({ mimeType: "video/mp4", sizeBytes: 10 * 1024 * 1024, durationSeconds: 25 }).ok,
+    true,
+  );
+
+  const tooLong = validateProductVideo({
+    mimeType: "video/mp4",
+    sizeBytes: 10 * 1024 * 1024,
+    durationSeconds: 45,
+  });
+  assert.equal(tooLong.ok, false);
+  assert.match(tooLong.errors[0] ?? "", /trop longue/i);
+
+  assert.equal(
+    validateProductVideo({ mimeType: "video/mp4", sizeBytes: 10 * 1024 * 1024 }).ok,
+    false,
+  );
+
+  assert.equal(
+    validateProductVideo({ mimeType: "image/jpeg", sizeBytes: 1000, durationSeconds: 10 }).ok,
+    false,
+  );
+});
+
+test("§5 – le bucket privé n'est jamais remplacé par le bucket public", () => {
+  const settings: R2Settings = {
+    accountId: "compte",
+    accessKeyId: "cle",
+    secretAccessKey: "secret",
+    publicBucket: "ibxpress",
+    privateBucket: null,
+    publicBaseUrl: null,
+  };
+
+  assert.equal(resolveBucketName("driver-documents", settings), null);
+  assert.equal(resolveBucketName("delivery-proofs", settings), null);
+  assert.equal(resolveBucketName("private", settings), null);
+
+  assert.deepEqual(resolveBucketName("public", settings), {
+    id: STORAGE_BUCKETS.PUBLIC,
+    name: "ibxpress",
+  });
+
+  const withPrivate: R2Settings = { ...settings, privateBucket: "ibxpress-private" };
+  assert.deepEqual(resolveBucketName("private", withPrivate), {
+    id: STORAGE_BUCKETS.PRIVATE,
+    name: "ibxpress-private",
+  });
+  assert.deepEqual(resolveBucketName("driver-documents", withPrivate), {
+    id: STORAGE_BUCKETS.PRIVATE,
+    name: "ibxpress-private",
+  });
+});

@@ -20,17 +20,14 @@ import {
 } from "../../../../../lib/http";
 import { assertDbOk, createServiceClient, requireDriver } from "../../../../../lib/supabaseServer";
 import { DELIVERY_CONFIG } from "../../../../../lib/delivery/config";
-import {
-  buildDriverDocumentPath,
-  validateDocumentUploadMeta,
-} from "../../../../../lib/delivery/driverDocuments";
+import { validateDocumentUploadMeta } from "../../../../../lib/delivery/driverDocuments";
 import { mapDriverDocumentRow, toDriverDocumentRow } from "../../../../../lib/delivery/driverMappers";
 import {
   createDocumentSignedUrl,
-  ensureDocumentBucket,
   loadDriverDocument,
   removeDocumentFile,
 } from "../../../../../lib/delivery/driverQueries";
+import { STORAGE_SCOPES, uploadFile } from "../../../../../lib/storage";
 import {
   canDriverUploadDocuments,
   driverStatusAfterDocumentChange,
@@ -96,11 +93,8 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     const { docType, expiresAt } = metaValidation.value;
-    const storagePath = buildDriverDocumentPath(driverId, docType, file.type);
-    if (!storagePath) throw new HttpError(400, "Type de fichier non supporté.");
 
     const supabase = createServiceClient();
-    const bucket = await ensureDocumentBucket(supabase);
 
     // Remplacement : on note l'ancien fichier pour le supprimer après succès.
     const previousRes = await supabase
@@ -115,20 +109,31 @@ export async function POST(request: Request): Promise<Response> {
         ? previousRes.data.storage_path
         : null;
 
+    // STOCKAGE : Cloudflare R2, bucket privé « IBXpress Private ». La clé d'objet
+    // est construite par le serveur (`drivers/{id}/documents/{fichier}`) et la
+    // taille réelle est relue depuis le stockage après envoi.
     const buffer = await file.arrayBuffer();
-    const upload = await supabase.storage
-      .from(bucket)
-      .upload(storagePath, buffer, { contentType: file.type, upsert: false });
-    if (upload.error) {
-      console.error("[delivery-api] upload:", upload.error.message);
-      throw new HttpError(500, "Le document n'a pas pu être stocké.");
-    }
+    const stored = await uploadFile({
+      scope: STORAGE_SCOPES.DRIVER_DOCUMENT,
+      resourceId: driverId,
+      body: buffer,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      originalName: file.name ?? null,
+    });
 
     const { data, error } = await supabase
       .from("driver_documents")
-      .upsert(toDriverDocumentRow({ driverId, docType, storagePath, bucket, expiresAt }), {
-        onConflict: "driver_id,doc_type",
-      })
+      .upsert(
+        toDriverDocumentRow({
+          driverId,
+          docType,
+          storagePath: stored.objectKey,
+          bucket: stored.bucket,
+          expiresAt,
+        }),
+        { onConflict: "driver_id,doc_type" },
+      )
       .select(
         "id, driver_id, doc_type, status, expires_at, review_note, reviewed_at, created_at",
       )
@@ -137,7 +142,7 @@ export async function POST(request: Request): Promise<Response> {
     assertDbOk(error, "driver_documents");
     if (!data) throw new HttpError(500, "Le document n'a pas pu être enregistré.");
 
-    if (previousPath && previousPath !== storagePath) {
+    if (previousPath && previousPath !== stored.objectKey) {
       await removeDocumentFile(supabase, previousPath);
     }
 

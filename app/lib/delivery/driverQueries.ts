@@ -8,6 +8,7 @@
  */
 
 import { HttpError } from "../http";
+import { STORAGE_BUCKETS, removeFile, signedUrlFor } from "../storage";
 import { assertDbOk, createServiceClient } from "../supabaseServer";
 import { DELIVERY_CONFIG } from "./config";
 import type { DriverDocumentType } from "./driverDocuments";
@@ -88,81 +89,65 @@ export async function loadDriverBundle(
   };
 }
 
-/** Bucket PRIVÉ générique (créé une fois si absent). */
-export async function ensurePrivateBucket(
-  supabase: ServiceClient,
-  bucket: string,
-): Promise<string> {
-  const { error } = await supabase.storage.createBucket(bucket, { public: false });
-  if (error && !/already exists|duplicate|ressource/i.test(error.message)) {
-    console.error("[delivery-api] bucket:", error.message);
-    throw new HttpError(500, "Impossible de préparer le stockage sécurisé.");
-  }
-  return bucket;
-}
-
-/** URL signée TEMPORAIRE vers un fichier d'un bucket privé (§33). */
+/**
+ * URL signée TEMPORAIRE vers un fichier privé (§33).
+ *
+ * STOCKAGE : Cloudflare R2, bucket privé « IBXpress Private ». Les anciens noms
+ * de buckets Supabase (`driver-documents`, `delivery-proofs`) restent acceptés
+ * pour que les lignes déjà en base continuent de fonctionner.
+ */
 export async function createSignedPathUrl(
-  supabase: ServiceClient,
+  _supabase: ServiceClient,
   bucket: string,
   storagePath: string,
   ttlSeconds: number,
 ): Promise<{ url: string; expiresInSeconds: number }> {
-  const { data, error } = await supabase.storage
-    .from(bucket)
-    .createSignedUrl(storagePath, ttlSeconds);
-  if (error || !data?.signedUrl) {
-    throw new HttpError(500, "Impossible de générer l'accès temporaire au fichier.");
-  }
-  return { url: data.signedUrl, expiresInSeconds: ttlSeconds };
+  return signedUrlFor({ bucket, objectKey: storagePath, ttlSeconds });
 }
 
-/** Suppression d'un fichier d'un bucket privé (remplacement ou retrait). */
+/** Suppression d'un fichier (remplacement ou retrait) — idempotente. */
 export async function removeStorageFile(
-  supabase: ServiceClient,
+  _supabase: ServiceClient,
   bucket: string,
   storagePath: string,
 ): Promise<void> {
-  const { error } = await supabase.storage.from(bucket).remove([storagePath]);
-  if (error) {
-    console.error("[delivery-api] suppression fichier:", error.message);
-  }
-}
-
-/** Bucket PRIVÉ des documents livreurs (créé une fois si absent). */
-export async function ensureDocumentBucket(supabase: ServiceClient): Promise<string> {
-  return ensurePrivateBucket(supabase, DELIVERY_CONFIG.driverOnboarding.storageBucket);
+  await removeFile({ bucket, objectKey: storagePath });
 }
 
 /**
- * URL signée temporaire (§33). Aucune URL publique n'est jamais stockée en base
- * et aucune policy de lecture publique n'existe sur le bucket.
+ * Bucket PRIVÉ des documents livreurs.
+ * R2 n'a pas de « création de bucket » : les deux buckets existent déjà côté
+ * Cloudflare. La fonction est conservée pour ne rien casser et renvoie
+ * l'identifiant LOGIQUE du bucket privé.
+ */
+export async function ensureDocumentBucket(_supabase?: ServiceClient): Promise<string> {
+  return STORAGE_BUCKETS.PRIVATE;
+}
+
+/**
+ * URL signée temporaire d'un document livreur (§33).
+ * Aucune URL publique n'est jamais stockée en base : le bucket privé n'est pas
+ * exposé et l'accès passe toujours par une signature à durée limitée.
  */
 export async function createDocumentSignedUrl(
-  supabase: ServiceClient,
+  _supabase: ServiceClient,
   storagePath: string,
   ttlSeconds?: number,
 ): Promise<{ url: string; expiresInSeconds: number }> {
-  const bucket = DELIVERY_CONFIG.driverOnboarding.storageBucket;
   const ttl = ttlSeconds ?? DELIVERY_CONFIG.driverOnboarding.signedUrlTtlSeconds;
-
-  const { data, error } = await supabase.storage.from(bucket).createSignedUrl(storagePath, ttl);
-  if (error || !data?.signedUrl) {
-    throw new HttpError(500, "Impossible de générer l'accès temporaire au document.");
-  }
-  return { url: data.signedUrl, expiresInSeconds: ttl };
+  return signedUrlFor({
+    bucket: STORAGE_BUCKETS.PRIVATE,
+    objectKey: storagePath,
+    ttlSeconds: ttl,
+  });
 }
 
 /** Suppression d'un fichier du bucket privé (remplacement ou retrait). */
 export async function removeDocumentFile(
-  supabase: ServiceClient,
+  _supabase: ServiceClient,
   storagePath: string,
 ): Promise<void> {
-  const bucket = DELIVERY_CONFIG.driverOnboarding.storageBucket;
-  const { error } = await supabase.storage.from(bucket).remove([storagePath]);
-  if (error) {
-    console.error("[delivery-api] suppression fichier:", error.message);
-  }
+  await removeFile({ bucket: STORAGE_BUCKETS.PRIVATE, objectKey: storagePath });
 }
 
 

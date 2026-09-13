@@ -51,6 +51,7 @@ export function shopToPayload({ shop, settings, delivery }) {
 
   return {
     bannerUrl: shop.banner || null,
+  logoUrl: shop.logo || null,
     tagline: shop.tagline || "Bienvenue dans ma boutique",
     theme: shop.theme || "orange",
     tiktokUrl: shop.tiktokUrl || null,
@@ -84,6 +85,7 @@ export function payloadToShop(remote, defaults) {
   return {
     ...defaults,
     banner: remote.bannerUrl || "",
+  logo: remote.logoUrl || "",
     tagline: remote.tagline || defaults.tagline,
     theme: remote.theme || defaults.theme,
     featured: remote.featuredIds || [],

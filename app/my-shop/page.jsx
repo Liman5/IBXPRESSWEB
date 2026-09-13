@@ -13,6 +13,8 @@ import {
   saveShop as saveRemoteShop,
   shopToPayload,
 } from "../lib/seller/shopClient";
+import MediaUploader from "../components/storage/MediaUploader";
+import SellerRealProductMedia from "../components/storage/SellerRealProductMedia";
 
 /* ─── Storage keys ─── */
 const PRODUCTS_KEY  = "ibx_seller_products";
@@ -956,12 +958,116 @@ export default function MyShopPage() {
                   </div>
                 </div>
 
+                {/* ── Médias publics stockés sur Cloudflare R2 ── */}
+                <div className="bg-white rounded-2xl border border-gray-100 p-6">
+                  <h3 className="font-bold text-gray-900 flex items-center gap-2 mb-1">
+                    <span className="material-icons text-orange-500">cloud_upload</span>
+                    Médias de la boutique (Cloudflare R2)
+                  </h3>
+                  <p className="text-xs text-gray-500 mb-5">
+                    Les fichiers sont envoyés dans le bucket public IBXpress Storage, puis enregistrés
+                    dans votre configuration de boutique. Ils apparaissent sur le site et dans
+                    l&apos;application mobile.
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                    <div className="flex flex-col gap-2">
+                      <span className="text-xs font-semibold text-gray-600">Bannière</span>
+                      {shop.banner && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={shop.banner}
+                          alt="bannière"
+                          className="w-full h-28 rounded-xl object-cover border border-gray-100"
+                        />
+                      )}
+                      <MediaUploader
+                        scope="shop_banner"
+                        kind="banner"
+                        accept="image/*"
+                        compact
+                        label="Téléverser une bannière"
+                        hint="JPEG, PNG, WEBP ou GIF — 8 Mo maximum."
+                        onUploaded={(result) => {
+                          if (result.publicUrl) setShop((current) => ({ ...current, banner: result.publicUrl }));
+                        }}
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-2">
+                      <span className="text-xs font-semibold text-gray-600">Logo</span>
+                      {(shop.logo || settings.shopLogo) && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={shop.logo || settings.shopLogo}
+                          alt="logo"
+                          className="w-20 h-20 rounded-xl object-cover border border-gray-100"
+                        />
+                      )}
+                      <MediaUploader
+                        scope="shop_logo"
+                        kind="logo"
+                        accept="image/*"
+                        compact
+                        label="Téléverser un logo"
+                        hint="JPEG, PNG, WEBP ou GIF — 4 Mo maximum."
+                        onUploaded={(result) => {
+                          if (result.publicUrl) setShop((current) => ({ ...current, logo: result.publicUrl }));
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="mt-5 flex flex-col gap-2">
+                    <span className="text-xs font-semibold text-gray-600">
+                      Photos du lieu (max. 3)
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      {[0, 1, 2].map((index) => (
+                        <div key={index} className="flex flex-col gap-2">
+                          {shop.shopPhotos?.[index] ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={shop.shopPhotos[index]}
+                              alt={`photo ${index + 1}`}
+                              className="w-full h-28 rounded-xl object-cover border border-gray-100"
+                            />
+                          ) : (
+                            <div className="w-full h-28 rounded-xl bg-gray-50 border border-dashed border-gray-200 flex items-center justify-center">
+                              <span className="material-icons text-gray-300">add_a_photo</span>
+                            </div>
+                          )}
+                          <MediaUploader
+                            scope="shop_gallery"
+                            kind="gallery"
+                            replaceIndex={index}
+                            accept="image/*"
+                            compact
+                            label={`Photo ${index + 1}`}
+                            hint="8 Mo maximum."
+                            onUploaded={(result) => {
+                              if (!result.publicUrl) return;
+                              setShop((current) => {
+                                const photos = [...(current.shopPhotos || [])];
+                                photos[index] = result.publicUrl;
+                                return { ...current, shopPhotos: photos };
+                              });
+                            }}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
 
             {/* ════ PRODUITS ════ */}
             {tab === "produits" && (
               <div className="flex flex-col gap-6">
+                {/* Médias R2 des produits réellement publiés (Cloudflare R2) */}
+                <SellerRealProductMedia />
+
                 {/* Product cards grid */}
                 <div className="bg-white rounded-2xl border border-gray-100 p-6">
                   <div className="flex items-center justify-between mb-5">

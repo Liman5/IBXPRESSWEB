@@ -128,6 +128,25 @@ export default function ProductDetailPage() {
               ))}
             </div>
           )}
+
+          {/* Vidéo de démonstration — bucket public Cloudflare R2 (`products.video_url`) */}
+          {product.video_url && (
+            <div className="rounded-2xl overflow-hidden border border-gray-100 bg-black/5">
+              <video
+                src={product.video_url}
+                controls
+                playsInline
+                preload="metadata"
+                className="w-full max-h-80 bg-black"
+              />
+              <p className="px-3 py-2 text-[11px] text-gray-500">
+                Vidéo de démonstration
+                {Number(product.video_duration_seconds) > 0
+                  ? ` · ${Math.round(Number(product.video_duration_seconds))} s`
+                  : ""}
+              </p>
+            </div>
+          )}
         </div>
 
         {/* ── RIGHT: Info ── */}

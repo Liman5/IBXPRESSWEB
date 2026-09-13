@@ -17,6 +17,7 @@ type Row = Record<string, unknown>;
 export interface ShopSettingsView {
   sellerId: string;
   bannerUrl: string | null;
+  logoUrl: string | null;
   tagline: string;
   theme: string;
   tiktokUrl: string | null;
@@ -77,6 +78,7 @@ export function mapShopRow(row: Row): ShopSettingsView {
   return {
     sellerId: String(row.seller_id),
     bannerUrl: text(row.banner_url, 500),
+    logoUrl: text(row.logo_url, 500),
     tagline: String(row.tagline ?? "Bienvenue dans ma boutique"),
     theme: String(row.theme ?? "orange"),
     tiktokUrl: text(row.tiktok_url, 500),
@@ -224,6 +226,7 @@ export function validateShopSettings(payload: unknown): ShopValidation {
   const value: Record<string, unknown> = {};
 
   if (has("bannerUrl")) value.banner_url = text(body.bannerUrl, 500);
+  if (has("logoUrl")) value.logo_url = text(body.logoUrl, 500);
   if (has("tagline")) value.tagline = text(body.tagline, 120) ?? "Bienvenue dans ma boutique";
   if (has("theme")) value.theme = theme;
   if (has("tiktokUrl")) value.tiktok_url = text(body.tiktokUrl, 500);
