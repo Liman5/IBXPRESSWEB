@@ -1,61 +1,172 @@
 "use client";
-import { useState, useEffect } from "react";
+
+/**
+ * IBXpress – « Mes adresses de livraison ».
+ *
+ * AVANT : les adresses vivaient dans le `localStorage` du navigateur — elles
+ * disparaissaient au vidage du cache et ne pouvaient PAS être utilisées par une
+ * livraison (aucune ligne en base, donc rien à transmettre au livreur).
+ *
+ * MAINTENANT : lecture et écriture dans `public.addresses` (RLS `addresses_own`),
+ * exactement comme l'application mobile, avec la **position GPS exacte** et le
+ * contact du destinataire (migrations 33 et 34). La commande peut donc être
+ * rattachée à une adresse réelle.
+ */
+
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+
 import MainLayout from "../components/layout/MainLayout";
 import AddressForm from "../components/marketplace/AddressForm";
+import { useAuth } from "../lib/AuthContext";
+import { supabase } from "../lib/supabaseClient";
 
-const STORAGE_KEY = "ibx_addresses";
+const COLUMNS =
+  "id, label, street, city, state, country, postal_code, is_default, lat, lng, accuracy_m, formatted_address, contact_name, contact_phone";
 
-function loadAddresses() {
-  try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-  } catch {
-    return [];
-  }
+/** Ligne de base → objet du formulaire. */
+function toForm(row) {
+  return {
+    id: row.id,
+    label: row.label || "",
+    fullName: row.contact_name || "",
+    phone: row.contact_phone || "",
+    address: row.street || "",
+    city: row.city || "",
+    state: row.state || "",
+    country: row.country || "TG",
+    postalCode: row.postal_code || "",
+    lat: row.lat === null || row.lat === undefined ? "" : String(row.lat),
+    lng: row.lng === null || row.lng === undefined ? "" : String(row.lng),
+    accuracy: row.accuracy_m === null || row.accuracy_m === undefined ? "" : String(row.accuracy_m),
+    formattedAddress: row.formatted_address || "",
+    isDefault: row.is_default === true,
+  };
 }
 
-function saveAddresses(list) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+/** Objet du formulaire → ligne de base (aucune valeur inventée). */
+function toRow(form) {
+  return {
+    label: form.label?.trim() || "Adresse",
+    street: form.address?.trim() || "",
+    city: form.city?.trim() || "",
+    state: form.state?.trim() || null,
+    country: (form.country?.trim() || "TG").toUpperCase(),
+    postal_code: form.postalCode?.trim() || null,
+    contact_name: form.fullName?.trim() || null,
+    contact_phone: form.phone?.trim() || null,
+    is_default: form.isDefault === true,
+    lat: form.lat === "" || form.lat === undefined ? null : Number(form.lat),
+    lng: form.lng === "" || form.lng === undefined ? null : Number(form.lng),
+    accuracy_m: form.accuracy === "" || form.accuracy === undefined ? null : Number(form.accuracy),
+    formatted_address: form.formattedAddress?.trim() || null,
+    location_updated_at: new Date().toISOString(),
+  };
 }
 
 export default function AddressesPage() {
+  const { user } = useAuth() || {};
   const [addresses, setAddresses] = useState([]);
   const [showForm, setShowForm] = useState(false);
   const [editTarget, setEditTarget] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    if (!supabase || !user?.uid) {
+      setLoading(false);
+      return;
+    }
+
+    const { data, error: readError } = await supabase
+      .from("addresses")
+      .select(COLUMNS)
+      .eq("user_id", user.uid)
+      .order("is_default", { ascending: false })
+      .order("created_at", { ascending: false });
+
+    if (readError) setError(`Lecture impossible : ${readError.message}`);
+    else setError("");
+
+    setAddresses((data || []).map(toForm));
+    setLoading(false);
+  }, [user?.uid]);
 
   useEffect(() => {
-    setAddresses(loadAddresses());
-  }, []);
+    void load();
+  }, [load]);
 
-  const persist = (list) => {
-    setAddresses(list);
-    saveAddresses(list);
+  /** Une seule adresse par défaut : les autres sont désactivées en même temps. */
+  const clearOtherDefaults = async (keepId) => {
+    let query = supabase.from("addresses").update({ is_default: false }).eq("user_id", user.uid);
+    if (keepId) query = query.neq("id", keepId);
+    await query;
   };
 
-  const handleSave = (addr) => {
-    let updated;
-    if (addresses.find((a) => a.id === addr.id)) {
-      // Edit
-      updated = addresses.map((a) => (a.id === addr.id ? addr : a));
+  const handleSave = async (form) => {
+    if (!supabase || !user?.uid) {
+      setError("Connectez-vous pour enregistrer vos adresses de livraison.");
+      return;
+    }
+
+    const row = toRow(form);
+    setError("");
+
+    if (form.id) {
+      const { error: updateError } = await supabase
+        .from("addresses")
+        .update(row)
+        .eq("id", form.id)
+        .eq("user_id", user.uid);
+
+      if (updateError) {
+        setError(`Mise à jour impossible : ${updateError.message}`);
+        return;
+      }
+      if (row.is_default) await clearOtherDefaults(form.id);
     } else {
-      // New
-      updated = [...addresses, addr];
+      const { error: insertError } = await supabase
+        .from("addresses")
+        .insert({ user_id: user.uid, ...row });
+
+      if (insertError) {
+        setError(`Enregistrement impossible : ${insertError.message}`);
+        return;
+      }
+      if (row.is_default) await clearOtherDefaults();
     }
-    // Enforce single default
-    if (addr.isDefault) {
-      updated = updated.map((a) => ({ ...a, isDefault: a.id === addr.id }));
-    }
-    persist(updated);
+
+    await load();
     setShowForm(false);
     setEditTarget(null);
   };
 
-  const handleDelete = (id) => {
-    persist(addresses.filter((a) => a.id !== id));
+  const handleDelete = async (id) => {
+    if (!supabase || !user?.uid) return;
+    const { error: deleteError } = await supabase
+      .from("addresses")
+      .delete()
+      .eq("id", id)
+      .eq("user_id", user.uid);
+
+    if (deleteError) setError(`Suppression impossible : ${deleteError.message}`);
+    await load();
   };
 
-  const handleSetDefault = (id) => {
-    persist(addresses.map((a) => ({ ...a, isDefault: a.id === id })));
+  const handleSetDefault = async (id) => {
+    if (!supabase || !user?.uid) return;
+    const { error: updateError } = await supabase
+      .from("addresses")
+      .update({ is_default: true })
+      .eq("id", id)
+      .eq("user_id", user.uid);
+
+    if (updateError) {
+      setError(`Mise à jour impossible : ${updateError.message}`);
+      return;
+    }
+    await clearOtherDefaults(id);
+    await load();
   };
 
   return (
@@ -83,6 +194,29 @@ export default function AddressesPage() {
             </button>
           )}
         </div>
+
+        {!user && (
+          <div className="flex items-center gap-2 bg-orange-50 border border-orange-200 text-orange-700 rounded-xl p-3 text-sm mb-6">
+            <span className="material-icons text-base" aria-hidden="true">info</span>
+            <span className="flex-1">Connectez-vous pour gérer vos adresses de livraison.</span>
+            <Link href="/login" className="shrink-0 bg-orange-500 text-white text-sm font-bold px-4 py-2 rounded-xl hover:bg-orange-600 transition-colors">
+              Se connecter
+            </Link>
+          </div>
+        )}
+
+        {error && (
+          <div className="flex items-center gap-2 bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 text-sm mb-6">
+            <span className="material-icons text-base" aria-hidden="true">error</span>
+            {error}
+          </div>
+        )}
+
+        {loading && (
+          <div className="bg-white rounded-2xl border border-gray-100 p-8 text-center text-gray-500 mb-6">
+            Chargement de vos adresses…
+          </div>
+        )}
 
         {/* Add / Edit form */}
         {showForm && (
@@ -125,27 +259,53 @@ export default function AddressesPage() {
               >
                 <div className="flex items-start justify-between gap-3 flex-wrap">
                   <div className="flex-1">
-                    <div className="flex items-center gap-2 mb-1">
-                      <p className="font-bold text-gray-900">{addr.fullName}</p>
+                    <div className="flex items-center gap-2 mb-1 flex-wrap">
+                      <p className="font-bold text-gray-900">{addr.fullName || addr.label}</p>
+                      {addr.label && addr.fullName && (
+                        <span className="text-[10px] font-bold bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full">
+                          {addr.label}
+                        </span>
+                      )}
                       {addr.isDefault && (
                         <span className="text-[10px] font-bold bg-orange-500 text-white px-2 py-0.5 rounded-full">
                           Par défaut
                         </span>
                       )}
                     </div>
-                    <p className="text-sm text-gray-600">{addr.phone}</p>
+                    {addr.phone && <p className="text-sm text-gray-600">{addr.phone}</p>}
                     <p className="text-sm text-gray-600">{addr.address}</p>
-                    <p className="text-sm text-gray-600">{addr.city}</p>
-                    {addr.lat && addr.lng && (
-                      <a
-                        href={`https://www.google.com/maps?q=${addr.lat},${addr.lng}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-xs text-blue-500 hover:underline mt-1"
-                      >
-                        <span className="material-icons text-xs" aria-hidden="true">map</span>
-                        Voir sur la carte
-                      </a>
+                    <p className="text-sm text-gray-600">
+                      {addr.city}
+                      {addr.state ? `, ${addr.state}` : ""} · {addr.country}
+                      {addr.postalCode ? ` · ${addr.postalCode}` : ""}
+                    </p>
+
+                    {addr.lat && addr.lng ? (
+                      <div className="flex items-center gap-2 mt-1 flex-wrap">
+                        <span className="text-xs text-gray-500">
+                          GPS : {addr.lat}, {addr.lng}
+                          {addr.accuracy ? ` · ±${Math.round(Number(addr.accuracy))} m` : ""}
+                        </span>
+                        <a
+                          href={`https://www.google.com/maps?q=${addr.lat},${addr.lng}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs text-blue-500 hover:underline"
+                        >
+                          <span className="material-icons text-xs" aria-hidden="true">map</span>
+                          Voir sur la carte
+                        </a>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-gray-400 mt-1">
+                        Position exacte non renseignée — modifiez l&apos;adresse pour la mesurer.
+                      </p>
+                    )}
+
+                    {addr.formattedAddress && (
+                      <p className="text-xs text-green-700 mt-1">
+                        Adresse reconnue : {addr.formattedAddress}
+                      </p>
                     )}
                   </div>
 

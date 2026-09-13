@@ -4,6 +4,7 @@ import Link from "next/link";
 import MainLayout from "../components/layout/MainLayout";
 import { convertPrice, formatPrice, RATES } from "../lib/currency";
 import { deliveryApiFetch, formatApiDetails } from "../lib/delivery/clientApi";
+import { supabase } from "../lib/supabaseClient";
 
 /**
  * Le panier du site vit dans le stockage local du navigateur (comme avant).
@@ -37,6 +38,8 @@ export default function CartPage() {
   const [submitting, setSubmitting] = useState(false);
   const [checkoutError, setCheckoutError] = useState("");
   const [orderResult, setOrderResult] = useState(null);
+  /** Adresse de livraison par défaut du compte (table `public.addresses`). */
+  const [deliveryAddress, setDeliveryAddress] = useState(null);
 
   useEffect(() => {
     const load = () => {
@@ -48,6 +51,37 @@ export default function CartPage() {
     load();
     window.addEventListener("cart-updated", load);
     return () => window.removeEventListener("cart-updated", load);
+  }, []);
+
+  /**
+   * L'adresse n'est plus « décorative » : elle est lue dans la base
+   * (`public.addresses`) et son identifiant est transmis à la commande, pour que
+   * la livraison dispose du point exact et du contact.
+   */
+  useEffect(() => {
+    let active = true;
+
+    const loadAddress = async () => {
+      if (!supabase) return;
+      const { data } = await supabase.auth.getSession();
+      const userId = data?.session?.user?.id;
+      if (!userId) return;
+
+      const { data: rows } = await supabase
+        .from("addresses")
+        .select("id, label, street, city, country, contact_name, contact_phone, lat, lng, is_default")
+        .eq("user_id", userId)
+        .order("is_default", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(1);
+
+      if (active) setDeliveryAddress((rows && rows[0]) || null);
+    };
+
+    void loadAddress();
+    return () => {
+      active = false;
+    };
   }, []);
 
   function save(next) {
@@ -93,6 +127,9 @@ export default function CartPage() {
       method: "POST",
       body: JSON.stringify({
         items: orderable.map((item) => ({ productId: itemKey(item), quantity: item.qty || 1 })),
+        // L'adresse de livraison est rattachée à la commande : le serveur vérifie
+        // qu'elle appartient bien au compte connecté (aucune confiance au client).
+        addressId: deliveryAddress?.id ?? null,
       }),
     });
     setSubmitting(false);
@@ -247,6 +284,46 @@ export default function CartPage() {
                   </div>
                   {subtotalUSD < 50 && (
                     <p className="text-xs text-gray-400">Ajoutez {formatPrice(convertPrice(50 - subtotalUSD, "USD", currency), currency)} pour bénéficier de la livraison gratuite</p>
+                  )}
+                </div>
+
+                <div className="border-t border-gray-100 mt-4 pt-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-sm font-bold text-gray-800 flex items-center gap-1.5">
+                      <span className="material-icons text-base text-orange-500" aria-hidden="true">location_on</span>
+                      Livraison
+                    </span>
+                    <Link href="/addresses" className="text-xs font-semibold text-orange-500 hover:underline">
+                      {deliveryAddress ? "Modifier" : "Ajouter une adresse"}
+                    </Link>
+                  </div>
+                  {deliveryAddress ? (
+                    <>
+                      <p className="text-sm text-gray-700">
+                        {deliveryAddress.contact_name ? `${deliveryAddress.contact_name} · ` : ""}
+                        {deliveryAddress.street}, {deliveryAddress.city} ({deliveryAddress.country})
+                      </p>
+                      {deliveryAddress.lat && deliveryAddress.lng ? (
+                        <a
+                          href={`https://www.google.com/maps?q=${deliveryAddress.lat},${deliveryAddress.lng}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs text-blue-500 hover:underline mt-1"
+                        >
+                          <span className="material-icons text-xs" aria-hidden="true">map</span>
+                          Voir la position exacte sur la carte
+                        </a>
+                      ) : (
+                        <p className="text-xs text-gray-400 mt-1">
+                          Position exacte non renseignée : modifiez l&apos;adresse pour la mesurer.
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <p className="text-xs text-gray-500">
+                      Aucune adresse enregistrée : la commande sera créée sans adresse de livraison.
+                      Ajoutez-en une pour que le livreur dispose du point exact.
+                    </p>
                   )}
                 </div>
 
