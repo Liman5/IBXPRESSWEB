@@ -134,7 +134,12 @@ export async function registerProductMedia(
   const sameType = existing.filter((media) => media.mediaType === params.mediaType);
 
   if (params.mediaType === "video" && sameType.length >= 1) {
-    throw new HttpError(400, "Une seule vidéo de démonstration par produit.");
+    // Remplacement : l'ancienne vidéo (ligne + fichier) est retirée pour ne pas
+    // laisser de fichier orphelin, au lieu de refuser le nouvel envoi.
+    for (const previous of sameType) {
+      await supabase.from("product_media").delete().eq("id", previous.id);
+      await removeFile({ bucket: "public", objectKey: previous.objectKey });
+    }
   }
   if (params.mediaType === "image" && sameType.length >= 8) {
     throw new HttpError(400, "Huit images maximum par produit.");

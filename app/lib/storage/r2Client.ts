@@ -123,6 +123,40 @@ export async function putObject(params: {
   }
 }
 
+/** Vérifie l'existence d'un objet dans un bucket DONNÉ PAR SON NOM RÉEL.
+ *
+ * Réservé au diagnostic : permet de savoir si un fichier se trouve dans le bucket
+ * configuré ou dans un autre (par exemple un ancien nom de bucket), ce qui
+ * explique une URL publique qui ne s'affiche pas alors que le fichier existe.
+ */
+export async function headObjectInBucket(
+  bucketName: string,
+  objectKey: string,
+): Promise<ObjectHead | null> {
+  if (!isR2Configured()) throw storageNotConfiguredError();
+
+  const name = String(bucketName).trim();
+  if (!name || !isSafeObjectKey(objectKey)) {
+    throw new HttpError(400, "Bucket ou chemin de fichier refusé.");
+  }
+
+  try {
+    const result = await client().send(new HeadObjectCommand({ Bucket: name, Key: objectKey }));
+    return {
+      sizeBytes: Number(result.ContentLength ?? 0),
+      mimeType: String(result.ContentType ?? "application/octet-stream"),
+    };
+  } catch (error) {
+    const errorName = error instanceof Error ? error.name : "";
+    if (errorName === "NotFound" || errorName === "NoSuchKey") return null;
+    if (errorName === "NoSuchBucket") {
+      return null;
+    }
+    console.error("[storage] head (bucket brut):", error instanceof Error ? error.message : error);
+    throw new HttpError(502, "Vérification du fichier impossible.");
+  }
+}
+
 /** Vérifie l'existence et les caractéristiques RÉELLES d'un objet. */
 export async function headObject(params: {
   bucket: StorageBucketId | string;

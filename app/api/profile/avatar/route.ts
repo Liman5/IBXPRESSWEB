@@ -144,7 +144,37 @@ export async function POST(request: Request): Promise<Response> {
 
     if (error) return jsonError(500, `Enregistrement de la photo impossible : ${error.message}`);
 
-    return jsonOk({ avatarUrl: stored.publicUrl, objectKey: stored.objectKey }, 201);
+    /**
+     * SUPPRESSION DE L'ANCIENNE PHOTO.
+     *
+     * Sans cette étape, chaque changement de photo laisserait un fichier orphelin
+     * dans le stockage. On ne supprime que si :
+     *   - l'ancienne URL appartenait bien à ce profil (`avatars/{userId}/…`) ;
+     *   - elle diffère de la nouvelle clé (on ne supprime jamais le fichier courant).
+     */
+    let previousDeleted = false;
+    const previousUrl = typeof previous?.avatar_url === "string" ? previous.avatar_url : "";
+    if (previousUrl && previousUrl !== stored.publicUrl) {
+      const previousAnalysis = analyzeStoredUrl(previousUrl);
+      const previousKey = previousAnalysis.objectKey;
+
+      if (
+        previousKey &&
+        previousKey !== stored.objectKey &&
+        objectKeyBelongsTo(previousKey, {
+          scope: STORAGE_SCOPES.PROFILE_AVATAR,
+          resourceId: user.id,
+        })
+      ) {
+        await removeFile({ bucket: STORAGE_BUCKETS.PUBLIC, objectKey: previousKey });
+        previousDeleted = true;
+      }
+    }
+
+    return jsonOk(
+      { avatarUrl: stored.publicUrl, objectKey: stored.objectKey, previousDeleted },
+      201,
+    );
   } catch (error) {
     return handleApiError(error);
   }

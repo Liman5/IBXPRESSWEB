@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useAuth } from "../lib/AuthContext";
 import MainLayout from "../components/layout/MainLayout";
 import AvatarUploader from "../components/storage/AvatarUploader";
+import { fetchMyAvatar } from "../lib/storage/clientProfile";
 import { supabase } from "../lib/supabaseClient";
 
 const TABS = ["profil", "commandes", "paramètres"];
@@ -29,20 +30,15 @@ export default function ProfilePage() {
   }, [user?.displayName]);
 
   // La photo enregistrée côté serveur est relue au chargement (source de vérité).
+  // Le jeton de session est transmis : sans lui l'API répond 401 et la photo
+  // semblait « disparaître » après rechargement.
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
 
     void (async () => {
-      try {
-        const response = await fetch("/api/profile/avatar");
-        const payload = await response.json().catch(() => null);
-        if (!cancelled && response.ok && payload?.ok && payload.data?.avatarUrl) {
-          setAvatarUrl(payload.data.avatarUrl);
-        }
-      } catch {
-        // Sans réponse, on garde la photo du profil connecté (ou les initiales).
-      }
+      const result = await fetchMyAvatar();
+      if (!cancelled && result.avatarUrl) setAvatarUrl(result.avatarUrl);
     })();
 
     return () => {
@@ -95,15 +91,9 @@ export default function ProfilePage() {
             name={user?.displayName}
             onUploaded={(next) => setAvatarUrl(next || "")}
             onRefresh={async () => {
-              try {
-                const response = await fetch("/api/profile/avatar", { cache: "no-store" });
-                const payload = await response.json().catch(() => null);
-                const fresh = payload?.data?.avatarUrl ?? "";
-                if (fresh) setAvatarUrl(fresh);
-                return fresh;
-              } catch {
-                return "";
-              }
+              const result = await fetchMyAvatar();
+              if (result.avatarUrl) setAvatarUrl(result.avatarUrl);
+              return result.avatarUrl ?? "";
             }}
           />
           <div className="text-center sm:text-left flex-1">

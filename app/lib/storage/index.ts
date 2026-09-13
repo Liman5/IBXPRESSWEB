@@ -80,6 +80,7 @@ export {
 
 export {
   headObject,
+  headObjectInBucket,
   privateStorageNotConfiguredError,
   storageNotConfiguredError,
   type ObjectHead,

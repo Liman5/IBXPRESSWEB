@@ -20,6 +20,7 @@ import { createServiceClient, getRequestUser } from "../../../lib/supabaseServer
 import { STORAGE_BUCKETS } from "../../../lib/storage/config";
 import {
   analyzeStoredUrl,
+  headObjectInBucket,
   publicUrlFor,
   readR2Settings,
 } from "../../../lib/storage";
@@ -113,6 +114,61 @@ export async function GET(request: Request): Promise<Response> {
       probes.canonicalUrl = await probe(canonical);
     }
 
+    /**
+     * VÉRIFICATION DIRECTE DANS LE STOCKAGE.
+     *
+     * C'est le contrôle décisif : un fichier peut exister dans Cloudflare et son
+     * URL publique ne rien renvoyer, soit parce que l'accès public n'est pas
+     * activé sur CE bucket, soit parce que le fichier a été rangé dans un AUTRE
+     * bucket que celui du domaine public.
+     */
+    const objectKey = getQueryParam(request, "objectKey") ?? analysis?.objectKey ?? null;
+    const askedBucket = getQueryParam(request, "bucket") ?? settings.publicBucket;
+    const alsoCheck = getQueryParam(request, "alsoCheck");
+
+    const bucketsToCheck = [askedBucket, alsoCheck].filter(
+      (value): value is string => typeof value === "string" && value.trim().length > 0,
+    );
+
+    const objectChecks: Record<string, { found: boolean; sizeBytes: number | null }> = {};
+
+    if (objectKey && bucketsToCheck.length > 0) {
+      for (const bucketName of [...new Set(bucketsToCheck)]) {
+        try {
+          const head = await headObjectInBucket(bucketName, objectKey);
+          objectChecks[bucketName] = {
+            found: head !== null,
+            sizeBytes: head?.sizeBytes ?? null,
+          };
+        } catch (checkError) {
+          objectChecks[bucketName] = { found: false, sizeBytes: null };
+          console.error(
+            "[storage] diagnose head:",
+            checkError instanceof Error ? checkError.message : checkError,
+          );
+        }
+      }
+    }
+
+    const urlHost = base ? new URL(base).host : null;
+    const foundIn = Object.entries(objectChecks)
+      .filter(([, result]) => result.found)
+      .map(([name]) => name);
+
+    const publicUrlBucket = {
+      configuredBucket: settings.publicBucket,
+      publicUrlHost: urlHost,
+      /** Domaine r2.dev : il appartient à UN SEUL bucket. */
+      isDevDomain: Boolean(urlHost && /\.r2\.dev$/i.test(urlHost)),
+      objectKey,
+      checked: objectChecks,
+      foundIn,
+      /** Le fichier manque dans le bucket utilisé par l'URL publique. */
+      missingInConfiguredBucket: Boolean(
+        objectKey && objectChecks[askedBucket ?? ""] && !objectChecks[askedBucket ?? ""].found,
+      ),
+    };
+
     const solutions: string[] = [];
 
     if (!configuration.publicUrlConfigured) {
@@ -155,6 +211,26 @@ export async function GET(request: Request): Promise<Response> {
         "L'URL canonique recalculée fonctionne : elle remplacera automatiquement la valeur stockée à la prochaine lecture du profil.",
       );
     }
+    if (foundIn.length > 0 && !foundIn.includes(publicUrlBucket.configuredBucket ?? "")) {
+      solutions.push(
+        `Le fichier existe dans le bucket « ${foundIn.join(", ")} » mais l'URL publique utilise le bucket « ${publicUrlBucket.configuredBucket} » : le domaine r2.dev appartient à UN SEUL bucket. Corrigez CLOUDFLARE_R2_BUCKET_NAME (ou le domaine public) pour qu'ils correspondent, ou recopiez le fichier dans le bon bucket.`,
+      );
+    }
+    if (publicUrlBucket.missingInConfiguredBucket) {
+      solutions.push(
+        `Le fichier est INTROUVABLE dans le bucket « ${publicUrlBucket.configuredBucket} » : il a probablement été envoyé dans un autre bucket (ancien nom). Comparez avec ?alsoCheck=<autre-bucket>.`,
+      );
+    }
+    if (foundIn.length > 0 && probes.storedUrl?.status === 403) {
+      solutions.push(
+        "Le fichier est bien présent, mais l'URL publique répond 403 : activez l'accès public du bucket (Cloudflare → R2 → bucket → Settings → Public Development URL → « Allow Access ») ou utilisez un domaine personnalisé.",
+      );
+    }
+    if (foundIn.length > 0 && probes.storedUrl?.status === 404) {
+      solutions.push(
+        "Le fichier est présent dans le stockage mais l'URL publique répond 404 : le domaine public ne correspond pas à ce bucket. Vérifiez CLOUDFLARE_R2_PUBLIC_URL.",
+      );
+    }
     if (solutions.length === 0) {
       solutions.push("Aucun problème détecté : le stockage public répond correctement.");
     }
@@ -163,6 +239,7 @@ export async function GET(request: Request): Promise<Response> {
       configuration,
       urls,
       probes,
+      publicUrlBucket,
       verdict:
         analysis?.kind === "public_permanent" && probes.storedUrl?.status === 200
           ? "ok"
