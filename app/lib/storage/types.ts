@@ -13,6 +13,8 @@ export const STORAGE_SCOPES = {
   SHOP_LOGO: "shop_logo",
   SHOP_GALLERY: "shop_gallery",
   SELLER_AVATAR: "seller_avatar",
+  /** Photo de profil de n'importe quel utilisateur (acheteur, vendeur, livreur). */
+  PROFILE_AVATAR: "profile_avatar",
   SELLER_DOCUMENT: "seller_document",
   DRIVER_DOCUMENT: "driver_document",
   ORDER_PROOF: "order_proof",

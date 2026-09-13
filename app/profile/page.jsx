@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "../lib/AuthContext";
 import MainLayout from "../components/layout/MainLayout";
+import AvatarUploader from "../components/storage/AvatarUploader";
 import { supabase } from "../lib/supabaseClient";
 
 const TABS = ["profil", "commandes", "paramètres"];
@@ -18,12 +19,36 @@ export default function ProfilePage() {
   const [language, setLanguage] = useState("fr");
   const [orderAlerts, setOrderAlerts] = useState(true);
   const [promoEmails, setPromoEmails] = useState(false);
+  /** Photo de profil enregistrée dans `profiles.avatar_url` (bucket R2 public). */
+  const [avatarUrl, setAvatarUrl] = useState("");
 
   const initials = user ? (user.displayName || user.email || "U").slice(0, 2).toUpperCase() : "?";
 
   useEffect(() => {
     setDisplayName(user?.displayName || "");
   }, [user?.displayName]);
+
+  // La photo enregistrée côté serveur est relue au chargement (source de vérité).
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const response = await fetch("/api/profile/avatar");
+        const payload = await response.json().catch(() => null);
+        if (!cancelled && response.ok && payload?.ok && payload.data?.avatarUrl) {
+          setAvatarUrl(payload.data.avatarUrl);
+        }
+      } catch {
+        // Sans réponse, on garde la photo du profil connecté (ou les initiales).
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   useEffect(() => {
     if (!supabase || !user?.uid) return;
@@ -63,13 +88,13 @@ export default function ProfilePage() {
         )}
 
         <div className="bg-gradient-to-r from-orange-500 to-amber-500 rounded-3xl p-8 text-white mb-6 flex flex-col sm:flex-row items-center gap-6">
-          <div className="w-20 h-20 rounded-2xl bg-white/20 flex items-center justify-center text-3xl font-extrabold shrink-0">
-            {user?.photoURL ? (
-              <img src={user.photoURL} alt={user.displayName} className="w-full h-full object-cover rounded-2xl" />
-            ) : (
-              initials
-            )}
-          </div>
+          {/* Photo de profil : téléversement direct vers Cloudflare R2 */}
+          <AvatarUploader
+            url={avatarUrl || user?.photoURL || ""}
+            initials={initials}
+            name={user?.displayName}
+            onUploaded={(next) => setAvatarUrl(next || "")}
+          />
           <div className="text-center sm:text-left flex-1">
             <h1 className="text-2xl font-extrabold">{user?.displayName || (user ? "Utilisateur" : "Visiteur")}</h1>
             <p className="text-orange-100">{user?.email || "Non connecté"}</p>

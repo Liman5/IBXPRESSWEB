@@ -6,6 +6,7 @@ import MainLayout from "../components/layout/MainLayout";
 import SellerDeliverySettings from "../components/delivery/SellerDeliverySettings";
 import SellerShipmentsPanel from "../components/delivery/SellerShipmentsPanel";
 import SellerDeliveryTeamPanel from "../components/delivery/SellerDeliveryTeamPanel";
+import ProductImageField from "../components/storage/ProductImageField";
 
 const PRODUCT_CATEGORIES = [
   "Electronique", "Mode & Vetements", "Maison & Meubles", "Beaute & Sante",
@@ -268,11 +269,24 @@ export default function SellerDashboardPage() {
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-gray-600 mb-1">URL de l image</label>
-                <input type="url" value={form.image} onChange={(e) => setForm({ ...form, image: e.target.value })}
-                  placeholder="https://..."
-                  className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" />
-                {form.image && <img src={form.image} alt="preview" className="mt-2 w-16 h-16 rounded-xl object-cover border border-gray-100" />}
+                <label className="block text-xs font-semibold text-gray-600 mb-1">
+                  Images et vidéo du produit
+                </label>
+                {/* Remplace l'ancien champ « URL de l'image » : téléversement réel
+                    vers le bucket public Cloudflare R2 (30 s max pour la vidéo). */}
+                <ProductImageField
+                  product={form}
+                  onPublished={(realId) => setForm((current) => ({ ...current, realId }))}
+                  onFallbackUrl={(url) => setForm((current) => ({ ...current, image: url }))}
+                />
+                {form.image && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={form.image}
+                    alt="preview"
+                    className="mt-2 w-16 h-16 rounded-xl object-cover border border-gray-100"
+                  />
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-gray-600 mb-1">Description</label>

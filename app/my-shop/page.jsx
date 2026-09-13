@@ -14,6 +14,7 @@ import {
   shopToPayload,
 } from "../lib/seller/shopClient";
 import MediaUploader from "../components/storage/MediaUploader";
+import ProductImageField from "../components/storage/ProductImageField";
 import SellerRealProductMedia from "../components/storage/SellerRealProductMedia";
 
 /* ─── Storage keys ─── */
@@ -353,11 +354,24 @@ export default function MyShopPage() {
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-gray-600 mb-1">URL de l&apos;image</label>
-                <input type="url" value={prodForm.image || ""} onChange={(e) => setProdForm({ ...prodForm, image: e.target.value })}
-                  placeholder="https://..."
-                  className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" />
-                {prodForm.image && <img src={prodForm.image} alt="aperçu" className="mt-2 h-24 rounded-xl object-cover border border-gray-100" />}
+                <label className="block text-xs font-semibold text-gray-600 mb-1">
+                  Images et vidéo du produit
+                </label>
+                {/* Remplace l'ancien champ « URL de l'image » : téléversement réel
+                    vers le bucket public Cloudflare R2 (produit publié). */}
+                <ProductImageField
+                  product={prodForm}
+                  onPublished={(realId) => setProdForm((current) => ({ ...current, realId }))}
+                  onFallbackUrl={(url) => setProdForm((current) => ({ ...current, image: url }))}
+                />
+                {prodForm.image && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={prodForm.image}
+                    alt="aperçu"
+                    className="mt-2 h-24 rounded-xl object-cover border border-gray-100"
+                  />
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-gray-600 mb-1">Description</label>
@@ -583,10 +597,24 @@ export default function MyShopPage() {
                   </h2>
                   <div className="flex flex-col gap-4">
                     <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1">URL de la bannière (1200×300 recommandé)</label>
-                      <input type="url" value={shop.banner} onChange={(e) => setShop({ ...shop, banner: e.target.value })}
-                        placeholder="https://..."
-                        className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" />
+                      <label className="block text-xs font-semibold text-gray-600 mb-1">
+                        Bannière (1200×300 recommandé)
+                      </label>
+                      {/* Remplace l'ancien champ « URL » : téléversement direct vers
+                          le bucket public Cloudflare R2. */}
+                      <MediaUploader
+                        scope="shop_banner"
+                        kind="banner"
+                        accept="image/*"
+                        compact
+                        label="Téléverser une bannière"
+                        hint="JPEG, PNG, WEBP ou GIF — 8 Mo maximum."
+                        onUploaded={(result) => {
+                          if (result.publicUrl) {
+                            setShop((current) => ({ ...current, banner: result.publicUrl }));
+                          }
+                        }}
+                      />
                     </div>
                     {shop.banner && (
                       <div className="rounded-2xl overflow-hidden border border-gray-100 h-36 bg-gray-50">
@@ -601,11 +629,27 @@ export default function MyShopPage() {
                     )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs font-semibold text-gray-600 mb-1">URL du logo</label>
-                        <input type="url" value={settings.shopLogo} onChange={(e) => saveSettings({ ...settings, shopLogo: e.target.value })}
-                          placeholder="https://..."
-                          className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" />
-                        {settings.shopLogo && <img src={settings.shopLogo} alt="logo" className="mt-2 w-14 h-14 rounded-xl object-cover border border-gray-100" />}
+                        <label className="block text-xs font-semibold text-gray-600 mb-1">Logo</label>
+                        <MediaUploader
+                          scope="shop_logo"
+                          kind="logo"
+                          accept="image/*"
+                          compact
+                          label="Téléverser un logo"
+                          hint="JPEG, PNG, WEBP ou GIF — 4 Mo maximum."
+                          onUploaded={(result) => {
+                            if (!result.publicUrl) return;
+                            setShop((current) => ({ ...current, logo: result.publicUrl }));
+                            saveSettings({ ...settings, shopLogo: result.publicUrl });
+                          }}
+                        />
+                        {(shop.logo || settings.shopLogo) && (
+                          <img
+                            src={shop.logo || settings.shopLogo}
+                            alt="logo"
+                            className="mt-2 w-14 h-14 rounded-xl object-cover border border-gray-100"
+                          />
+                        )}
                       </div>
                       <div>
                         <label className="block text-xs font-semibold text-gray-600 mb-1">Nom de la boutique</label>
@@ -870,11 +914,23 @@ export default function MyShopPage() {
                             <span className="text-xs">Photo {i + 1}</span>
                           </div>
                         )}
-                        <input type="url"
-                          value={shop.shopPhotos?.[i] || ""}
-                          onChange={(e) => { const ph = [...(shop.shopPhotos || ["","",""])]; ph[i] = e.target.value; setShop({ ...shop, shopPhotos: ph }); }}
-                          placeholder="https://..."
-                          className="w-full border border-gray-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-orange-400" />
+                        <MediaUploader
+                          scope="shop_gallery"
+                          kind="gallery"
+                          replaceIndex={i}
+                          accept="image/*"
+                          compact
+                          label={shop.shopPhotos?.[i] ? `Remplacer la photo ${i + 1}` : `Photo ${i + 1}`}
+                          hint="8 Mo maximum."
+                          onUploaded={(result) => {
+                            if (!result.publicUrl) return;
+                            setShop((current) => {
+                              const photos = [...(current.shopPhotos || [])];
+                              photos[i] = result.publicUrl;
+                              return { ...current, shopPhotos: photos };
+                            });
+                          }}
+                        />
                       </div>
                     ))}
                   </div>
@@ -954,108 +1010,6 @@ export default function MyShopPage() {
                         <div className="text-xs text-gray-400">Paiement par carte bancaire internationale</div>
                       </div>
                       <div className="w-12 h-6 rounded-full bg-gray-200 opacity-50 shrink-0" />
-                    </div>
-                  </div>
-                </div>
-
-                {/* ── Médias publics stockés sur Cloudflare R2 ── */}
-                <div className="bg-white rounded-2xl border border-gray-100 p-6">
-                  <h3 className="font-bold text-gray-900 flex items-center gap-2 mb-1">
-                    <span className="material-icons text-orange-500">cloud_upload</span>
-                    Médias de la boutique (Cloudflare R2)
-                  </h3>
-                  <p className="text-xs text-gray-500 mb-5">
-                    Les fichiers sont envoyés dans le bucket public IBXpress Storage, puis enregistrés
-                    dans votre configuration de boutique. Ils apparaissent sur le site et dans
-                    l&apos;application mobile.
-                  </p>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                    <div className="flex flex-col gap-2">
-                      <span className="text-xs font-semibold text-gray-600">Bannière</span>
-                      {shop.banner && (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={shop.banner}
-                          alt="bannière"
-                          className="w-full h-28 rounded-xl object-cover border border-gray-100"
-                        />
-                      )}
-                      <MediaUploader
-                        scope="shop_banner"
-                        kind="banner"
-                        accept="image/*"
-                        compact
-                        label="Téléverser une bannière"
-                        hint="JPEG, PNG, WEBP ou GIF — 8 Mo maximum."
-                        onUploaded={(result) => {
-                          if (result.publicUrl) setShop((current) => ({ ...current, banner: result.publicUrl }));
-                        }}
-                      />
-                    </div>
-
-                    <div className="flex flex-col gap-2">
-                      <span className="text-xs font-semibold text-gray-600">Logo</span>
-                      {(shop.logo || settings.shopLogo) && (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={shop.logo || settings.shopLogo}
-                          alt="logo"
-                          className="w-20 h-20 rounded-xl object-cover border border-gray-100"
-                        />
-                      )}
-                      <MediaUploader
-                        scope="shop_logo"
-                        kind="logo"
-                        accept="image/*"
-                        compact
-                        label="Téléverser un logo"
-                        hint="JPEG, PNG, WEBP ou GIF — 4 Mo maximum."
-                        onUploaded={(result) => {
-                          if (result.publicUrl) setShop((current) => ({ ...current, logo: result.publicUrl }));
-                        }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="mt-5 flex flex-col gap-2">
-                    <span className="text-xs font-semibold text-gray-600">
-                      Photos du lieu (max. 3)
-                    </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                      {[0, 1, 2].map((index) => (
-                        <div key={index} className="flex flex-col gap-2">
-                          {shop.shopPhotos?.[index] ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={shop.shopPhotos[index]}
-                              alt={`photo ${index + 1}`}
-                              className="w-full h-28 rounded-xl object-cover border border-gray-100"
-                            />
-                          ) : (
-                            <div className="w-full h-28 rounded-xl bg-gray-50 border border-dashed border-gray-200 flex items-center justify-center">
-                              <span className="material-icons text-gray-300">add_a_photo</span>
-                            </div>
-                          )}
-                          <MediaUploader
-                            scope="shop_gallery"
-                            kind="gallery"
-                            replaceIndex={index}
-                            accept="image/*"
-                            compact
-                            label={`Photo ${index + 1}`}
-                            hint="8 Mo maximum."
-                            onUploaded={(result) => {
-                              if (!result.publicUrl) return;
-                              setShop((current) => {
-                                const photos = [...(current.shopPhotos || [])];
-                                photos[index] = result.publicUrl;
-                                return { ...current, shopPhotos: photos };
-                              });
-                            }}
-                          />
-                        </div>
-                      ))}
                     </div>
                   </div>
                 </div>

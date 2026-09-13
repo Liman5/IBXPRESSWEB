@@ -123,6 +123,15 @@ export const SCOPE_POLICIES: Record<StorageScope, ScopePolicy> = {
     maxPerResource: 1,
     extension: (mime) => extFromMap(IMAGE_EXT, mime),
   },
+  [STORAGE_SCOPES.PROFILE_AVATAR]: {
+    kind: "image",
+    folder: "avatars",
+    bucket: "public",
+    mimeTypes: IMAGE_MIME,
+    maxSizeBytes: 4 * MB,
+    maxPerResource: 1,
+    extension: (mime) => extFromMap(IMAGE_EXT, mime),
+  },
   [STORAGE_SCOPES.SELLER_DOCUMENT]: {
     kind: "document",
     folder: "sellers",

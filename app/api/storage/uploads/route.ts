@@ -94,6 +94,10 @@ export async function POST(request: Request): Promise<Response> {
     } else if (DRIVER_SCOPES.includes(scope)) {
       const driver = await requireDriver(request);
       resourceId = driver.driverId;
+    } else if (scope === STORAGE_SCOPES.PROFILE_AVATAR) {
+      // Photo de profil : le dossier est celui de l'utilisateur connecté.
+      const user = await requireUser(request);
+      resourceId = user.id;
     } else if (scope === STORAGE_SCOPES.DISPUTE_FILE) {
       // Pièces jointes d'un litige : réservées aux PARTIES de la livraison
       // (acheteur, vendeur concerné, livreur assigné) ou à l'administration.

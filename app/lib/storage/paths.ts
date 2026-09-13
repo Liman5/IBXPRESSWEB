@@ -10,6 +10,7 @@
  *   products/{productId}/videos/{fileId}.{ext}
  *   categories/{categorySlug}/{fileId}.{ext}
  *   sellers/{sellerId}/avatar/{fileId}.{ext}
+ *   avatars/{userId}/{fileId}.{ext}
  *   shops/{sellerId}/banners/{fileId}.{ext}
  *   shops/{sellerId}/logos/{fileId}.{ext}
  *   shops/{sellerId}/gallery/{fileId}.{ext}
@@ -98,6 +99,8 @@ export function buildObjectKey(parts: PathParts, fileId: string, mimeType: strin
       return `categories/${requireSlug(parts.slug ?? id, "categorie")}/${fileId}.${ext}`;
     case STORAGE_SCOPES.SELLER_AVATAR:
       return `sellers/${requireUuid(id, "vendeur")}/avatar/${fileId}.${ext}`;
+    case STORAGE_SCOPES.PROFILE_AVATAR:
+      return `avatars/${requireUuid(id, "utilisateur")}/${fileId}.${ext}`;
     case STORAGE_SCOPES.SHOP_BANNER:
       return `shops/${requireUuid(id, "vendeur")}/banners/${fileId}.${ext}`;
     case STORAGE_SCOPES.SHOP_LOGO:
@@ -137,6 +140,8 @@ export function expectedPrefix(parts: {
       return `categories/${slug}/`;
     case STORAGE_SCOPES.SELLER_AVATAR:
       return `sellers/${id}/avatar/`;
+    case STORAGE_SCOPES.PROFILE_AVATAR:
+      return `avatars/${id}/`;
     case STORAGE_SCOPES.SHOP_BANNER:
       return `shops/${id}/banners/`;
     case STORAGE_SCOPES.SHOP_LOGO:

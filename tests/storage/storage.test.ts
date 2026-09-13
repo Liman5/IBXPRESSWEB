@@ -200,6 +200,28 @@ test("§5 – le bucket privé n'est jamais remplacé par le bucket public", () 
   });
 });
 
+test("§9 – la photo de profil va dans le dossier de l'utilisateur", () => {
+  const userId = "77777777-1111-4222-8333-444444444444";
+  const otherUser = "55555555-1111-4222-8333-444444444444";
+
+  const key = buildObjectKey(
+    { scope: STORAGE_SCOPES.PROFILE_AVATAR, resourceId: userId },
+    FILE_ID,
+    "image/webp",
+  );
+
+  assert.equal(key, `avatars/${userId}/${FILE_ID}.webp`);
+  assert.equal(
+    objectKeyBelongsTo(key, { scope: STORAGE_SCOPES.PROFILE_AVATAR, resourceId: userId }),
+    true,
+  );
+  assert.equal(
+    objectKeyBelongsTo(key, { scope: STORAGE_SCOPES.PROFILE_AVATAR, resourceId: otherUser }),
+    false,
+  );
+  assert.equal(bucketForScope(STORAGE_SCOPES.PROFILE_AVATAR), STORAGE_BUCKETS.PUBLIC);
+});
+
 test("§7 – le nettoyage d'un produit ne touche jamais les fichiers d'un autre", () => {
   const otherProduct = "22222222-3333-4444-8555-666666666666";
 
