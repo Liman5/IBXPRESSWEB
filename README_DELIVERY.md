@@ -83,6 +83,8 @@ prisma/sql/31_push_tokens.sql               -- jetons push des appareils mobiles
 prisma/sql/32_shop_collections.sql          -- collections et produits mis en avant de la boutique
 prisma/sql/33_addresses_position.sql        -- position GPS exacte des adresses de livraison
 prisma/sql/34_addresses_contact.sql         -- nom et téléphone du destinataire
+prisma/sql/35_delivery_reassignment.sql     -- statut `reassignment_required` (§6)
+prisma/sql/36_delivery_reassignment_rpc.sql -- libération d'affectation + remise à disposition
 ```
 
 Notes :
