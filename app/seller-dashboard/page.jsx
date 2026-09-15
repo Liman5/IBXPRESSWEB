@@ -1,5 +1,5 @@
 ﻿"use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useAuth } from "../lib/AuthContext";
 import MainLayout from "../components/layout/MainLayout";
@@ -7,12 +7,10 @@ import SellerDeliverySettings from "../components/delivery/SellerDeliverySetting
 import SellerShipmentsPanel from "../components/delivery/SellerShipmentsPanel";
 import SellerDeliveryTeamPanel from "../components/delivery/SellerDeliveryTeamPanel";
 import ProductImageField from "../components/storage/ProductImageField";
+import { CATEGORIES } from "../lib/mockMarketplace";
+import { useSellerProducts } from "../lib/products/useSellerProducts";
 
-const PRODUCT_CATEGORIES = [
-  "Electronique", "Mode & Vetements", "Maison & Meubles", "Beaute & Sante",
-  "Sport & Loisirs", "Telephones & Accessoires", "Cosmetiques", "Alimentation",
-  "Produits locaux", "Epicerie", "Autres",
-];
+const PRODUCT_CATEGORIES = CATEGORIES.filter((c) => c.value !== "All").map((c) => c.value);
 
 const MOCK_STATS = [
   { icon: "shopping_bag", label: "Commandes",    value: "12",      change: "+3 ce mois",   positive: true },
@@ -30,11 +28,7 @@ const MONTHLY_REVENUE = [
   { month: "Oct",  value: 1240 },
 ];
 
-const INITIAL_PRODUCTS = [
-  { id: "p1", title: "Smartphone 5G Ultra Pro",  category: "Telephones & Accessoires", price: 299.99, stock: 15, status: "active",       image: "https://fakestoreapi.com/img/61mtL65D4cL._AC_SX679_.jpg",                    description: "Smartphone haut de gamme avec 5G.", freeShipping: true,  deliveryDays: 3 },
-  { id: "p2", title: "Casque Bluetooth Premium", category: "Electronique",             price: 89.99,  stock: 7,  status: "active",       image: "https://fakestoreapi.com/img/71-3HjGNDUL._AC_SY879._SX._UX._SY._UY_.jpg", description: "Son cristallin, autonomie 40h.",    freeShipping: false, deliveryDays: 5 },
-  { id: "p3", title: "Montre connectee Pro 3",   category: "Electronique",             price: 149.99, stock: 0,  status: "out_of_stock", image: "https://fakestoreapi.com/img/71li-ujtlUL._AC_UX679_.jpg",                   description: "Suivi sante complet.",             freeShipping: true,  deliveryDays: 4 },
-];
+const INITIAL_PRODUCTS = [];
 
 const INITIAL_ORDERS = [
   { id: "ORD-042", product: "Smartphone 5G Ultra Pro",  customer: "Karim B.",  total: 299.99, status: "paid",      date: "2025-10-20" },
@@ -53,11 +47,13 @@ const STATUS_LABELS = {
   pending: "En attente", paid: "Paye", preparing: "En preparation",
   processing: "En traitement", shipped: "Expedie", in_delivery: "En livraison",
   delivered: "Livre", confirmed: "Confirme", cancelled: "Annule",
+  paused: "Masqué du marché",
 };
 
 const STATUS_BADGES = {
   active:       "bg-green-100 text-green-700",
   out_of_stock: "bg-red-100 text-red-700",
+  paused:       "bg-gray-100 text-gray-600",
   pending:      "bg-gray-100 text-gray-600",
   paid:         "bg-blue-100 text-blue-700",
   preparing:    "bg-yellow-100 text-yellow-700",
@@ -79,9 +75,13 @@ const NAV_ITEMS = [
   { id: "settings",  icon: "settings",     label: "Parametres"      },
 ];
 
-const EMPTY_FORM   = { title: "", category: "Electronique", price: "", stock: "", description: "", image: "", freeShipping: false, deliveryDays: 5 };
-const PRODUCTS_KEY = "ibx_seller_products";
+const EMPTY_FORM   = { title: "", category: "Electronics", price: "", stock: "", description: "", image: "", freeShipping: false, deliveryDays: 5,
+  sku: "", subcategory: "", oldPrice: "", shippingCost: "0", carouselAutoplay: true,
+  attributes: [], variants: [] };
 const SETTINGS_KEY = "ibx_seller_settings";
+
+/** Coup de pouce saisie : noms d'options proposés (le vendeur reste libre). */
+const OPTION_NAME_SUGGESTIONS = ["Couleur", "Taille", "Pointure", "Capacité", "Mémoire", "Modèle", "Matière"];
 
 export default function SellerDashboardPage() {
   const { user } = useAuth() || {};
@@ -89,44 +89,149 @@ export default function SellerDashboardPage() {
   const [orders, setOrders]       = useState(INITIAL_ORDERS);
   const [advancing, setAdvancing] = useState(null);
 
-  /* products */
-  const [products, setProducts] = useState(INITIAL_PRODUCTS);
-  useEffect(() => {
-    const saved = localStorage.getItem(PRODUCTS_KEY);
-    if (saved) { try { setProducts(JSON.parse(saved)); } catch { /* ignore */ } }
-  }, []);
-  const persistProducts = (updated) => {
-    setProducts(updated);
-    localStorage.setItem(PRODUCTS_KEY, JSON.stringify(updated));
-  };
+  /* products — SOURCE DE VÉRITÉ : l'API + la base (plus de localStorage) */
+  const sellerProducts = useSellerProducts();
+  const products = useMemo(
+    () =>
+      sellerProducts.products.map((row) => ({
+        ...row,
+        id: String(row.id),
+        title: row.name,
+        price: Number(row.price),
+        stock: Number(row.stock ?? 0),
+        status: row.is_active === false ? "paused" : Number(row.stock ?? 0) > 0 ? "active" : "out_of_stock",
+        image: row.image_url || (Array.isArray(row.images) ? row.images[0] : "") || "",
+        oldPrice: row.old_price,
+        sku: row.sku,
+        subcategory: row.subcategory,
+        deliveryDays: row.delivery_days ?? 5,
+        freeShipping: row.free_shipping === true,
+        shippingCost: row.shipping_cost ?? 0,
+        carouselAutoplay: row.carousel_autoplay !== false,
+        attributes: row.attributes ?? {},
+        isActive: row.is_active !== false,
+        variants: row.variants ?? [],
+      })),
+    [sellerProducts.products],
+  );
 
   /* product modal */
   const [showModal,    setShowModal]    = useState(false);
   const [editTarget,   setEditTarget]   = useState(null);
   const [form,         setForm]         = useState(EMPTY_FORM);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [saving,       setSaving]       = useState(false);
+  const [productNotice, setProductNotice] = useState("");
 
-  const openAdd  = () => { setEditTarget(null); setForm(EMPTY_FORM); setShowModal(true); };
+  const openAdd  = () => { setEditTarget(null); setForm(EMPTY_FORM); setProductNotice(""); setShowModal(true); };
   const openEdit = (p) => {
     setEditTarget(p);
-    setForm({ title: p.title, category: p.category, price: p.price, stock: p.stock,
-              description: p.description || "", image: p.image || "",
-              freeShipping: !!p.freeShipping, deliveryDays: p.deliveryDays || 5 });
+    setProductNotice("");
+    setForm({
+      title: p.title || "",
+      category: p.category || "Electronics",
+      price: p.price ? String(p.price) : "",
+      oldPrice: p.oldPrice ? String(p.oldPrice) : "",
+      stock: String(p.stock ?? 0),
+      description: p.description || "",
+      image: p.image || "",
+      freeShipping: !!p.freeShipping,
+      deliveryDays: p.deliveryDays ?? 5,
+      sku: p.sku || "",
+      subcategory: p.subcategory || "",
+      shippingCost: String(p.shippingCost ?? 0),
+      carouselAutoplay: p.carouselAutoplay !== false,
+      // Attributs et variantes existants, convertis pour l'édition.
+      attributes: Object.entries(p.attributes || {}).map(([key, value]) => ({ key, value })),
+      variants: (p.variants || []).map((variant) => ({
+        option1Name: variant.option1Name || "Couleur",
+        option1Value: variant.option1Value || "",
+        option2Name: variant.option2Name || "Taille",
+        option2Value: variant.option2Value || "",
+        option3Name: variant.option3Name || "",
+        option3Value: variant.option3Value || "",
+        stock: String(variant.stock ?? 0),
+        price: variant.price === null || variant.price === undefined ? "" : String(variant.price),
+        sku: variant.sku || "",
+      })),
+      realId: p.id,
+    });
     setShowModal(true);
   };
-  const saveProduct = () => {
+
+  /**
+   * Enregistrement RÉEL : le produit est écrit dans `public.products` via l'API,
+   * avec ses variantes et attributs. Il apparaît donc dans le marketplace et sur
+   * mobile, sans intervention manuelle.
+   */
+  const saveProduct = async () => {
     if (!form.title.trim() || !form.price) return;
-    const stock  = parseInt(form.stock)   || 0;
-    const price  = parseFloat(form.price) || 0;
-    const status = stock > 0 ? "active" : "out_of_stock";
-    if (editTarget) {
-      persistProducts(products.map((p) => p.id === editTarget.id ? { ...p, ...form, price, stock, status } : p));
-    } else {
-      persistProducts([...products, { ...form, id: "p" + Date.now(), price, stock, status }]);
+    setSaving(true);
+    setProductNotice("");
+
+    const attributes = Object.fromEntries(
+      (form.attributes || [])
+        .filter((item) => item.key?.trim() && item.value?.trim())
+        .map((item) => [item.key.trim().toLowerCase().replace(/\s+/g, "_"), item.value.trim()]),
+    );
+
+    const variants = (form.variants || [])
+      .filter((variant) => variant.option1Value?.trim() || variant.option2Value?.trim() || variant.option3Value?.trim())
+      .map((variant) => ({
+        option1Name: variant.option1Name?.trim() || null,
+        option1Value: variant.option1Value?.trim() || null,
+        option2Name: variant.option2Name?.trim() || null,
+        option2Value: variant.option2Value?.trim() || null,
+        option3Name: variant.option3Name?.trim() || null,
+        option3Value: variant.option3Value?.trim() || null,
+        stock: Number(variant.stock) || 0,
+        price: variant.price === "" ? null : Number(variant.price),
+        sku: variant.sku?.trim() || null,
+        isActive: true,
+      }));
+
+    const result = await sellerProducts.save(editTarget?.id ?? null, {
+      name: form.title.trim(),
+      category: form.category,
+      subcategory: form.subcategory?.trim() || null,
+      sku: form.sku?.trim() || null,
+      price: Number(form.price),
+      oldPrice: form.oldPrice === "" ? null : Number(form.oldPrice),
+      stock: Number(form.stock) || 0,
+      description: form.description || null,
+      isActive: editTarget ? editTarget.isActive !== false : true,
+      deliveryDays: form.deliveryDays === "" ? null : Number(form.deliveryDays),
+      freeShipping: !!form.freeShipping,
+      shippingCost: Number(form.shippingCost) || 0,
+      carouselAutoplay: form.carouselAutoplay !== false,
+      attributes,
+      variants,
+    });
+
+    setSaving(false);
+    if (!result.ok) {
+      setProductNotice(result.message);
+      return;
     }
+
+    // Le produit reste ouvert sur ses médias après création (téléversement direct).
+    if (!editTarget && result.productId) {
+      setEditTarget({ id: result.productId, title: form.title, isActive: true });
+      setForm((current) => ({ ...current, realId: result.productId }));
+      setProductNotice("Produit publié. Ajoutez maintenant ses images et sa vidéo.");
+      return;
+    }
+
     setShowModal(false);
+    setProductNotice("");
   };
-  const deleteProduct = (id) => { persistProducts(products.filter((p) => p.id !== id)); setDeleteTarget(null); };
+
+  const deleteProduct = async (id) => {
+    setDeleteTarget(null);
+    setProductNotice("");
+    const result = await sellerProducts.remove(id);
+    if (!result.ok) setProductNotice(result.message);
+  };
 
   /* settings */
   const [settings,      setSettings]      = useState({ shopName: "", shopDescription: "", shopLogo: "", contactEmail: "", contactPhone: "", whatsapp: "", instagram: "", facebook: "" });
@@ -268,6 +373,46 @@ export default function SellerDashboardPage() {
                     className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" />
                 </div>
               </div>
+
+              {/* Prix barré, SKU, sous-catégorie : utiles au marketplace */}
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">Prix barré</label>
+                  <input type="number" min="0" step="0.01" value={form.oldPrice}
+                    onChange={(e) => setForm({ ...form, oldPrice: e.target.value })}
+                    placeholder="—"
+                    className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">Sous-catégorie</label>
+                  <input type="text" value={form.subcategory}
+                    onChange={(e) => setForm({ ...form, subcategory: e.target.value })}
+                    placeholder="ex : Casques audio"
+                    className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">Référence (SKU)</label>
+                  <input type="text" value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })}
+                    placeholder="ex : TSHIRT-NOIR-M"
+                    className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" />
+                </div>
+              </div>
+
+              {/* Livraison du produit + carrousel */}
+              <div className="grid grid-cols-2 gap-3 items-end">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">Frais de livraison</label>
+                  <input type="number" min="0" step="0.01" value={form.shippingCost}
+                    onChange={(e) => setForm({ ...form, shippingCost: e.target.value })}
+                    className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" />
+                </div>
+                <label className="flex items-center gap-2 cursor-pointer select-none pb-2">
+                  <input type="checkbox" checked={form.carouselAutoplay}
+                    onChange={(e) => setForm({ ...form, carouselAutoplay: e.target.checked })}
+                    className="w-4 h-4 accent-orange-500" />
+                  <span className="text-sm text-gray-700">Carrousel automatique des images</span>
+                </label>
+              </div>
               <div>
                 <label className="block text-xs font-semibold text-gray-600 mb-1">
                   Images et vidéo du produit
@@ -298,12 +443,102 @@ export default function SellerDashboardPage() {
                 <input type="checkbox" checked={form.freeShipping} onChange={(e) => setForm({ ...form, freeShipping: e.target.checked })} className="w-4 h-4 accent-orange-500" />
                 <span className="text-sm text-gray-700">Livraison gratuite</span>
               </label>
+
+              {/* Attributs libres : adaptés à toutes les catégories (aucune en dur) */}
+              <div className="border border-gray-100 rounded-xl p-3">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-semibold text-gray-600">Attributs (matière, capacité…)</span>
+                  <button type="button"
+                    onClick={() => setForm({ ...form, attributes: [...(form.attributes || []), { key: "", value: "" }] })}
+                    className="text-xs font-bold text-orange-500 hover:text-orange-600">
+                    + Ajouter
+                  </button>
+                </div>
+                {(form.attributes || []).length === 0 && (
+                  <p className="text-[11px] text-gray-400">Aucun attribut pour l&apos;instant.</p>
+                )}
+                {(form.attributes || []).map((attr, index) => (
+                  <div key={index} className="flex gap-2 mb-2">
+                    <input type="text" value={attr.key} placeholder="Nom (ex : matière)"
+                      onChange={(e) => {
+                        const list = [...form.attributes];
+                        list[index] = { ...list[index], key: e.target.value };
+                        setForm({ ...form, attributes: list });
+                      }}
+                      className="flex-1 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-orange-400" />
+                    <input type="text" value={attr.value} placeholder="Valeur (ex : coton)"
+                      onChange={(e) => {
+                        const list = [...form.attributes];
+                        list[index] = { ...list[index], value: e.target.value };
+                        setForm({ ...form, attributes: list });
+                      }}
+                      className="flex-1 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-orange-400" />
+                    <button type="button"
+                      onClick={() => setForm({ ...form, attributes: form.attributes.filter((_, i) => i !== index) })}
+                      className="px-2 text-red-500 hover:text-red-600" title="Retirer">
+                      <span className="material-icons text-base">close</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+              {/* Variantes : stock et prix par déclinaison (taille, couleur, pointure…) */}
+              <div className="border border-gray-100 rounded-xl p-3">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-semibold text-gray-600">Variantes (taille, couleur, pointure…)</span>
+                  <button type="button"
+                    onClick={() => setForm({ ...form, variants: [...(form.variants || []), { option1Name: "Couleur", option1Value: "", option2Name: "Taille", option2Value: "", stock: "0", price: "", sku: "" }] })}
+                    className="text-xs font-bold text-orange-500 hover:text-orange-600">+ Ajouter</button>
+                </div>
+                {(form.variants || []).length === 0 && (
+                  <p className="text-[11px] text-gray-400">Sans variante, le stock du produit ci-dessus est utilisé.</p>
+                )}
+                {(form.variants || []).map((variant, index) => (
+                  <div key={index} className="border border-gray-100 rounded-lg p-2 mb-2 flex flex-col gap-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      {[1, 2].map((slot) => (
+                        <div key={slot} className="flex gap-1">
+                          <select value={variant[`option${slot}Name`] || ""}
+                            onChange={(e) => { const list = [...form.variants]; list[index] = { ...list[index], [`option${slot}Name`]: e.target.value }; setForm({ ...form, variants: list }); }}
+                            className="w-24 border border-gray-200 rounded-lg px-2 py-1.5 text-[11px]">
+                            <option value="">—</option>
+                            {OPTION_NAME_SUGGESTIONS.map((name) => <option key={name} value={name}>{name}</option>)}
+                          </select>
+                          <input type="text" value={variant[`option${slot}Value`] || ""}
+                            placeholder={slot === 1 ? "Noir / 128 Go" : "M / 42"}
+                            onChange={(e) => { const list = [...form.variants]; list[index] = { ...list[index], [`option${slot}Value`]: e.target.value }; setForm({ ...form, variants: list }); }}
+                            className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-[11px]" />
+                        </div>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <input type="number" min="0" value={variant.stock} placeholder="Stock"
+                        onChange={(e) => { const list = [...form.variants]; list[index] = { ...list[index], stock: e.target.value }; setForm({ ...form, variants: list }); }}
+                        className="border border-gray-200 rounded-lg px-2 py-1.5 text-[11px]" />
+                      <input type="number" min="0" step="0.01" value={variant.price} placeholder="Prix (optionnel)"
+                        onChange={(e) => { const list = [...form.variants]; list[index] = { ...list[index], price: e.target.value }; setForm({ ...form, variants: list }); }}
+                        className="border border-gray-200 rounded-lg px-2 py-1.5 text-[11px]" />
+                      <div className="flex gap-1">
+                        <input type="text" value={variant.sku} placeholder="SKU"
+                          onChange={(e) => { const list = [...form.variants]; list[index] = { ...list[index], sku: e.target.value }; setForm({ ...form, variants: list }); }}
+                          className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-[11px]" />
+                        <button type="button" onClick={() => setForm({ ...form, variants: form.variants.filter((_, i) => i !== index) })}
+                          className="px-1 text-red-500" title="Retirer">
+                          <span className="material-icons text-base">close</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
+            {productNotice && (
+              <p className="px-6 pb-2 text-xs font-semibold text-orange-700">{productNotice}</p>
+            )}
             <div className="flex gap-3 px-6 pb-6">
               <button onClick={() => setShowModal(false)} className="flex-1 py-2.5 border border-gray-200 text-gray-600 font-semibold rounded-xl hover:bg-gray-50 transition-colors text-sm">Annuler</button>
-              <button onClick={saveProduct} disabled={!form.title.trim() || !form.price}
+              <button onClick={() => void saveProduct()} disabled={saving || !form.title.trim() || !form.price}
                 className="flex-1 py-2.5 bg-orange-500 text-white font-bold rounded-xl hover:bg-orange-600 transition-colors text-sm disabled:opacity-50 disabled:cursor-not-allowed">
-                {editTarget ? "Enregistrer" : "Ajouter le produit"}
+                {saving ? "Enregistrement…" : editTarget ? "Enregistrer" : "Publier le produit"}
               </button>
             </div>
           </div>

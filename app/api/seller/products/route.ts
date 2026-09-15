@@ -1,22 +1,80 @@
 /**
- * IBXpress – Produits du vendeur connecté (§7, §8).
+ * IBXpress – Produits du vendeur connecté (§5, §7).
  *
- * GET  : liste des produits réels du vendeur, avec leurs médias R2 — sert au site
- *        web (gestion des images et de la vidéo de démonstration) comme à
- *        l'application mobile.
- * POST : créer ou mettre à jour un produit (le vendeur vient de la session).
+ * GET  : produits réels du vendeur, avec leurs médias R2 et leurs variantes.
+ * POST : création ou mise à jour complète (attributs, variantes, SKU, livraison,
+ *        carrousel) — le vendeur vient TOUJOURS de la session.
  *
- * Aucune écriture directe dans `products` depuis le navigateur : les colonnes
- * `image_url` / `images` / `video_url` sont resynchronisées par le serveur à
- * partir des médias enregistrés dans le bucket public.
+ * Une seule source de vérité pour le web ET le mobile : `public.products`
+ * (+ `product_media` pour les médias, `product_variants` pour les déclinaisons).
+ * Les colonnes historiques `image_url` / `images` / `video_url` sont
+ * resynchronisées par le serveur à partir des médias enregistrés.
  */
 
 import { getQueryParam, handleApiError, jsonError, jsonOk, readJsonBody } from "../../../lib/http";
 import { assertDbOk, createServiceClient, requireSeller } from "../../../lib/supabaseServer";
-import { listProductMedia, syncProductMediaColumns } from "../../../lib/products/productMediaService";
-import { isShopCategory } from "../../../lib/products/categories";
+import type { ServiceClient } from "../../../lib/delivery/missionService";
+import type { DbRow } from "../../../lib/delivery/mappers";
+import {
+  listProductMedia,
+  syncProductMediaColumns,
+} from "../../../lib/products/productMediaService";
+import {
+  mapVariantRow,
+  validateProductInput,
+  type ProductVariantInput,
+  type ProductVariantView,
+} from "../../../lib/products/productValidation";
+
+type Row = DbRow;
 
 export const dynamic = "force-dynamic";
+
+/** Remplace toutes les variantes d'un produit (l'interface envoie l'état final). */
+async function replaceVariants(
+  supabase: ServiceClient,
+  productId: string,
+  variants: ProductVariantInput[],
+): Promise<void> {
+  const { error: deleteError } = await supabase
+    .from("product_variants")
+    .delete()
+    .eq("product_id", productId);
+  if (deleteError) throw new Error(`Variantes : ${deleteError.message}`);
+
+  if (!variants || variants.length === 0) return;
+
+  const { error } = await supabase
+    .from("product_variants")
+    .insert(variants.map((variant) => ({ ...variant, product_id: productId })));
+
+  if (error) throw new Error(`Variantes : ${error.message}`);
+}
+
+async function loadVariantsByProduct(
+  supabase: ServiceClient,
+  productIds: string[],
+): Promise<Record<string, ProductVariantView[]>> {
+  const map: Record<string, ProductVariantView[]> = {};
+  for (const id of productIds) map[id] = [];
+  if (productIds.length === 0) return map;
+
+  const { data, error } = await supabase
+    .from("product_variants")
+    .select("*")
+    .in("product_id", productIds)
+    .order("position", { ascending: true });
+
+  // Table absente (migration 38 non appliquée) : on n'échoue pas, on renvoie [].
+  if (error) return map;
+
+  for (const row of (data ?? []) as Row[]) {
+    const key = String(row.product_id);
+    if (!map[key]) map[key] = [];
+    map[key].push(mapVariantRow(row));
+  }
+  return map;
+}
 
 export async function GET(request: Request): Promise<Response> {
   try {
@@ -33,63 +91,44 @@ export async function GET(request: Request): Promise<Response> {
 
     assertDbOk(error, "products");
 
-    const rows = (data ?? []) as Array<Record<string, unknown>>;
+    const rows = data ?? [];
+    const ids = rows.map((row) => String(row.id));
+    const variants = await loadVariantsByProduct(supabase, ids);
+
+    const products = rows.map((row) => ({
+      ...row,
+      variants: variants[String(row.id)] ?? [],
+    }));
+
     if (!withMedia || rows.length === 0) {
-      return jsonOk({ sellerId, products: rows, media: {} });
+      return jsonOk({ sellerId, products, media: {} });
     }
 
     const media: Record<string, unknown[]> = {};
     for (const row of rows) {
       media[String(row.id)] = await listProductMedia(supabase, String(row.id));
     }
-    return jsonOk({ sellerId, products: rows, media });
+    return jsonOk({ sellerId, products, media });
   } catch (error) {
     return handleApiError(error);
   }
 }
 
-/** Validation minimale : le prix et le stock sont recalculés/contrôlés serveur. */
 export async function POST(request: Request): Promise<Response> {
   try {
     const { sellerId } = await requireSeller(request);
     const payload = await readJsonBody(request);
+
+    const validation = validateProductInput(payload);
+    if (!validation.ok || !validation.value) {
+      return jsonError(400, "Produit invalide.", validation.errors);
+    }
+
     const supabase = createServiceClient();
-
-    const name = typeof payload.name === "string" ? payload.name.trim().slice(0, 200) : "";
-    if (!name) return jsonError(400, "Le nom du produit est requis.");
-
-    const category = typeof payload.category === "string" ? payload.category.trim() : "";
-    if (!isShopCategory(category)) {
-      return jsonError(400, "Catégorie inconnue.");
-    }
-
-    const price = Number(payload.price);
-    if (!Number.isFinite(price) || price <= 0) {
-      return jsonError(400, "Le prix doit être supérieur à 0.");
-    }
-
-    const oldPriceRaw =
-      payload.oldPrice === null || payload.oldPrice === undefined || payload.oldPrice === ""
-        ? null
-        : Number(payload.oldPrice);
-    const oldPrice = Number.isFinite(oldPriceRaw) ? oldPriceRaw : null;
-
-    const stockRaw = Number(payload.stock);
-    const stock = Number.isInteger(stockRaw) && stockRaw >= 0 ? stockRaw : 0;
-
-    const values = {
-      seller_id: sellerId,
-      name,
-      description:
-        typeof payload.description === "string" ? payload.description.slice(0, 4000) : null,
-      price,
-      old_price: oldPrice,
-      category,
-      stock,
-      is_active: payload.isActive !== false,
-    };
-
+    const values = { ...validation.value, seller_id: sellerId };
     const productId = typeof payload.productId === "string" ? payload.productId : "";
+
+    let savedId = productId;
 
     if (productId) {
       // Le produit doit appartenir au vendeur connecté.
@@ -104,20 +143,38 @@ export async function POST(request: Request): Promise<Response> {
 
       const { error } = await supabase.from("products").update(values).eq("id", productId);
       assertDbOk(error, "products");
-      return jsonOk({ productId, updated: true });
+    } else {
+      const { data, error } = await supabase
+        .from("products")
+        .insert(values)
+        .select("id")
+        .maybeSingle();
+      assertDbOk(error, "products");
+      if (!data) return jsonError(500, "Le produit n'a pas pu être créé.");
+      savedId = String(data.id);
     }
 
-    const { data, error } = await supabase
-      .from("products")
-      .insert(values)
-      .select("id")
-      .maybeSingle();
-    assertDbOk(error, "products");
-    if (!data) return jsonError(500, "Le produit n'a pas pu être créé.");
+    try {
+      await replaceVariants(supabase, savedId, validation.variants ?? []);
+    } catch (variantError) {
+      return jsonError(
+        500,
+        variantError instanceof Error ? variantError.message : "Variantes non enregistrées.",
+      );
+    }
 
-    // Les colonnes de médias sont normalisées dès la création.
-    await syncProductMediaColumns(supabase, String(data.id));
-    return jsonOk({ productId: String(data.id), created: true }, 201);
+    // Les colonnes de médias sont normalisées (référence d'affichage du catalogue).
+    await syncProductMediaColumns(supabase, savedId);
+
+    return jsonOk(
+      {
+        productId: savedId,
+        updated: Boolean(productId),
+        created: !productId,
+        variants: (validation.variants ?? []).length,
+      },
+      productId ? 200 : 201,
+    );
   } catch (error) {
     return handleApiError(error);
   }

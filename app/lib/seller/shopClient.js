@@ -80,12 +80,14 @@ export function shopToPayload({ shop, settings, delivery }) {
   };
 }
 
-/** Réglages serveur → objet `shop` local (l'interface n'a pas besoin de changer). */
+/**
+ * Réglages serveur → objet `shop` local (l'interface n'a pas besoin de changer).
+ */
 export function payloadToShop(remote, defaults) {
   return {
     ...defaults,
     banner: remote.bannerUrl || "",
-  logo: remote.logoUrl || "",
+    logo: remote.logoUrl || "",
     tagline: remote.tagline || defaults.tagline,
     theme: remote.theme || defaults.theme,
     featured: remote.featuredIds || [],
@@ -115,6 +117,63 @@ export function payloadToDelivery(remote, defaults) {
     zones: remote.deliveryZones || "",
     freeAbove: remote.freeDeliveryAbove === null ? "" : String(remote.freeDeliveryAbove),
   };
+}
+
+/**
+ * Différentiel entre l'état local et l'état serveur connu.
+ *
+ * CAUSE DU BUG « la bannière disparaît » : `saveShop` envoyait TOUTE la charge
+ * utile, dont `bannerUrl: shop.banner || null`. Si l'état local était encore vide
+ * (lecture serveur asynchrone non terminée, ou édition hors session), le serveur
+ * écrivait `null` et EFFAÇAIT la bannière en base. On n'envoie désormais que les
+ * champs réellement modifiés : une valeur locale vide n'écrase plus jamais le
+ * serveur.
+ */
+/** Champs média : une valeur locale vide ne doit JAMAIS écraser la base. */
+const MEDIA_KEYS = ["bannerUrl", "logoUrl", "shopPhotos"];
+
+/**
+ * Charge utile à envoyer au serveur.
+ *
+ * Deux situations distinctes :
+ *
+ * 1. `reference === null` → la vitrine n'a PAS encore été relue depuis le serveur.
+ *    L'état local est incomplet (bannière, logo et photos peuvent être vides alors
+ *    qu'ils existent en base). On retire donc les champs média vides : c'est ce qui
+ *    corrige « la bannière disparaît après enregistrement ».
+ *
+ * 2. `reference` existe → l'état local reflète la base. On n'envoie que les champs
+ *    réellement modifiés ; vider un champ est alors une action volontaire et elle
+ *    est bien transmise (`null`).
+ */
+export function diffShopPayload(payload, reference) {
+  if (!reference) {
+    const safe = { ...payload };
+    for (const key of MEDIA_KEYS) {
+      const value = safe[key];
+      const isEmpty =
+        value === null ||
+        value === undefined ||
+        (Array.isArray(value) && value.length === 0);
+      if (isEmpty) delete safe[key];
+    }
+    return safe;
+  }
+
+  const changed = {};
+  for (const [key, value] of Object.entries(payload)) {
+    const before = reference[key];
+
+    const same =
+      Array.isArray(value) && Array.isArray(before)
+        ? JSON.stringify(value) === JSON.stringify(before)
+        : value !== null && typeof value === "object"
+          ? JSON.stringify(value) === JSON.stringify(before ?? {})
+          : value === before;
+
+    if (!same) changed[key] = value;
+  }
+  return changed;
 }
 
 

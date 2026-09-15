@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useAuth } from "../lib/AuthContext";
 import MainLayout from "../components/layout/MainLayout";
@@ -12,6 +12,7 @@ import {
   pushPromos,
   saveShop as saveRemoteShop,
   shopToPayload,
+  diffShopPayload,
 } from "../lib/seller/shopClient";
 import MediaUploader from "../components/storage/MediaUploader";
 import ProductImageField from "../components/storage/ProductImageField";
@@ -140,6 +141,11 @@ export default function MyShopPage() {
   const [editProdId,     setEditProdId]     = useState(null);
   /** Motif affiché si la boutique n'a pas pu être publiée / lue côté serveur. */
   const [remoteNotice,   setRemoteNotice]   = useState("");
+  /**
+   * Dernier état serveur connu de la vitrine : sert à n'envoyer que les champs
+   * modifiés (une valeur locale vide n'écrase plus la base).
+   */
+  const serverSnapshotRef = useRef(null);
 
   /* ── load from localStorage ── */
   useEffect(() => {
@@ -182,6 +188,20 @@ export default function MyShopPage() {
 
       const remoteShop = shopResult.data?.shop;
       if (remoteShop) {
+        // Référence serveur : base de comparaison pour les enregistrements suivants.
+        let localSettings = settings;
+        try {
+          const savedSettings = localStorage.getItem(SETTINGS_KEY);
+          if (savedSettings) localSettings = JSON.parse(savedSettings);
+        } catch {
+          // Sans réglages locaux, on garde l'état courant.
+        }
+
+        serverSnapshotRef.current = shopToPayload({
+          shop: payloadToShop(remoteShop, DEFAULT_SHOP),
+          settings: localSettings,
+          delivery: payloadToDelivery(remoteShop, DEFAULT_DELIVERY),
+        });
         setShop(payloadToShop(remoteShop, DEFAULT_SHOP));
         setDelivery(payloadToDelivery(remoteShop, DEFAULT_DELIVERY));
       }
@@ -226,18 +246,33 @@ export default function MyShopPage() {
     });
   };
 
-  /** Envoi des réglages de la vitrine vers le serveur (partagés avec le mobile). */
+  /**
+   * Envoi des réglages de la vitrine vers le serveur (partagés avec le mobile).
+   *
+   * On n'envoie QUE les champs modifiés par rapport au dernier état serveur connu :
+   * une valeur locale encore vide ne peut plus écraser la bannière, le logo ou les
+   * photos enregistrés (cause du bug « la bannière disparaît »).
+   */
   const syncShop = async (sh) => {
     if (!user?.uid) {
       setRemoteNotice("Connectez-vous pour publier votre boutique : ces réglages ne sont pour l'instant que sur cet appareil.");
       return false;
     }
 
-    const result = await saveRemoteShop(shopToPayload({ shop: sh, settings, delivery }));
+    const payload = shopToPayload({ shop: sh, settings, delivery });
+    const reference = serverSnapshotRef.current;
+    const changes = diffShopPayload(payload, reference);
+
+    if (reference && Object.keys(changes).length === 0) return true;
+
+    const result = await saveRemoteShop(changes);
     if (!result.ok) {
       setRemoteNotice(`Boutique non publiée : ${result.reason}`);
       return false;
     }
+
+    // Nouvelle référence : l'état local devient l'état serveur connu.
+    serverSnapshotRef.current = payload;
     setRemoteNotice("");
     return true;
   };
