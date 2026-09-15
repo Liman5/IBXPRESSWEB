@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import ProductMediaManager from "./ProductMediaManager";
-import { deleteProductFile } from "../../lib/storage/clientUpload";
+import { deleteProductFile, fetchSellerProductsWithMedia } from "../../lib/storage/clientUpload";
 
 export default function SellerRealProductMedia() {
   const [products, setProducts] = useState([]);
@@ -30,24 +30,22 @@ export default function SellerRealProductMedia() {
     setState("loading");
     setMessage("");
     try {
-      const response = await fetch("/api/seller/products");
-      const payload = await response.json().catch(() => null);
+      // La route exige le jeton du vendeur : sans lui, tout affichait à tort
+      // « Connectez-vous » même une fois connecté.
+      const result = await fetchSellerProductsWithMedia();
 
-      if (!response.ok || !payload?.ok) {
-        const reason = payload?.error || `HTTP ${response.status}`;
-        if (response.status === 401) {
+      if (!result.ok) {
+        if (result.reason === "signed_out") {
           setMessage("Connectez-vous avec votre compte vendeur pour gérer les médias de vos produits.");
-        } else if (response.status === 403) {
-          setMessage("Un compte vendeur est nécessaire : complétez votre candidature vendeur.");
         } else {
-          setMessage(reason);
+          setMessage(`Lecture impossible : ${result.reason}`);
         }
         setState("error");
         setProducts([]);
         return;
       }
 
-      setProducts(payload.data?.products ?? []);
+      setProducts(result.products ?? []);
       setState("ready");
     } catch {
       setMessage("Serveur injoignable.");

@@ -143,6 +143,51 @@ export async function uploadToStorage(options) {
 }
 
 /** Suppression d'un média produit (ligne en base + fichier du bucket). */
+/**
+ * Liste des médias d'un produit : la route serveur exige le jeton du vendeur,
+ * il faut donc l'envoyer explicitement (une requête anonyme reçoit 401).
+ */
+export async function fetchProductMedia(productId) {
+  const headers = await authHeaders();
+  if (!headers) return { ok: false, reason: "signed_out", media: [] };
+
+  try {
+    const response = await fetch(`/api/seller/products/${productId}/media`, { headers });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || !payload?.ok) {
+      return { ok: false, reason: payload?.error || `HTTP ${response.status}`, media: [] };
+    }
+    return { ok: true, media: payload.data?.media ?? [] };
+  } catch {
+    return { ok: false, reason: "Serveur injoignable.", media: [] };
+  }
+}
+
+/**
+ * Produits publiés du vendeur connecté + leurs médias (jeton obligatoire).
+ * Une requête anonyme reçoit 401 : c'est justement ce qui empêchait la section
+ * « Médias des produits publiés » de s'afficher.
+ */
+export async function fetchSellerProductsWithMedia() {
+  const headers = await authHeaders();
+  if (!headers) return { ok: false, reason: "signed_out", products: [], media: {} };
+
+  try {
+    const response = await fetch("/api/seller/products?withMedia=1", { headers });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || !payload?.ok) {
+      return { ok: false, reason: payload?.error || `HTTP ${response.status}`, products: [], media: {} };
+    }
+    return {
+      ok: true,
+      products: payload.data?.products ?? [],
+      media: payload.data?.media ?? {},
+    };
+  } catch {
+    return { ok: false, reason: "Serveur injoignable.", products: [], media: {} };
+  }
+}
+
 export async function deleteProductMediaFile(productId, mediaId) {
   const headers = await authHeaders();
   if (!headers) return { ok: false, reason: "Connectez-vous." };

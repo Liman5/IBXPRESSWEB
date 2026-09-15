@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import MediaUploader from "./MediaUploader";
-import { deleteProductMediaFile } from "../../lib/storage/clientUpload";
+import { deleteProductMediaFile, fetchProductMedia } from "../../lib/storage/clientUpload";
 
 function mediaUrl(item) {
   return item?.public_url ?? item?.publicUrl ?? null;
@@ -31,14 +31,17 @@ export default function ProductMediaManager({ product }) {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch(`/api/seller/products/${productId}/media`);
-      const payload = await response.json().catch(() => null);
-      if (!response.ok || !payload?.ok) {
-        setError(payload?.error || `Lecture impossible (HTTP ${response.status})`);
+      const result = await fetchProductMedia(productId);
+      if (!result.ok) {
+        setError(
+          result.reason === "signed_out"
+            ? "Connectez-vous avec votre compte vendeur pour gérer les médias."
+            : `Lecture impossible : ${result.reason}`,
+        );
         setMedia([]);
         return;
       }
-      setMedia(payload.data?.media ?? []);
+      setMedia(result.media ?? []);
     } catch {
       setError("Serveur injoignable.");
     } finally {

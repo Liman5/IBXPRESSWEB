@@ -15,28 +15,47 @@
  * casser un produit existant, mais elle est reléguée dans un champ facultatif.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import ProductMediaManager from "./ProductMediaManager";
+import { getAccessToken } from "../../lib/delivery/clientApi";
 
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 export default function ProductImageField({ product, onPublished, onFallbackUrl }) {
-  const initialRealId =
+  const productRealId =
     product?.realId ?? (product?.id && UUID_RE.test(product.id) ? product.id : null);
+  /** Un produit sans aucun identifiant est un nouveau produit pas encore enregistré. */
+  const isNewProduct = !product?.id && !productRealId;
 
-  const [realId, setRealId] = useState(initialRealId);
+  const [realId, setRealId] = useState(productRealId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [showUrl, setShowUrl] = useState(false);
+
+  /**
+   * Le produit est publié depuis cette même fenêtre : l'identifiant arrive par
+   * les propriétés APRÈS le premier rendu. Sans cette synchronisation, le
+   * gestionnaire d'images et de vidéo n'apparaîtrait jamais.
+   */
+  useEffect(() => {
+    if (productRealId && productRealId !== realId) setRealId(productRealId);
+  }, [productRealId, realId]);
 
   async function publish() {
     setBusy(true);
     setError("");
     try {
+      // Le jeton est indispensable : l'API refuse toute publication anonyme.
+      const token = await getAccessToken();
+      if (!token) {
+        setError("Connectez-vous avec votre compte vendeur pour publier ce produit.");
+        return;
+      }
+
       const response = await fetch("/api/seller/products", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           name: product?.title ?? product?.name ?? "",
           category: product?.category ?? "Electronics",
@@ -72,10 +91,20 @@ export default function ProductImageField({ product, onPublished, onFallbackUrl 
     <div className="flex flex-col gap-2">
       {realId ? (
         <ProductMediaManager product={{ id: realId, name: product?.title ?? "" }} />
+      ) : isNewProduct ? (
+        /* Nouveau produit : le bouton « Enregistrer » le publie déjà, puis le
+           gestionnaire d'images et de vidéo apparaît dans cet même fenêtre. */
+        <div className="border border-dashed border-gray-200 bg-gray-50 rounded-xl p-3">
+          <p className="text-[11px] text-gray-600">
+            <strong>Enregistrez d&apos;abord le produit</strong> (bouton orange en bas de cette
+            fenêtre). Les images et la vidéo s&apos;ajouteront ici automatiquement, sans changer
+            d&apos;écran.
+          </p>
+        </div>
       ) : (
         <div className="border border-dashed border-orange-200 bg-orange-50/50 rounded-xl p-3 flex flex-col gap-2">
           <p className="text-[11px] text-orange-800">
-            Ce produit n&apos;est enregistré que dans ce navigateur : publiez-le pour pouvoir
+            Ce produit a été créé sur cet appareil uniquement : publiez-le pour pouvoir
             <strong> téléverser des images et une vidéo</strong> (stockage Cloudflare R2).
           </p>
           <button
