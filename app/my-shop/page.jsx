@@ -146,7 +146,15 @@ export default function MyShopPage() {
       description: row.description ?? "",
     }));
 
-    const demo = demoProducts.map((row) => ({ ...row, isReal: false }));
+    const realIds = new Set(real.map((row) => row.id));
+
+    // Les produits de démonstration ne doivent JAMAIS réapparaître en double :
+    // une ancienne version enregistrait la liste fusionnée dans le navigateur,
+    // ce qui dupliquait les produits réellement publiés (mêmes identifiants).
+    const demo = demoProducts
+      .filter((row) => row && row.id && !realIds.has(String(row.id)))
+      .map((row) => ({ ...row, isReal: false }));
+
     return [...real, ...demo];
   }, [sellerProducts.products, demoProducts]);
 
@@ -182,7 +190,17 @@ export default function MyShopPage() {
     setSettings(loadedSettings);
     setShop(load(SHOP_KEY, DEFAULT_SHOP));
     setDelivery(load("ibx_seller_delivery", DEFAULT_DELIVERY));
-    setDemoProducts(load(PRODUCTS_KEY, []));
+    // Nettoyage : une ancienne version enregistrait la liste fusionnée dans le
+    // navigateur. Les entrées portant un identifiant de type UUID sont des
+    // produits publiés : elles ne doivent pas rester dans la liste locale.
+    const stored = load(PRODUCTS_KEY, []);
+    const cleaned = Array.isArray(stored)
+      ? stored.filter((row) => row && row.id && !isRealProductId(String(row.id)))
+      : [];
+    setDemoProducts(cleaned);
+    if (cleaned.length !== (Array.isArray(stored) ? stored.length : 0)) {
+      localStorage.setItem(PRODUCTS_KEY, JSON.stringify(cleaned));
+    }
     setPromos(load(PROMOS_KEY, []));
     /* auto-computed stats */
     const ordersData = load("ibx_seller_orders", []);
@@ -318,7 +336,9 @@ export default function MyShopPage() {
 
   /* ── product reorder ── */
   const moveProduct = (idx, dir) => {
-    const arr = [...products];
+    // Les produits publiés sont ordonnés par le serveur : on ne réordonne que
+    // la liste de démonstration locale.
+    const arr = [...demoProducts];
     const target = idx + dir;
     if (target < 0 || target >= arr.length) return;
     [arr[idx], arr[target]] = [arr[target], arr[idx]];
@@ -390,7 +410,9 @@ export default function MyShopPage() {
     }
 
     // Produit de démonstration : stocké sur cet appareil uniquement.
-    const arr = products.map((p) => (p.id === editProdId ? { ...p, ...prodForm } : p));
+    // On ne réécrit QUE la liste de démonstration : y enregistrer la liste
+    // fusionnée (réels + démo) dupliquerait les produits publiés.
+    const arr = demoProducts.map((p) => (p.id === editProdId ? { ...p, ...prodForm } : p));
     saveProducts(arr);
     setProdModal(false);
   };
@@ -404,7 +426,7 @@ export default function MyShopPage() {
       return;
     }
 
-    saveProducts(products.filter((p) => p.id !== id));
+    saveProducts(demoProducts.filter((p) => p.id !== id));
     const featured = shop.featured.filter((x) => x !== id);
     saveShop({ ...shop, featured });
   };
