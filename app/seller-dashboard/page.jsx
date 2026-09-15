@@ -112,6 +112,16 @@ export default function SellerDashboardPage() {
   const [saving,       setSaving]       = useState(false);
   const [productNotice, setProductNotice] = useState("");
 
+  /*
+   * Commandes et statistiques RÉELLES (base de données). Ces états sont déclarés
+   * ici, AVANT les `useMemo` qui les utilisent : les référencer plus bas
+   * provoquerait « Cannot access 'sellerOrders' before initialization ».
+   */
+  const [sellerOrders, setSellerOrders] = useState([]);
+  const [sellerStats, setSellerStats] = useState(null);
+  const [productIndicators, setProductIndicators] = useState(null);
+  const [statsError, setStatsError] = useState("");
+
   const openAdd  = () => { setEditTarget(null); setForm(EMPTY_FORM); setProductNotice(""); setShowModal(true); };
   const openEdit = (p) => {
     setEditTarget(p);
@@ -375,12 +385,7 @@ export default function SellerDashboardPage() {
    * expéditions réelles (onglet « Livraisons »). Aucun statut n'est simulé ici.
    */
 
-  /* ── commandes et statistiques RÉELLES (base de données) ── */
-  const [sellerOrders, setSellerOrders] = useState([]);
-  const [sellerStats, setSellerStats] = useState(null);
-  const [productIndicators, setProductIndicators] = useState(null);
-  const [statsError, setStatsError] = useState("");
-
+  /* ── effets : chargement des commandes et des indicateurs produits ── */
   useEffect(() => {
     let active = true;
 
