@@ -42,8 +42,33 @@ export default function ProductDetailPage() {
   const [chatOpen, setChatOpen] = useState(false);
   /** Défilement automatique du carrousel (activable côté vendeur, activé ici). */
   const [autoplay, setAutoplay] = useState(true);
+  /** Variante sélectionnée par l'acheteur (couleur, taille…). */
+  const [selectedVariant, setSelectedVariant] = useState(null);
 
   const images = product?.images?.length ? product.images : product?.image ? [product.image] : [];
+
+  /**
+   * Sélection d'une valeur d'option : on cherche la variante CORRESPONDANTE.
+   * Le prix et le stock affichés sont alors ceux de cette déclinaison.
+   */
+  function selectOption(slot, value) {
+    if (!product?.variants?.length) return;
+
+    const current = selectedVariant ?? product.variants[0] ?? {};
+    const wanted = { ...current, [`${slot}Value`]: value };
+
+    const match =
+      product.variants.find((variant) => variant[`${slot}Value`] === value) ?? current;
+
+    // On conserve les autres choix de l'acheteur quand ils existent dans la variante.
+    const merged = { ...match };
+    for (const key of ["option1", "option2", "option3"]) {
+      if (key !== slot && wanted[`${key}Value`] && match[`${key}Value`] === wanted[`${key}Value`]) {
+        merged[`${key}Value`] = wanted[`${key}Value`];
+      }
+    }
+    setSelectedVariant(merged);
+  }
 
   // Carrousel : défilement automatique piloté par le vendeur (products.carousel_autoplay).
   useEffect(() => {
@@ -234,10 +259,66 @@ export default function ProductDetailPage() {
           {/* Highlight ticker */}
           <ProductHighlight highlights={product.highlights} interval={2800} />
 
+          {/* Variantes : le vendeur définit ses propres options (couleur, taille…) */}
+          {product.variants?.length > 0 && (
+            <div className="space-y-3">
+              {["option1", "option2", "option3"].map((slot) => {
+                const name = product.variants.find((variant) => variant[`${slot}Name`])?.[`${slot}Name`];
+                const values = [
+                  ...new Set(
+                    product.variants
+                      .map((variant) => variant[`${slot}Value`])
+                      .filter((value) => Boolean(value)),
+                  ),
+                ];
+                if (!name || values.length === 0) return null;
+
+                return (
+                  <div key={slot}>
+                    <p className="text-xs font-semibold text-gray-600 mb-1.5">{name}</p>
+                    <div className="flex flex-wrap gap-2">
+                      {values.map((value) => {
+                        const active = selectedVariant?.[`${slot}Value`] === value;
+                        return (
+                          <button
+                            key={value}
+                            type="button"
+                            onClick={() => selectOption(slot, value)}
+                            className={`text-xs font-semibold px-3 py-1.5 rounded-xl border transition-colors ${
+                              active
+                                ? "border-orange-500 bg-orange-50 text-orange-700"
+                                : "border-gray-200 text-gray-600 hover:border-orange-300"
+                            }`}
+                          >
+                            {value}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Attributs du produit (matière, capacité… définis par le vendeur) */}
+          {product.attributes && Object.keys(product.attributes).length > 0 && (
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 border-t border-gray-100 pt-3">
+              {Object.entries(product.attributes).map(([key, value]) => (
+                <div key={key} className="flex gap-2 text-xs">
+                  <dt className="text-gray-400 capitalize">{key.replace(/_/g, " ")}</dt>
+                  <dd className="text-gray-700 font-medium">{String(value)}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+
           {/* Price block */}
           <div className="bg-gray-50 rounded-2xl p-4 space-y-1">
             <div className="flex items-baseline gap-3 flex-wrap">
-              <span className="text-3xl font-extrabold text-gray-900">${product.price.toFixed(2)}</span>
+              <span className="text-3xl font-extrabold text-gray-900">
+                ${(selectedVariant?.price ?? product.price).toFixed(2)}
+              </span>
               {product.originalPrice > product.price && (
                 <span className="text-base text-gray-400 line-through">${product.originalPrice.toFixed(2)}</span>
               )}
@@ -247,14 +328,19 @@ export default function ProductDetailPage() {
                 </span>
               )}
             </div>
-            {/* Stock */}
-            <p className={`text-sm font-semibold ${product.stock > 10 ? "text-green-600" : product.stock > 0 ? "text-amber-600" : "text-red-600"}`}>
-              {product.stock > 10
-                ? "✓ In stock"
-                : product.stock > 0
-                ? `⚠ Only ${product.stock} left!`
-                : "✗ Out of stock"}
-            </p>
+            {/* Stock : celui de la variante choisie lorsque le produit en a */}
+            {(() => {
+              const stock = selectedVariant ? selectedVariant.stock : (product.totalStock ?? product.stock);
+              return (
+                <p className={`text-sm font-semibold ${stock > 10 ? "text-green-600" : stock > 0 ? "text-amber-600" : "text-red-600"}`}>
+                  {stock > 10
+                    ? "✓ In stock"
+                    : stock > 0
+                    ? `⚠ Only ${stock} left!`
+                    : "✗ Out of stock"}
+                </p>
+              );
+            })()}
           </div>
 
           {/* Quantity selector */}

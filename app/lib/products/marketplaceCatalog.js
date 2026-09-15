@@ -14,6 +14,7 @@
 
 import { supabase } from "../supabaseClient";
 import { mockProducts, mockSellers } from "../mockMarketplace";
+import { indexVariantsByProduct } from "./variantIndex";
 
 export const CATALOG_SOURCES = {
   DATABASE: "database",
@@ -60,7 +61,7 @@ export function indexMediaByProduct(mediaRows) {
 }
 
 /** Ligne `products` → forme attendue par l'interface (identique au mock). */
-export function mapProductRow(row, media = { images: [], video: null }) {
+export function mapProductRow(row, media = { images: [], video: null }, variants = []) {
   const price = num(row.price);
   const originalPrice = optionalNum(row.old_price);
   const discount =
@@ -98,7 +99,12 @@ export function mapProductRow(row, media = { images: [], video: null }) {
     videoUrl: media.video?.url ?? row.video_url ?? null,
     videoDurationSeconds: media.video?.durationSeconds ?? optionalNum(row.video_duration_seconds),
     carouselAutoplay: row.carousel_autoplay !== false,
-    variants: Array.isArray(row.variants) ? row.variants : [],
+    variants: Array.isArray(variants) ? variants : [],
+    /** Stock total : celui des variantes s'il existe, sinon celui du produit. */
+    totalStock:
+      Array.isArray(variants) && variants.length > 0
+        ? variants.reduce((sum, variant) => sum + (Number(variant.stock) || 0), 0)
+        : num(row.stock),
     attributes: row.attributes && typeof row.attributes === "object" ? row.attributes : {},
     isActive: row.is_active !== false,
     createdAt: row.created_at ?? null,
@@ -160,7 +166,7 @@ export async function fetchCatalogFromDatabase() {
     const productIds = rows.map((row) => String(row.id));
     const sellerIds = [...new Set(rows.map((row) => String(row.seller_id)).filter(Boolean))];
 
-    const [mediaRes, sellersRes] = await Promise.all([
+    const [mediaRes, sellersRes, variantsRes] = await Promise.all([
       supabase
         .from("product_media")
         .select("*")
@@ -169,14 +175,21 @@ export async function fetchCatalogFromDatabase() {
       sellerIds.length > 0
         ? supabase.from("seller_profiles").select("*").in("id", sellerIds)
         : Promise.resolve({ data: [], error: null }),
+      supabase
+        .from("product_variants")
+        .select("*")
+        .in("product_id", productIds)
+        .order("position", { ascending: true }),
     ]);
 
-    // Médias et vendeurs sont facultatifs : une table absente ne doit pas faire
-    // disparaître les produits.
+    // Médias, vendeurs et variantes sont facultatifs : une table absente ne doit
+    // pas faire disparaître les produits.
     const mediaRows = mediaRes?.error ? [] : mediaRes?.data ?? [];
     const sellerRows = sellersRes?.error ? [] : sellersRes?.data ?? [];
+    const variantRows = variantsRes?.error ? [] : variantsRes?.data ?? [];
 
     const mediaByProduct = indexMediaByProduct(mediaRows);
+    const variantsByProduct = indexVariantsByProduct(variantRows);
     const countBySeller = new Map();
     for (const row of rows) {
       const key = String(row.seller_id);
@@ -185,7 +198,11 @@ export async function fetchCatalogFromDatabase() {
 
     return {
       products: rows.map((row) =>
-        mapProductRow(row, mediaByProduct.get(String(row.id)) ?? { images: [], video: null }),
+        mapProductRow(
+          row,
+          mediaByProduct.get(String(row.id)) ?? { images: [], video: null },
+          variantsByProduct.get(String(row.id)) ?? [],
+        ),
       ),
       sellers: sellerRows.map((row) =>
         mapSellerRow(row, countBySeller.get(String(row.id)) ?? 0),

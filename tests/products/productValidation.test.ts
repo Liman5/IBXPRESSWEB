@@ -11,6 +11,7 @@ import {
   sanitizeVariants,
   validateProductInput,
 } from "../../app/lib/products/productValidation";
+import { indexVariantsByProduct, variantLabel } from "../../app/lib/products/variantIndex";
 
 const BASE = {
   name: "T-shirt coton bio",
@@ -97,4 +98,31 @@ test("les variantes sont refusées si elles n'ont aucune valeur", () => {
   assert.deepEqual(sanitizeVariants([{ option1Name: "Taille", option2Name: "Couleur" }]), []);
   assert.deepEqual(sanitizeVariants("pas un tableau"), []);
   assert.deepEqual(sanitizeVariants(null), []);
+});
+
+/* ───────────── §11 – Indexation des variantes pour le catalogue ───────────── */
+
+test("les variantes sont regroupées par produit, dans l'ordre d'affichage", () => {
+  const map = indexVariantsByProduct([
+    { id: "v2", product_id: "p1", option1_value: "M", position: 1, stock: 5 },
+    { id: "v1", product_id: "p1", option1_value: "S", position: 0, stock: 3 },
+    { id: "v3", product_id: "p2", option1_value: "42", position: 0, stock: 7 },
+    // Variante désactivée : exclue du catalogue.
+    { id: "v4", product_id: "p1", option1_value: "XL", position: 2, stock: 1, is_active: false },
+  ]);
+
+  assert.equal(map.get("p1").length, 2);
+  assert.deepEqual(
+    (map.get("p1") ?? []).map((variant: { option1Value: string | null }) => variant.option1Value),
+    ["S", "M"],
+  );
+  assert.equal(map.get("p2")?.[0].option1Value, "42");
+  assert.equal(map.get("p1")?.[0].stock, 3);
+});
+
+test("le libellé d'une variante combine ses options", () => {
+  assert.equal(variantLabel({ option1Value: "Noir", option2Value: "M" }), "Noir · M");
+  assert.equal(variantLabel({ option1Value: "128 Go" }), "128 Go");
+  assert.equal(variantLabel({}), "");
+  assert.equal(variantLabel(null), "");
 });
