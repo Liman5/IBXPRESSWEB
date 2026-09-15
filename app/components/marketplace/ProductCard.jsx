@@ -45,6 +45,23 @@ export default function ProductCard({ product, onAddToCart }) {
             -{product.discount}%
           </span>
         )}
+        {/* Bandeaux dynamiques : automatiques (promo, livraison offerte, stock
+            faible, nouveauté) et choix du vendeur. Calculés par le catalogue. */}
+        {Array.isArray(product.badges) && product.badges.length > 0 && (
+          <div className="absolute bottom-2 left-2 right-2 flex flex-wrap gap-1 pointer-events-none">
+            {product.badges.slice(0, 2).map((badge) => (
+              <span
+                key={badge.presetId}
+                className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full shadow ${badge.colorClass} ${
+                  badge.animation === "pulse" || badge.animation === "countdown" ? "animate-pulse" : ""
+                }`}
+              >
+                {badge.emoji ? <span aria-hidden="true">{badge.emoji}</span> : null}
+                <span className="truncate max-w-[120px]">{badge.text}</span>
+              </span>
+            ))}
+          </div>
+        )}
         {product.stock <= 10 && (
           <span className="absolute bottom-2 left-2 bg-amber-500 text-white text-[10px] font-semibold px-2 py-0.5 rounded-full shadow">
             Only {product.stock} left

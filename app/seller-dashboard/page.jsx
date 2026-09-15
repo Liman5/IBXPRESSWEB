@@ -9,6 +9,7 @@ import SellerDeliveryTeamPanel from "../components/delivery/SellerDeliveryTeamPa
 import ProductImageField from "../components/storage/ProductImageField";
 import { CATEGORIES } from "../lib/mockMarketplace";
 import { useSellerProducts } from "../lib/products/useSellerProducts";
+import { useToast } from "../components/ui/Toast";
 import { getAccessToken } from "../lib/delivery/clientApi";
 import { saveShop, loadShop } from "../lib/seller/shopClient";
 import {
@@ -111,6 +112,7 @@ export default function SellerDashboardPage() {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [saving,       setSaving]       = useState(false);
   const [productNotice, setProductNotice] = useState("");
+  const { notify, toasts } = useToast();
 
   /*
    * Commandes et statistiques RÉELLES (base de données). Ces états sont déclarés
@@ -210,8 +212,12 @@ export default function SellerDashboardPage() {
     setSaving(false);
     if (!result.ok) {
       setProductNotice(result.message);
+      notify(result.message, "error");
       return;
     }
+
+    // Confirmation visuelle de l'opération (ajout ou modification).
+    notify(editTarget ? "Produit modifié." : "Produit ajouté à votre boutique.", "success");
 
     // Le produit reste ouvert sur ses médias après création (téléversement direct).
     if (!editTarget && result.productId) {
@@ -229,7 +235,12 @@ export default function SellerDashboardPage() {
     setDeleteTarget(null);
     setProductNotice("");
     const result = await sellerProducts.remove(id);
-    if (!result.ok) setProductNotice(result.message);
+    if (!result.ok) {
+      setProductNotice(result.message);
+      notify(result.message, "error");
+      return;
+    }
+    notify("Produit supprimé.", "success");
   };
 
   /* settings */
@@ -1162,6 +1173,7 @@ export default function SellerDashboardPage() {
                               await sellerProducts.toggleActive(product);
                             }
                           }
+                          notify("Tous vos produits sont masqués du marketplace.", "info");
                         }}
                         className="bg-red-500 hover:bg-red-600 text-white text-xs font-bold px-4 py-2 rounded-lg transition"
                       >
@@ -1189,6 +1201,9 @@ export default function SellerDashboardPage() {
           </div>
         </div>
       </div>
+
+      {/* Confirmation visuelle des actions (ajout, modification, suppression) */}
+      {toasts}
     </MainLayout>
   );
 }

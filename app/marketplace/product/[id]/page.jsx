@@ -264,6 +264,25 @@ export default function ProductDetailPage() {
             {product.category}
           </span>
 
+          {/* Bandeaux dynamiques (promotion, livraison offerte, stock faible…) */}
+          {Array.isArray(product.badges) && product.badges.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {product.badges.map((badge) => (
+                <span
+                  key={badge.presetId}
+                  className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1 rounded-full shadow-sm ${badge.colorClass} ${
+                    badge.animation === "pulse" || badge.animation === "countdown"
+                      ? "animate-pulse"
+                      : ""
+                  }`}
+                >
+                  {badge.emoji ? <span aria-hidden="true">{badge.emoji}</span> : null}
+                  {badge.text}
+                </span>
+              ))}
+            </div>
+          )}
+
           {/* Title */}
           <h1 className="text-xl sm:text-2xl font-bold text-gray-900 leading-snug">
             {product.name}

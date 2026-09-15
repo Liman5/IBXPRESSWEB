@@ -15,6 +15,7 @@
 import { supabase } from "../supabaseClient";
 import { mockProducts, mockSellers } from "../mockMarketplace";
 import { indexVariantsByProduct } from "./variantIndex";
+import { resolveProductBadges } from "../badges/resolve";
 
 export const CATALOG_SOURCES = {
   DATABASE: "database",
@@ -166,7 +167,7 @@ export async function fetchCatalogFromDatabase() {
     const productIds = rows.map((row) => String(row.id));
     const sellerIds = [...new Set(rows.map((row) => String(row.seller_id)).filter(Boolean))];
 
-    const [mediaRes, sellersRes, variantsRes] = await Promise.all([
+    const [mediaRes, sellersRes, variantsRes, badgesRes, promosRes] = await Promise.all([
       supabase
         .from("product_media")
         .select("*")
@@ -180,6 +181,10 @@ export async function fetchCatalogFromDatabase() {
         .select("*")
         .in("product_id", productIds)
         .order("position", { ascending: true }),
+      // Bandeaux : lecture publique (ils sont destinés aux acheteurs).
+      supabase.from("product_badges").select("*").in("seller_id", sellerIds),
+      // Promotions actives : elles alimentent les bandeaux automatiques.
+      supabase.from("seller_promos").select("*").in("seller_id", sellerIds),
     ]);
 
     // Médias, vendeurs et variantes sont facultatifs : une table absente ne doit
@@ -187,6 +192,8 @@ export async function fetchCatalogFromDatabase() {
     const mediaRows = mediaRes?.error ? [] : mediaRes?.data ?? [];
     const sellerRows = sellersRes?.error ? [] : sellersRes?.data ?? [];
     const variantRows = variantsRes?.error ? [] : variantsRes?.data ?? [];
+    const badgeRows = badgesRes?.error ? [] : badgesRes?.data ?? [];
+    const promoRows = promosRes?.error ? [] : promosRes?.data ?? [];
 
     const mediaByProduct = indexMediaByProduct(mediaRows);
     const variantsByProduct = indexVariantsByProduct(variantRows);
@@ -197,13 +204,53 @@ export async function fetchCatalogFromDatabase() {
     }
 
     return {
-      products: rows.map((row) =>
-        mapProductRow(
+      products: rows.map((row) => {
+        const mapped = mapProductRow(
           row,
           mediaByProduct.get(String(row.id)) ?? { images: [], video: null },
           variantsByProduct.get(String(row.id)) ?? [],
-        ),
-      ),
+        );
+
+        // Bandeaux : automatiques (promo, livraison offerte, stock faible,
+        // nouveauté) puis choix du vendeur. Même logique que le mobile.
+        const sellerId = String(row.seller_id);
+        const settings = badgeRows
+          .filter((badge) => String(badge.seller_id) === sellerId)
+          .map((badge) => ({
+            presetId: String(badge.preset_id),
+            scope: badge.scope === "product" ? "product" : "all",
+            productId: badge.product_id ? String(badge.product_id) : null,
+            customText: badge.custom_text ?? null,
+            emoji: badge.emoji,
+            animation: badge.animation ?? null,
+            enabled: badge.enabled !== false,
+          }));
+
+        const promo = promoRows.find(
+          (item) =>
+            String(item.seller_id) === sellerId &&
+            item.is_active !== false &&
+            (Array.isArray(item.product_ids) && item.product_ids.length > 0
+              ? item.product_ids.map(String).includes(String(row.id))
+              : true),
+        );
+
+        return {
+          ...mapped,
+          badges: resolveProductBadges({
+            product: {
+              id: String(row.id),
+              stock: mapped.totalStock,
+              freeShipping: mapped.freeShipping,
+              createdAt: mapped.createdAt,
+            },
+            promo: promo
+              ? { discount: Number(promo.discount) || 0, endDate: promo.end_date ?? null }
+              : null,
+            settings,
+          }),
+        };
+      }),
       sellers: sellerRows.map((row) =>
         mapSellerRow(row, countBySeller.get(String(row.id)) ?? 0),
       ),

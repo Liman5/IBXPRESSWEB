@@ -16,6 +16,7 @@ import {
 } from "../lib/seller/shopClient";
 import { useSellerProducts, isRealProductId } from "../lib/products/useSellerProducts";
 import ProductFormModal from "../components/seller/ProductFormModal";
+import SellerBadgesPanel from "../components/seller/SellerBadgesPanel";
 import { useToast } from "../components/ui/Toast";
 import MediaUploader from "../components/storage/MediaUploader";
 import ProductImageField from "../components/storage/ProductImageField";
@@ -62,6 +63,7 @@ const NAV = [
   { id: "vitrine",    icon: "storefront",      label: "Vitrine"     },
   { id: "produits",   icon: "inventory_2",     label: "Produits"    },
   { id: "promotions", icon: "local_offer",     label: "Promotions"  },
+  { id: "bandeaux",   icon: "auto_awesome",    label: "Bandeaux"    },
   { id: "apercu",     icon: "preview",         label: "Aperçu"      },
 ];
 
@@ -1338,6 +1340,14 @@ export default function MyShopPage() {
                   )}
                 </div>
               </div>
+            )}
+
+            {/* ════ BANDEAUX DYNAMIQUES ════ */}
+            {tab === "bandeaux" && (
+              <SellerBadgesPanel
+                products={products}
+                onNotice={(message, kind) => notify(message, kind)}
+              />
             )}
 
             {/* ════ APERÇU ════ */}
