@@ -11,6 +11,8 @@
 
 import { useState } from "react";
 
+import { getAccessToken } from "../../lib/delivery/clientApi";
+
 const EMPTY_FORM = {
   label: "Domicile",
   fullName: "",
@@ -87,7 +89,12 @@ export default function AddressForm({ onSave, onCancel, initial = null }) {
         );
 
         try {
-          const response = await fetch(`/api/maps/reverse-geocode?lat=${lat}&lng=${lng}`);
+          // La route exige un utilisateur connecté : on transmet le jeton de
+          // session, sinon l'adresse n'était jamais résolue (401 silencieux).
+          const token = await getAccessToken();
+          const response = await fetch(`/api/maps/reverse-geocode?lat=${lat}&lng=${lng}`, {
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          });
           const payload = await response.json().catch(() => null);
 
           if (payload?.ok && payload.data?.formattedAddress) {
@@ -95,6 +102,10 @@ export default function AddressForm({ onSave, onCancel, initial = null }) {
             setGpsMessage(`Position confirmée (${payload.data.provider}).`);
           } else if (payload?.ok && payload.data?.message) {
             setGpsMessage(payload.data.message);
+          } else if (response.status === 401) {
+            setGpsMessage(
+              "Position enregistrée. Connectez-vous pour obtenir l'adresse correspondante.",
+            );
           }
         } catch {
           setGpsMessage("Position enregistrée. Adresse non résolue (serveur injoignable).");

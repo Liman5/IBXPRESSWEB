@@ -11,6 +11,8 @@
 
 import { useEffect, useState } from "react";
 
+import { getAccessToken } from "../../lib/delivery/clientApi";
+
 const ANIMATIONS = [
   { value: "", label: "Animation par défaut" },
   { value: "none", label: "Aucune" },
@@ -28,10 +30,28 @@ const AUTOMATION_LABEL = {
   out_of_stock: "Automatique : stock épuisé",
 };
 
+/**
+ * Appel authentifié : la route `/api/seller/badges` exige le jeton du vendeur.
+ * Sans lui, le serveur répond « Authentification requise » — c'est exactement ce
+ * qui se produisait lorsque la requête partait de façon anonyme.
+ */
 async function jsonFetch(url, options = {}) {
+  const token = await getAccessToken();
+  if (!token) {
+    return {
+      ok: false,
+      status: 401,
+      payload: { error: "Connectez-vous avec votre compte vendeur." },
+    };
+  }
+
   const response = await fetch(url, {
     ...options,
-    headers: { "Content-Type": "application/json", ...(options.headers ?? {}) },
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+      ...(options.headers ?? {}),
+    },
   });
   const payload = await response.json().catch(() => null);
   return { ok: response.ok && payload?.ok === true, payload, status: response.status };
