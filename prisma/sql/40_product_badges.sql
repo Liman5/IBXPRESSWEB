@@ -23,13 +23,25 @@ CREATE TABLE IF NOT EXISTS public.product_badges (
   animation     TEXT        CHECK (animation IS NULL OR animation IN ('none','pulse','shine','bounce','countdown')),
   enabled       BOOLEAN     NOT NULL DEFAULT TRUE,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  -- Un ciblage « produit » doit avoir un produit ; « all » ne doit pas en avoir.
-  CONSTRAINT product_badges_scope_check CHECK (
-    (scope = 'product' AND product_id IS NOT NULL)
-    OR (scope = 'all' AND product_id IS NULL)
-  )
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- La contrainte est ajoutée SÉPARÉMENT et sous condition : une ré-exécution de
+-- ce fichier ne doit jamais échouer (erreur « constraint already exists »).
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conname = 'product_badges_scope_check'
+       AND conrelid = 'public.product_badges'::regclass
+  ) THEN
+    ALTER TABLE public.product_badges
+      ADD CONSTRAINT product_badges_scope_check CHECK (
+        (scope = 'product' AND product_id IS NOT NULL)
+        OR (scope = 'all' AND product_id IS NULL)
+      );
+  END IF;
+END $$;
 
 -- Un seul réglage par (vendeur, modèle, portée). Deux index partiels car une
 -- contrainte UNIQUE classique ne s'applique pas quand product_id est NULL.
