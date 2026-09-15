@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import Link from "next/link";
 import { useAuth } from "../lib/AuthContext";
 import MainLayout from "../components/layout/MainLayout";
@@ -14,6 +14,7 @@ import {
   shopToPayload,
   diffShopPayload,
 } from "../lib/seller/shopClient";
+import { useSellerProducts, isRealProductId } from "../lib/products/useSellerProducts";
 import MediaUploader from "../components/storage/MediaUploader";
 import ProductImageField from "../components/storage/ProductImageField";
 import SellerRealProductMedia from "../components/storage/SellerRealProductMedia";
@@ -121,7 +122,34 @@ export default function MyShopPage() {
   const [settings,  setSettings]  = useState({ shopName: "Ma Boutique", shopDescription: "", shopLogo: "", contactPhone: "", contactEmail: "" });
   const [shop,      setShop]      = useState(DEFAULT_SHOP);
   const [delivery,  setDelivery]  = useState(DEFAULT_DELIVERY);
-  const [products,  setProducts]  = useState([]);
+  /* ── produits : les produits RÉELS viennent de l'API (base de données) ── */
+  const sellerProducts = useSellerProducts();
+  const [demoProducts, setDemoProducts] = useState([]);
+  const [prodSaving, setProdSaving] = useState(false);
+  const [prodNotice, setProdNotice] = useState("");
+
+  /**
+   * Liste affichée : d'abord les produits réellement publiés (base), puis les
+   * produits de démonstration conservés sur cet appareil (clairement étiquetés).
+   */
+  const products = useMemo(() => {
+    const real = sellerProducts.products.map((row) => ({
+      id: String(row.id),
+      realId: String(row.id),
+      isReal: true,
+      title: row.name,
+      category: row.category,
+      price: Number(row.price),
+      stock: Number(row.stock ?? 0),
+      status: row.is_active === false ? "out_of_stock" : "active",
+      image: row.image_url || (Array.isArray(row.images) ? row.images[0] : "") || "",
+      description: row.description ?? "",
+    }));
+
+    const demo = demoProducts.map((row) => ({ ...row, isReal: false }));
+    return [...real, ...demo];
+  }, [sellerProducts.products, demoProducts]);
+
   const [promos,    setPromos]    = useState([]);
 
   /* ── UI state ── */
@@ -154,7 +182,7 @@ export default function MyShopPage() {
     setSettings(loadedSettings);
     setShop(load(SHOP_KEY, DEFAULT_SHOP));
     setDelivery(load("ibx_seller_delivery", DEFAULT_DELIVERY));
-    setProducts(load(PRODUCTS_KEY, []));
+    setDemoProducts(load(PRODUCTS_KEY, []));
     setPromos(load(PROMOS_KEY, []));
     /* auto-computed stats */
     const ordersData = load("ibx_seller_orders", []);
@@ -219,7 +247,7 @@ export default function MyShopPage() {
   const saveSettings = (s) => { setSettings(s); localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); };
   const saveShop     = (sh) => { setShop(sh);   localStorage.setItem(SHOP_KEY,      JSON.stringify(sh)); void syncShop(sh); };
   const saveDelivery = (d) => { setDelivery(d); localStorage.setItem("ibx_seller_delivery", JSON.stringify(d)); };
-  const saveProducts = (p)  => { setProducts(p); localStorage.setItem(PRODUCTS_KEY, JSON.stringify(p)); };
+  const saveProducts = (p) => { setDemoProducts(p); localStorage.setItem(PRODUCTS_KEY, JSON.stringify(p)); };
 
   /**
    * Promotions : enregistrées localement PUIS publiées sur le serveur (création,
@@ -330,13 +358,52 @@ export default function MyShopPage() {
 
   /* ── product edit (from my-shop) ── */
   const openEditProd = (p) => { setEditProdId(p.id); setProdForm({ ...p }); setProdModal(true); };
-  const saveProd = () => {
+
+  /**
+   * Enregistrement : les produits RÉELS passent par l'API (base de données), les
+   * produits de démonstration restent locaux — jamais présentés comme publiés.
+   */
+  const saveProd = async () => {
     if (!prodForm.title?.trim()) return;
-    const arr = products.map((p) => p.id === editProdId ? { ...p, ...prodForm } : p);
+
+    const realId = prodForm.realId || (isRealProductId(prodForm.id) ? prodForm.id : null);
+
+    if (realId) {
+      setProdSaving(true);
+      const result = await sellerProducts.save(realId, {
+        name: prodForm.title.trim(),
+        category: prodForm.category || "Electronics",
+        price: Number(prodForm.price) || 0,
+        stock: Number(prodForm.stock) || 0,
+        description: prodForm.description ?? null,
+        isActive: prodForm.status !== "out_of_stock",
+      });
+      setProdSaving(false);
+
+      if (!result.ok) {
+        setProdNotice(`Produit non enregistré : ${result.message}`);
+        return;
+      }
+      setProdNotice("");
+      setProdModal(false);
+      return;
+    }
+
+    // Produit de démonstration : stocké sur cet appareil uniquement.
+    const arr = products.map((p) => (p.id === editProdId ? { ...p, ...prodForm } : p));
     saveProducts(arr);
     setProdModal(false);
   };
-  const deleteProd = (id) => {
+
+  const deleteProd = async (id) => {
+    if (isRealProductId(id)) {
+      const result = await sellerProducts.remove(id);
+      if (!result.ok) setProdNotice(`Suppression impossible : ${result.message}`);
+      const featured = shop.featured.filter((x) => x !== id);
+      saveShop({ ...shop, featured });
+      return;
+    }
+
     saveProducts(products.filter((p) => p.id !== id));
     const featured = shop.featured.filter((x) => x !== id);
     saveShop({ ...shop, featured });
@@ -419,11 +486,14 @@ export default function MyShopPage() {
                 <span className="text-sm text-gray-700">Livraison gratuite</span>
               </label>
             </div>
+            {prodNotice && (
+              <p className="px-5 pb-2 text-xs font-semibold text-orange-700">{prodNotice}</p>
+            )}
             <div className="flex gap-3 p-5">
               <button onClick={() => setProdModal(false)} className="flex-1 py-2.5 border border-gray-200 text-gray-600 font-semibold rounded-xl hover:bg-gray-50 text-sm">Annuler</button>
-              <button onClick={saveProd} disabled={!prodForm.title?.trim()}
+              <button onClick={() => void saveProd()} disabled={prodSaving || !prodForm.title?.trim()}
                 className="flex-1 py-2.5 bg-orange-500 text-white font-bold rounded-xl hover:bg-orange-600 text-sm disabled:opacity-50">
-                Enregistrer
+                {prodSaving ? "Enregistrement…" : "Enregistrer"}
               </button>
             </div>
           </div>
@@ -1089,6 +1159,18 @@ export default function MyShopPage() {
                           <div key={p.id} className={`relative flex flex-col rounded-2xl border overflow-hidden group transition-shadow hover:shadow-lg ${
                             p.status !== "active" ? "border-red-100 bg-red-50/30" : "border-gray-100 bg-white"
                           }`}>
+                            {/* Provenance : produit publié (base) ou démonstration locale */}
+                            <div className="absolute top-1 right-1 z-10">
+                              {p.isReal ? (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-green-100 text-green-700">
+                                  Publié
+                                </span>
+                              ) : (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">
+                                  Démonstration
+                                </span>
+                              )}
+                            </div>
                             {/* Status ribbon */}
                             {p.status !== "active" && (
                               <div className="absolute top-0 left-0 right-0 z-10 text-center text-xs font-bold text-red-600 bg-red-100 py-0.5 flex items-center justify-center gap-1">

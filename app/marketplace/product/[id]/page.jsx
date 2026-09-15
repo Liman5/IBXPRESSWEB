@@ -89,6 +89,26 @@ export default function ProductDetailPage() {
     setImgErr(false);
   }, [id]);
 
+  /**
+   * Compteur de vues réel : une seule fois par produit et par session de
+   * navigation (le chiffre affiché au vendeur est donc fiable).
+   */
+  useEffect(() => {
+    if (!product || !id) return;
+
+    const key = `ibx_viewed_${id}`;
+    try {
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, "1");
+    } catch {
+      // Sans stockage de session, on compte quand même (dégradation acceptable).
+    }
+
+    void fetch(`/api/products/${id}/view`, { method: "POST" }).catch(() => {
+      // Le comptage ne doit jamais gêner la navigation.
+    });
+  }, [id, product]);
+
   // Track this product in recently viewed
   useEffect(() => {
     if (!product) return;

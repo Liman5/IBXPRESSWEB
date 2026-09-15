@@ -9,32 +9,21 @@ import SellerDeliveryTeamPanel from "../components/delivery/SellerDeliveryTeamPa
 import ProductImageField from "../components/storage/ProductImageField";
 import { CATEGORIES } from "../lib/mockMarketplace";
 import { useSellerProducts } from "../lib/products/useSellerProducts";
+import {
+  fetchProductIndicators,
+  fetchSellerOrders,
+  fetchSellerStats,
+} from "../lib/orders/sellerStatsClient";
 
 const PRODUCT_CATEGORIES = CATEGORIES.filter((c) => c.value !== "All").map((c) => c.value);
 
-const MOCK_STATS = [
-  { icon: "shopping_bag", label: "Commandes",    value: "12",      change: "+3 ce mois",   positive: true },
-  { icon: "payments",     label: "Revenus",      value: "1 240 $", change: "+18%",         positive: true },
-  { icon: "visibility",   label: "Vues",         value: "4 890",   change: "+256 ce mois", positive: true },
-  { icon: "star",         label: "Note moyenne", value: "4.8",     change: "+0.1",         positive: true },
-];
+const MOCK_STATS = [];
 
-const MONTHLY_REVENUE = [
-  { month: "Mai",  value: 680  },
-  { month: "Juin", value: 920  },
-  { month: "Juil", value: 750  },
-  { month: "Aout", value: 1100 },
-  { month: "Sep",  value: 980  },
-  { month: "Oct",  value: 1240 },
-];
+const MONTHLY_REVENUE = [];
 
 const INITIAL_PRODUCTS = [];
 
-const INITIAL_ORDERS = [
-  { id: "ORD-042", product: "Smartphone 5G Ultra Pro",  customer: "Karim B.",  total: 299.99, status: "paid",      date: "2025-10-20" },
-  { id: "ORD-041", product: "Casque Bluetooth Premium", customer: "Fatima A.", total: 89.99,  status: "shipped",   date: "2025-10-18" },
-  { id: "ORD-040", product: "Montre connectee Pro 3",   customer: "Mehdi L.",  total: 149.99, status: "delivered", date: "2025-10-15" },
-];
+const INITIAL_ORDERS = [];
 
 const DELIVERY_TRANSITIONS = {
   paid:        { next: "preparing",   label: "Commencer preparation", icon: "inventory_2",     color: "bg-yellow-500" },
@@ -86,8 +75,6 @@ const OPTION_NAME_SUGGESTIONS = ["Couleur", "Taille", "Pointure", "Capacité", "
 export default function SellerDashboardPage() {
   const { user } = useAuth() || {};
   const [activeTab, setActiveTab] = useState("overview");
-  const [orders, setOrders]       = useState(INITIAL_ORDERS);
-  const [advancing, setAdvancing] = useState(null);
 
   /* products — SOURCE DE VÉRITÉ : l'API + la base (plus de localStorage) */
   const sellerProducts = useSellerProducts();
@@ -255,20 +242,70 @@ export default function SellerDashboardPage() {
     setTimeout(() => setSettingsSaved(false), 2500);
   };
 
-  /* delivery */
-  const advanceStatus = async (orderId) => {
-    const order = orders.find((o) => o.id === orderId);
-    const transition = DELIVERY_TRANSITIONS[order?.status];
-    if (!transition) return;
-    setAdvancing(orderId);
-    await new Promise((r) => setTimeout(r, 600));
-    const updated = orders.map((o) => (o.id === orderId ? { ...o, status: transition.next } : o));
-    setOrders(updated);
-    try { localStorage.setItem("ibx_seller_orders", JSON.stringify(updated)); } catch { /* ignore */ }
-    setAdvancing(null);
-  };
+  /* delivery — les commandes viennent de la base (voir sellerOrders) */
+  const orders = useMemo(
+    () =>
+      sellerOrders.map((order) => ({
+        id: order.reference,
+        product: order.extraItems > 0 ? `${order.product} +${order.extraItems}` : order.product,
+        customer: order.customer,
+        total: order.total,
+        status: order.status,
+        date: order.date ? new Date(order.date).toLocaleDateString("fr-FR") : "—",
+      })),
+    [sellerOrders],
+  );
 
-  const maxRevenue = Math.max(...MONTHLY_REVENUE.map((m) => m.value));
+  /**
+   * L'avancement d'une commande n'est PAS un simple bouton local : il suit les
+   * expéditions réelles (onglet « Livraisons »). Aucun statut n'est simulé ici.
+   */
+
+  /* ── commandes et statistiques RÉELLES (base de données) ── */
+  const [sellerOrders, setSellerOrders] = useState([]);
+  const [sellerStats, setSellerStats] = useState(null);
+  const [productIndicators, setProductIndicators] = useState(null);
+  const [statsError, setStatsError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+
+    const load = async () => {
+      const result = await fetchSellerOrders();
+      if (!active) return;
+
+      if (!result.ok) {
+        if (result.reason !== "signed_out" && result.reason !== "not_seller") {
+          setStatsError(`Commandes indisponibles : ${result.reason}`);
+        }
+        return;
+      }
+
+      setStatsError("");
+      setSellerOrders(result.orders);
+      setSellerStats(await fetchSellerStats(result.orders));
+    };
+
+    void load();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void fetchProductIndicators(products).then((indicators) => {
+      if (active) setProductIndicators(indicators);
+    });
+    return () => {
+      active = false;
+    };
+  }, [products]);
+
+  const maxRevenue = Math.max(1, ...(sellerStats?.monthly ?? []).map((m) => m.value));
+
+  const formatAmount = (value) =>
+    typeof value === "number" ? `${value.toLocaleString("fr-FR")}` : "—";
 
   const OrdersTable = ({ compact = false }) => (
     <div className="overflow-x-auto">
@@ -285,39 +322,38 @@ export default function SellerDashboardPage() {
           </tr>
         </thead>
         <tbody>
-          {orders.map((o) => {
-            const transition = DELIVERY_TRANSITIONS[o.status];
-            return (
-              <tr key={o.id} className="border-b border-gray-50 last:border-0">
-                <td className="py-3 pr-3 text-sm font-mono text-gray-500">{o.id}</td>
-                <td className="py-3 pr-3 text-sm font-medium text-gray-800 max-w-[140px] truncate">{o.product}</td>
-                {!compact && <td className="py-3 pr-3 text-sm text-gray-600">{o.customer}</td>}
-                <td className="py-3 pr-3 text-sm font-bold text-orange-500">${o.total}</td>
-                {!compact && <td className="py-3 pr-3 text-sm text-gray-400">{o.date}</td>}
-                <td className="py-3 pr-3">
-                  <span className={`text-xs font-bold px-2.5 py-1 rounded-full whitespace-nowrap ${STATUS_BADGES[o.status] || "bg-gray-100 text-gray-600"}`}>
-                    {STATUS_LABELS[o.status] || o.status}
-                  </span>
-                </td>
-                <td className="py-3">
-                  {transition ? (
-                    <button
-                      onClick={() => advanceStatus(o.id)}
-                      disabled={advancing === o.id}
-                      className={`flex items-center gap-1.5 px-3 py-1.5 text-white text-xs font-bold rounded-xl transition-opacity disabled:opacity-60 whitespace-nowrap ${transition.color} hover:opacity-90`}
-                    >
-                      <span className="material-icons text-sm" aria-hidden="true">
-                        {advancing === o.id ? "hourglass_empty" : transition.icon}
-                      </span>
-                      {advancing === o.id ? "..." : transition.label}
-                    </button>
-                  ) : (
-                    <span className="text-xs text-gray-400 italic">-</span>
-                  )}
-                </td>
-              </tr>
-            );
-          })}
+          {orders.map((o) => (
+            <tr key={o.id} className="border-b border-gray-50 last:border-0">
+              <td className="py-3 pr-3 text-sm font-mono text-gray-500">{o.id}</td>
+              <td className="py-3 pr-3 text-sm font-medium text-gray-800 max-w-[140px] truncate">{o.product}</td>
+              {!compact && <td className="py-3 pr-3 text-sm text-gray-600">{o.customer}</td>}
+              <td className="py-3 pr-3 text-sm font-bold text-orange-500">{o.total.toLocaleString("fr-FR")}</td>
+              {!compact && <td className="py-3 pr-3 text-sm text-gray-400">{o.date}</td>}
+              <td className="py-3 pr-3">
+                <span className={`text-xs font-bold px-2.5 py-1 rounded-full whitespace-nowrap ${STATUS_BADGES[o.status] || "bg-gray-100 text-gray-600"}`}>
+                  {STATUS_LABELS[o.status] || o.status}
+                </span>
+              </td>
+              <td className="py-3">
+                {/* L'avancement suit les expéditions réelles : aucun statut simulé. */}
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("shipments")}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 text-gray-700 text-xs font-bold rounded-xl hover:bg-gray-200 whitespace-nowrap"
+                >
+                  <span className="material-icons text-sm" aria-hidden="true">local_shipping</span>
+                  Voir l&apos;expédition
+                </button>
+              </td>
+            </tr>
+          ))}
+          {orders.length === 0 && (
+            <tr>
+              <td colSpan={6} className="py-6 text-center text-sm text-gray-400">
+                Aucune commande pour le moment. Les commandes réelles apparaîtront ici.
+              </td>
+            </tr>
+          )}
         </tbody>
       </table>
     </div>
@@ -609,7 +645,47 @@ export default function SellerDashboardPage() {
             {activeTab === "overview" && (
               <div className="flex flex-col gap-6">
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                  {MOCK_STATS.map((s) => (
+                  {[
+                    {
+                      icon: "shopping_bag",
+                      label: "Commandes",
+                      value: sellerStats ? String(sellerStats.ordersCount) : "—",
+                      change: sellerStats
+                        ? `${sellerStats.pendingOrders} à traiter · ${sellerStats.unitsSold} article(s) vendu(s)`
+                        : "Chargement…",
+                      positive: true,
+                    },
+                    {
+                      icon: "payments",
+                      label: "Revenus",
+                      value: sellerStats ? `${sellerStats.revenue.toLocaleString("fr-FR")}` : "—",
+                      change: "Somme de vos lignes de commande",
+                      positive: true,
+                    },
+                    {
+                      icon: "visibility",
+                      label: "Vues produits",
+                      value: productIndicators ? String(productIndicators.views) : "—",
+                      change: productIndicators
+                        ? `Compteur réel · ${productIndicators.outOfStock} rupture(s)`
+                        : "Chargement…",
+                      positive: true,
+                    },
+                    {
+                      icon: "star",
+                      label: "Note moyenne",
+                      // Aucun avis réel → « — » (jamais une note inventée).
+                      value:
+                        productIndicators && productIndicators.rating !== null
+                          ? productIndicators.rating.toFixed(1)
+                          : "—",
+                      change:
+                        productIndicators && productIndicators.rating !== null
+                          ? "D'après les avis clients"
+                          : "Aucun avis pour le moment",
+                      positive: true,
+                    },
+                  ].map((s) => (
                     <div key={s.label} className="bg-white rounded-2xl border border-gray-100 p-5">
                       <div className="flex items-center gap-3 mb-3">
                         <div className="w-10 h-10 bg-orange-50 rounded-xl flex items-center justify-center">
@@ -687,7 +763,9 @@ export default function SellerDashboardPage() {
             {activeTab === "orders" && (
               <div className="bg-white rounded-2xl border border-gray-100 p-6">
                 <h2 className="font-bold text-gray-900 mb-1">Toutes les commandes</h2>
-                <p className="text-xs text-gray-400 mb-5">Utilisez les boutons d action pour mettre a jour le statut de livraison.</p>
+                <p className="text-xs text-gray-400 mb-5">
+                  Le statut suit vos expéditions réelles : ouvrez l&apos;onglet Livraisons pour le faire avancer.
+                </p>
                 <OrdersTable />
               </div>
             )}
@@ -726,23 +804,59 @@ export default function SellerDashboardPage() {
                   <h2 className="font-bold text-gray-900 mb-1">Revenus mensuels</h2>
                   <p className="text-xs text-gray-400 mb-6">6 derniers mois</p>
                   <div className="flex items-end gap-3" style={{ height: "176px" }}>
-                    {MONTHLY_REVENUE.map((m) => {
+                    {(sellerStats?.monthly ?? []).map((m) => {
                       const pct = Math.round((m.value / maxRevenue) * 100);
                       return (
-                        <div key={m.month} className="flex-1 flex flex-col items-center gap-1 h-full justify-end">
-                          <span className="text-xs font-bold text-gray-700">${m.value}</span>
+                        <div key={`${m.month}-${m.year}`} className="flex-1 flex flex-col items-center gap-1 h-full justify-end">
+                          <span className="text-xs font-bold text-gray-700">
+                            {m.value > 0 ? m.value.toLocaleString("fr-FR") : "—"}
+                          </span>
                           <div className="w-full bg-orange-400 rounded-t-lg" style={{ height: `${pct}%`, minHeight: "8px" }} />
                           <span className="text-xs text-gray-400">{m.month}</span>
                         </div>
                       );
                     })}
+                    {(sellerStats?.monthly ?? []).length === 0 && (
+                      <p className="text-sm text-gray-400">
+                        Aucune vente enregistrée : le graphique se remplira avec vos commandes réelles.
+                      </p>
+                    )}
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   {[
-                    { label: "Taux de conversion", value: "3.2%", change: "+0.4% ce mois", pct: 32, color: "bg-orange-400" },
-                    { label: "Taux de retour",      value: "1.1%", change: "-0.2% ce mois", pct: 11, color: "bg-red-400"    },
-                    { label: "Satisfaction client", value: "96%",  change: "+1% ce mois",   pct: 96, color: "bg-green-400"  },
+                    {
+                      label: "Commandes à traiter",
+                      value: sellerStats ? String(sellerStats.pendingOrders) : "—",
+                      change: "Statuts « en attente » et « confirmée »",
+                      pct: sellerStats && sellerStats.ordersCount > 0
+                        ? Math.round((sellerStats.pendingOrders / sellerStats.ordersCount) * 100)
+                        : 0,
+                      color: "bg-orange-400",
+                    },
+                    {
+                      label: "Articles vendus",
+                      value: sellerStats ? String(sellerStats.unitsSold) : "—",
+                      change: "Somme des quantités commandées",
+                      pct: sellerStats && sellerStats.unitsSold > 0 ? 100 : 0,
+                      color: "bg-blue-400",
+                    },
+                    {
+                      label: "Satisfaction client",
+                      value:
+                        productIndicators && productIndicators.rating !== null
+                          ? `${Math.round((productIndicators.rating / 5) * 100)}%`
+                          : "—",
+                      change:
+                        productIndicators && productIndicators.rating !== null
+                          ? `Note moyenne ${productIndicators.rating.toFixed(1)}/5`
+                          : "Aucun avis pour le moment",
+                      pct:
+                        productIndicators && productIndicators.rating !== null
+                          ? Math.round((productIndicators.rating / 5) * 100)
+                          : 0,
+                      color: "bg-green-400",
+                    },
                   ].map((kpi) => (
                     <div key={kpi.label} className="bg-white rounded-2xl border border-gray-100 p-5">
                       <p className="text-xs text-gray-500 mb-1">{kpi.label}</p>
@@ -757,38 +871,61 @@ export default function SellerDashboardPage() {
                 <div className="bg-white rounded-2xl border border-gray-100 p-6">
                   <h2 className="font-bold text-gray-900 mb-5">Produits les plus vus</h2>
                   <div className="flex flex-col gap-4">
-                    {[
-                      { title: "Smartphone 5G Ultra Pro",  views: 1840, pct: 100 },
-                      { title: "Casque Bluetooth Premium", views: 1120, pct: 61  },
-                      { title: "Montre connectee Pro 3",   views: 930,  pct: 51  },
-                    ].map((item) => (
-                      <div key={item.title} className="flex items-center gap-3">
-                        <span className="text-sm text-gray-700 w-52 truncate shrink-0">{item.title}</span>
-                        <div className="flex-1 h-2 bg-gray-100 rounded-full overflow-hidden">
-                          <div className="h-full bg-orange-400 rounded-full" style={{ width: `${item.pct}%` }} />
+                    {/* Classement construit sur le compteur réel `products.views_count`. */}
+                    {[...products]
+                      .sort((a, b) => Number(b.views_count ?? 0) - Number(a.views_count ?? 0))
+                      .slice(0, 5)
+                      .map((product) => {
+                        const max = Math.max(
+                          1,
+                          ...products.map((item) => Number(item.views_count ?? 0)),
+                        );
+                        const views = Number(product.views_count ?? 0);
+                        return {
+                          title: product.title,
+                          views,
+                          pct: Math.round((views / max) * 100),
+                        };
+                      })
+                      .map((item) => (
+                        <div key={item.title} className="flex items-center gap-3">
+                          <span className="text-sm text-gray-700 w-52 truncate shrink-0">{item.title}</span>
+                          <div className="flex-1 h-2 bg-gray-100 rounded-full overflow-hidden">
+                            <div className="h-full bg-orange-400 rounded-full" style={{ width: `${item.pct}%` }} />
+                          </div>
+                          <span className="text-xs font-bold text-gray-500 shrink-0 w-16 text-right">{item.views} vues</span>
                         </div>
-                        <span className="text-xs font-bold text-gray-500 shrink-0 w-16 text-right">{item.views} vues</span>
-                      </div>
-                    ))}
+                      ))}
+                    {products.length === 0 && (
+                      <p className="text-sm text-gray-400">
+                        Aucun produit publié : les statistiques apparaîtront après votre première publication.
+                      </p>
+                    )}
                   </div>
                 </div>
                 <div className="bg-white rounded-2xl border border-gray-100 p-6">
                   <h2 className="font-bold text-gray-900 mb-5">Statut des commandes</h2>
                   <div className="flex flex-col gap-3">
+                    {/* Répartition calculée sur les commandes réelles. */}
                     {[
-                      { label: "Payees",         count: 4, color: "bg-blue-400",   pct: 33 },
-                      { label: "En preparation", count: 3, color: "bg-yellow-400", pct: 25 },
-                      { label: "Expediees",      count: 3, color: "bg-purple-400", pct: 25 },
-                      { label: "Livrees",        count: 2, color: "bg-green-400",  pct: 17 },
-                    ].map((row) => (
-                      <div key={row.label} className="flex items-center gap-3">
-                        <span className="text-sm text-gray-700 w-36 shrink-0">{row.label}</span>
-                        <div className="flex-1 h-2.5 bg-gray-100 rounded-full overflow-hidden">
-                          <div className={`h-full ${row.color} rounded-full`} style={{ width: `${row.pct}%` }} />
+                      { statuses: ["pending", "confirmed"], label: "En attente", color: "bg-blue-400" },
+                      { statuses: ["paid", "preparing", "processing"], label: "En préparation", color: "bg-yellow-400" },
+                      { statuses: ["shipped", "in_delivery"], label: "Expédiées", color: "bg-purple-400" },
+                      { statuses: ["delivered"], label: "Livrées", color: "bg-green-400" },
+                      { statuses: ["cancelled"], label: "Annulées", color: "bg-red-400" },
+                    ].map((row) => {
+                      const count = orders.filter((order) => row.statuses.includes(order.status)).length;
+                      const pct = orders.length > 0 ? Math.round((count / orders.length) * 100) : 0;
+                      return (
+                        <div key={row.label} className="flex items-center gap-3">
+                          <span className="text-sm text-gray-700 w-36 shrink-0">{row.label}</span>
+                          <div className="flex-1 h-2.5 bg-gray-100 rounded-full overflow-hidden">
+                            <div className={`h-full ${row.color} rounded-full`} style={{ width: `${pct}%` }} />
+                          </div>
+                          <span className="text-xs font-bold text-gray-500 shrink-0 w-6 text-right">{count}</span>
                         </div>
-                        <span className="text-xs font-bold text-gray-500 shrink-0 w-6 text-right">{row.count}</span>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -890,10 +1027,17 @@ export default function SellerDashboardPage() {
                         <p className="text-xs text-gray-500">Cette action est irréversible</p>
                       </div>
                       <button
-                        onClick={() => { if (window.confirm("Supprimer TOUS vos produits ? Cette action est irréversible.")) { persistProducts([]); } }}
+                        onClick={async () => {
+                          if (!window.confirm("Masquer TOUS vos produits du marketplace ? Ils resteront en base et pourront être republiés.")) return;
+                          for (const product of sellerProducts.products) {
+                            if (product.is_active !== false) {
+                              await sellerProducts.toggleActive(product);
+                            }
+                          }
+                        }}
                         className="bg-red-500 hover:bg-red-600 text-white text-xs font-bold px-4 py-2 rounded-lg transition"
                       >
-                        Vider le catalogue
+                        Masquer le catalogue
                       </button>
                     </div>
                     <div className="flex items-center justify-between py-2">
