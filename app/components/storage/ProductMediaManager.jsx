@@ -20,7 +20,7 @@ function mediaUrl(item) {
   return item?.public_url ?? item?.publicUrl ?? null;
 }
 
-export default function ProductMediaManager({ product }) {
+export default function ProductMediaManager({ product, refreshKey = 0 }) {
   const productId = product?.id ?? null;
   const [media, setMedia] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -51,7 +51,9 @@ export default function ProductMediaManager({ product }) {
 
   useEffect(() => {
     void load();
-  }, [load]);
+    // `refreshKey` permet de recharger la galerie après un téléversement différé
+    // (images choisies avant l'enregistrement du produit).
+  }, [load, refreshKey]);
 
   async function remove(mediaId) {
     const result = await deleteProductMediaFile(productId, mediaId);
