@@ -30,6 +30,9 @@ export interface ShopSettingsView {
   country: string | null;
   countryCode: string;
   verified: boolean;
+  /** Etat d'activité : boutique en pause / vendeur en vacances (migration 39). */
+  isPaused: boolean;
+  isOnHoliday: boolean;
   /** Produits mis en avant sur la vitrine (migration 32). */
   featuredIds: string[];
   /** Collections nommées de la boutique (migration 32). */
@@ -94,6 +97,8 @@ export function mapShopRow(row: Row): ShopSettingsView {
     country: text(row.country, 80),
     countryCode: String(row.country_code ?? "TG"),
     verified: row.verified === true,
+    isPaused: row.is_paused === true,
+    isOnHoliday: row.is_on_holiday === true,
     featuredIds: Array.isArray(row.featured_ids) ? (row.featured_ids as string[]) : [],
     collections: Array.isArray(row.collections)
       ? (row.collections as Array<{ name?: unknown; productIds?: unknown }>)
@@ -244,6 +249,8 @@ export function validateShopSettings(payload: unknown): ShopValidation {
   if (has("deliveryMaxDays")) value.delivery_max_days = integer(body.deliveryMaxDays);
   if (has("deliveryZones")) value.delivery_zones = text(body.deliveryZones, 300);
   if (has("freeDeliveryAbove")) value.free_delivery_above = num(body.freeDeliveryAbove);
+  if (has("isPaused")) value.is_paused = body.isPaused === true;
+  if (has("isOnHoliday")) value.is_on_holiday = body.isOnHoliday === true;
   if (has("notes")) value.notes = text(body.notes, 1000);
 
   if (Object.keys(value).length === 0) {

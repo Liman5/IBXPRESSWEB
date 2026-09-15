@@ -9,6 +9,8 @@ import SellerDeliveryTeamPanel from "../components/delivery/SellerDeliveryTeamPa
 import ProductImageField from "../components/storage/ProductImageField";
 import { CATEGORIES } from "../lib/mockMarketplace";
 import { useSellerProducts } from "../lib/products/useSellerProducts";
+import { getAccessToken } from "../lib/delivery/clientApi";
+import { saveShop, loadShop } from "../lib/seller/shopClient";
 import {
   fetchProductIndicators,
   fetchSellerOrders,
@@ -223,23 +225,135 @@ export default function SellerDashboardPage() {
   /* settings */
   const [settings,      setSettings]      = useState({ shopName: "", shopDescription: "", shopLogo: "", contactEmail: "", contactPhone: "", whatsapp: "", instagram: "", facebook: "" });
   const [settingsSaved, setSettingsSaved] = useState(false);
-  const [notifs, setNotifs] = useState({ newOrder: true, message: true, review: true, promo: false });
+  const [settingsNotice, setSettingsNotice] = useState("");
+  /* Préférences de notification RÉELLES (table `notification_preferences`). */
+  const [notifs, setNotifs] = useState({ in_app: true, email: true, sms: false, push: false });
+  const [channelBusy, setChannelBusy] = useState(null);
+  const [channelNotice, setChannelNotice] = useState("");
   const [delivery, setDelivery] = useState({ minDays: 1, maxDays: 5, zones: "Togo", freeAbove: "" });
   const [shopStatus, setShopStatus] = useState({ paused: false, holiday: false });
   useEffect(() => {
     const saved = localStorage.getItem(SETTINGS_KEY);
     if (saved) { try { setSettings(JSON.parse(saved)); } catch { /* ignore */ } }
-    try { const n = localStorage.getItem("ibx_seller_notifs"); if (n) setNotifs(JSON.parse(n)); } catch { /* ignore */ }
     try { const d = localStorage.getItem("ibx_seller_delivery"); if (d) setDelivery(JSON.parse(d)); } catch { /* ignore */ }
     try { const s = localStorage.getItem("ibx_seller_shopstatus"); if (s) setShopStatus(JSON.parse(s)); } catch { /* ignore */ }
   }, []);
-  const saveSettings = () => {
+
+  /** Charge les canaux réellement enregistrés pour ce compte. */
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      const token = await getAccessToken();
+      if (!token) return;
+      try {
+        const response = await fetch("/api/notifications", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const payload = await response.json();
+        if (!active || !payload?.ok) return;
+        const channels = payload.data?.channels ?? [];
+        if (channels.length === 0) return;
+        setNotifs((current) => {
+          const next = { ...current };
+          for (const channel of channels) {
+            if (typeof channel.channel === "string") next[channel.channel] = channel.enabled !== false;
+          }
+          return next;
+        });
+      } catch {
+        // Un échec de lecture ne doit pas casser le tableau de bord.
+      }
+    };
+    void load();
+    return () => { active = false; };
+  }, []);
+
+  /** Enregistre le consentement côté serveur (aucun stockage local trompeur). */
+  const toggleChannel = async (channel) => {
+    setChannelBusy(channel);
+    setChannelNotice("");
+    const nextValue = !notifs[channel];
+    try {
+      const token = await getAccessToken();
+      if (!token) {
+        setChannelNotice("Connectez-vous pour modifier vos préférences de notification.");
+        return;
+      }
+      const response = await fetch("/api/notifications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ action: "preference", channel, enabled: nextValue }),
+      });
+      const payload = await response.json();
+      if (!payload?.ok) {
+        setChannelNotice(payload?.error || "Préférence non enregistrée.");
+        return;
+      }
+      setNotifs((current) => ({ ...current, [channel]: nextValue }));
+    } catch {
+      setChannelNotice("Préférence non enregistrée : serveur injoignable.");
+    } finally {
+      setChannelBusy(null);
+    }
+  };
+
+  /**
+   * Charge l'état d'activité réellement enregistré (pause / vacances) : il est
+   * partagé avec l'application mobile grâce à `seller_shop_settings`.
+   */
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      const result = await loadShop();
+      if (!active || !result.ok) return;
+      const shop = result.data?.shop;
+      if (!shop) return;
+      setShopStatus({
+        paused: shop.isPaused === true,
+        holiday: shop.isOnHoliday === true,
+      });
+    };
+    void load();
+    return () => { active = false; };
+  }, []);
+
+  /**
+   * Enregistrement : les réglages de livraison/zone partent vers la base
+   * (`seller_shop_settings`) — la mise à jour est PARTIELLE côté serveur, donc
+   * la vitrine (bannière, logo, galerie) n'est jamais écrasée. Le statut de la
+   * boutique reste local à ce stade (aucune table dédiée n'existe).
+   */
+  const saveSettings = async () => {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-    localStorage.setItem("ibx_seller_notifs", JSON.stringify(notifs));
     localStorage.setItem("ibx_seller_delivery", JSON.stringify(delivery));
     localStorage.setItem("ibx_seller_shopstatus", JSON.stringify(shopStatus));
+
     setSettingsSaved(true);
     setTimeout(() => setSettingsSaved(false), 2500);
+
+    const result = await saveShop({
+      deliveryMinDays: Number(delivery.minDays) || null,
+      deliveryMaxDays: Number(delivery.maxDays) || null,
+      deliveryZones: delivery.zones || null,
+      freeDeliveryAbove:
+        delivery.freeAbove === "" || delivery.freeAbove === undefined
+          ? null
+          : Number(delivery.freeAbove),
+      country: settings.country || null,
+      countryCode: (settings.countryCode || "TG").toUpperCase(),
+      isPaused: shopStatus.paused === true,
+      isOnHoliday: shopStatus.holiday === true,
+    });
+
+    setSettingsSaved(false);
+    setSettingsNotice(
+      result.ok
+        ? "Réglages publiés sur le site et l'application."
+        : result.reason === "signed_out"
+          ? "Enregistré sur cet appareil. Connectez-vous pour publier vos réglages."
+          : `Réglages non publiés : ${result.reason}`,
+    );
+    setTimeout(() => setSettingsNotice(""), 4000);
   };
 
   /* delivery — les commandes viennent de la base (voir sellerOrders) */
@@ -942,11 +1056,13 @@ export default function SellerDashboardPage() {
                     Notifications
                   </h2>
                   <div className="flex flex-col gap-3">
+                    {/* Canaux RÉELS (table `notification_preferences`) : chaque
+                        interrupteur contrôle vraiment l'envoi des notifications. */}
                     {[
-                      { key: "newOrder", label: "Nouvelle commande", desc: "Recevoir une alerte à chaque nouvelle commande" },
-                      { key: "message", label: "Nouveau message", desc: "Recevoir une alerte à chaque message client" },
-                      { key: "review", label: "Nouvel avis", desc: "Recevoir une alerte à chaque avis laissé" },
-                      { key: "promo", label: "Rappels promotions", desc: "Rappels d'expiration de vos promotions actives" },
+                      { key: "in_app", label: "Dans l'application", desc: "Alerte reçue dans votre espace IBXpress (toujours conseillé)" },
+                      { key: "email", label: "E-mail", desc: "Recevoir vos alertes par e-mail" },
+                      { key: "sms", label: "SMS", desc: "Recevoir vos alertes par SMS" },
+                      { key: "push", label: "Notification push", desc: "Alerte instantanée sur votre téléphone" },
                     ].map(({ key, label, desc }) => (
                       <div key={key} className="flex items-center justify-between py-2 border-b last:border-0">
                         <div>
@@ -954,13 +1070,17 @@ export default function SellerDashboardPage() {
                           <p className="text-xs text-gray-500">{desc}</p>
                         </div>
                         <button
-                          onClick={() => setNotifs(n => ({ ...n, [key]: !n[key] }))}
-                          className={`w-11 h-6 rounded-full transition-colors ${notifs[key] ? "bg-orange-500" : "bg-gray-200"} relative`}
+                          onClick={() => void toggleChannel(key)}
+                          disabled={channelBusy === key}
+                          className={`w-11 h-6 rounded-full transition-colors disabled:opacity-50 ${notifs[key] ? "bg-orange-500" : "bg-gray-200"} relative`}
                         >
                           <span className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${notifs[key] ? "translate-x-5" : ""}`} />
                         </button>
                       </div>
                     ))}
+                    {channelNotice && (
+                      <p className="text-xs font-semibold text-orange-700">{channelNotice}</p>
+                    )}
                   </div>
                 </div>
 
@@ -1001,7 +1121,7 @@ export default function SellerDashboardPage() {
                 {/* Bouton Enregistrer */}
                 <div className="flex items-center gap-4">
                   <button
-                    onClick={saveSettings}
+                    onClick={() => void saveSettings()}
                     className="bg-orange-500 hover:bg-orange-600 text-white font-bold px-6 py-2.5 rounded-xl transition"
                   >
                     Enregistrer les param&egrave;tres
@@ -1011,6 +1131,9 @@ export default function SellerDashboardPage() {
                       <span className="material-icons text-base">check_circle</span>
                       Enregistr&eacute; !
                     </span>
+                  )}
+                  {settingsNotice && (
+                    <span className="text-orange-700 font-semibold text-sm">{settingsNotice}</span>
                   )}
                 </div>
 

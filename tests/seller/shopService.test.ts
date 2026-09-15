@@ -63,6 +63,22 @@ describe("validateShopSettings – mise à jour partielle", () => {
     assert.match(result.errors.join(" "), /Aucun réglage reconnu/);
   });
 
+  it("enregistre l'état d'activité de la boutique (pause / vacances)", () => {
+    const result = validateShopSettings({ isPaused: true, isOnHoliday: true });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.value?.is_paused, true);
+    assert.equal(result.value?.is_on_holiday, true);
+  });
+
+  it("ne touche pas à l'état d'activité si le champ est absent", () => {
+    const result = validateShopSettings({ tagline: "Chez Awa" });
+
+    assert.equal(result.ok, true);
+    assert.equal("is_paused" in (result.value ?? {}), false);
+    assert.equal("is_on_holiday" in (result.value ?? {}), false);
+  });
+
   it("borne les collections : nom obligatoire et listes limitées", () => {
     const result = validateShopSettings({
       collections: [
