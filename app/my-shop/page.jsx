@@ -15,6 +15,8 @@ import {
   diffShopPayload,
 } from "../lib/seller/shopClient";
 import { useSellerProducts, isRealProductId } from "../lib/products/useSellerProducts";
+import ProductFormModal from "../components/seller/ProductFormModal";
+import { useToast } from "../components/ui/Toast";
 import MediaUploader from "../components/storage/MediaUploader";
 import ProductImageField from "../components/storage/ProductImageField";
 import SellerRealProductMedia from "../components/storage/SellerRealProductMedia";
@@ -127,6 +129,7 @@ export default function MyShopPage() {
   const [demoProducts, setDemoProducts] = useState([]);
   const [prodSaving, setProdSaving] = useState(false);
   const [prodNotice, setProdNotice] = useState("");
+  const { notify, toasts } = useToast();
 
   /**
    * Liste affichée : d'abord les produits réellement publiés (base), puis les
@@ -376,27 +379,22 @@ export default function MyShopPage() {
   const deletePromo  = (i) => savePromos(promos.filter((_, idx) => idx !== i));
   const toggleActive = (i) => { const arr = [...promos]; arr[i].active = !arr[i].active; savePromos(arr); };
 
-  /* ── product edit (from my-shop) ── */
-  const openEditProd = (p) => { setEditProdId(p.id); setProdForm({ ...p }); setProdModal(true); };
+  /* ── product edit (from my-shop) : même formulaire que la page vendeur ── */
+  const openEditProd = (p) => { setEditProdId(p.id); setProdForm(p); setProdModal(true); };
 
   /**
-   * Enregistrement : les produits RÉELS passent par l'API (base de données), les
-   * produits de démonstration restent locaux — jamais présentés comme publiés.
+   * Enregistrement : les produits RÉELS passent par l'API (base de données). Le
+   * formulaire est celui, complet, de la page vendeur (variantes, attributs,
+   * SKU, livraison, médias) — les données sont donc identiques partout.
    */
-  const saveProd = async () => {
-    if (!prodForm.title?.trim()) return;
-
-    const realId = prodForm.realId || (isRealProductId(prodForm.id) ? prodForm.id : null);
+  const saveProd = async (draft, realIdFromForm) => {
+    const realId = realIdFromForm || (isRealProductId(editProdId) ? editProdId : null);
 
     if (realId) {
       setProdSaving(true);
       const result = await sellerProducts.save(realId, {
-        name: prodForm.title.trim(),
-        category: prodForm.category || "Electronics",
-        price: Number(prodForm.price) || 0,
-        stock: Number(prodForm.stock) || 0,
-        description: prodForm.description ?? null,
-        isActive: prodForm.status !== "out_of_stock",
+        ...draft,
+        isActive: true,
       });
       setProdSaving(false);
 
@@ -406,15 +404,19 @@ export default function MyShopPage() {
       }
       setProdNotice("");
       setProdModal(false);
+      notify("Produit modifié.", "success");
       return;
     }
 
     // Produit de démonstration : stocké sur cet appareil uniquement.
     // On ne réécrit QUE la liste de démonstration : y enregistrer la liste
     // fusionnée (réels + démo) dupliquerait les produits publiés.
-    const arr = demoProducts.map((p) => (p.id === editProdId ? { ...p, ...prodForm } : p));
+    const arr = demoProducts.map((p) =>
+      p.id === editProdId ? { ...p, title: draft.name, category: draft.category, price: draft.price, stock: draft.stock, description: draft.description } : p,
+    );
     saveProducts(arr);
     setProdModal(false);
+    notify("Produit de démonstration mis à jour sur cet appareil.", "info");
   };
 
   const deleteProd = async (id) => {
@@ -436,91 +438,15 @@ export default function MyShopPage() {
   ───────────────────────────────────────────────────────────────── */
   return (
     <MainLayout>
-      {/* ── Product edit modal ── */}
-      {prodModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between p-5 border-b border-gray-100">
-              <h3 className="font-extrabold text-gray-900">Modifier le produit</h3>
-              <button onClick={() => setProdModal(false)} className="p-2 hover:bg-gray-100 rounded-xl"><span className="material-icons text-gray-500">close</span></button>
-            </div>
-            <div className="p-5 flex flex-col gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-gray-600 mb-1">Titre *</label>
-                <input value={prodForm.title || ""} onChange={(e) => setProdForm({ ...prodForm, title: e.target.value })}
-                  className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-gray-600 mb-1">Prix ($)</label>
-                  <input type="number" min="0" step="0.01" value={prodForm.price || ""} onChange={(e) => setProdForm({ ...prodForm, price: e.target.value })}
-                    className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-gray-600 mb-1">Stock</label>
-                  <input type="number" min="0" value={prodForm.stock || ""} onChange={(e) => setProdForm({ ...prodForm, stock: e.target.value })}
-                    className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-gray-600 mb-1">Catégorie</label>
-                  <input value={prodForm.category || ""} onChange={(e) => setProdForm({ ...prodForm, category: e.target.value })}
-                    className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-gray-600 mb-1">Statut</label>
-                  <select value={prodForm.status || "active"} onChange={(e) => setProdForm({ ...prodForm, status: e.target.value })}
-                    className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 bg-white">
-                    <option value="active">Actif</option>
-                    <option value="out_of_stock">Rupture de stock</option>
-                  </select>
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-gray-600 mb-1">
-                  Images et vidéo du produit
-                </label>
-                {/* Remplace l'ancien champ « URL de l'image » : téléversement réel
-                    vers le bucket public Cloudflare R2 (produit publié). */}
-                <ProductImageField
-                  product={prodForm}
-                  onPublished={(realId) => setProdForm((current) => ({ ...current, realId }))}
-                  onFallbackUrl={(url) => setProdForm((current) => ({ ...current, image: url }))}
-                />
-                {prodForm.image && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={prodForm.image}
-                    alt="aperçu"
-                    className="mt-2 h-24 rounded-xl object-cover border border-gray-100"
-                  />
-                )}
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-gray-600 mb-1">Description</label>
-                <textarea rows={3} value={prodForm.description || ""} onChange={(e) => setProdForm({ ...prodForm, description: e.target.value })}
-                  className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 resize-none" />
-              </div>
-              <label className="flex items-center gap-3 cursor-pointer">
-                <input type="checkbox" checked={!!prodForm.freeShipping} onChange={(e) => setProdForm({ ...prodForm, freeShipping: e.target.checked })}
-                  className="w-4 h-4 accent-orange-500" />
-                <span className="text-sm text-gray-700">Livraison gratuite</span>
-              </label>
-            </div>
-            {prodNotice && (
-              <p className="px-5 pb-2 text-xs font-semibold text-orange-700">{prodNotice}</p>
-            )}
-            <div className="flex gap-3 p-5">
-              <button onClick={() => setProdModal(false)} className="flex-1 py-2.5 border border-gray-200 text-gray-600 font-semibold rounded-xl hover:bg-gray-50 text-sm">Annuler</button>
-              <button onClick={() => void saveProd()} disabled={prodSaving || !prodForm.title?.trim()}
-                className="flex-1 py-2.5 bg-orange-500 text-white font-bold rounded-xl hover:bg-orange-600 text-sm disabled:opacity-50">
-                {prodSaving ? "Enregistrement…" : "Enregistrer"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* ── Formulaire produit PARTAGÉ : identique à la page vendeur ── */}
+      <ProductFormModal
+        visible={prodModal}
+        product={prodForm}
+        saving={prodSaving}
+        notice={prodNotice}
+        onClose={() => setProdModal(false)}
+        onSubmitted={(draft, realId) => void saveProd(draft, realId)}
+      />
 
       {/* ── Collection modal ── */}
       {colModal && (
@@ -1703,6 +1629,9 @@ export default function MyShopPage() {
           </div>
         </div>
       </div>
+
+      {/* Confirmation visuelle des actions (ajout, modification, suppression) */}
+      {toasts}
     </MainLayout>
   );
 }

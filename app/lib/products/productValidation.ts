@@ -6,7 +6,7 @@
  * pointure, capacité…) : aucune catégorie n'est codée en dur ici.
  */
 
-import { isShopCategory } from "./categories";
+import { normalizeShopCategory } from "./categories";
 
 const MAX_VARIANTS = 50;
 const MAX_ATTRIBUTES = 20;
@@ -150,8 +150,10 @@ export function validateProductInput(payload: unknown): ProductValidation {
   const name = text(body.name, 200);
   if (!name || name.length < 2) errors.push("Le nom du produit est requis (2 caractères minimum).");
 
-  const category = text(body.category, 60);
-  if (!category || !isShopCategory(category)) errors.push("Catégorie inconnue.");
+  // La catégorie est normalisée : les anciennes valeurs en français enregistrées
+  // par l'application mobile redeviennent valides (aucune donnée perdue).
+  const category = normalizeShopCategory(body.category);
+  if (!category) errors.push("Catégorie inconnue : choisissez une catégorie de la liste.");
 
   const price = optionalNumber(body.price);
   if (price === null || price <= 0) errors.push("Le prix doit être supérieur à 0.");
