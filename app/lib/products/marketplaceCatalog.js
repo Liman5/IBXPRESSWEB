@@ -1,0 +1,228 @@
+/**
+ * IBXpress – Catalogue du marketplace : **source de vérité = la base**.
+ *
+ * Le marketplace affichait `mockMarketplace.js` en dur : un produit publié par un
+ * vendeur n'apparaissait donc JAMAIS, quel que soit le client (web ou mobile).
+ * Ce module lit désormais `public.products` + `product_media` + `seller_profiles`
+ * et renvoie EXACTEMENT la même forme que les données de démonstration, pour que
+ * les composants existants (cartes, filtres, fiche produit) restent inchangés.
+ *
+ * Repli assumé : si la base est injoignable ou ne contient encore aucun produit,
+ * le catalogue de démonstration est utilisé et signalé (`source: "demo"`) — on
+ * n'affiche jamais de fausses données sans le dire.
+ */
+
+import { supabase } from "../supabaseClient";
+import { mockProducts, mockSellers } from "../mockMarketplace";
+
+export const CATALOG_SOURCES = {
+  DATABASE: "database",
+  DEMO: "demo",
+};
+
+const IMAGE_MAX = 10;
+
+function num(value, fallback = 0) {
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function optionalNum(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/** Regroupe les médias R2 par produit, images puis vidéo. */
+export function indexMediaByProduct(mediaRows) {
+  const map = new Map();
+
+  for (const row of mediaRows ?? []) {
+    const productId = String(row.product_id ?? "");
+    if (!productId) continue;
+    if (!map.has(productId)) map.set(productId, { images: [], video: null });
+
+    const entry = map.get(productId);
+    const url = typeof row.public_url === "string" ? row.public_url : null;
+    if (!url) continue;
+
+    if (row.media_type === "video") {
+      entry.video = { url, durationSeconds: optionalNum(row.duration_seconds) };
+    } else {
+      entry.images.push(url);
+    }
+  }
+
+  for (const entry of map.values()) {
+    entry.images = [...new Set(entry.images)].slice(0, IMAGE_MAX);
+  }
+  return map;
+}
+
+/** Ligne `products` → forme attendue par l'interface (identique au mock). */
+export function mapProductRow(row, media = { images: [], video: null }) {
+  const price = num(row.price);
+  const originalPrice = optionalNum(row.old_price);
+  const discount =
+    originalPrice && originalPrice > price ? Math.round((1 - price / originalPrice) * 100) : 0;
+
+  // Les médias R2 d'abord (source de vérité), puis les colonnes historiques.
+  const legacy = Array.isArray(row.images) ? row.images.filter(Boolean) : [];
+  const images = [...new Set([...media.images, ...legacy])].slice(0, IMAGE_MAX);
+  const image = media.images[0] ?? row.image_url ?? images[0] ?? "";
+
+  return {
+    id: String(row.id),
+    name: row.name ?? "",
+    title: row.name ?? "",
+    price,
+    originalPrice,
+    discount,
+    rating: num(row.rating),
+    reviewCount: num(row.review_count),
+    image,
+    images: images.length > 0 ? images : image ? [image] : [],
+    category: row.category ?? "",
+    stock: num(row.stock),
+    sellerId: row.seller_id ? String(row.seller_id) : null,
+    description: row.description ?? "",
+    highlights: [],
+    tags: Array.isArray(row.tags) ? row.tags : [],
+    sold: num(row.sold),
+    // Champs facultatifs ajoutés par la migration 38 (absents = valeurs sûres).
+    sku: row.sku ?? null,
+    subcategory: row.subcategory ?? null,
+    deliveryDays: optionalNum(row.delivery_days) ?? 5,
+    freeShipping: row.free_shipping === true,
+    shippingCost: num(row.shipping_cost),
+    videoUrl: media.video?.url ?? row.video_url ?? null,
+    videoDurationSeconds: media.video?.durationSeconds ?? optionalNum(row.video_duration_seconds),
+    carouselAutoplay: row.carousel_autoplay !== false,
+    variants: Array.isArray(row.variants) ? row.variants : [],
+    attributes: row.attributes && typeof row.attributes === "object" ? row.attributes : {},
+    isActive: row.is_active !== false,
+    createdAt: row.created_at ?? null,
+  };
+}
+
+/** Ligne `seller_profiles` → forme attendue par l'interface (identique au mock). */
+export function mapSellerRow(row, productCount = 0) {
+  return {
+    id: String(row.id),
+    name: row.shop_name ?? "Boutique IBXpress",
+    logo: row.logo_url ?? "",
+    banner: row.banner_url ?? "",
+    verified: row.is_verified === true,
+    sales: num(row.total_sales),
+    rating: num(row.rating),
+    followers: 0,
+    description: row.description ?? "",
+    isLive: row.is_live === true,
+    liveUrl: row.live_url ?? "",
+    joinedDate: row.created_at ?? "",
+    productCount,
+    country: row.country ?? "",
+    responseTime: row.response_time ?? "",
+  };
+}
+
+/**
+ * Lit le catalogue RÉEL. Les produits inactifs ne sont pas exposés : c'est le
+ * statut `is_active` qui décide de la publication dans le marketplace.
+ */
+export async function fetchCatalogFromDatabase() {
+  if (!supabase) {
+    return { products: [], sellers: [], source: CATALOG_SOURCES.DEMO, error: "configuration" };
+  }
+
+  try {
+    const productsRes = await supabase
+      .from("products")
+      .select("*")
+      .eq("is_active", true)
+      .order("created_at", { ascending: false });
+
+    if (productsRes.error) {
+      return {
+        products: [],
+        sellers: [],
+        source: CATALOG_SOURCES.DEMO,
+        error: productsRes.error.message,
+      };
+    }
+
+    const rows = productsRes.data ?? [];
+    if (rows.length === 0) {
+      // Base vide : on n'invente rien, on l'indique.
+      return { products: [], sellers: [], source: CATALOG_SOURCES.DEMO, error: null };
+    }
+
+    const productIds = rows.map((row) => String(row.id));
+    const sellerIds = [...new Set(rows.map((row) => String(row.seller_id)).filter(Boolean))];
+
+    const [mediaRes, sellersRes] = await Promise.all([
+      supabase
+        .from("product_media")
+        .select("*")
+        .in("product_id", productIds)
+        .order("position", { ascending: true }),
+      sellerIds.length > 0
+        ? supabase.from("seller_profiles").select("*").in("id", sellerIds)
+        : Promise.resolve({ data: [], error: null }),
+    ]);
+
+    // Médias et vendeurs sont facultatifs : une table absente ne doit pas faire
+    // disparaître les produits.
+    const mediaRows = mediaRes?.error ? [] : mediaRes?.data ?? [];
+    const sellerRows = sellersRes?.error ? [] : sellersRes?.data ?? [];
+
+    const mediaByProduct = indexMediaByProduct(mediaRows);
+    const countBySeller = new Map();
+    for (const row of rows) {
+      const key = String(row.seller_id);
+      countBySeller.set(key, (countBySeller.get(key) ?? 0) + 1);
+    }
+
+    return {
+      products: rows.map((row) =>
+        mapProductRow(row, mediaByProduct.get(String(row.id)) ?? { images: [], video: null }),
+      ),
+      sellers: sellerRows.map((row) =>
+        mapSellerRow(row, countBySeller.get(String(row.id)) ?? 0),
+      ),
+      source: CATALOG_SOURCES.DATABASE,
+      error: null,
+    };
+  } catch (error) {
+    return {
+      products: [],
+      sellers: [],
+      source: CATALOG_SOURCES.DEMO,
+      error: error instanceof Error ? error.message : "catalogue indisponible",
+    };
+  }
+}
+
+/** Repli : catalogue de démonstration (jamais présenté comme réel). */
+export function demoCatalog() {
+  return {
+    products: mockProducts,
+    sellers: mockSellers,
+    source: CATALOG_SOURCES.DEMO,
+    error: null,
+  };
+}
+
+/**
+ * Résolution d'un vendeur : les boutiques réelles d'abord, puis la démonstration.
+ * Évite de dupliquer la logique dans chaque carte produit.
+ */
+export function resolveSeller(sellers, sellerId, fallbackList = mockSellers) {
+  if (!sellerId) return null;
+  return (
+    (sellers ?? []).find((seller) => seller.id === sellerId) ??
+    (fallbackList ?? []).find((seller) => seller.id === sellerId) ??
+    null
+  );
+}
+

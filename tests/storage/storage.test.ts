@@ -280,3 +280,4 @@ test("§7 – le nettoyage d'un produit ne touche jamais les fichiers d'un autre
     expectedPrefix({ scope: STORAGE_SCOPES.PRODUCT_IMAGE, resourceId: otherProduct }),
   );
 });
+

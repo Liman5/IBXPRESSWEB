@@ -1,30 +1,68 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { mockProducts, mockSellers } from "../../../lib/mockMarketplace";
 import StarRating from "../../../components/marketplace/StarRating";
 import ProductHighlight from "../../../components/marketplace/ProductHighlight";
 import ProductCard from "../../../components/marketplace/ProductCard";
 import EmptyState from "../../../components/marketplace/EmptyState";
 import ChatModal from "../../../components/marketplace/ChatModal";
 import { useAuth } from "../../../lib/AuthContext";
+import { useMarketplaceCatalog } from "../../../lib/products/useMarketplaceCatalog";
 
 export default function ProductDetailPage() {
   const { id } = useParams();
   const { user } = useAuth() || {};
-  const product = mockProducts.find((p) => p.id === id);
-  const seller = product ? mockSellers.find((s) => s.id === product.sellerId) : null;
-  const similar = product
-    ? mockProducts.filter((p) => p.category === product.category && p.id !== product.id).slice(0, 8)
-    : [];
+
+  /**
+   * SOURCE DE VÉRITÉ : le catalogue de la base. Un produit publié par un vendeur
+   * (web ou mobile) est donc visible ici, avec ses images R2 et sa vidéo.
+   */
+  const catalog = useMarketplaceCatalog();
+  const product = useMemo(
+    () => catalog.products.find((item) => String(item.id) === String(id)) ?? null,
+    [catalog.products, id]
+  );
+  const seller = product ? catalog.sellerOf(product.sellerId) : null;
+  const similar = useMemo(
+    () =>
+      product
+        ? catalog.products
+            .filter((item) => item.category === product.category && item.id !== product.id)
+            .slice(0, 8)
+        : [],
+    [catalog.products, product]
+  );
 
   const [mainImg, setMainImg] = useState(0);
   const [qty, setQty] = useState(1);
   const [cartMsg, setCartMsg] = useState(null);
   const [imgErr, setImgErr] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  /** Défilement automatique du carrousel (activable côté vendeur, activé ici). */
+  const [autoplay, setAutoplay] = useState(true);
+
+  const images = product?.images?.length ? product.images : product?.image ? [product.image] : [];
+
+  // Carrousel : défilement automatique piloté par le vendeur (products.carousel_autoplay).
+  useEffect(() => {
+    if (!product || product.carouselAutoplay === false) return;
+    if (images.length <= 1) return;
+    if (!autoplay) return;
+
+    const timer = setInterval(() => {
+      setMainImg((current) => (current + 1) % images.length);
+    }, 4500);
+
+    return () => clearInterval(timer);
+  }, [product, images.length, autoplay]);
+
+  // Réinitialise l'index quand on change de produit.
+  useEffect(() => {
+    setMainImg(0);
+    setImgErr(false);
+  }, [id]);
 
   // Track this product in recently viewed
   useEffect(() => {
@@ -69,7 +107,6 @@ export default function ProductDetailPage() {
     );
   }
 
-  const images = product.images?.length ? product.images : [product.image];
   const savings = product.originalPrice > product.price
     ? (product.originalPrice - product.price).toFixed(2)
     : null;
@@ -93,12 +130,19 @@ export default function ProductDetailPage() {
         <div className="space-y-3">
           {/* Main image */}
           <div className="relative aspect-square bg-gray-50 rounded-2xl overflow-hidden border border-gray-100 shadow-sm">
-            <img
-              src={imgErr ? "https://placehold.co/600x600/f3f4f6/9ca3af?text=No+Image" : images[mainImg]}
-              alt={product.name}
-              className="w-full h-full object-contain p-4"
-              onError={() => setImgErr(true)}
-            />
+            {images.length > 0 ? (
+              <img
+                src={imgErr ? "https://placehold.co/600x600/f3f4f6/9ca3af?text=No+Image" : images[mainImg]}
+                alt={product.name}
+                className="w-full h-full object-contain p-4"
+                onError={() => setImgErr(true)}
+              />
+            ) : (
+              <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-gray-300">
+                <span className="material-icons text-4xl" aria-hidden="true">image</span>
+                <span className="text-xs">Aucune image fournie par le vendeur</span>
+              </div>
+            )}
             {product.discount > 0 && (
               <span className="absolute top-3 left-3 bg-red-500 text-white text-xs font-bold px-3 py-1 rounded-full shadow">
                 -{product.discount}%
@@ -112,28 +156,46 @@ export default function ProductDetailPage() {
             )}
           </div>
 
-          {/* Thumbnail strip */}
+          {/* Thumbnail strip — carrousel : navigation manuelle + autoplay réglable */}
           {images.length > 1 && (
-            <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none">
-              {images.map((img, i) => (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] text-gray-400">
+                  {images.length} images · {mainImg + 1}/{images.length}
+                </span>
                 <button
-                  key={i}
-                  onClick={() => setMainImg(i)}
-                  className={`flex-shrink-0 w-16 h-16 rounded-xl overflow-hidden border-2 transition-all ${
-                    mainImg === i ? "border-orange-500 shadow" : "border-gray-200 hover:border-orange-300"
-                  }`}
+                  type="button"
+                  onClick={() => setAutoplay((current) => !current)}
+                  className="flex items-center gap-1 text-[11px] font-semibold text-gray-500 hover:text-orange-600 transition-colors"
+                  title="Activer ou désactiver le défilement automatique"
                 >
-                  <img src={img} alt={`Thumbnail ${i + 1}`} className="w-full h-full object-cover" />
+                  <span className="material-icons text-sm" aria-hidden="true">
+                    {autoplay ? "pause_circle" : "play_circle"}
+                  </span>
+                  {autoplay ? "Défilement auto" : "Défilement manuel"}
                 </button>
-              ))}
+              </div>
+              <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none">
+                {images.map((img, i) => (
+                  <button
+                    key={i}
+                    onClick={() => setMainImg(i)}
+                    className={`flex-shrink-0 w-16 h-16 rounded-xl overflow-hidden border-2 transition-all ${
+                      mainImg === i ? "border-orange-500 shadow" : "border-gray-200 hover:border-orange-300"
+                    }`}
+                  >
+                    <img src={img} alt={`Thumbnail ${i + 1}`} className="w-full h-full object-cover" />
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
-          {/* Vidéo de démonstration — bucket public Cloudflare R2 (`products.video_url`) */}
-          {product.video_url && (
+          {/* Vidéo de démonstration — bucket public Cloudflare R2 */}
+          {product.videoUrl && (
             <div className="rounded-2xl overflow-hidden border border-gray-100 bg-black/5">
               <video
-                src={product.video_url}
+                src={product.videoUrl}
                 controls
                 playsInline
                 preload="metadata"
@@ -141,8 +203,8 @@ export default function ProductDetailPage() {
               />
               <p className="px-3 py-2 text-[11px] text-gray-500">
                 Vidéo de démonstration
-                {Number(product.video_duration_seconds) > 0
-                  ? ` · ${Math.round(Number(product.video_duration_seconds))} s`
+                {product.videoDurationSeconds
+                  ? ` · ${Math.round(product.videoDurationSeconds)} s`
                   : ""}
               </p>
             </div>

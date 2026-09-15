@@ -5,7 +5,8 @@ import { useParams, useSearchParams } from "next/navigation";
 import MainLayout from "../../components/layout/MainLayout";
 import CategoryBar from "../../components/marketplace/CategoryBar";
 import ProductCard from "../../components/marketplace/ProductCard";
-import { mockProducts, CATEGORIES } from "../../lib/mockMarketplace";
+import { CATEGORIES } from "../../lib/mockMarketplace";
+import { useMarketplaceCatalog } from "../../lib/products/useMarketplaceCatalog";
 
 const DELIVERY_OPTIONS = [
   { label: "Tous", value: 99 },
@@ -27,6 +28,10 @@ function CategoryContent() {
   const cat = CATEGORIES.find((c) => c.slug === name);
   const catValue = cat?.value || decodeURIComponent(name || "");
   const catLabel = cat?.label || catValue;
+
+  // Catalogue RÉEL (base de données) : mêmes données que le marché et le mobile.
+  const catalog = useMarketplaceCatalog();
+  const mockProducts = catalog.products;
 
   const filtered = mockProducts
     .filter((p) => {

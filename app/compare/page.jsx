@@ -2,28 +2,35 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import MainLayout from "../components/layout/MainLayout";
-import { mockProducts } from "../lib/mockMarketplace";
+import { useMarketplaceCatalog } from "../lib/products/useMarketplaceCatalog";
 
 export default function ComparePage() {
+  // Catalogue RÉEL (base de données) : le comparateur utilise les mêmes produits.
+  const catalog = useMarketplaceCatalog();
+  const mockProducts = catalog.products;
+
   const [compareList, setCompareList] = useState([]);
   const [search, setSearch] = useState("");
   const [results, setResults] = useState([]);
 
   useEffect(() => {
+    if (mockProducts.length === 0) return;
     try {
       const saved = JSON.parse(localStorage.getItem("ibx_compare") || "[]");
-      setCompareList(saved.map((id) => mockProducts.find((p) => String(p.id) === String(id))).filter(Boolean));
+      setCompareList(
+        saved.map((id) => mockProducts.find((p) => String(p.id) === String(id))).filter(Boolean),
+      );
     } catch {}
-  }, []);
+  }, [mockProducts]);
 
   useEffect(() => {
     if (!search.trim()) { setResults([]); return; }
     setResults(
       mockProducts
-        .filter((p) => p.title.toLowerCase().includes(search.toLowerCase()))
+        .filter((p) => (p.title || p.name || "").toLowerCase().includes(search.toLowerCase()))
         .slice(0, 6)
     );
-  }, [search]);
+  }, [search, mockProducts]);
 
   function addProduct(p) {
     if (compareList.length >= 4) return;

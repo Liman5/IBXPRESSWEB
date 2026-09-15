@@ -4,14 +4,16 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import StarRating from "./StarRating";
 import ProductHighlight from "./ProductHighlight";
-import { getSellerById } from "../../lib/mockMarketplace";
+import { useMarketplaceCatalog } from "../../lib/products/useMarketplaceCatalog";
 
 export default function ProductCard({ product, onAddToCart }) {
   const router = useRouter();
   const [imgErr, setImgErr] = useState(false);
   const [added, setAdded] = useState(false);
 
-  const seller = getSellerById(product.sellerId);
+  // Vendeur résolu depuis le catalogue RÉEL (base), avec repli sur la vitrine.
+  const { sellerOf } = useMarketplaceCatalog();
+  const seller = product.seller ?? sellerOf(product.sellerId);
 
   const handleAdd = (e) => {
     e.preventDefault();

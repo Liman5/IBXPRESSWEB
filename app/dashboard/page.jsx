@@ -2,7 +2,8 @@
 
 import { useState, useMemo, useEffect, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import { mockProducts, mockSellers, SORT_OPTIONS, CATEGORIES } from "../lib/mockMarketplace";
+import { SORT_OPTIONS, CATEGORIES } from "../lib/mockMarketplace";
+import { useMarketplaceCatalog } from "../lib/products/useMarketplaceCatalog";
 import ProductCard from "../components/marketplace/ProductCard";
 import SkeletonCard from "../components/marketplace/SkeletonCard";
 import FilterPanel from "../components/marketplace/FilterPanel";
@@ -20,6 +21,15 @@ function DashboardContent() {
   const searchParams = useSearchParams();
   const query = searchParams.get("q") || "";
 
+  /**
+   * Catalogue réel (base de données) — le marketplace n'utilise plus de données
+   * figées : un produit publié par un vendeur apparaît ici immédiatement. Si la
+   * base est vide ou injoignable, `isDemo` passe à true et l'interface le dit.
+   */
+  const catalog = useMarketplaceCatalog();
+  const mockProducts = catalog.products;
+  const mockSellers = catalog.sellers;
+
   const [loading, setLoading] = useState(true);
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [sort, setSort] = useState("popular");
@@ -27,11 +37,10 @@ function DashboardContent() {
   const [addedId, setAddedId] = useState(null);
   const [filterOpen, setFilterOpen] = useState(false);
 
-  // Simulate async load
+  // Le chargement suit le catalogue réel (plus de délai simulé).
   useEffect(() => {
-    const t = setTimeout(() => setLoading(false), 900);
-    return () => clearTimeout(t);
-  }, []);
+    setLoading(catalog.loading);
+  }, [catalog.loading]);
 
   // Sync cart count
   useEffect(() => {
@@ -78,18 +87,18 @@ function DashboardContent() {
       default:            list = [...list].sort((a, b) => b.sold - a.sold);
     }
     return list;
-  }, [filters, sort, query]);
+  }, [filters, sort, query, mockProducts]);
 
-  // Trending = top 4 by sold count
+  // Trending = top 6 par ventes
   const trending = useMemo(
-    () => [...mockProducts].sort((a, b) => b.sold - a.sold).slice(0, 6),
-    []
+    () => [...mockProducts].sort((a, b) => (b.sold ?? 0) - (a.sold ?? 0)).slice(0, 6),
+    [mockProducts]
   );
 
-  // Recommended = top-rated different from trending
+  // Recommended = les mieux notés
   const recommended = useMemo(
-    () => [...mockProducts].sort((a, b) => b.rating - a.rating).slice(0, 6),
-    []
+    () => [...mockProducts].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0)).slice(0, 6),
+    [mockProducts]
   );
 
   // Recently viewed (from localStorage)
@@ -111,6 +120,19 @@ function DashboardContent() {
 
   return (
     <div className="space-y-8">
+
+      {/* Bandeau discret : indique la provenance des données (jamais de faux réel) */}
+      {catalog.isDemo && (
+        <div className="flex flex-wrap items-center gap-2 bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-xl px-3 py-2">
+          <span className="material-icons text-base" aria-hidden="true">info</span>
+          <span className="font-semibold">Vitrine de démonstration</span>
+          <span className="text-amber-700">
+            {catalog.error
+              ? `Catalogue réel indisponible (${catalog.error}).`
+              : "Aucun produit publié pour le moment : les articles affichés ne sont pas commandables."}
+          </span>
+        </div>
+      )}
 
       {/* ── Category bar ── */}
       <CategoryBar
