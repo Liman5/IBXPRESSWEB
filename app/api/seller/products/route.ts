@@ -154,13 +154,18 @@ export async function POST(request: Request): Promise<Response> {
       savedId = String(data.id);
     }
 
-    try {
-      await replaceVariants(supabase, savedId, validation.variants ?? []);
-    } catch (variantError) {
-      return jsonError(
-        500,
-        variantError instanceof Error ? variantError.message : "Variantes non enregistrées.",
-      );
+    // Les variantes ne sont remplacées QUE si le client en envoie explicitement :
+    // une mise à jour partielle (activation/désactivation, changement de prix…)
+    // ne doit jamais effacer les déclinaisons existantes.
+    if (Array.isArray(payload.variants)) {
+      try {
+        await replaceVariants(supabase, savedId, validation.variants ?? []);
+      } catch (variantError) {
+        return jsonError(
+          500,
+          variantError instanceof Error ? variantError.message : "Variantes non enregistrées.",
+        );
+      }
     }
 
     // Les colonnes de médias sont normalisées (référence d'affichage du catalogue).
