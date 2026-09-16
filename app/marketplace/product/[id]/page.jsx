@@ -10,6 +10,7 @@ import EmptyState from "../../../components/marketplace/EmptyState";
 import ChatModal from "../../../components/marketplace/ChatModal";
 import ProductReviews from "../../../components/marketplace/ProductReviews";
 import SellerActions from "../../../components/marketplace/SellerActions";
+import SellerDeliveryInfo from "../../../components/marketplace/SellerDeliveryInfo";
 import DynamicBadges from "../../../components/marketplace/DynamicBadges";
 import { useAuth } from "../../../lib/AuthContext";
 import { useMarketplaceCatalog } from "../../../lib/products/useMarketplaceCatalog";
@@ -147,9 +148,9 @@ export default function ProductDetailPage() {
     return (
       <EmptyState
         icon="search_off"
-        title="Product not found"
-        description="This product doesn't exist or has been removed."
-        actionLabel="Browse products"
+        title="Produit introuvable"
+        description="Ce produit n'existe pas ou a été retiré de la boutique."
+        actionLabel="Voir les produits"
         href="/dashboard"
       />
     );
@@ -278,11 +279,11 @@ export default function ProductDetailPage() {
             {product.name}
           </h1>
 
-          {/* Rating + sold */}
+          {/* Note et ventes */}
           <div className="flex items-center gap-3 flex-wrap">
             <StarRating rating={product.rating} count={product.reviewCount} size="sm" />
             <span className="text-xs text-gray-400">·</span>
-            <span className="text-xs text-gray-500 font-medium">{product.sold.toLocaleString()} sold</span>
+            <span className="text-xs text-gray-500 font-medium">{product.sold.toLocaleString()} vendu(s)</span>
           </div>
 
           {/* Highlight ticker */}
@@ -365,7 +366,7 @@ export default function ProductDetailPage() {
                   {stock > 10
                     ? "✓ In stock"
                     : stock > 0
-                    ? `⚠ Only ${stock} left!`
+                    ? `⚠ Plus que ${stock} disponible(s) !`
                     : "✗ Out of stock"}
                 </p>
               );
@@ -398,7 +399,7 @@ export default function ProductDetailPage() {
               className="flex-1 min-w-[140px] flex items-center justify-center gap-2 bg-orange-500 hover:bg-orange-600 disabled:bg-gray-200 disabled:cursor-not-allowed text-white font-bold py-3 px-5 rounded-2xl shadow-sm transition-all duration-150 active:scale-95"
             >
               <span aria-hidden="true" className="material-icons text-sm">add_shopping_cart</span>
-              {cartMsg || "Add to Cart"}
+              {cartMsg || "Ajouter au panier"}
             </button>
             <button
               disabled={product.stock === 0}
@@ -420,24 +421,26 @@ export default function ProductDetailPage() {
             </button>
           )}
 
-          {/* Delivery info */}
+          {/* Frais et délai du produit (valeurs renseignées par le vendeur) */}
           <div className="bg-blue-50 rounded-2xl p-4 space-y-2.5 text-sm">
             <div className="flex items-center gap-2 text-gray-700">
               <span className="material-icons text-blue-500 text-base" aria-hidden="true">local_shipping</span>
               <span>
                 <strong>Livraison :</strong>{" "}
                 {product.freeShipping ? (
-                  <span className="text-green-600 font-semibold">Gratuite</span>
+                  <span className="text-green-600 font-semibold">Offerte</span>
+                ) : product.shippingCost > 0 ? (
+                  <span className="text-gray-600">{Number(product.shippingCost).toFixed(2)} $</span>
                 ) : (
-                  <span className="text-gray-600">{product.shippingCost ? `${product.shippingCost} $` : "Payante"}</span>
+                  <span className="text-gray-600">Selon la destination (voir ci-dessous)</span>
                 )}
               </span>
             </div>
             <div className="flex items-center gap-2 text-gray-700">
               <span className="material-icons text-blue-500 text-base" aria-hidden="true">schedule</span>
               <span>
-                <strong>Délai estimé :</strong>{" "}
-                {product.deliveryDays ? `${product.deliveryDays} jours` : "2–7 jours"}
+                <strong>Délai annoncé :</strong>{" "}
+                {product.deliveryDays ? `${product.deliveryDays} jour(s)` : "non précisé par le vendeur"}
               </span>
             </div>
             {seller?.country && (
@@ -455,7 +458,7 @@ export default function ProductDetailPage() {
       {/* ── Seller info card ── */}
       {seller && (
         <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
-          <h2 className="text-sm font-bold text-gray-500 uppercase tracking-wider mb-4">Sold by</h2>
+          <h2 className="text-sm font-bold text-gray-500 uppercase tracking-wider mb-4">Vendu par</h2>
           <div className="flex items-start gap-4 flex-wrap">
             <img src={seller.logo} alt={seller.name} className="w-14 h-14 rounded-full object-cover border border-orange-100 flex-shrink-0" />
             <div className="flex-1 min-w-0">
@@ -470,9 +473,9 @@ export default function ProductDetailPage() {
               </div>
               <StarRating rating={seller.rating} size="xs" />
               <div className="flex gap-4 mt-2 flex-wrap text-xs text-gray-500">
-                <span><strong className="text-gray-800">{seller.sales.toLocaleString()}</strong> sales</span>
-                <span><strong className="text-gray-800">{seller.followers.toLocaleString()}</strong> followers</span>
-                <span><strong className="text-gray-800">{seller.productCount}</strong> products</span>
+                <span><strong className="text-gray-800">{seller.sales.toLocaleString()}</strong> ventes</span>
+                <span><strong className="text-gray-800">{seller.followers.toLocaleString()}</strong> abonnés</span>
+                <span><strong className="text-gray-800">{seller.productCount}</strong> produits</span>
                 {seller.responseTime && (
                   <span>Réponse : <strong className="text-gray-800">{seller.responseTime}</strong></span>
                 )}
@@ -578,6 +581,20 @@ export default function ProductDetailPage() {
             <dd className="font-semibold text-gray-800">{product.sku || "—"}</dd>
           </div>
         </dl>
+
+        {/* Livraison RÉELLE du vendeur : délais, zones, international, COD… */}
+        <div className="mt-5 border-t border-gray-100 pt-4">
+          <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3">
+            Livraison proposée par le vendeur
+          </h3>
+          {seller ? (
+            <SellerDeliveryInfo sellerId={seller.id} />
+          ) : (
+            <p className="text-xs text-gray-500">
+              Les options de livraison seront précisées au moment de la commande.
+            </p>
+          )}
+        </div>
       </section>
 
       {/* ── Avis des acheteurs (note du produit) ── */}
@@ -590,7 +607,7 @@ export default function ProductDetailPage() {
         <section>
           <div className="flex items-center gap-2 mb-4">
             <span aria-hidden="true" className="material-icons text-orange-500">grid_view</span>
-            <h2 className="text-base font-bold text-gray-900">Similar Products</h2>
+            <h2 className="text-base font-bold text-gray-900">Produits similaires</h2>
           </div>
           <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none -mx-1 px-1">
             {similar.map((p) => (

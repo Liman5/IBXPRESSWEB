@@ -48,7 +48,7 @@ export default function ProductCard({ product, onAddToCart }) {
         )}
         {product.stock <= 10 && (
           <span className="absolute bottom-2 left-2 bg-amber-500 text-white text-[10px] font-semibold px-2 py-0.5 rounded-full shadow">
-            Only {product.stock} left
+            Plus que {product.stock} disponible(s)
           </span>
         )}
         {seller?.isLive && (
@@ -63,7 +63,7 @@ export default function ProductCard({ product, onAddToCart }) {
               onClick={() => router.push(`/marketplace/product/${product.id}`)}
               className="bg-white text-gray-800 text-xs font-semibold px-3 py-1.5 rounded-lg shadow hover:bg-orange-500 hover:text-white transition-colors"
             >
-              Quick view
+              Aperçu rapide
             </button>
             {seller?.isLive && seller.liveUrl && (
               <a href={seller.liveUrl} target="_blank" rel="noopener noreferrer"
@@ -96,7 +96,7 @@ export default function ProductCard({ product, onAddToCart }) {
           )}
           {product.sold > 0 && (
             <span className="hidden sm:inline text-[10px] text-gray-400 ml-auto">
-              {product.sold >= 1000 ? `${(product.sold / 1000).toFixed(1)}k` : product.sold} sold
+              {product.sold >= 1000 ? `${(product.sold / 1000).toFixed(1)}k` : product.sold} vendu(s)
             </span>
           )}
         </div>
@@ -120,11 +120,11 @@ export default function ProductCard({ product, onAddToCart }) {
                 <span aria-hidden="true" className="material-icons text-sm" style={{ lineHeight: 1 }}>check</span>
                 <span className="hidden sm:inline">Added</span>
               </span>
-            ) : <span className="hidden sm:inline">Add to Cart</span>}
+            ) : <span className="hidden sm:inline">Ajouter au panier</span>}
             {!added && <span className="sm:hidden">+</span>}
           </button>
           <Link href={`/marketplace/product/${product.id}`}
-            className="flex-1 text-[10px] sm:text-xs font-semibold py-1.5 sm:py-2 rounded-lg sm:rounded-xl border border-gray-200 text-gray-700 hover:border-orange-400 hover:text-orange-600 transition-colors text-center">Details</Link>
+            className="flex-1 text-[10px] sm:text-xs font-semibold py-1.5 sm:py-2 rounded-lg sm:rounded-xl border border-gray-200 text-gray-700 hover:border-orange-400 hover:text-orange-600 transition-colors text-center">Détails</Link>
         </div>
       </div>
     </article>
