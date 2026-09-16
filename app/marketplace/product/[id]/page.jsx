@@ -11,6 +11,7 @@ import ChatModal from "../../../components/marketplace/ChatModal";
 import ProductReviews from "../../../components/marketplace/ProductReviews";
 import SellerActions from "../../../components/marketplace/SellerActions";
 import SellerDeliveryInfo from "../../../components/marketplace/SellerDeliveryInfo";
+import PaymentBadges from "../../../components/marketplace/PaymentBadges";
 import DynamicBadges from "../../../components/marketplace/DynamicBadges";
 import { useAuth } from "../../../lib/AuthContext";
 import { useMarketplaceCatalog } from "../../../lib/products/useMarketplaceCatalog";
@@ -471,22 +472,35 @@ export default function ProductDetailPage() {
         <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
           <h2 className="text-sm font-bold text-gray-500 uppercase tracking-wider mb-4">Vendu par</h2>
           <div className="flex items-start gap-4 flex-wrap">
-            {/* Logo réel du vendeur ; à défaut, ses initiales (plus d'image cassée). */}
-            {seller.logo ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={seller.logo}
-                alt={seller.name}
-                className="w-14 h-14 rounded-full object-cover border border-orange-100 flex-shrink-0"
-                onError={(event) => {
-                  event.currentTarget.style.display = "none";
-                }}
-              />
-            ) : (
-              <span className="w-14 h-14 rounded-full bg-orange-100 text-orange-700 font-extrabold text-lg flex items-center justify-center flex-shrink-0">
-                {initialsOf(seller.name)}
-              </span>
-            )}
+            {/* Logo réel dans un conteneur relatif : le badge « vérifié » vient se
+                poser en bas à droite, comme sur la vitrine d'origine. */}
+            <div className="relative flex-shrink-0">
+              {seller.logo ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={seller.logo}
+                  alt={seller.name}
+                  className="w-14 h-14 rounded-full object-cover border-2 border-white shadow-sm bg-white"
+                  onError={(event) => {
+                    event.currentTarget.style.display = "none";
+                  }}
+                />
+              ) : (
+                <span className="w-14 h-14 rounded-full bg-orange-100 text-orange-700 font-extrabold text-lg flex items-center justify-center">
+                  {initialsOf(seller.name)}
+                </span>
+              )}
+              {seller.verified && (
+                <span
+                  className="absolute -bottom-0.5 -right-0.5 bg-blue-500 rounded-full w-5 h-5 flex items-center justify-center shadow"
+                  title="Vendeur vérifié"
+                >
+                  <span aria-hidden="true" className="material-icons text-white text-[13px]">
+                    verified
+                  </span>
+                </span>
+              )}
+            </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-bold text-gray-900">{seller.name}</span>
@@ -538,6 +552,16 @@ export default function ProductDetailPage() {
               <div className="mt-3">
                 <SellerActions sellerId={seller.id} />
               </div>
+
+              {/* Moyens de paiement acceptés, avec les marques réelles. */}
+              {seller.payments && Object.values(seller.payments).some(Boolean) && (
+                <div className="mt-3">
+                  <p className="text-[11px] font-semibold text-gray-500 mb-1.5">
+                    Moyens de paiement acceptés
+                  </p>
+                  <PaymentBadges payments={seller.payments} />
+                </div>
+              )}
             </div>
             <Link
               href={`/dashboard/vendor/${seller.id}`}

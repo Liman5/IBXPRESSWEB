@@ -7,6 +7,8 @@ import StarRating from "../../../components/marketplace/StarRating";
 import ProductCard from "../../../components/marketplace/ProductCard";
 import EmptyState from "../../../components/marketplace/EmptyState";
 import SellerActions from "../../../components/marketplace/SellerActions";
+import PaymentBadges from "../../../components/marketplace/PaymentBadges";
+import ShopGallery from "../../../components/marketplace/ShopGallery";
 
 /** Thème choisi par le vendeur dans « Ma boutique » → dégradé du bandeau. */
 const THEME_GRADIENTS = {
@@ -100,25 +102,39 @@ export default function VendorProfilePage() {
           )}
         </div>
 
-        {/* Identité de la boutique */}
-        <div className="px-5 pb-5">
+        {/* Identité de la boutique — `relative z-10` : sans cela la bannière
+            (positionnée) recouvrait le haut du logo. */}
+        <div className="px-5 pb-5 relative z-10">
           <div className="flex items-end justify-between -mt-10 mb-4 gap-3 flex-wrap">
-            {/* Logo réel, ou initiales (plus d'image cassée). */}
-            {seller.logo ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={seller.logo}
-                alt={seller.name}
-                className="w-20 h-20 rounded-2xl object-cover border-4 border-white shadow-md bg-white"
-                onError={(event) => {
-                  event.currentTarget.style.display = "none";
-                }}
-              />
-            ) : (
-              <span className="w-20 h-20 rounded-2xl border-4 border-white shadow-md bg-orange-100 text-orange-700 font-extrabold text-2xl flex items-center justify-center">
-                {initialsOf(seller.name)}
-              </span>
-            )}
+            {/* Logo réel dans un conteneur relatif : le badge « vérifié » vient se
+                poser en bas à droite, exactement comme sur la vitrine d'origine. */}
+            <div className="relative">
+              {seller.logo ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={seller.logo}
+                  alt={seller.name}
+                  className="w-20 h-20 rounded-2xl object-cover border-4 border-white shadow-md bg-white"
+                  onError={(event) => {
+                    event.currentTarget.style.display = "none";
+                  }}
+                />
+              ) : (
+                <span className="w-20 h-20 rounded-2xl border-4 border-white shadow-md bg-orange-100 text-orange-700 font-extrabold text-2xl flex items-center justify-center">
+                  {initialsOf(seller.name)}
+                </span>
+              )}
+              {seller.verified && (
+                <span
+                  className="absolute -bottom-1 -right-1 bg-blue-500 rounded-full w-6 h-6 flex items-center justify-center shadow-md"
+                  title="Vendeur vérifié"
+                >
+                  <span aria-hidden="true" className="material-icons text-white text-[15px]">
+                    verified
+                  </span>
+                </span>
+              )}
+            </div>
 
             <div className="flex gap-2 flex-wrap">
               {seller.tiktokUrl && (
@@ -214,27 +230,17 @@ export default function VendorProfilePage() {
         </div>
       </section>
 
-      {/* ── Photos de la boutique (téléversées par le vendeur) ── */}
+      {/* ── Photos de la boutique : cliquables (visionneuse plein écran) ── */}
       {Array.isArray(seller.shopPhotos) && seller.shopPhotos.length > 0 && (
         <section>
           <h2 className="text-base font-bold text-gray-900 mb-3 flex items-center gap-2">
             <span aria-hidden="true" className="material-icons text-orange-500">photo_library</span>
             La boutique en images
+            <span className="text-xs font-normal text-gray-400">
+              (cliquez pour agrandir)
+            </span>
           </h2>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            {seller.shopPhotos.map((photo) => (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                key={photo}
-                src={photo}
-                alt={seller.name}
-                className="w-full h-32 object-cover rounded-2xl border border-gray-100"
-                onError={(event) => {
-                  event.currentTarget.style.display = "none";
-                }}
-              />
-            ))}
-          </div>
+          <ShopGallery photos={seller.shopPhotos} shopName={seller.name} />
         </section>
       )}
 
@@ -270,20 +276,12 @@ export default function VendorProfilePage() {
               <span aria-hidden="true" className="material-icons text-orange-500 text-base">payments</span>
               Moyens de paiement acceptés
             </h2>
-            {payments.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-                {payments.map((label) => (
-                  <span
-                    key={label}
-                    className="text-xs font-semibold text-gray-700 bg-gray-100 px-3 py-1.5 rounded-full"
-                  >
-                    {label}
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <p className="text-sm text-gray-400">Non précisé par le vendeur.</p>
-            )}
+            {/* Marques réelles (couleurs et sigles officiels). */}
+            <PaymentBadges
+              payments={seller.payments}
+              variant="cards"
+              emptyLabel="Non précisé par le vendeur."
+            />
           </div>
         </section>
       )}
