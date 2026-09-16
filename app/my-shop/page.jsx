@@ -182,6 +182,8 @@ export default function MyShopPage() {
   const [editProdId,     setEditProdId]     = useState(null);
   /** Motif affiché si la boutique n'a pas pu être publiée / lue côté serveur. */
   const [remoteNotice,   setRemoteNotice]   = useState("");
+  /** Erreur propre aux promotions (affichée dans l'onglet Promotions). */
+  const [promoNotice,    setPromoNotice]    = useState("");
   /**
    * Dernier état serveur connu de la vitrine : sert à n'envoyer que les champs
    * modifiés (une valeur locale vide n'écrase plus la base).
@@ -219,12 +221,17 @@ export default function MyShopPage() {
    * Réglages partagés : dès qu'un vendeur est connecté, la boutique et les
    * promotions enregistrées en base (migrations 28 et 32) remplacent le cache
    * local. Elles sont donc les mêmes sur le site et dans l'application mobile.
+   *
+   * Les deux lectures sont INDÉPENDANTES et signalent leur échec : un problème de
+   * boutique ne doit pas empêcher l'affichage des promotions (et inversement), et
+   * aucune erreur ne doit rester invisible.
    */
   useEffect(() => {
     if (!user?.uid) return;
     let active = true;
 
     const sync = async () => {
+      // 1) Vitrine.
       const shopResult = await loadRemoteShop();
       if (!active) return;
 
@@ -234,31 +241,43 @@ export default function MyShopPage() {
             ? ""
             : `Boutique serveur illisible : ${shopResult.reason}`,
         );
+      } else {
+        const remoteShop = shopResult.data?.shop;
+        if (remoteShop) {
+          // Référence serveur : base de comparaison pour les enregistrements suivants.
+          let localSettings = settings;
+          try {
+            const savedSettings = localStorage.getItem(SETTINGS_KEY);
+            if (savedSettings) localSettings = JSON.parse(savedSettings);
+          } catch {
+            // Sans réglages locaux, on garde l'état courant.
+          }
+
+          serverSnapshotRef.current = shopToPayload({
+            shop: payloadToShop(remoteShop, DEFAULT_SHOP),
+            settings: localSettings,
+            delivery: payloadToDelivery(remoteShop, DEFAULT_DELIVERY),
+          });
+          setShop(payloadToShop(remoteShop, DEFAULT_SHOP));
+          setDelivery(payloadToDelivery(remoteShop, DEFAULT_DELIVERY));
+        }
+      }
+
+      // 2) Promotions : lues même si la vitrine a échoué.
+      const promosResult = await loadRemotePromos();
+      if (!active) return;
+
+      if (!promosResult.ok) {
+        if (promosResult.reason !== "signed_out") {
+          setPromoNotice(
+            `Promotions non lues depuis la base : ${promosResult.reason}. ` +
+              "Vérifiez que la migration `32_shop_collections.sql` est appliquée et que votre compte a bien un profil vendeur.",
+          );
+        }
         return;
       }
 
-      const remoteShop = shopResult.data?.shop;
-      if (remoteShop) {
-        // Référence serveur : base de comparaison pour les enregistrements suivants.
-        let localSettings = settings;
-        try {
-          const savedSettings = localStorage.getItem(SETTINGS_KEY);
-          if (savedSettings) localSettings = JSON.parse(savedSettings);
-        } catch {
-          // Sans réglages locaux, on garde l'état courant.
-        }
-
-        serverSnapshotRef.current = shopToPayload({
-          shop: payloadToShop(remoteShop, DEFAULT_SHOP),
-          settings: localSettings,
-          delivery: payloadToDelivery(remoteShop, DEFAULT_DELIVERY),
-        });
-        setShop(payloadToShop(remoteShop, DEFAULT_SHOP));
-        setDelivery(payloadToDelivery(remoteShop, DEFAULT_DELIVERY));
-      }
-
-      const promosResult = await loadRemotePromos();
-      if (!active || !promosResult.ok) return;
+      setPromoNotice("");
       setPromos((promosResult.data?.promos ?? []).map(payloadToPromo));
     };
 
@@ -283,17 +302,26 @@ export default function MyShopPage() {
     localStorage.setItem(PROMOS_KEY, JSON.stringify(pr));
 
     if (!user?.uid) {
-      setRemoteNotice("Connectez-vous pour publier vos promotions : elles ne sont pour l'instant que sur cet appareil.");
+      setPromoNotice("Connectez-vous pour publier vos promotions : elles ne sont pour l'instant que sur cet appareil.");
       return;
     }
 
-    void pushPromos(previous, pr).then((result) => {
+    setPromoNotice("");
+    void pushPromos(previous, pr).then(async (result) => {
       if (!result.ok) {
-        setRemoteNotice(`Promotions non publiées : ${result.reason}`);
+        setPromoNotice(`Promotions non publiées : ${result.reason}`);
+        notify("Promotions non publiées : vérifiez la connexion.", "error");
         return;
       }
-      setRemoteNotice("");
-      setPromos([...pr]);
+
+      // Relecture depuis la base : la liste affichée est celle réellement
+      // enregistrée (identifiants serveur compris), jamais une copie optimiste.
+      const reloaded = await loadRemotePromos();
+      if (reloaded.ok) {
+        setPromos((reloaded.data?.promos ?? []).map(payloadToPromo));
+      }
+      setPromoNotice("");
+      notify("Promotions publiées.", "success");
     });
   };
 
@@ -1249,6 +1277,14 @@ export default function MyShopPage() {
             {/* ════ PROMOTIONS ════ */}
             {tab === "promotions" && (
               <div className="flex flex-col gap-6">
+                {/* Erreur de synchronisation : affichée clairement au lieu de
+                    rester invisible (base non migrée, profil vendeur manquant…). */}
+                {promoNotice && (
+                  <p className="text-xs font-semibold text-orange-700 bg-orange-50 border border-orange-100 rounded-xl px-4 py-3">
+                    {promoNotice}
+                  </p>
+                )}
+
                 {/* Active promos summary */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   {[
