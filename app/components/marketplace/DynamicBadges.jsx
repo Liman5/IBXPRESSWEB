@@ -1,41 +1,73 @@
 "use client";
 
 /**
- * IBXpress – Bandeaux dynamiques d'un produit (affichage).
+ * IBXpress – Bandeaux dynamiques d'un produit.
  *
- * Reprend exactement les bandeaux calculés par le catalogue (`product.badges`) :
- * couleur, emoji, texte et animation viennent du serveur et du choix du vendeur.
- * Aucun bandeau n'est inventé côté interface.
+ * REPRISE EXACTE de l'effet de la vitrine d'origine (`ProductHighlight`) :
+ *   * AUCUN FOND : du texte coloré (la couleur du modèle) et un emoji ;
+ *   * un seul bandeau visible, qui DEMANDE À CHANGER toutes les 2,8 s ;
+ *   * transition verticale : fondu + `translateY(-6px)` sur 280 ms ;
+ *   * le défilement se met en PAUSE au survol.
  *
- * Les animations utilisent uniquement les classes Tailwind natives : aucune
- * librairie supplémentaire n'est nécessaire.
+ * Les textes et les couleurs proviennent du catalogue serveur et des choix du
+ * vendeur : rien n'est inventé ici.
  */
 
-const ANIMATION_CLASS = {
-  none: "",
-  pulse: "animate-pulse",
-  shine: "ibx-shine",
-  bounce: "animate-bounce",
-  countdown: "animate-pulse",
-};
+import { useEffect, useRef, useState } from "react";
+
+const ROTATION_MS = 2800;
+const TRANSITION_MS = 280;
+const DEFAULT_COLOR = "#EA580C"; // orange de marque, comme la vitrine d'origine
 
 export default function DynamicBadges({ badges, className = "", size = "sm" }) {
-  if (!Array.isArray(badges) || badges.length === 0) return null;
+  const list = Array.isArray(badges) ? badges : [];
+  const [index, setIndex] = useState(0);
+  const [visible, setVisible] = useState(true);
+  const pausedRef = useRef(false);
+
+  useEffect(() => {
+    if (list.length <= 1) return undefined;
+
+    const tick = setInterval(() => {
+      if (pausedRef.current) return;
+      // Sortie, changement, puis entrée : même rythme que la vitrine d'origine.
+      setVisible(false);
+      setTimeout(() => {
+        setIndex((current) => (current + 1) % list.length);
+        setVisible(true);
+      }, TRANSITION_MS);
+    }, ROTATION_MS);
+
+    return () => clearInterval(tick);
+  }, [list.length]);
+
+  if (list.length === 0) return null;
+
+  const badge = list[index % list.length];
 
   return (
-    <div className={`flex flex-wrap gap-1 ${className}`}>
-      {badges.map((badge) => (
-        <span
-          key={badge.presetId}
-          className={`inline-flex items-center gap-1 font-bold rounded-full shadow-sm ${
-            size === "lg" ? "text-xs px-3 py-1" : "text-[10px] px-2 py-0.5"
-          } ${badge.colorClass} ${ANIMATION_CLASS[badge.animation] ?? ""}`}
-          title={badge.automatic ? "Bandeau activé automatiquement" : "Bandeau choisi par le vendeur"}
-        >
-          {badge.emoji ? <span aria-hidden="true">{badge.emoji}</span> : null}
-          <span className="truncate max-w-[160px]">{badge.text}</span>
-        </span>
-      ))}
+    <div
+      className={`overflow-hidden ${size === "lg" ? "h-6" : "h-5"} ${className}`}
+      onMouseEnter={() => {
+        pausedRef.current = true;
+      }}
+      onMouseLeave={() => {
+        pausedRef.current = false;
+      }}
+      title={badge.automatic ? "Bandeau activé automatiquement" : "Bandeau choisi par le vendeur"}
+    >
+      <p
+        className={`truncate font-medium ${size === "lg" ? "text-xs" : "text-[11px]"}`}
+        style={{
+          color: badge.hex || DEFAULT_COLOR,
+          opacity: visible ? 1 : 0,
+          transform: visible ? "translateY(0)" : "translateY(-6px)",
+          transition: `opacity ${TRANSITION_MS}ms ease, transform ${TRANSITION_MS}ms ease`,
+        }}
+      >
+        {badge.emoji ? `${badge.emoji} ` : ""}
+        {badge.text}
+      </p>
     </div>
   );
 }

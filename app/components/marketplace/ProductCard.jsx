@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import StarRating from "./StarRating";
 import ProductHighlight from "./ProductHighlight";
+import DynamicBadges from "./DynamicBadges";
 import { useMarketplaceCatalog } from "../../lib/products/useMarketplaceCatalog";
 
 export default function ProductCard({ product, onAddToCart }) {
@@ -44,23 +45,6 @@ export default function ProductCard({ product, onAddToCart }) {
           <span className="absolute top-2 left-2 bg-red-500 text-white text-[11px] font-bold px-2 py-0.5 rounded-full shadow">
             -{product.discount}%
           </span>
-        )}
-        {/* Bandeaux dynamiques : automatiques (promo, livraison offerte, stock
-            faible, nouveauté) et choix du vendeur. Calculés par le catalogue. */}
-        {Array.isArray(product.badges) && product.badges.length > 0 && (
-          <div className="absolute bottom-2 left-2 right-2 flex flex-wrap gap-1 pointer-events-none">
-            {product.badges.slice(0, 2).map((badge) => (
-              <span
-                key={badge.presetId}
-                className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full shadow ${badge.colorClass} ${
-                  badge.animation === "pulse" || badge.animation === "countdown" ? "animate-pulse" : ""
-                }`}
-              >
-                {badge.emoji ? <span aria-hidden="true">{badge.emoji}</span> : null}
-                <span className="truncate max-w-[120px]">{badge.text}</span>
-              </span>
-            ))}
-          </div>
         )}
         {product.stock <= 10 && (
           <span className="absolute bottom-2 left-2 bg-amber-500 text-white text-[10px] font-semibold px-2 py-0.5 rounded-full shadow">
@@ -116,9 +100,16 @@ export default function ProductCard({ product, onAddToCart }) {
             </span>
           )}
         </div>
-        <div className="hidden sm:block">
-          <ProductHighlight highlights={product.highlights} />
-        </div>
+        {/* Bandeaux dynamiques : à la place EXACTE des « highlights » de la
+            vitrine d'origine, sous le prix. Texte coloré sans fond, qui défile
+            avec une transition verticale (fondu + glissement). */}
+        {Array.isArray(product.badges) && product.badges.length > 0 ? (
+          <DynamicBadges badges={product.badges} />
+        ) : (
+          <div className="hidden sm:block">
+            <ProductHighlight highlights={product.highlights} />
+          </div>
+        )}
         <div className="flex gap-1 sm:gap-2 mt-auto pt-1">
           <button
             onClick={handleAdd}

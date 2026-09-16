@@ -36,7 +36,10 @@ async function call(path, options = {}) {
     if (!response.ok || !payload?.ok) {
       return { ok: false, reason: payload?.error || `HTTP ${response.status}` };
     }
-    return { ok: true, data: payload };
+    // `data` contient les DONNÉES de la réponse ({ shop }, { promos }, { promoId }…),
+    // pas l'enveloppe { ok, data, error } : sans ce déballage, les appelants
+    // lisaient `result.data.shop` = undefined et écrasaient leur liste par du vide.
+    return { ok: true, data: payload.data };
   } catch {
     return { ok: false, reason: "Serveur injoignable" };
   }

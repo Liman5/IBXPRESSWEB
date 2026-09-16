@@ -4,14 +4,19 @@ import { useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { mockSellers, mockProducts } from "../../../lib/mockMarketplace";
+import { useMarketplaceCatalog } from "../../../lib/products/useMarketplaceCatalog";
 import StarRating from "../../../components/marketplace/StarRating";
 import ProductCard from "../../../components/marketplace/ProductCard";
 import EmptyState from "../../../components/marketplace/EmptyState";
 
 export default function VendorProfilePage() {
   const { id } = useParams();
-  const seller = mockSellers.find((s) => s.id === id);
-  const products = seller ? mockProducts.filter((p) => p.sellerId === seller.id) : [];
+  // SOURCE DE VÉRITÉ : la base (mêmes données que le marketplace et le mobile).
+  // La page utilisait auparavant le catalogue de démonstration : elle affichait
+  // donc des produits fictifs différents de ceux réellement publiés.
+  const { products: catalogProducts, sellerOf } = useMarketplaceCatalog();
+  const seller = sellerOf(id) ?? null;
+  const products = (catalogProducts ?? []).filter((p) => p.sellerId === id);
 
   // Simulated "seller is live" state — in production this would come from DB
   const [isLive, setIsLive] = useState(seller?.isLive ?? false);
