@@ -134,6 +134,49 @@ export function mapSellerRow(row, productCount = 0) {
 }
 
 /**
+ * Fusionne la VITRINE (`seller_shop_settings`, définie dans « Ma boutique ») dans
+ * le profil vendeur affiché.
+ *
+ * C'est ce qui manquait : le profil lisait uniquement `seller_profiles`, donc le
+ * logo, la bannière, le slogan, le thème, la localisation, les photos, les
+ * moyens de paiement et l'état « en direct » saisis par le vendeur n'apparaissaient
+ * jamais côté acheteur. La vitrine a priorité sur les colonnes historiques.
+ */
+export function applyShopSettings(seller, shop) {
+  if (!seller) return seller;
+  if (!shop) return seller;
+
+  const photos = Array.isArray(shop.shop_photos) ? shop.shop_photos.filter(Boolean) : [];
+
+  return {
+    ...seller,
+    logo: shop.logo_url || seller.logo,
+    banner: shop.banner_url || seller.banner,
+    tagline: shop.tagline ?? "",
+    theme: shop.theme ?? "orange",
+    location: shop.location ?? "",
+    locationUrl: shop.location_url ?? "",
+    tiktokUrl: shop.tiktok_url ?? "",
+    shopPhotos: photos,
+    payments: shop.payments && typeof shop.payments === "object" ? shop.payments : {},
+    isLive: shop.is_live === true || seller.isLive,
+    // Le badge « Vérifié » reste celui de la plateforme : jamais déduit de la vitrine.
+    verified: seller.verified,
+    responseTime: shop.response_time || seller.responseTime,
+    delivery: {
+      minDays: shop.delivery_min_days ?? null,
+      maxDays: shop.delivery_max_days ?? null,
+      zones: shop.delivery_zones ?? "",
+      freeAbove: shop.free_delivery_above ?? null,
+    },
+    isPaused: shop.is_paused === true,
+    isOnHoliday: shop.is_on_holiday === true,
+    countryCode: shop.country_code ?? "TG",
+    countryName: shop.country ?? seller.country,
+  };
+}
+
+/**
  * Lit le catalogue RÉEL. Les produits inactifs ne sont pas exposés : c'est le
  * statut `is_active` qui décide de la publication dans le marketplace.
  */
@@ -167,7 +210,7 @@ export async function fetchCatalogFromDatabase() {
     const productIds = rows.map((row) => String(row.id));
     const sellerIds = [...new Set(rows.map((row) => String(row.seller_id)).filter(Boolean))];
 
-    const [mediaRes, sellersRes, variantsRes, badgesRes, promosRes] = await Promise.all([
+    const [mediaRes, sellersRes, variantsRes, badgesRes, promosRes, shopsRes] = await Promise.all([
       supabase
         .from("product_media")
         .select("*")
@@ -185,6 +228,9 @@ export async function fetchCatalogFromDatabase() {
       supabase.from("product_badges").select("*").in("seller_id", sellerIds),
       // Promotions actives : elles alimentent les bandeaux automatiques.
       supabase.from("seller_promos").select("*").in("seller_id", sellerIds),
+      // VITRINE du vendeur (logo, bannière, slogan, thème… définis dans
+      // « Ma boutique »). Sans elle, le profil affiché était vide/incomplet.
+      supabase.from("seller_shop_settings").select("*").in("seller_id", sellerIds),
     ]);
 
     // Médias, vendeurs et variantes sont facultatifs : une table absente ne doit
@@ -194,6 +240,7 @@ export async function fetchCatalogFromDatabase() {
     const variantRows = variantsRes?.error ? [] : variantsRes?.data ?? [];
     const badgeRows = badgesRes?.error ? [] : badgesRes?.data ?? [];
     const promoRows = promosRes?.error ? [] : promosRes?.data ?? [];
+    const shopRows = shopsRes?.error ? [] : shopsRes?.data ?? [];
 
     const mediaByProduct = indexMediaByProduct(mediaRows);
     const variantsByProduct = indexVariantsByProduct(variantRows);
@@ -252,7 +299,10 @@ export async function fetchCatalogFromDatabase() {
         };
       }),
       sellers: sellerRows.map((row) =>
-        mapSellerRow(row, countBySeller.get(String(row.id)) ?? 0),
+        applyShopSettings(
+          mapSellerRow(row, countBySeller.get(String(row.id)) ?? 0),
+          shopRows.find((shop) => String(shop.seller_id) === String(row.id)) ?? null,
+        ),
       ),
       source: CATALOG_SOURCES.DATABASE,
       error: null,

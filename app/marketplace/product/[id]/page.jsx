@@ -15,6 +15,17 @@ import DynamicBadges from "../../../components/marketplace/DynamicBadges";
 import { useAuth } from "../../../lib/AuthContext";
 import { useMarketplaceCatalog } from "../../../lib/products/useMarketplaceCatalog";
 
+/** Initiales d'une boutique : évite une image cassée quand le logo est absent. */
+function initialsOf(name) {
+  if (!name) return "IB";
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0].toUpperCase())
+    .join("");
+}
+
 export default function ProductDetailPage() {
   const { id } = useParams();
   const { user } = useAuth() || {};
@@ -460,18 +471,49 @@ export default function ProductDetailPage() {
         <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
           <h2 className="text-sm font-bold text-gray-500 uppercase tracking-wider mb-4">Vendu par</h2>
           <div className="flex items-start gap-4 flex-wrap">
-            <img src={seller.logo} alt={seller.name} className="w-14 h-14 rounded-full object-cover border border-orange-100 flex-shrink-0" />
+            {/* Logo réel du vendeur ; à défaut, ses initiales (plus d'image cassée). */}
+            {seller.logo ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={seller.logo}
+                alt={seller.name}
+                className="w-14 h-14 rounded-full object-cover border border-orange-100 flex-shrink-0"
+                onError={(event) => {
+                  event.currentTarget.style.display = "none";
+                }}
+              />
+            ) : (
+              <span className="w-14 h-14 rounded-full bg-orange-100 text-orange-700 font-extrabold text-lg flex items-center justify-center flex-shrink-0">
+                {initialsOf(seller.name)}
+              </span>
+            )}
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-bold text-gray-900">{seller.name}</span>
                 {seller.verified && (
                   <span className="flex items-center gap-0.5 text-[11px] font-semibold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full">
                     <span aria-hidden="true" className="material-icons text-[13px]">verified</span>
-                    Verified
+                    Vérifié
+                  </span>
+                )}
+                {seller.isLive && (
+                  <span className="flex items-center gap-1 text-[11px] font-bold text-white bg-red-600 px-2 py-0.5 rounded-full">
+                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                    EN DIRECT
                   </span>
                 )}
               </div>
-              <StarRating rating={seller.rating} size="xs" />
+
+              {/* Slogan et localisation saisis par le vendeur dans « Ma boutique ». */}
+              {seller.tagline && <p className="text-xs text-gray-600 mt-0.5">{seller.tagline}</p>}
+              {seller.location && (
+                <p className="text-[11px] text-gray-400 flex items-center gap-1">
+                  <span className="material-icons text-[13px]">place</span>
+                  {seller.location}
+                </p>
+              )}
+
+              {seller.rating > 0 && <StarRating rating={seller.rating} size="xs" />}
               <div className="flex gap-4 mt-2 flex-wrap text-xs text-gray-500">
                 <span><strong className="text-gray-800">{seller.sales.toLocaleString()}</strong> ventes</span>
                 <span><strong className="text-gray-800">{seller.followers.toLocaleString()}</strong> abonnés</span>
@@ -479,7 +521,19 @@ export default function ProductDetailPage() {
                 {seller.responseTime && (
                   <span>Réponse : <strong className="text-gray-800">{seller.responseTime}</strong></span>
                 )}
+                {seller.joinedDate && (
+                  <span>
+                    Depuis{" "}
+                    <strong className="text-gray-800">
+                      {new Date(seller.joinedDate).toLocaleDateString("fr-FR", {
+                        month: "long",
+                        year: "numeric",
+                      })}
+                    </strong>
+                  </span>
+                )}
               </div>
+
               {/* S'abonner au vendeur / le noter (tables migration 41). */}
               <div className="mt-3">
                 <SellerActions sellerId={seller.id} />
