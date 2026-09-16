@@ -6,6 +6,7 @@ import Link from "next/link";
 import { supabase } from "../lib/supabaseClient";
 import AdminDriversPanel from "../components/delivery/AdminDriversPanel";
 import AdminPayoutsPanel from "../components/delivery/AdminPayoutsPanel";
+import AdminBannersPanel from "../components/admin/AdminBannersPanel";
 import AdminCasesPanel from "../components/delivery/AdminCasesPanel";
 import AdminPartnersPanel from "../components/delivery/AdminPartnersPanel";
 import AdminPickupPointsPanel from "../components/delivery/AdminPickupPointsPanel";
@@ -32,6 +33,7 @@ const ADMIN_SECTIONS = [
   { id: "drivers", icon: "delivery_dining", label: "Livreurs" },
   { id: "payouts", icon: "payments", label: "Rémunérations" },
   { id: "cases", icon: "report", label: "Incidents & litiges" },
+  { id: "promotion", icon: "campaign", label: "Bannières & pub" },
   { id: "partners", icon: "local_shipping", label: "Transporteurs" },
   { id: "relay", icon: "store", label: "Points relais" },
   { id: "team", icon: "admin_panel_settings", label: "Administrateurs" },
@@ -316,6 +318,9 @@ export default function AdminPage() {
 
             {/* INCIDENTS & LITIGES – §23 à §26 */}
             {section === "cases" && <AdminCasesPanel />}
+
+            {/* BANNIÈRES & PUBLICITÉ DU MARKETPLACE – migration 42 */}
+            {section === "promotion" && <AdminBannersPanel />}
 
             {/* ADMINISTRATEURS – §30 */}
             {section === "team" && <AdminTeamPanel />}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo, useEffect, Suspense } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { SORT_OPTIONS, CATEGORIES } from "../lib/mockMarketplace";
 import { useMarketplaceCatalog } from "../lib/products/useMarketplaceCatalog";
@@ -9,6 +10,8 @@ import SkeletonCard from "../components/marketplace/SkeletonCard";
 import FilterPanel from "../components/marketplace/FilterPanel";
 import EmptyState from "../components/marketplace/EmptyState";
 import CategoryBar from "../components/marketplace/CategoryBar";
+import MarketplaceBanner from "../components/marketplace/MarketplaceBanner";
+import { useMarketplaceBanners } from "../lib/products/useMarketplaceBanners";
 
 /**
  * Filtres par défaut : AUCUN filtre n'est appliqué tant que l'acheteur n'a rien
@@ -134,6 +137,51 @@ function DashboardContent() {
   // Live sellers banner
   const liveSellers = mockSellers.filter((s) => s.isLive);
 
+  /* ── Bannières du marketplace (admin + campagnes vendeurs validées) ── */
+  const bannerState = useMarketplaceBanners();
+
+  /* ── Produits SPONSORISÉS (marqués par l'administration) ── */
+  const sponsored = useMemo(() => {
+    const ids = new Set(bannerState.sponsoredProductIds.map(String));
+    return mockProducts.filter((product) => ids.has(String(product.id)));
+  }, [bannerState.sponsoredProductIds, mockProducts]);
+
+  /* ── Nouveautés : 20 derniers produits publiés ── */
+  const newest = useMemo(() => mockProducts.slice(0, 20), [mockProducts]);
+
+  /* ── Top catégories : les catégories les mieux fournies ── */
+  const topCategories = useMemo(() => {
+    const counts = new Map();
+    for (const product of mockProducts) {
+      if (!product.category) continue;
+      counts.set(product.category, (counts.get(product.category) ?? 0) + 1);
+    }
+    return CATEGORIES.map((entry) =>
+      typeof entry === "string" ? { value: entry, label: entry, slug: entry } : entry,
+    )
+      .filter((category) => category.value !== "All")
+      .map((category) => ({ ...category, count: counts.get(category.value) ?? 0 }))
+      .filter((category) => category.count > 0)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 8);
+  }, [mockProducts]);
+
+  /* ── Rangées de catégories tirées ALÉATOIREMENT (changent à chaque ouverture) ── */
+  const randomRows = useMemo(() => {
+    const eligible = topCategories.filter((category) => category.count >= 2);
+    if (eligible.length === 0) return [];
+    const offset = Math.floor(Math.random() * eligible.length);
+    return [0, 1]
+      .map((step) => eligible[(offset + step) % eligible.length])
+      .filter(Boolean)
+      .map((category) => ({
+        category,
+        products: mockProducts.filter((product) => product.category === category.value).slice(0, 10),
+      }))
+      .filter((row) => row.products.length > 0);
+    // Volontairement recalculé quand le catalogue change, pas à chaque rendu.
+  }, [mockProducts, topCategories]);
+
   return (
     <div className="space-y-8">
 
@@ -159,21 +207,28 @@ function DashboardContent() {
         <section>
           <div className="flex items-center gap-2 mb-3">
             <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-livePing inline-block" />
-            <h2 className="text-base font-bold text-gray-900">Live Now</h2>
+            <h2 className="text-base font-bold text-gray-900">En direct</h2>
           </div>
           <div className="flex gap-3 overflow-x-auto pb-1 scrollbar-none">
             {liveSellers.map((seller) => (
               <a
                 key={seller.id}
-                href={seller.liveUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+                href={seller.liveUrl || `/dashboard/vendor/${seller.id}`}
+                target={seller.liveUrl ? "_blank" : undefined}
+                rel={seller.liveUrl ? "noopener noreferrer" : undefined}
                 className="flex-shrink-0 flex items-center gap-3 bg-gradient-to-r from-red-600 to-red-500 text-white px-4 py-3 rounded-2xl shadow hover:from-red-700 hover:to-red-600 transition-all"
               >
-                <img src={seller.logo} alt={seller.name} className="w-9 h-9 rounded-full border-2 border-white/50 object-cover" />
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={seller.logo}
+                  alt={seller.name}
+                  className="w-9 h-9 rounded-full border-2 border-white/50 object-cover animate-pulse"
+                />
                 <div>
                   <p className="text-xs font-bold leading-none">{seller.name}</p>
-                  <p className="text-[10px] text-red-100 mt-0.5">Tap to watch live</p>
+                  <p className="text-[10px] text-red-100 mt-0.5">
+                    {seller.liveUrl ? "Appuyez pour regarder" : "Voir la boutique"}
+                  </p>
                 </div>
                 <span aria-hidden="true" className="material-icons text-lg ml-1">live_tv</span>
               </a>
@@ -182,12 +237,34 @@ function DashboardContent() {
         </section>
       )}
 
+      {/* Bannière placée en tête par l'administration / une campagne validée */}
+      <MarketplaceBanner banners={bannerState.bannersAt("top")} />
+
+      {/* ── Produits SPONSORISÉS ── */}
+      {sponsored.length > 0 && (
+        <section>
+          <div className="flex items-center gap-2 mb-3">
+            <span aria-hidden="true" className="material-icons text-orange-500 text-lg">campaign</span>
+            <h2 className="text-base font-bold text-gray-900">Produits sponsorisés</h2>
+          </div>
+          <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none -mx-1 px-1">
+            {sponsored.map((product) => (
+              <div key={product.id} className="flex-shrink-0 w-44">
+                <ProductCard product={product} onAddToCart={handleAddToCart} />
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <MarketplaceBanner banners={bannerState.bannersAt("sponsored")} />
+
       {/* ── Trending products ── */}
       <section>
         <div className="flex items-center justify-between mb-3">
           <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
             <span aria-hidden="true" className="material-icons text-orange-500 text-lg">local_fire_department</span>
-            Trending Products
+            Tendances
           </h2>
         </div>
         <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none -mx-1 px-1">
@@ -204,6 +281,82 @@ function DashboardContent() {
               ))}
         </div>
       </section>
+
+      <MarketplaceBanner banners={bannerState.bannersAt("trending")} />
+
+      {/* ── NOUVEAUTÉS : jusqu'à 20 produits récemment publiés ── */}
+      {newest.length > 0 && (
+        <section>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
+              <span aria-hidden="true" className="material-icons text-orange-500 text-lg">new_releases</span>
+              Nouveautés ({newest.length})
+            </h2>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-4">
+            {newest.map((product) => (
+              <ProductCard key={product.id} product={product} onAddToCart={handleAddToCart} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      <MarketplaceBanner banners={bannerState.bannersAt("new_products")} />
+
+      {/* ── TOP CATÉGORIES : les catégories les mieux fournies ── */}
+      {topCategories.length > 0 && (
+        <section>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
+              <span aria-hidden="true" className="material-icons text-orange-500 text-lg">category</span>
+              Top catégories
+            </h2>
+          </div>
+          <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none -mx-1 px-1">
+            {topCategories.map((category) => (
+              <Link
+                key={category.value}
+                href={`/category/${category.slug}`}
+                className="flex-shrink-0 w-36 h-24 bg-white border border-gray-100 rounded-2xl shadow-sm p-3 flex flex-col justify-between hover:border-orange-300 transition-colors"
+              >
+                <span className="text-sm font-extrabold text-gray-900 line-clamp-2">
+                  {category.label}
+                </span>
+                <span className="text-[11px] font-bold text-orange-600">
+                  {category.count} produit(s)
+                </span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* ── Rangées de catégories tirées ALÉATOIREMENT à chaque ouverture ── */}
+      {randomRows.map((row) => (
+        <section key={`random-${row.category.value}`}>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
+              <span aria-hidden="true" className="material-icons text-orange-500 text-lg">auto_awesome</span>
+              {row.category.label}
+            </h2>
+            <Link
+              href={`/category/${row.category.slug}`}
+              className="text-sm text-orange-500 font-semibold hover:underline"
+            >
+              Voir tout
+            </Link>
+          </div>
+          <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none -mx-1 px-1">
+            {row.products.map((product) => (
+              <div key={product.id} className="flex-shrink-0 w-44">
+                <ProductCard product={product} onAddToCart={handleAddToCart} />
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+
+      <MarketplaceBanner banners={bannerState.bannersAt("random_category")} />
 
       {/* ── Main grid + filters ── */}
       <section>
