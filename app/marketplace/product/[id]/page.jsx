@@ -680,12 +680,12 @@ export default function ProductDetailPage() {
         <ProductReviews productId={product.id} />
       </section>
 
-      {/* ── Similar products ── */}
+      {/* ── PRODUITS RECOMMANDÉS : placés APRÈS toutes les autres informations ── */}
       {similar.length > 0 && (
         <section>
           <div className="flex items-center gap-2 mb-4">
-            <span aria-hidden="true" className="material-icons text-orange-500">grid_view</span>
-            <h2 className="text-base font-bold text-gray-900">Produits similaires</h2>
+            <span aria-hidden="true" className="material-icons text-orange-500">recommend</span>
+            <h2 className="text-base font-bold text-gray-900">Produits recommandés pour vous</h2>
           </div>
           <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none -mx-1 px-1">
             {similar.map((p) => (

@@ -9,6 +9,7 @@ import SellerDeliveryTeamPanel from "../components/delivery/SellerDeliveryTeamPa
 import ProductImageField from "../components/storage/ProductImageField";
 import { CATEGORIES } from "../lib/mockMarketplace";
 import { useSellerProducts } from "../lib/products/useSellerProducts";
+import SellerCampaignPanel from "../components/seller/SellerCampaignPanel";
 import { useToast } from "../components/ui/Toast";
 import { getAccessToken } from "../lib/delivery/clientApi";
 import { saveShop, loadShop } from "../lib/seller/shopClient";
@@ -924,6 +925,7 @@ export default function SellerDashboardPage() {
                 </div>
                 <SellerDeliverySettings />
                 <SellerDeliveryTeamPanel />
+                <SellerCampaignPanel />
               </div>
             )}
 

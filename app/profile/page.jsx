@@ -6,6 +6,7 @@ import MainLayout from "../components/layout/MainLayout";
 import AvatarUploader from "../components/storage/AvatarUploader";
 import { fetchMyAvatar } from "../lib/storage/clientProfile";
 import { supabase } from "../lib/supabaseClient";
+import { useMarketplaceCatalog } from "../lib/products/useMarketplaceCatalog";
 
 const TABS = ["profil", "commandes", "paramètres"];
 
@@ -22,6 +23,26 @@ export default function ProfilePage() {
   const [promoEmails, setPromoEmails] = useState(false);
   /** Photo de profil enregistrée dans `profiles.avatar_url` (bucket R2 public). */
   const [avatarUrl, setAvatarUrl] = useState("");
+
+  /**
+   * Produits récemment consultés : identifiants conservés sur l'appareil par la
+   * fiche produit, puis relus depuis le catalogue (mêmes données que le marketplace).
+   */
+  const catalog = useMarketplaceCatalog();
+  const [recentIds, setRecentIds] = useState([]);
+
+  useEffect(() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem("ibx_recent") || "[]");
+      setRecentIds(Array.isArray(stored) ? stored.slice(0, 8) : []);
+    } catch {
+      setRecentIds([]);
+    }
+  }, [tab]);
+
+  const recentProducts = recentIds
+    .map((id) => catalog.products.find((product) => String(product.id) === String(id)))
+    .filter(Boolean);
 
   const initials = user ? (user.displayName || user.email || "U").slice(0, 2).toUpperCase() : "?";
 
@@ -203,13 +224,59 @@ export default function ProfilePage() {
         )}
 
         {tab === "commandes" && (
-          <div className="bg-white rounded-2xl border border-gray-100 p-6 text-center py-14">
-            <span className="material-icons text-4xl text-gray-300 mb-3 block" aria-hidden="true">receipt_long</span>
-            <h3 className="font-bold text-gray-700 mb-2">Suivez vos commandes</h3>
-            <p className="text-gray-400 text-sm mb-6">Consultez le statut de vos achats et suivez la livraison.</p>
-            <Link href="/my-orders" className="inline-block bg-orange-500 text-white font-bold px-6 py-2.5 rounded-xl hover:bg-orange-600 transition-colors">
-              Voir mes commandes
-            </Link>
+          <div className="flex flex-col gap-6">
+            <div className="bg-white rounded-2xl border border-gray-100 p-6 text-center py-10">
+              <span className="material-icons text-4xl text-gray-300 mb-3 block" aria-hidden="true">receipt_long</span>
+              <h3 className="font-bold text-gray-700 mb-2">Suivez vos commandes</h3>
+              <p className="text-gray-400 text-sm mb-6">Consultez le statut de vos achats et suivez la livraison.</p>
+              <Link href="/my-orders" className="inline-block bg-orange-500 text-white font-bold px-6 py-2.5 rounded-xl hover:bg-orange-600 transition-colors">
+                Voir mes commandes
+              </Link>
+            </div>
+
+            {/* ── PRODUITS RÉCEMMENT CONSULTÉS ── */}
+            <div className="bg-white rounded-2xl border border-gray-100 p-6">
+              <h2 className="font-bold text-gray-900 mb-4 flex items-center gap-2">
+                <span aria-hidden="true" className="material-icons text-orange-500">history</span>
+                Produits récemment consultés
+              </h2>
+              {recentProducts.length === 0 ? (
+                <p className="text-sm text-gray-400">
+                  Aucun produit consulté pour le moment : les articles que vous ouvrez apparaîtront ici.
+                </p>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                  {recentProducts.map((product) => (
+                    <Link
+                      key={product.id}
+                      href={`/marketplace/product/${product.id}`}
+                      className="group rounded-2xl border border-gray-100 overflow-hidden hover:shadow-md transition-shadow"
+                    >
+                      <div className="h-28 bg-gray-50 overflow-hidden">
+                        {product.image ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={product.image}
+                            alt={product.name}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                          />
+                        ) : (
+                          <span className="w-full h-full flex items-center justify-center text-gray-300">
+                            <span aria-hidden="true" className="material-icons">image</span>
+                          </span>
+                        )}
+                      </div>
+                      <div className="p-3">
+                        <p className="text-xs font-semibold text-gray-800 truncate">{product.name}</p>
+                        <p className="text-xs font-bold text-orange-600 mt-0.5">
+                          {product.price.toLocaleString("fr-FR")}
+                        </p>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
