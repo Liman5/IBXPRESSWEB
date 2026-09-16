@@ -91,8 +91,12 @@ export default function ProductCard({ product, onAddToCart }) {
         </div>
         <div className="flex items-baseline gap-1 sm:gap-2 flex-wrap">
           <span className="text-xs sm:text-base font-extrabold text-gray-900">${product.price.toFixed(2)}</span>
+          {/* Prix barré TOUJOURS visible quand une remise existe : le vendeur peut
+              vérifier d'un coup d'œil d'où vient le pourcentage affiché. */}
           {product.originalPrice > product.price && (
-            <span className="hidden sm:inline text-xs text-gray-400 line-through">${product.originalPrice.toFixed(2)}</span>
+            <span className="text-[10px] sm:text-xs text-gray-400 line-through">
+              ${product.originalPrice.toFixed(2)}
+            </span>
           )}
           {product.sold > 0 && (
             <span className="hidden sm:inline text-[10px] text-gray-400 ml-auto">

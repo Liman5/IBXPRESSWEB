@@ -59,6 +59,25 @@ const THEMES = [
   { id: "amber",   bg: "bg-amber-500",     text: "text-amber-500",     hex: "#f59e0b" },
 ];
 
+/**
+ * Promotion réellement applicable à un produit.
+ *
+ * Une promotion DÉSACTIVÉE ou TERMINÉE (date de fin dépassée) ne s'applique
+ * jamais : sans ce contrôle, une remise périmée continuait à s'afficher sur les
+ * cartes produit — d'où des pourcentages que le vendeur n'attendait plus.
+ */
+function findActivePromo(promos, productId) {
+  return (promos || []).find((promo) => {
+    if (promo.active === false) return false;
+    if (promo.endDate) {
+      const end = new Date(`${promo.endDate}T23:59:59`);
+      if (!Number.isNaN(end.getTime()) && end.getTime() < Date.now()) return false;
+    }
+    const targets = Array.isArray(promo.productIds) ? promo.productIds : [];
+    return targets.length === 0 || targets.map(String).includes(String(productId));
+  });
+}
+
 const NAV = [
   { id: "vitrine",    icon: "storefront",      label: "Vitrine"     },
   { id: "produits",   icon: "inventory_2",     label: "Produits"    },
@@ -86,9 +105,8 @@ function Stars({ rating = 4.8 }) {
    Helper: product status badges
 ───────────────────────────────────────────── */
 function ProductBadges({ p, promos }) {
-  const activePromo = promos?.find(
-    (pr) => pr.active && (pr.productIds.length === 0 || pr.productIds.includes(p.id))
-  );
+  // Même règle que partout : une promo désactivée ou terminée ne s'applique pas.
+  const activePromo = findActivePromo(promos, p.id);
   const outOfStock = p.status && p.status !== "active";
   if (!outOfStock && !activePromo && !p.freeShipping) return null;
   return (
@@ -100,9 +118,13 @@ function ProductBadges({ p, promos }) {
         </span>
       )}
       {activePromo && !outOfStock && (
-        <span className="flex items-center gap-1 text-xs font-bold text-orange-600 bg-orange-50 px-2 py-0.5 rounded-full">
+        <span
+          className="flex items-center gap-1 text-xs font-bold text-orange-600 bg-orange-50 px-2 py-0.5 rounded-full"
+          title={activePromo.label ? `Promotion « ${activePromo.label} »` : "Promotion active"}
+        >
           <span className="material-icons" style={{ fontSize: "11px" }}>local_offer</span>
           -{activePromo.discount}%
+          {activePromo.label ? ` ${activePromo.label}` : ""}
         </span>
       )}
       {p.freeShipping && !outOfStock && (
@@ -693,9 +715,13 @@ export default function MyShopPage() {
                         label="Téléverser une bannière"
                         hint="JPEG, PNG, WEBP ou GIF — 8 Mo maximum."
                         onUploaded={(result) => {
-                          if (result.publicUrl) {
-                            setShop((current) => ({ ...current, banner: result.publicUrl }));
-                          }
+                          if (!result.publicUrl) return;
+                          const next = { ...shop, banner: result.publicUrl };
+                          setShop(next);
+                          // Publication IMMÉDIATE en base : sans cela la bannière
+                          // n'apparaissait sur la boutique (web et mobile) qu'après
+                          // un clic manuel sur « Enregistrer ».
+                          saveShop(next);
                         }}
                       />
                     </div>
@@ -722,7 +748,12 @@ export default function MyShopPage() {
                           hint="JPEG, PNG, WEBP ou GIF — 4 Mo maximum."
                           onUploaded={(result) => {
                             if (!result.publicUrl) return;
-                            setShop((current) => ({ ...current, logo: result.publicUrl }));
+                            const next = { ...shop, logo: result.publicUrl };
+                            setShop(next);
+                            // Le logo était enregistré UNIQUEMENT dans le stockage
+                            // local du navigateur : il n'apparaissait donc jamais sur
+                            // la boutique publique (ni web ni mobile). On publie en base.
+                            saveShop(next);
                             saveSettings({ ...settings, shopLogo: result.publicUrl });
                           }}
                         />
@@ -986,7 +1017,7 @@ export default function MyShopPage() {
                           <div className="relative group">
                             <img src={shop.shopPhotos[i]} alt={`photo ${i + 1}`}
                               className="w-full h-28 object-cover rounded-xl border border-gray-100" />
-                            <button onClick={() => { const ph = [...(shop.shopPhotos || ["","",""])]; ph[i] = ""; setShop({ ...shop, shopPhotos: ph }); }}
+                            <button onClick={() => { const ph = [...(shop.shopPhotos || ["","",""])]; ph[i] = ""; const next = { ...shop, shopPhotos: ph }; setShop(next); saveShop(next); }}
                               className="absolute top-1.5 right-1.5 w-6 h-6 bg-black/50 text-white rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                               <span className="material-icons" style={{ fontSize: "14px" }}>close</span>
                             </button>
@@ -1007,11 +1038,13 @@ export default function MyShopPage() {
                           hint="8 Mo maximum."
                           onUploaded={(result) => {
                             if (!result.publicUrl) return;
-                            setShop((current) => {
-                              const photos = [...(current.shopPhotos || [])];
-                              photos[i] = result.publicUrl;
-                              return { ...current, shopPhotos: photos };
-                            });
+                            const photos = [...(shop.shopPhotos || ["", "", ""])];
+                            photos[i] = result.publicUrl;
+                            const next = { ...shop, shopPhotos: photos };
+                            setShop(next);
+                            // Publication immédiate en base (visible sur le web ET
+                            // dans l'application, sans clic supplémentaire).
+                            saveShop(next);
                           }}
                         />
                       </div>
@@ -1130,7 +1163,8 @@ export default function MyShopPage() {
                   ) : (
                     <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-4">
                       {products.map((p, idx) => {
-                        const activePromo = promos.find((pr) => pr.active && (pr.productIds.length === 0 || pr.productIds.includes(p.id)));
+                        // Promotion réellement active à ce jour (voir findActivePromo).
+                        const activePromo = findActivePromo(promos, p.id);
                         const discounted = activePromo ? (p.price * (1 - activePromo.discount / 100)).toFixed(2) : null;
                         const isFeatured = shop.featured.includes(p.id);
                         return (
@@ -1350,8 +1384,18 @@ export default function MyShopPage() {
                                     <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700">{promo.code}</span>
                                   )}
                                 </div>
-                                <p className="text-xs text-gray-400 mt-1 truncate">{concerned}</p>
-                                {promo.endDate && <p className="text-xs text-gray-400">Expire le {promo.endDate}</p>}
+                                <p className="text-xs text-gray-400 mt-1 truncate">
+                                  {concerned === "Tous les produits"
+                                    ? "S'applique à TOUS vos produits"
+                                    : `S'applique à : ${concerned}`}
+                                </p>
+                                {promo.endDate && (
+                                  <p className="text-xs text-gray-400">
+                                    {new Date(`${promo.endDate}T23:59:59`).getTime() < Date.now()
+                                      ? `Terminée depuis le ${promo.endDate} (elle ne s'affiche plus)`
+                                      : `Expire le ${promo.endDate}`}
+                                  </p>
+                                )}
                                 {promo.type === "coupon" && promo.minOrder > 0 && (
                                   <p className="text-xs text-gray-400">Commande min. ${promo.minOrder}</p>
                                 )}
@@ -1634,7 +1678,8 @@ export default function MyShopPage() {
                     ) : (
                       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
                         {products.map((p) => {
-                          const activePromo = promos.find((pr) => pr.active && (pr.productIds.length === 0 || pr.productIds.includes(p.id)));
+                          // Seule une promotion réellement active aujourd'hui s'applique.
+                          const activePromo = findActivePromo(promos, p.id);
                           const discountedPrice = activePromo ? (p.price * (1 - activePromo.discount / 100)).toFixed(2) : null;
                           return (
                             <div key={p.id} className="bg-white rounded-2xl border border-gray-100 overflow-hidden hover:shadow-md transition-shadow group relative">

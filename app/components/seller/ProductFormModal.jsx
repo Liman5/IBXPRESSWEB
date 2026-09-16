@@ -162,6 +162,15 @@ export default function ProductFormModal({
 
   const valid = form.title.trim().length > 1 && Number(form.price) > 0;
 
+  // Remise réellement annoncée par les champs saisis (null si aucune remise).
+  const discountPreview = (() => {
+    const price = Number(form.price);
+    const oldPrice = Number(form.oldPrice);
+    if (!Number.isFinite(price) || !Number.isFinite(oldPrice)) return null;
+    if (price <= 0 || oldPrice <= price) return null;
+    return Math.round((1 - price / oldPrice) * 100);
+  })();
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
@@ -202,7 +211,7 @@ export default function ProductFormModal({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1">Prix (USD) *</label>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">Prix *</label>
               <input
                 type="number"
                 min="0"
@@ -253,6 +262,19 @@ export default function ProductFormModal({
                 placeholder="0.00"
                 className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
               />
+              {/* Aperçu de la remise annoncée : évite les fautes de frappe
+                  (ex. 15 000 au lieu de 1 500 donnerait −90 %). */}
+              {discountPreview !== null && (
+                <p
+                  className={`text-[11px] mt-1 font-semibold ${
+                    discountPreview >= 80 ? "text-red-600" : "text-green-600"
+                  }`}
+                >
+                  {discountPreview >= 80
+                    ? `Attention : remise affichée −${discountPreview} % — vérifiez le prix barré.`
+                    : `Remise affichée : −${discountPreview} %`}
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-xs font-semibold text-gray-600 mb-1">Sous-catégorie</label>

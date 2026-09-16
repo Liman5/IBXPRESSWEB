@@ -17,6 +17,18 @@ const MARKS = {
   moov: {
     label: "Moov Money",
     hint: "Paiement mobile Moov Africa",
+    markCompact: (
+      <svg viewBox="0 0 100 60" className="w-full h-full" aria-hidden="true">
+        <rect width="100" height="60" rx="8" fill="#0066B3" />
+        <text x="50" y="26" textAnchor="middle" fill="white" fontSize="15" fontWeight="bold" fontFamily="Arial">
+          MOOV
+        </text>
+        <text x="50" y="42" textAnchor="middle" fill="#F47920" fontSize="12" fontWeight="bold" fontFamily="Arial">
+          MONEY
+        </text>
+        <rect x="22" y="48" width="56" height="3" rx="1.5" fill="#F47920" />
+      </svg>
+    ),
     mark: (
       <svg viewBox="0 0 100 100" className="w-9 h-9" aria-hidden="true">
         <rect width="100" height="100" rx="12" fill="#0066B3" />
@@ -33,6 +45,14 @@ const MARKS = {
   yas: {
     label: "Yas (Flooz)",
     hint: "Paiement mobile Yas Togo",
+    markCompact: (
+      <svg viewBox="0 0 100 60" className="w-full h-full" aria-hidden="true">
+        <rect width="100" height="60" rx="8" fill="#FFCC00" />
+        <text x="50" y="38" textAnchor="middle" fill="#222222" fontSize="24" fontWeight="900" fontFamily="Arial">
+          YAS
+        </text>
+      </svg>
+    ),
     mark: (
       <svg viewBox="0 0 100 100" className="w-9 h-9" aria-hidden="true">
         <rect width="100" height="100" rx="12" fill="#FFCC00" />
@@ -83,6 +103,14 @@ const MARKS = {
   cash: {
     label: "Espèces",
     hint: "Paiement à la livraison",
+    markCompact: (
+      <svg viewBox="0 0 100 60" className="w-full h-full" aria-hidden="true">
+        <rect width="100" height="60" rx="8" fill="#166534" />
+        <text x="50" y="39" textAnchor="middle" fill="white" fontSize="22" fontWeight="900" fontFamily="Arial">
+          CFA
+        </text>
+      </svg>
+    ),
     mark: (
       <svg viewBox="0 0 100 60" className="w-10 h-6" aria-hidden="true">
         <rect width="100" height="60" rx="8" fill="#166534" />
@@ -95,6 +123,14 @@ const MARKS = {
   tiktok: {
     label: "TikTok Shop",
     hint: "Paiement via TikTok Shop",
+    markCompact: (
+      <svg viewBox="0 0 100 60" className="w-full h-full" aria-hidden="true">
+        <rect width="100" height="60" rx="8" fill="#010101" />
+        <text x="50" y="39" textAnchor="middle" fill="white" fontSize="19" fontWeight="800" fontFamily="Arial">
+          TikTok
+        </text>
+      </svg>
+    ),
     mark: (
       <svg viewBox="0 0 100 60" className="w-10 h-6" aria-hidden="true">
         <rect width="100" height="60" rx="8" fill="#010101" />
@@ -122,33 +158,47 @@ function resolveKey(key) {
   return normalized;
 }
 
-/** Pastille compacte (une seule pastille par moyen). */
-export function PaymentChip({ method }) {
+/** Pastille compacte : la marque reste reconnaissable sans prendre de place. */
+export function PaymentChip({ method, size = "sm" }) {
   const definition = MARKS[resolveKey(method)];
   const fallback = GENERIC_LABELS[String(method ?? "").toLowerCase()];
-
-  if (!definition) {
-    return (
-      <span className="inline-flex items-center gap-2 text-xs font-semibold text-gray-700 bg-gray-100 px-3 py-1.5 rounded-full">
-        <span aria-hidden="true" className="material-icons text-sm text-gray-500">payments</span>
-        {fallback?.label ?? method}
-      </span>
-    );
-  }
+  const markSize = size === "xs" ? "w-6 h-4" : "w-8 h-5";
 
   return (
-    <span className="inline-flex items-center gap-2 text-xs font-semibold text-gray-700 bg-gray-100 px-2 py-1 rounded-full">
-      <span className="rounded">{definition.mark}</span>
-      {definition.label}
+    <span
+      className="inline-flex items-center gap-1.5 bg-white border border-gray-200 px-2 py-1 rounded-lg"
+      title={definition?.hint ?? fallback?.hint ?? "Moyen de paiement accepté"}
+    >
+      {definition ? (
+        <span className={`${markSize} rounded overflow-hidden shrink-0 flex items-center`}>
+          {definition.markCompact ?? definition.mark}
+        </span>
+      ) : (
+        <span aria-hidden="true" className="material-icons text-gray-400" style={{ fontSize: 14 }}>
+          payments
+        </span>
+      )}
+      <span className="text-[11px] font-bold text-gray-700 whitespace-nowrap">
+        {definition?.label ?? fallback?.label ?? method}
+      </span>
     </span>
   );
 }
 
 /**
  * Liste des moyens de paiement d'un vendeur.
- * `variant="cards"` affiche une carte détaillée (marque + libellé + précision).
+ *
+ * Affichage **compact** par défaut (pastilles sur une ligne, avec retour à la
+ * ligne automatique) : la zone reste petite même quand le vendeur ajoute
+ * plusieurs moyens. `compact` évite le libellé texte pour ne garder que la marque
+ * (utile dans les encarts étroits).
  */
-export default function PaymentBadges({ payments, variant = "chips", emptyLabel = null }) {
+export default function PaymentBadges({
+  payments,
+  compact = false,
+  emptyLabel = null,
+  className = "",
+}) {
   const methods = Object.entries(payments ?? {})
     .filter(([, enabled]) => enabled === true)
     .map(([key]) => key.toLowerCase());
@@ -157,46 +207,29 @@ export default function PaymentBadges({ payments, variant = "chips", emptyLabel 
     return emptyLabel ? <p className="text-sm text-gray-400">{emptyLabel}</p> : null;
   }
 
-  if (variant === "cards") {
-    return (
-      <div className="flex flex-col gap-3">
-        {methods.map((method) => {
-          const definition = MARKS[resolveKey(method)];
-          const fallback = GENERIC_LABELS[method];
-          return (
-            <div
-              key={method}
-              className="flex items-center gap-3 p-3 rounded-xl border border-gray-100 bg-white"
-            >
-              <span className="w-12 h-12 rounded-xl border border-gray-100 bg-white shadow-sm flex items-center justify-center shrink-0 overflow-hidden">
-                {definition ? (
-                  definition.mark
-                ) : (
-                  <span aria-hidden="true" className="material-icons text-gray-400">
-                    payments
-                  </span>
-                )}
-              </span>
-              <div className="flex-1 min-w-0">
-                <p className="font-semibold text-gray-900 text-sm">
-                  {definition?.label ?? fallback?.label ?? method}
-                </p>
-                <p className="text-xs text-gray-400">
-                  {definition?.hint ?? fallback?.hint ?? "Moyen de paiement accepté"}
-                </p>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    );
-  }
-
   return (
-    <div className="flex flex-wrap gap-2">
-      {methods.map((method) => (
-        <PaymentChip key={method} method={method} />
-      ))}
+    <div className={`flex flex-wrap gap-1.5 ${className}`}>
+      {methods.map((method) => {
+        const definition = MARKS[resolveKey(method)];
+        if (compact) {
+          return (
+            <span
+              key={method}
+              className="w-11 h-7 rounded-lg bg-white border border-gray-200 flex items-center justify-center overflow-hidden"
+              title={definition?.label ?? GENERIC_LABELS[method]?.label ?? method}
+            >
+              {definition ? (
+                definition.markCompact ?? definition.mark
+              ) : (
+                <span aria-hidden="true" className="material-icons text-gray-400" style={{ fontSize: 15 }}>
+                  payments
+                </span>
+              )}
+            </span>
+          );
+        }
+        return <PaymentChip key={method} method={method} />;
+      })}
     </div>
   );
 }

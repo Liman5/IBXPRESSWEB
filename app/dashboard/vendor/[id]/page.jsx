@@ -272,14 +272,13 @@ export default function VendorProfilePage() {
           </div>
 
           <div>
-            <h2 className="text-sm font-bold text-gray-500 uppercase tracking-wider mb-3 flex items-center gap-2">
+            <h2 className="text-sm font-bold text-gray-500 uppercase tracking-wider mb-2 flex items-center gap-2">
               <span aria-hidden="true" className="material-icons text-orange-500 text-base">payments</span>
               Moyens de paiement acceptés
             </h2>
-            {/* Marques réelles (couleurs et sigles officiels). */}
+            {/* Compact : la zone reste petite même quand le vendeur en ajoute d'autres. */}
             <PaymentBadges
               payments={seller.payments}
-              variant="cards"
               emptyLabel="Non précisé par le vendeur."
             />
           </div>
