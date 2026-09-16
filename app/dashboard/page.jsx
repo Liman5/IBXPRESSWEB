@@ -10,11 +10,19 @@ import FilterPanel from "../components/marketplace/FilterPanel";
 import EmptyState from "../components/marketplace/EmptyState";
 import CategoryBar from "../components/marketplace/CategoryBar";
 
+/**
+ * Filtres par défaut : AUCUN filtre n'est appliqué tant que l'acheteur n'a rien
+ * choisi. `maxPrice` valait 500 par défaut, ce qui masquait silencieusement tous
+ * les produits plus chers (ex. 15 000 FCFA) — la grille semblait donc déjà
+ * filtrée. Le plafond n'est plus limitant et le prix n'est testé que si
+ * l'utilisateur a réellement bougé le curseur (`priceTouched`).
+ */
 const DEFAULT_FILTERS = {
   category: "All",
   minPrice: 0,
-  maxPrice: 500,
+  maxPrice: 1000000,
   minRating: 0,
+  priceTouched: false,
 };
 
 function DashboardContent() {
@@ -67,14 +75,22 @@ function DashboardContent() {
   };
 
   const changeFilter = (key, value) => {
-    setFilters((prev) => ({ ...prev, [key]: value }));
+    setFilters((prev) => ({
+      ...prev,
+      [key]: value,
+      // Toute interaction avec le prix marque le filtre comme « utilisé » :
+      // avant cela, le prix ne restreint rien.
+      ...(key === "minPrice" || key === "maxPrice" ? { priceTouched: true } : {}),
+    }));
   };
 
   const filtered = useMemo(() => {
     let list = mockProducts.filter((p) => {
       if (filters.category !== "All" && p.category !== filters.category) return false;
-      if (p.price < filters.minPrice || p.price > filters.maxPrice) return false;
-      if (p.rating < filters.minRating) return false;
+      if (filters.priceTouched && (p.price < filters.minPrice || p.price > filters.maxPrice)) {
+        return false;
+      }
+      if (filters.minRating > 0 && p.rating < filters.minRating) return false;
       if (query && !p.name.toLowerCase().includes(query.toLowerCase())) return false;
       return true;
     });
