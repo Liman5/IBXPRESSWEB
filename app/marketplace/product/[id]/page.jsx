@@ -415,10 +415,16 @@ export default function ProductDetailPage() {
             </button>
             <button
               disabled={product.stock === 0}
+              onClick={() => {
+                // « Buy Now » ajoute la quantité choisie au panier puis ouvre le
+                // panier : le bouton ne restait plus sans action.
+                addToCart();
+                router.push("/cart");
+              }}
               className="flex-1 min-w-[140px] flex items-center justify-center gap-2 bg-gray-900 hover:bg-gray-700 disabled:bg-gray-200 disabled:cursor-not-allowed text-white font-bold py-3 px-5 rounded-2xl shadow-sm transition-all duration-150 active:scale-95"
             >
               <span aria-hidden="true" className="material-icons text-sm">bolt</span>
-              Buy Now
+              Acheter maintenant
             </button>
           </div>
 
