@@ -240,18 +240,44 @@ export default function MyOrdersPage() {
                       <div className="flex flex-col gap-3 mb-5">
                         {(order.items || []).map((item) => (
                           <div key={item.id} className="flex items-center gap-3">
-                            <div className="w-12 h-12 rounded-xl bg-gray-50 flex items-center justify-center">
-                              <span className="material-icons text-gray-300 text-xl" aria-hidden="true">
-                                inventory_2
-                              </span>
-                            </div>
-                            <div className="flex-1">
-                              <div className="text-sm font-semibold text-gray-800 line-clamp-1">
-                                {item.productName}
+                            {/* Photo réelle du produit commandé (R2) */}
+                            {item.imageUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={item.imageUrl}
+                                alt={item.productName}
+                                className="w-12 h-12 rounded-xl object-cover border border-gray-100"
+                              />
+                            ) : (
+                              <div className="w-12 h-12 rounded-xl bg-gray-50 flex items-center justify-center">
+                                <span className="material-icons text-gray-300 text-xl" aria-hidden="true">
+                                  inventory_2
+                                </span>
                               </div>
+                            )}
+                            <div className="flex-1 min-w-0">
+                              {/* Nom cliquable : ouvre la fiche du produit commandé */}
+                              {item.productId ? (
+                                <Link
+                                  href={`/marketplace/product/${item.productId}`}
+                                  className="text-sm font-semibold text-gray-800 hover:text-orange-600 line-clamp-1"
+                                >
+                                  {item.productName}
+                                </Link>
+                              ) : (
+                                <div className="text-sm font-semibold text-gray-800 line-clamp-1">
+                                  {item.productName}
+                                </div>
+                              )}
                               <div className="text-xs text-gray-500">
                                 Qté : {item.quantity} × {formatAmount(item.unitPrice, order.currency)}
                               </div>
+                              {/* Référence du produit (aussi affichée sur mobile) */}
+                              {item.productId && (
+                                <div className="text-[11px] font-mono text-gray-400">
+                                  Réf. {String(item.productId).slice(0, 8).toUpperCase()}
+                                </div>
+                              )}
                             </div>
                             <span className="text-sm font-bold text-gray-800">
                               {formatAmount(item.lineTotal, order.currency)}

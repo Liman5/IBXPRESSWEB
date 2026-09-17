@@ -83,8 +83,28 @@ async function loadItems(
 
   assertDbOk(error, "order_items");
 
-  for (const row of (data ?? []) as Array<Record<string, unknown>>) {
-    const item = mapOrderItemRow(row);
+  const rows = (data ?? []) as Array<Record<string, unknown>>;
+
+  /**
+   * Photos des produits commandés : lues depuis `products` (le libellé et le prix
+   * sont figés dans la ligne de commande, mais l'image reste celle du produit).
+   * Les deux clients — web et mobile — reçoivent donc `imageUrl`.
+   */
+  const productIds = [...new Set(rows.map((row) => String(row.product_id ?? "")).filter(Boolean))];
+  const images = new Map<string, string>();
+  if (productIds.length > 0) {
+    const { data: products } = await supabase
+      .from("products")
+      .select("id, image_url")
+      .in("id", productIds);
+    for (const product of products ?? []) {
+      const url = typeof product.image_url === "string" ? product.image_url : "";
+      if (url) images.set(String(product.id), url);
+    }
+  }
+
+  for (const row of rows) {
+    const item = mapOrderItemRow(row, images.get(String(row.product_id ?? "")) ?? null);
     const list = map.get(item.orderId);
     if (list) list.push(item);
   }

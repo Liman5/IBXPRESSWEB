@@ -15,6 +15,8 @@ export interface OrderItemView {
   unitPrice: number;
   lineTotal: number;
   currency: string;
+  /** Photo du produit commandé (bucket public R2), si elle existe encore. */
+  imageUrl: string | null;
 }
 
 export interface OrderView {
@@ -43,7 +45,7 @@ function asNumber(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-export function mapOrderItemRow(row: Row): OrderItemView {
+export function mapOrderItemRow(row: Row, imageUrl: string | null = null): OrderItemView {
   return {
     id: String(row.id),
     orderId: String(row.order_id),
@@ -56,6 +58,8 @@ export function mapOrderItemRow(row: Row): OrderItemView {
     // exposé par l'API reste `lineTotal` pour les clients web et mobile.
     lineTotal: asNumber(row.total_price ?? row.line_total),
     currency: String(row.currency ?? "XOF"),
+    /** Photo du produit commandé : le client web et le mobile l'affichent. */
+    imageUrl,
   };
 }
 

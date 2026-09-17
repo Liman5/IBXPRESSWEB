@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import StarRating from "../../../components/marketplace/StarRating";
 import ProductHighlight from "../../../components/marketplace/ProductHighlight";
@@ -29,6 +29,7 @@ function initialsOf(name) {
 
 export default function ProductDetailPage() {
   const { id } = useParams();
+  const router = useRouter();
   const { user } = useAuth() || {};
 
   /**
