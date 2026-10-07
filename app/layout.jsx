@@ -1,5 +1,8 @@
 import "./index.css";
 import "./ai-effects.css";
+// Police des icônes, servie depuis notre propre domaine : plus aucune
+// dépendance au CDN Google Fonts à l'exécution (voir le fichier pour le détail).
+import "./material-icons.css";
 import Providers from "./providers";
 
 export const metadata = {
@@ -12,13 +15,10 @@ export default function RootLayout({ children }) {
   return (
     <html lang="fr" translate="no" className="notranslate">
       <head>
+        {/* Les icônes (.material-icons) sont AUTO-HÉBERGÉES via ./material-icons.css.
+            On ne charge donc plus rien depuis fonts.googleapis.com : les icônes
+            ne peuvent plus se transformer en texte brut si Google est bloqué. */}
         <meta name="google" content="notranslate" />
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/icon?family=Material+Icons"
-        />
       </head>
       <body>
         <Providers>{children}</Providers>

@@ -1,0 +1,48 @@
+/*
+ * Material Icons — police AUTO-HÉBERGÉE.
+ *
+ * POURQUOI CE FICHIER
+ *   Les icônes du site (.material-icons) sont des LIGATURES : le mot écrit dans
+ *   le HTML (« shopping_cart », « storefront », « auto_awesome »…) est remplacé
+ *   par un dessin, à condition que la police « Material Icons » soit chargée.
+ *
+ *   Avant, cette police venait du CDN Google Fonts (fonts.googleapis.com) et on
+ *   ne définissait NI la police NI la classe .material-icons nous-mêmes. Dès que
+ *   Google Fonts était lent, filtré ou bloqué (réseau d'entreprise, pays, mode
+ *   hors-ligne, blocage DNS…), RIEN n'arrivait : la classe .material-icons était
+ *   absente et TOUTES les icônes s'affichaient en texte brut — exactement le
+ *   « shopping_cart », « notifications », « starstarstarstarstar_outline » vus
+ *   sur le site.
+ *
+ *   Ici on sert le fichier depuis notre propre domaine (/fonts/…). Les icônes
+ *   s'affichent donc toujours, même sans accès à Internet.
+ *
+ * Fichier : public/fonts/material-icons.woff2 — Material Icons v145 (Google).
+ */
+@font-face {
+  font-family: "Material Icons";
+  font-style: normal;
+  font-weight: 400;
+  /* « block » : on masque le mot-ligature pendant le (court) chargement au lieu
+     d'afficher « shopping_cart » en texte, puis l'icône apparaît. La police
+     étant servie en local, ce délai est négligeable. */
+  font-display: block;
+  src: url("/fonts/material-icons.woff2") format("woff2");
+}
+
+.material-icons {
+  font-family: "Material Icons";
+  font-weight: normal;
+  font-style: normal;
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-block;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  -webkit-font-feature-settings: "liga";
+  font-feature-settings: "liga";
+  -webkit-font-smoothing: antialiased;
+}
