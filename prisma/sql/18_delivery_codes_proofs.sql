@@ -235,11 +235,15 @@ BEGIN
   );
 
   -- 5. Consommation du code (usage unique).
-  UPDATE public.delivery_codes
+  -- ⚠️ `dc.attempts` est OBLIGATOIRE : la fonction déclare une colonne OUT
+  -- nommée `attempts` (RETURNS TABLE), donc écrire `attempts = attempts + 1`
+  -- fait échouer PostgreSQL avec « column reference "attempts" is ambiguous »
+  -- (code 42702) — l'erreur n'apparaît QUE lorsque le code est correct.
+  UPDATE public.delivery_codes AS dc
      SET consumed_at = NOW(),
          consumed_by = p_actor_id,
-         attempts    = attempts + 1
-   WHERE id = v_code.id;
+         attempts    = dc.attempts + 1
+   WHERE dc.id = v_code.id;
 
   IF v_delivery.driver_id IS NOT NULL THEN
     PERFORM public.delivery_refresh_driver_load(v_delivery.driver_id);

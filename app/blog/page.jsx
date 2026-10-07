@@ -2,6 +2,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import MainLayout from "../components/layout/MainLayout";
+import { formatNumber } from "../lib/formatNumber";
 
 const MOCK_CATEGORIES = ["Stratégie", "Marketing", "Logistique", "Tech", "Réseaux sociaux"];
 
@@ -105,7 +106,7 @@ export default function BlogPage() {
                   </span>
                   <span className="flex items-center gap-1">
                     <span className="material-icons text-base" aria-hidden="true">visibility</span>
-                    {featured.views?.toLocaleString()}
+                    {formatNumber(featured.views)}
                   </span>
                   <span className="flex items-center gap-1">
                     <span className="material-icons text-base" aria-hidden="true">schedule</span>
@@ -152,7 +153,7 @@ export default function BlogPage() {
                   <div className="flex items-center gap-3 text-xs text-gray-400">
                     <span className="flex items-center gap-1">
                       <span className="material-icons text-sm" aria-hidden="true">visibility</span>
-                      {post.views?.toLocaleString()}
+                      {formatNumber(post.views)}
                     </span>
                     {post.tags?.slice(0, 2).map((t) => (
                       <span key={t} className="bg-gray-100 px-2 py-0.5 rounded-full">#{t}</span>

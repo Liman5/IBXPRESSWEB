@@ -2,9 +2,13 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import MainLayout from "./components/layout/MainLayout";
+import AppFooter from "./components/layout/AppFooter";
+import { useDisplayCurrency } from "./lib/useDisplayCurrency";
 import { mockProducts, mockSellers, CATEGORIES } from "./lib/mockMarketplace";
 
 function HomeHero() {
+  /** Prix affichés dans la devise choisie (les produits sont enregistrés en FCFA). */
+  const { money } = useDisplayCurrency();
   return (
     <section className="relative bg-gradient-to-br from-orange-600 via-orange-500 to-amber-500 overflow-hidden">
       <div className="absolute inset-0 opacity-10">
@@ -58,7 +62,7 @@ function HomeHero() {
                     <img src={p.images?.[0] || p.image} alt={p.title} className="w-full h-24 object-cover" />
                     <div className="p-2">
                       <div className="text-xs font-bold text-gray-800 truncate">{p.title}</div>
-                      <div className="text-orange-500 font-extrabold text-sm">${p.price}</div>
+                      <div className="text-orange-500 font-extrabold text-sm">{money(p.price, p.currency)}</div>
                     </div>
                   </div>
                 ))}
@@ -117,6 +121,8 @@ function CategoryStrip() {
 }
 
 function FeaturedProducts() {
+  /** Prix affichés dans la devise choisie (les produits sont enregistrés en FCFA). */
+  const { money } = useDisplayCurrency();
   const featured = mockProducts.filter((p) => p.rating >= 4.5).slice(0, 8);
   return (
     <section className="max-w-7xl mx-auto px-4 py-6">
@@ -146,7 +152,7 @@ function FeaturedProducts() {
             <div className="p-1.5 sm:p-3">
               <div className="text-[10px] sm:text-sm font-medium text-gray-800 line-clamp-1 sm:line-clamp-2 mb-1 sm:mb-2">{p.title}</div>
               <div className="flex items-center justify-between gap-1">
-                <span className="text-orange-500 font-extrabold text-xs sm:text-base">${p.price}</span>
+                <span className="text-orange-500 font-extrabold text-xs sm:text-base">{money(p.price, p.currency)}</span>
                 <div className="hidden sm:flex items-center gap-1">
                   <span className="material-icons text-yellow-400 text-sm" aria-hidden="true">star</span>
                   <span className="text-xs text-gray-500">{typeof p.rating === "number" ? p.rating.toFixed(1) : ""}</span>
@@ -291,6 +297,10 @@ export default function HomePage() {
           </Link>
         </div>
       </section>
+
+      {/* Pied de page : l'accueil est la SEULE page qui le porte. Toutes les
+          autres pages gardent la navigation de gauche et rien d'autre. */}
+      <AppFooter />
     </MainLayout>
   );
 }

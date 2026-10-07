@@ -11,37 +11,55 @@
  * Aucune clé secrète n'est utilisée ici : seul le jeton de l'utilisateur.
  */
 
-import { supabase } from "../supabaseClient";
+import { getFreshAccessToken, refreshAccessToken } from "../auth/accessToken";
 import type {
   ApiEnvelope,
   DeliveryApiResult,
   LocationDeclarationResponse,
+  MissionRouteResponse,
   MissionTrackingResponse,
   RecordLocationResponse,
 } from "./apiTypes";
 
+/**
+ * Jeton de session UTILISABLE MAINTENANT (renouvelé s'il était sur le point
+ * d'expirer). Voir `lib/auth/accessToken.ts` : c'est ce qui évite d'envoyer un
+ * jeton périmé après une mise en veille de l'onglet — la cause des
+ * « Connectez-vous » injustifiés alors que la personne EST connectée.
+ */
 export async function getAccessToken(): Promise<string | null> {
-  if (!supabase) return null;
-  try {
-    const { data } = await supabase.auth.getSession();
-    return data?.session?.access_token ?? null;
-  } catch {
-    return null;
-  }
+  return getFreshAccessToken();
 }
 
 export async function deliveryApiFetch<T>(
   path: string,
   init: RequestInit = {},
 ): Promise<DeliveryApiResult<T>> {
-  const token = await getAccessToken();
-  const headers = new Headers(init.headers);
-  headers.set("Content-Type", "application/json");
-  if (token) headers.set("Authorization", `Bearer ${token}`);
+  let token = await getAccessToken();
+
+  const send = async (authToken: string | null): Promise<Response> => {
+    const headers = new Headers(init.headers);
+    headers.set("Content-Type", "application/json");
+    if (authToken) headers.set("Authorization", `Bearer ${authToken}`);
+    return fetch(path, { ...init, headers, cache: "no-store" });
+  };
 
   let response: Response;
   try {
-    response = await fetch(path, { ...init, headers, cache: "no-store" });
+    response = await send(token);
+
+    /*
+     * 401 alors qu'une session existe : le jeton a expiré pendant que l'onglet
+     * dormait. On renouvelle UNE fois et on rejoue la requête — l'utilisateur ne
+     * voit plus « connectez-vous » sans raison.
+     */
+    if (response.status === 401 && token) {
+      const refreshed = await refreshAccessToken();
+      if (refreshed && refreshed !== token) {
+        token = refreshed;
+        response = await send(token);
+      }
+    }
   } catch {
     return { ok: false, status: 0, error: "Réseau indisponible." };
   }
@@ -119,6 +137,48 @@ export async function fetchMissionTracking(
   );
 }
 
+/** Itinéraire d'une mission (mêmes données que le mobile, §4/§16). */
+export interface MissionRouteRequestOptions {
+  leg?: "pickup" | "dropoff";
+  /**
+   * `false` = rafraîchir les POSITIONS sans calculer de trajet : aucun appel
+   * Google n'est effectué (économie de quota, §13).
+   */
+  withRoute?: boolean;
+}
+
+/** Statuts pour lesquels le colis est déjà collecté : l'étape utile est le client. */
+const ROUTE_COLLECTED_STATUSES = new Set([
+  "picked_up",
+  "in_transit",
+  "driver_arrived_delivery",
+  "delivery_verification",
+  "delivered",
+]);
+
+/** Étape pertinente selon le statut (règle identique côté mobile). */
+export function defaultRouteLegForStatus(status: string): "pickup" | "dropoff" {
+  return ROUTE_COLLECTED_STATUSES.has(status) ? "dropoff" : "pickup";
+}
+
+/**
+ * Itinéraire + positions d'une expédition (§4, §16).
+ *
+ * Le tracé est calculé par le SERVEUR (Routes API) puis transmis DÉJÀ DÉCODÉ :
+ * le navigateur n'embarque aucune clé Google, aucune bibliothèque de géométrie,
+ * et le Web comme le mobile consomment ce même endpoint.
+ */
+export async function fetchMissionRoute(
+  missionId: string,
+  options: MissionRouteRequestOptions = {},
+): Promise<DeliveryApiResult<MissionRouteResponse>> {
+  const leg = options.leg === "pickup" ? "pickup" : "dropoff";
+  const withRoute = options.withRoute === false ? "0" : "1";
+  return deliveryApiFetch<MissionRouteResponse>(
+    `/api/delivery/missions/${missionId}/route?leg=${leg}&route=${withRoute}`,
+  );
+}
+
 /**
  * Envoi d'un fichier (multipart). On ne fixe PAS `Content-Type` : le navigateur
  * doit générer la frontière multipart lui-même.
@@ -155,4 +215,193 @@ export async function deliveryApiUpload<T>(
   }
 
   return { ok: true, data: payload.data as T };
+}
+
+/* ───────────────────── Options de livraison (checkout) ───────────────────── */
+
+export interface DeliveryOptionView {
+  sellerId: string;
+  mode: string;
+  rateId: string | null;
+  rateModel: string;
+  priceKind: "fixed" | "estimated" | "quote";
+  amount: number | null;
+  currency: string;
+  breakdown: { label: string; amount: number }[];
+  free: boolean;
+  distanceKm: number | null;
+  distanceLabel: string | null;
+  durationMinutes: number | null;
+  approximateDistance: boolean;
+  available: boolean;
+  label: string;
+  details: string;
+}
+
+export interface SellerDeliveryOptionsView {
+  sellerId: string;
+  /** Produits du panier appartenant à ce vendeur (regroupement par vendeur). */
+  productIds?: string[];
+  shopName: string | null;
+  currency: string;
+  /** Pays d'expédition du vendeur : proposé comme pays de livraison possible. */
+  countryCode?: string;
+  pickupCity: string | null;
+  /** Le vendeur accepte-t-il le paiement à la livraison ? */
+  acceptsCod?: boolean;
+  /** Le vendeur préfère-t-il donner son prix lui-même ? */
+  requiresQuote?: boolean;
+  /** Zones desservies AVEC leur tarif : le client voit et choisit la sienne. */
+  zones?: {
+    id: string;
+    name: string;
+    amount: number | null;
+    currency: string;
+    priceKind: "fixed" | "estimated" | "quote";
+    matched: boolean;
+  }[];
+  distance: { distanceKm: number; durationMinutes: number | null; label: string; approximate: boolean } | null;
+  servesDestination: boolean;
+  reason: string | null;
+  options: DeliveryOptionView[];
+}
+
+export interface DeliveryCountryView {
+  countryCode: string;
+  name: string;
+  currency: string;
+  isActive: boolean;
+}
+
+/**
+ * Pays que l'application dessert réellement (`delivery_countries`). Route
+ * publique, en lecture seule : on n'invente jamais une liste de pays.
+ */
+export async function fetchDeliveryCountries(): Promise<
+  DeliveryApiResult<{ countries: DeliveryCountryView[]; activeCountries: string[] }>
+> {
+  return deliveryApiFetch<{ countries: DeliveryCountryView[]; activeCountries: string[] }>(
+    "/api/delivery/catalog",
+  );
+}
+
+/**
+ * Options de livraison des vendeurs du panier, pour l'adresse choisie.
+ * Le serveur relit les prix des articles et les tarifs : le navigateur ne
+ * fournit aucun montant.
+ */
+export async function fetchDeliveryOptions(params: {
+  items: { productId: string; quantity: number }[];
+  addressId: string;
+  /** Pays de livraison choisi par le client, vendeur par vendeur (spec §6). */
+  countryBySeller?: Record<string, string>;
+}): Promise<DeliveryApiResult<{ destination: unknown; sellers: SellerDeliveryOptionsView[] }>> {
+  return deliveryApiFetch<{ destination: unknown; sellers: SellerDeliveryOptionsView[] }>(
+    "/api/delivery/options",
+    { method: "POST", body: JSON.stringify(params) },
+  );
+}
+
+/* ─────────────── Devis de livraison (proposition / acceptation) ─────────────── */
+
+/**
+ * Prix de livraison « sur devis » :
+ *   * `propose` — le vendeur propose un montant ;
+ *   * `accept`  — le client accepte (c'est alors que le montant est facturé) ;
+ *   * `decline` — le client refuse : le devis repart en attente.
+ */
+export async function orderDeliveryQuoteAction(
+  orderId: string,
+  payload:
+    | { action: "propose"; sellerId: string; amount: number }
+    | { action: "accept"; sellerId: string }
+    | { action: "decline"; sellerId: string; reason?: string | null },
+): Promise<
+  DeliveryApiResult<{
+    amount: number | null;
+    currency: string;
+    status?: string;
+    totalAmount?: number;
+  }>
+> {
+  return deliveryApiFetch<{
+    amount: number | null;
+    currency: string;
+    status?: string;
+    totalAmount?: number;
+  }>(`/api/orders/${encodeURIComponent(orderId)}/delivery`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+/* ───────────────── Checkout multi-vendeurs (paiement global) ───────────────── */
+
+export interface CheckoutOrderView {
+  id: string;
+  sellerId?: string;
+  totalAmount: number;
+  currency: string;
+  status: string;
+  items: { id: string; productId: string; productName: string; quantity: number; unitPrice: number; lineTotal: number; sellerId?: string | null; imageUrl?: string | null }[];
+  delivery?: {
+    sellerId: string;
+    mode: string;
+    label: string;
+    priceKind: string;
+    amount: number | null;
+    currency: string;
+    status: string;
+    details: string;
+  } | null;
+}
+
+export interface CheckoutResultView {
+  group: {
+    id: string;
+    currency: string;
+    totalAmount: number;
+    discountAmount: number;
+    promoCode: string | null;
+    status: string;
+    paymentMethod: string | null;
+  } | null;
+  orders: CheckoutOrderView[];
+  paymentStatus: string;
+  deliveryQuotePending: boolean;
+  /**
+   * Paiement par le SOLDE IBX (moyen `wallet`) : état renvoyé par le serveur.
+   *
+   *   * `paid: true`  → le solde a été débité EXACTEMENT du total du panier ;
+   *   * `paid: false` → rien n'a été débité, et `shortfall` indique le montant
+   *     qui manque au client (les commandes restent à régler).
+   *
+   * `null` quand un autre moyen de paiement a été choisi.
+   */
+  wallet: {
+    ok: boolean;
+    paid: boolean;
+    errors: string[];
+    available: number;
+    needed: number;
+    shortfall: number;
+  } | null;
+}
+
+/**
+ * Checkout : UN paiement global, UNE commande par vendeur.
+ * Le serveur recalcule tout (articles, livraisons, remise).
+ */
+export async function createCheckout(payload: {
+  items: { productId: string; quantity: number }[];
+  addressId: string;
+  deliveries: { sellerId: string; mode: string }[];
+  paymentMethod?: string | null;
+  promoCode?: string | null;
+  note?: string | null;
+}): Promise<DeliveryApiResult<CheckoutResultView>> {
+  return deliveryApiFetch<CheckoutResultView>("/api/checkout", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }

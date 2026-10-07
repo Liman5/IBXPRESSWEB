@@ -1,0 +1,552 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+
+import ChatMessageBubble from "./ChatMessageBubble";
+import ChatSuggestions from "./ChatSuggestions";
+import ChatAiRobot from "./ChatAiRobot";
+import InvoiceComposer from "./InvoiceComposer";
+import { invoiceAction } from "../../lib/chat/client";
+import { mergeMessages } from "../../lib/chat/validation";
+import {
+  useChatThread,
+  useConversationInvoices,
+  useConversationList,
+} from "../../lib/chat/useChat";
+
+/**
+ * IBXpress – Espace de messagerie (acheteur ↔ vendeur), réutilisable.
+ *
+ * Trois zones sur ordinateur : les fils à gauche, la conversation au centre, les
+ * informations (interlocuteur, produit, commande) à droite. Sur téléphone, une
+ * seule zone à la fois — la liste, puis le fil avec un bouton retour.
+ *
+ * Le MÊME composant sert aux deux côtés :
+ *   * l'acheteur, depuis la page `/messages` ;
+ *   * le vendeur, depuis l'onglet « Messages » de son tableau de bord.
+ * Rien n'est dupliqué : une seule interface à corriger, et le serveur décide de
+ * ce que chaque côté a le droit de voir (`/api/chat/*`).
+ */
+
+/** Horodatage court : heure si aujourd'hui, date sinon. */
+function shortStamp(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const today = new Date();
+  const sameDay =
+    date.getDate() === today.getDate() &&
+    date.getMonth() === today.getMonth() &&
+    date.getFullYear() === today.getFullYear();
+
+  return sameDay
+    ? date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })
+    : date.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" });
+}
+
+/** Séparateur de jour dans le fil. */
+function dayLabel(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+
+  const same = (a, b) =>
+    a.getDate() === b.getDate() && a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear();
+
+  if (same(date, today)) return "Aujourd'hui";
+  if (same(date, yesterday)) return "Hier";
+  return date.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+}
+
+export default function ChatWorkspace({
+  currentUserId,
+  initialConversationId = null,
+  heightClass = "lg:h-[70vh]",
+  emptyListHint = "Aucune conversation. Contactez un vendeur depuis une fiche produit.",
+}) {
+  const [search, setSearch] = useState("");
+  const [activeId, setActiveId] = useState(initialConversationId ?? null);
+  const [text, setText] = useState("");
+
+  /* Facture en cours de traitement + messages d'erreur des actions. */
+  const [invoiceBusyId, setInvoiceBusyId] = useState(null);
+  const [invoiceNotice, setInvoiceNotice] = useState("");
+  const [composerOpen, setComposerOpen] = useState(false);
+
+  const list = useConversationList(Boolean(currentUserId));
+  const thread = useChatThread(activeId, currentUserId);
+  const invoices = useConversationInvoices(activeId);
+
+  /*
+   * « En direct » vient des HOOKS : ce sont eux qui ouvrent l'abonnement temps
+   * réel (un seul canal partagé) et qui font ralentir le sondage. L'écran n'a donc
+   * plus ni canal ni cadence à gérer — deux écrans ouverts ne créent plus deux
+   * abonnements.
+   */
+  const isLive = thread.live === "live" || list.live === "live";
+
+  const bottomRef = useRef(null);
+  const fileRef = useRef(null);
+
+  const filtered = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    if (needle.length === 0) return list.conversations;
+    return list.conversations.filter((conversation) =>
+      [conversation.counterpartName, conversation.productName]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(needle)),
+    );
+  }, [list.conversations, search]);
+
+  const active = list.conversations.find((conversation) => conversation.id === activeId) ?? null;
+
+  /**
+   * Garde-fou d'affichage : jamais deux fois la même clé, même si une source
+   * (envoi local, temps réel, rafraîchissement) renvoyait deux fois le même
+   * message. Le filtre en amont existe déjà ; celui-ci protège le rendu.
+   */
+  const visibleMessages = useMemo(() => mergeMessages([], thread.messages), [thread.messages]);
+
+  /* Sélection par défaut : le premier fil sur ordinateur large. */
+  useEffect(() => {
+    if (activeId || list.conversations.length === 0) return;
+    if (typeof window !== "undefined" && window.innerWidth >= 1024) {
+      setActiveId(list.conversations[0].id);
+    }
+  }, [activeId, list.conversations]);
+
+  /* Le fil sélectionné est lu : la liste doit perdre son compteur. */
+  useEffect(() => {
+    if (activeId) void list.reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId]);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [thread.messages.length]);
+
+  /**
+   * Chaque nouveau message peut accompagner un changement d'état de facture
+   * (annonce de paiement, confirmation, annulation) : on relit donc les factures.
+   *
+   * Quand le canal TEMPS RÉEL est en direct, `useConversationInvoices` s'en charge
+   * déjà (et sans délai) : le doublon est évité. Ce contrôle sert donc uniquement
+   * au mode dégradé (Realtime indisponible) — la correction reste garantie.
+   */
+  useEffect(() => {
+    if (!activeId || thread.messages.length === 0) return;
+    if (thread.live === "live") return;
+    void invoices.reload();
+  }, [activeId, thread.messages.length, thread.live, invoices.reload]);
+
+  async function handleSend(event) {
+    event.preventDefault();
+    const sent = await thread.send(text);
+    if (sent) {
+      setText("");
+      void list.reload();
+    }
+  }
+
+  /** Envoie une action de facture, puis relit l'état réel depuis le serveur. */
+  async function runInvoiceAction(invoiceId, action) {
+    setInvoiceBusyId(invoiceId);
+    setInvoiceNotice("");
+
+    const result = await action();
+    setInvoiceBusyId(null);
+
+    if (!result.ok) {
+      setInvoiceNotice(result.error ?? "Action impossible sur cette facture.");
+      return;
+    }
+
+    await invoices.reload();
+    void thread.refresh();
+    void list.reload();
+  }
+
+  function handleDeclare(invoiceId, options) {
+    void runInvoiceAction(invoiceId, () => invoiceAction(invoiceId, "declare", options));
+  }
+
+  function handleConfirm(invoiceId) {
+    void runInvoiceAction(invoiceId, () => invoiceAction(invoiceId, "confirm"));
+  }
+
+  function handleCancel(invoiceId) {
+    void runInvoiceAction(invoiceId, () => invoiceAction(invoiceId, "cancel"));
+  }
+
+  function handleInvoiceSent() {
+    setComposerOpen(false);
+    setInvoiceNotice("");
+    void invoices.reload();
+    void thread.refresh();
+    void list.reload();
+  }
+
+  const viewerSide = active?.side === "seller" ? "seller" : "buyer";
+  const suggestionContext = {
+    side: viewerSide,
+    productName: active?.productName ?? null,
+    hasMessages: thread.messages.length > 0,
+    hasInvoice: Object.keys(invoices.byId).length > 0,
+    hasOrder: Boolean(active?.orderId),
+  };
+
+  return (
+    <div className={`grid grid-cols-1 lg:grid-cols-[320px_1fr_280px] gap-3 ${heightClass}`}>
+      {/* ── Liste des conversations ── */}
+      <aside
+        className={`bg-white rounded-2xl border border-gray-100 flex-col overflow-hidden ${
+          activeId ? "hidden lg:flex" : "flex"
+        }`}
+      >
+        <div className="p-3 border-b border-gray-100">
+          <input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Rechercher une conversation…"
+            className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+          />
+        </div>
+
+        <div className="flex-1 overflow-y-auto">
+          {list.error && (
+            <p className="m-3 text-xs text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2">
+              {list.error}
+            </p>
+          )}
+
+          {list.loading && <p className="text-xs text-gray-400 p-4">Chargement…</p>}
+
+          {!list.loading && filtered.length === 0 && (
+            <div className="p-6 text-center text-gray-400">
+              <span className="material-icons text-3xl" aria-hidden="true">
+                chat_bubble_outline
+              </span>
+              <p className="text-xs mt-2">
+                {list.conversations.length === 0 ? emptyListHint : "Aucun résultat pour cette recherche."}
+              </p>
+            </div>
+          )}
+
+          {filtered.map((conversation) => (
+            <button
+              key={conversation.id}
+              type="button"
+              onClick={() => setActiveId(conversation.id)}
+              className={`w-full text-left px-3 py-3 border-b border-gray-50 transition-colors ${
+                conversation.id === activeId ? "bg-orange-50" : "hover:bg-gray-50"
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <span className="material-icons text-base text-orange-500" aria-hidden="true">
+                  {conversation.side === "seller" ? "person" : "storefront"}
+                </span>
+                <p className="flex-1 min-w-0 text-sm font-bold text-gray-800 truncate">
+                  {conversation.counterpartName}
+                </p>
+                <span className="text-[10px] text-gray-400 shrink-0">
+                  {shortStamp(conversation.lastMessageAt)}
+                </span>
+              </div>
+
+              {conversation.productName && (
+                <p className="text-[11px] text-gray-500 truncate mt-0.5 flex items-center gap-1">
+                  <span className="material-icons" style={{ fontSize: "13px" }} aria-hidden="true">
+                    inventory_2
+                  </span>
+                  {conversation.productName}
+                </p>
+              )}
+
+              <div className="flex items-center gap-2 mt-0.5">
+                <p className="flex-1 min-w-0 text-xs text-gray-500 truncate">
+                  {conversation.lastMessage
+                    ? `${conversation.lastMessage.mine ? "Vous : " : ""}${conversation.lastMessage.body ?? ""}`
+                    : "Nouvelle conversation"}
+                </p>
+                {conversation.unreadCount > 0 && (
+                  <span className="shrink-0 min-w-5 h-5 px-1.5 bg-orange-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center">
+                    {conversation.unreadCount}
+                  </span>
+                )}
+              </div>
+            </button>
+          ))}
+        </div>
+      </aside>
+
+      {/* ── Conversation ── */}
+      <section
+        className={`bg-white rounded-2xl border border-gray-100 flex-col overflow-hidden ${
+          activeId ? "flex" : "hidden lg:flex"
+        }`}
+      >
+        {!activeId && (
+          <div className="flex-1 flex flex-col items-center justify-center text-gray-400 p-8">
+            <span className="material-icons text-4xl" aria-hidden="true">
+              forum
+            </span>
+            <p className="text-sm mt-2">Choisissez une conversation.</p>
+          </div>
+        )}
+
+        {activeId && (
+          <>
+            <div className="flex items-center gap-2 px-3 py-3 border-b border-gray-100">
+              <button
+                type="button"
+                onClick={() => setActiveId(null)}
+                className="lg:hidden p-1.5 rounded-lg hover:bg-gray-100 text-gray-600"
+                aria-label="Retour aux conversations"
+              >
+                <span className="material-icons text-xl" aria-hidden="true">
+                  arrow_back
+                </span>
+              </button>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-bold text-gray-900 truncate">
+                  {active?.counterpartName ?? "Conversation"}
+                </p>
+                {active?.productName && (
+                  <p className="text-[11px] text-gray-500 truncate">À propos : {active.productName}</p>
+                )}
+              </div>
+
+              {isLive ? (
+                <span
+                  className="flex items-center gap-1 text-[10px] font-semibold text-green-600 shrink-0"
+                  title="Les nouveaux messages arrivent en direct"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-green-500" aria-hidden="true" />
+                  En direct
+                </span>
+              ) : null}
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3 bg-gray-50">
+              {thread.loading && <p className="text-xs text-gray-400">Chargement…</p>}
+              {thread.error && (
+                <div className="text-xs text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2">
+                  {thread.error}
+                </div>
+              )}
+              {!thread.loading && thread.messages.length === 0 && (
+                <p className="text-center text-xs text-gray-400 py-8">
+                  Aucun message pour l&apos;instant. Écrivez le premier.
+                </p>
+              )}
+
+              {visibleMessages.map((message, index) => {
+                const previous = index > 0 ? visibleMessages[index - 1] : null;
+                const newDay =
+                  !previous ||
+                  new Date(previous.createdAt).toDateString() !==
+                    new Date(message.createdAt).toDateString();
+
+                return (
+                  <div key={message.id} className="space-y-3">
+                    {newDay && (
+                      <p className="text-center text-[10px] font-semibold text-gray-400 uppercase">
+                        {dayLabel(message.createdAt)}
+                      </p>
+                    )}
+                    <ChatMessageBubble
+                      message={message}
+                      mine={message.senderId === currentUserId}
+                      onOpenImage={(url) => window.open(url, "_blank", "noopener,noreferrer")}
+                      side={viewerSide}
+                      invoicesById={invoices.byId}
+                      busyInvoiceId={invoiceBusyId}
+                      onDeclare={handleDeclare}
+                      onConfirm={handleConfirm}
+                      onCancel={handleCancel}
+                    />
+                  </div>
+                );
+              })}
+              <div ref={bottomRef} />
+            </div>
+
+            {thread.pending.length > 0 && (
+              <div className="flex gap-2 px-3 py-2 border-t border-gray-100 overflow-x-auto">
+                {thread.pending.map((item, index) => (
+                  <div key={item.previewUrl} className="relative shrink-0">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={item.previewUrl}
+                      alt={item.file.name}
+                      className="w-16 h-16 object-cover rounded-lg border border-gray-200"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => thread.removePending(index)}
+                      className="absolute -top-1.5 -right-1.5 w-5 h-5 bg-gray-900/80 text-white rounded-full flex items-center justify-center"
+                      aria-label={`Retirer ${item.file.name}`}
+                    >
+                      <span className="material-icons" style={{ fontSize: "13px" }} aria-hidden="true">
+                        close
+                      </span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {invoiceNotice.length > 0 && (
+              <p className="mx-3 mb-2 text-xs text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2">
+                {invoiceNotice}
+              </p>
+            )}
+
+            <ChatSuggestions
+              context={suggestionContext}
+              onPick={(value) => setText(value)}
+              disabled={thread.sending}
+            />
+
+            {composerOpen && (
+              <InvoiceComposer
+                conversationId={activeId}
+                onSent={handleInvoiceSent}
+                onClose={() => setComposerOpen(false)}
+              />
+            )}
+
+            <ChatAiRobot
+              text={text}
+              onDraft={(value) => setText(value)}
+              disabled={thread.sending}
+            />
+
+            <form onSubmit={handleSend} className="flex items-center gap-2 px-3 py-3 border-t border-gray-100">
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={(event) => thread.addFiles([...(event.target.files ?? [])])}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                disabled={thread.sending || thread.pending.length >= 4}
+                className="p-2.5 text-gray-500 hover:text-orange-500 transition-colors disabled:opacity-40"
+                aria-label="Ajouter une photo"
+              >
+                <span className="material-icons text-xl" aria-hidden="true">
+                  add_photo_alternate
+                </span>
+              </button>
+
+              {/* Facture : réservée au vendeur du fil. */}
+              {viewerSide === "seller" && (
+                <button
+                  type="button"
+                  onClick={() => setComposerOpen((open) => !open)}
+                  className={`p-2.5 transition-colors ${
+                    composerOpen ? "text-orange-500" : "text-gray-500 hover:text-orange-500"
+                  }`}
+                  aria-label="Envoyer une facture"
+                  title="Envoyer une facture au client"
+                >
+                  <span className="material-icons text-xl" aria-hidden="true">
+                    receipt_long
+                  </span>
+                </button>
+              )}
+              <input
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+                placeholder="Écrire un message…"
+                className="flex-1 border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+                maxLength={4000}
+              />
+              <button
+                type="submit"
+                disabled={(!text.trim() && thread.pending.length === 0) || thread.sending}
+                className="p-2.5 bg-orange-500 text-white rounded-xl hover:bg-orange-600 transition-colors disabled:opacity-50"
+                aria-label="Envoyer"
+              >
+                <span className="material-icons text-xl" aria-hidden="true">
+                  {thread.sending ? "hourglass_empty" : "send"}
+                </span>
+              </button>
+            </form>
+          </>
+        )}
+      </section>
+
+      {/* ── Informations ── */}
+      <aside className={`bg-white rounded-2xl border border-gray-100 p-4 ${active ? "block" : "hidden lg:block"}`}>
+        {active ? (
+          <div className="space-y-3">
+            <p className="text-xs font-bold text-gray-500 uppercase">Conversation</p>
+
+            <div>
+              <p className="text-sm font-bold text-gray-900">{active.counterpartName}</p>
+              <p className="text-[11px] text-gray-500">
+                {active.side === "buyer" ? "Vendeur" : "Client"}
+              </p>
+            </div>
+
+            {active.productId && (
+              <Link
+                href={`/marketplace/product/${active.productId}`}
+                className="flex items-center gap-2 border border-gray-100 rounded-xl p-2 hover:border-orange-200 transition-colors"
+              >
+                {active.productImageUrl ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={active.productImageUrl}
+                    alt={active.productName ?? "Produit"}
+                    className="w-12 h-12 rounded-lg object-cover"
+                  />
+                ) : (
+                  <span className="w-12 h-12 rounded-lg bg-gray-100 flex items-center justify-center">
+                    <span className="material-icons text-gray-400" aria-hidden="true">
+                      inventory_2
+                    </span>
+                  </span>
+                )}
+                <span className="min-w-0">
+                  <span className="block text-xs font-bold text-gray-800 truncate">
+                    {active.productName ?? "Produit"}
+                  </span>
+                  <span className="block text-[11px] text-orange-600 font-semibold">Voir la fiche</span>
+                </span>
+              </Link>
+            )}
+
+            {active.orderId && (
+              <Link
+                href={`/orders/${active.orderId}`}
+                className="flex items-center gap-2 text-xs font-semibold text-gray-700 hover:text-orange-600"
+              >
+                <span className="material-icons text-base" aria-hidden="true">
+                  local_shipping
+                </span>
+                Commande liée
+              </Link>
+            )}
+
+            <p className="text-[11px] text-gray-400">
+              Les factures et le paiement arriveront dans une prochaine version.
+            </p>
+          </div>
+        ) : (
+          <p className="text-xs text-gray-400">
+            Sélectionnez une conversation pour voir le produit concerné.
+          </p>
+        )}
+      </aside>
+    </div>
+  );
+}

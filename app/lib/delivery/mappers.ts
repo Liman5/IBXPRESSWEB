@@ -209,11 +209,11 @@ export function mapSettingsRow(row: DbRow): SellerDeliverySettings {
     currency: asString(row.currency, DELIVERY_CONFIG.defaultCurrency),
     minDays: asInt(row.min_days, 1),
     maxDays: asInt(row.max_days, 5),
-    defaultRateModel: asRateModel(row.default_rate_model, DELIVERY_RATE_MODELS.SELLER_FLAT),
     freeDeliveryAbove: asNumber(row.free_delivery_above),
     acceptsCod: asBool(row.accepts_cod, false),
-    requiresQuote: asBool(row.requires_quote, false),
-    notes: asNullableString(row.notes),
+    // Colonnes de la migration 60 : absentes d'une base non migrée → null.
+    baseCityId: asNullableString(row.base_city_id),
+    baseZoneCode: asNullableString(row.base_zone_code),
   };
 }
 
@@ -229,11 +229,10 @@ export function toSettingsRow(value: SellerDeliverySettings): DbRow {
     currency: value.currency,
     min_days: value.minDays,
     max_days: value.maxDays,
-    default_rate_model: value.defaultRateModel,
     free_delivery_above: value.freeDeliveryAbove,
     accepts_cod: value.acceptsCod,
-    requires_quote: value.requiresQuote,
-    notes: value.notes,
+    base_city_id: value.baseCityId,
+    base_zone_code: value.baseZoneCode,
   };
 }
 
@@ -254,10 +253,9 @@ export function buildDefaultSettings(sellerId: string): SellerDeliverySettings {
     currency: DELIVERY_CONFIG.defaultCurrency,
     minDays: 1,
     maxDays: 5,
-    defaultRateModel: DELIVERY_RATE_MODELS.SELLER_FLAT,
     freeDeliveryAbove: null,
     acceptsCod: false,
-    requiresQuote: false,
-    notes: null,
+    baseCityId: null,
+    baseZoneCode: null,
   };
 }

@@ -113,6 +113,8 @@ export function buildObjectKey(parts: PathParts, fileId: string, mimeType: strin
       return `drivers/${requireUuid(id, "livreur")}/documents/${fileId}.${ext}`;
     case STORAGE_SCOPES.ORDER_PROOF:
       return `orders/${requireUuid(id, "commande")}/proofs/${fileId}.${ext}`;
+    case STORAGE_SCOPES.CHAT_ATTACHMENT:
+      return `chat/${requireUuid(id, "conversation")}/${fileId}.${ext}`;
     case STORAGE_SCOPES.DISPUTE_FILE:
       return `disputes/${requireUuid(id, "dossier")}/${fileId}.${ext}`;
     case STORAGE_SCOPES.ADMIN_FILE:
@@ -154,6 +156,8 @@ export function expectedPrefix(parts: {
       return `drivers/${id}/documents/`;
     case STORAGE_SCOPES.ORDER_PROOF:
       return `orders/${id}/proofs/`;
+    case STORAGE_SCOPES.CHAT_ATTACHMENT:
+      return `chat/${id}/`;
     case STORAGE_SCOPES.DISPUTE_FILE:
       return `disputes/${id}/`;
     case STORAGE_SCOPES.ADMIN_FILE:

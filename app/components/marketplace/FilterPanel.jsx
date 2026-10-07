@@ -1,14 +1,17 @@
 "use client";
-import { CATEGORIES } from "../../lib/mockMarketplace";
+import { formatPrice } from "../../lib/currency";
 
 /**
- * FilterPanel — collapsible sidebar filter widget.
+ * FilterPanel — panneau de filtres de la boutique.
+ *
+ * Il ne porte plus que les réglages qui n'existent NULLE PART ailleurs : le prix
+ * et la note minimale. La catégorie se choisit dans la barre du haut de la
+ * boutique (ou depuis la navigation de gauche) — un réglage, un seul endroit.
+ *
  * Props: filters { category, minPrice, maxPrice, minRating }, onChange(key, value), onReset()
  */
 export default function FilterPanel({ filters, onChange, onReset }) {
   const ratings = [4, 3, 2, 1];
-  // Support both old string[] CATEGORIES and new object[] CATEGORIES
-  const cats = CATEGORIES.map((c) => (typeof c === "string" ? { value: c, label: c } : c));
 
   return (
     <aside className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 space-y-6 sticky top-24">
@@ -22,24 +25,9 @@ export default function FilterPanel({ filters, onChange, onReset }) {
         </button>
       </div>
 
-      {/* Category */}
-      <div>
-        <p className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Category</p>
-        <ul className="space-y-0.5">
-          {cats.map((cat) => (
-            <li key={cat.value}>
-              <button
-                onClick={() => onChange("category", cat.value)}
-                className={`w-full text-left text-sm px-3 py-2 rounded-xl transition-all duration-150 font-medium ${
-                  filters.category === cat.value ? "bg-orange-500 text-white shadow-sm" : "text-gray-600 hover:bg-orange-50 hover:text-orange-600"
-                }`}
-              >
-                {cat.label}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
+      {/* Le filtre « Catégorie » a été RETIRÉ d'ici : la barre de catégories en
+          haut de la boutique le fait déjà (et l'entrée « Catégories » de la
+          navigation ouvre le catalogue complet). Un réglage, un seul endroit. */}
 
       {/* Price range */}
       <div>
@@ -47,16 +35,16 @@ export default function FilterPanel({ filters, onChange, onReset }) {
         <div className="space-y-3">
           <div>
             <label className="text-xs text-gray-500 mb-1 block">
-              Min: <span className="font-semibold text-gray-800">${filters.minPrice}</span>
+              Min : <span className="font-semibold text-gray-800">{formatPrice(filters.minPrice)}</span>
             </label>
-            <input type="range" min={0} max={500} step={5} value={filters.minPrice}
+            <input type="range" min={0} max={1000000} step={5000} value={filters.minPrice}
               onChange={(e) => onChange("minPrice", Number(e.target.value))} className="w-full accent-orange-500" />
           </div>
           <div>
             <label className="text-xs text-gray-500 mb-1 block">
-              Max: <span className="font-semibold text-gray-800">${filters.maxPrice}</span>
+              Max : <span className="font-semibold text-gray-800">{formatPrice(filters.maxPrice)}</span>
             </label>
-            <input type="range" min={0} max={500} step={5} value={filters.maxPrice}
+            <input type="range" min={0} max={1000000} step={5000} value={filters.maxPrice}
               onChange={(e) => onChange("maxPrice", Number(e.target.value))} className="w-full accent-orange-500" />
           </div>
         </div>

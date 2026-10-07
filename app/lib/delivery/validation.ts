@@ -156,9 +156,6 @@ export function validateSellerDeliverySettings(
     errors.push("Le mode par défaut doit faire partie des modes activés.");
   }
 
-  const defaultRateModel =
-    toRateModel(payload.defaultRateModel) ?? DELIVERY_RATE_MODELS.SELLER_FLAT;
-
   const minDays = optionalInt(payload.minDays, 0, 90) ?? 1;
   const maxDays = optionalInt(payload.maxDays, 0, 90) ?? 5;
   if (maxDays < minDays) {
@@ -189,11 +186,11 @@ export function validateSellerDeliverySettings(
     currency,
     minDays,
     maxDays,
-    defaultRateModel,
     freeDeliveryAbove: optionalAmount(payload.freeDeliveryAbove),
     acceptsCod: bool(payload.acceptsCod, false),
-    requiresQuote: bool(payload.requiresQuote, false),
-    notes: str(payload.notes, 1000),
+    // ÉTAPE 1 : la zone où se trouve le vendeur (migration 60).
+    baseCityId: uuidOrNull(payload.baseCityId),
+    baseZoneCode: str(payload.baseZoneCode, 40),
   };
 
   return { ok: true, errors: [], value };
@@ -627,6 +624,12 @@ export interface MissionCreateValue {
     address: string;
     city: string | null;
     countryCode: string;
+    /**
+     * `true` = le pays a été fourni explicitement par l'appelant ; `false`/
+     * absent = valeur par défaut, que l'adresse enregistrée de la commande peut
+     * alors corriger (voir `completeDropoffFromAddress`).
+     */
+    countryProvided?: boolean;
     lat: number | null;
     lng: number | null;
     instructions: string | null;
@@ -692,11 +695,17 @@ export function validateMissionCreateInput(payload: unknown): ValidationResult<M
   if (!rawDropoff) errors.push("Adresse de livraison requise.");
 
   const address = rawDropoff ? str(rawDropoff.address, 200) : null;
-  if (!address || address.length < 5) {
-    errors.push("Adresse de livraison requise (5 caractères minimum).");
+  // L'adresse définie par l'acheteur est reprise TELLE QUELLE : seule son
+  // absence est refusée. Une adresse courte (« Lomé ») reste livrable — c'est
+  // l'adresse enregistrée par l'acheteur, pas au vendeur de la réécrire.
+  if (!address) {
+    errors.push("Adresse de livraison requise.");
   }
 
-  const countryCode = toCountry(rawDropoff ? rawDropoff.countryCode : undefined, "TG");
+  // Le pays fourni explicitement est distingué de la valeur par défaut : sans
+  // pays dans la requête, l'adresse enregistrée de la commande fait foi.
+  const rawCountry = rawDropoff ? str(rawDropoff.countryCode, 2) : null;
+  const countryCode = toCountry(rawCountry ?? undefined, "TG");
   if (!countryCode) errors.push("Code pays de livraison invalide (2 lettres).");
 
   const dropPhone = rawDropoff ? str(rawDropoff.contactPhone, 30) : null;
@@ -732,6 +741,7 @@ export function validateMissionCreateInput(payload: unknown): ValidationResult<M
         address,
         city: str(rawDropoff.city, 80),
         countryCode,
+        countryProvided: rawCountry !== null && rawCountry.length > 0,
         lat,
         lng,
         instructions: str(rawDropoff.instructions, 500),

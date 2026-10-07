@@ -94,11 +94,15 @@ export interface SellerDeliverySettings {
   currency: string;
   minDays: number;
   maxDays: number;
-  defaultRateModel: DeliveryRateModel;
   freeDeliveryAbove: number | null;
   acceptsCod: boolean;
-  requiresQuote: boolean;
-  notes: string | null;
+  /**
+   * ÉTAPE 1 de la refonte « Param. livraison » : la zone OÙ SE TROUVE le
+   * vendeur (ville du catalogue + son code de zone). C'est elle qui origine le
+   * nom de toutes les zones desservies : « <zone du vendeur> - <zone choisie> ».
+   */
+  baseCityId: string | null;
+  baseZoneCode: string | null;
 }
 
 export interface SellerPickupPoint {
@@ -260,6 +264,13 @@ export interface DeliveryPlace {
   contactName?: string | null;
   contactPhone?: string | null;
   instructions?: string | null;
+  /**
+   * Adresse reconnue par le géocodage de l'acheteur (« Rue 12, Bè, Lomé, Togo »).
+   * Utile au livreur pour confirmer le lieu ; jamais un substitut à `address`.
+   */
+  formattedAddress?: string | null;
+  /** Précision de la mesure GPS de l'acheteur, en mètres (±X m). */
+  accuracyM?: number | null;
 }
 
 export interface DeliveryParcel {
@@ -336,3 +347,54 @@ export interface DeliveryEvent {
 
 /** Statuts autorisés, utilisé par la machine d'état. */
 export type DeliveryStatusValue = DeliveryStatus;
+
+/* ─────────────── Commandes à expédier, vues par le vendeur (§6) ─────────── */
+
+/** Ligne d'une commande, telle qu'affichée au vendeur qui prépare le colis. */
+export interface ShippableOrderItem {
+  productId: string;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+}
+
+/**
+ * Commande du vendeur encore expédiable, avec l'adresse de livraison à
+ * recopier dans l'expédition (§6). Vue SERVEUR : l'adresse du client n'est
+ * lisible qu'ici (RLS `addresses_own` côté navigateur), pour le seul vendeur
+ * dont les articles figurent dans la commande.
+ */
+export interface ShippableOrder {
+  orderId: string;
+  status: string;
+  createdAt: string;
+  totalAmount: number;
+  currency: string;
+  /** Montant des articles du vendeur (base du calcul de répartition §20). */
+  sellerAmount: number;
+  /** Description proposée pour le colis (libellés des articles du vendeur). */
+  parcelDescription: string | null;
+  dropoff: {
+    address: string;
+    city: string | null;
+    countryCode: string;
+    contactName: string | null;
+    contactPhone: string | null;
+    lat: number | null;
+    lng: number | null;
+  };
+  items: ShippableOrderItem[];
+  /** Expédition déjà créée pour cette commande (null si aucune). */
+  missionId: string | null;
+  missionStatus: DeliveryStatus | null;
+  /**
+   * Mode de livraison choisi par le client au panier (migration 56).
+   * `null` s'il n'a rien choisi : le vendeur reste libre.
+   */
+  deliveryMode: string | null;
+  /** `selected`, `quote_requested`, `quote_proposed`, `quote_confirmed`… */
+  deliveryStatus: string | null;
+  /** Montant de livraison retenu (null = sur devis, non confirmé). */
+  deliveryAmount: number | null;
+  deliveryCurrency: string | null;
+}

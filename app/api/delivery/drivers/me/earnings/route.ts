@@ -19,7 +19,7 @@ export async function GET(request: Request): Promise<Response> {
     const { driverId } = await requireDriver(request);
     const supabase = createServiceClient();
 
-    const { payouts, summary } = await listDriverPayouts(supabase, driverId);
+    const { payouts, summary, wallet } = await listDriverPayouts(supabase, driverId);
 
     return jsonOk({
       payouts: payouts.map((payout) => ({
@@ -27,8 +27,14 @@ export async function GET(request: Request): Promise<Response> {
         explanation: explainPayoutState(payout),
       })),
       summary,
+      /**
+       * Solde du PORTEFEUILLE LIVREUR (migration 72) : c'est lui qui dit ce que le
+       * livreur peut RÉELLEMENT retirer. `null` si le portefeuille n'est pas encore
+       * installé — on n'affiche alors pas de montant retirable inventé.
+       */
+      wallet,
       holdHours: DELIVERY_CONFIG.payout.holdHours,
-      /** Aucun prestataire de paiement n'est intégré à ce stade. */
+      /** Le versement sort par le portefeuille du livreur, pas par la plateforme. */
       payoutProviderConfigured: false,
     });
   } catch (error) {

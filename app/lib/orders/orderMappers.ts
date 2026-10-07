@@ -26,11 +26,48 @@ export interface OrderView {
   totalAmount: number;
   currency: string;
   paymentMethod: string | null;
+  /**
+   * État du règlement (migration 58) :
+   * `unpaid` | `paid` | `cod_pending` (à encaisser à la remise) | `cod_collected`.
+   * Absent d'une base non migrée : la valeur retombe sur « unpaid ».
+   */
+  paymentStatus: string;
+  /**
+   * Montant à encaisser par le livreur à la remise (migration 62) : les **frais
+   * de livraison** uniquement — le prix du produit est réglé sur IBXpress.
+   * `null` quand la commande n'est pas en paiement à la livraison.
+   */
+  codExpectedAmount: number | null;
   note: string | null;
   addressId: string | null;
+  /** Code promo réellement appliqué (migration 47), `null` si aucun. */
+  promoCode: string | null;
+  /** Remise réellement appliquée au total (0 si aucun code promo valide). */
+  discountAmount: number;
   createdAt: string;
   updatedAt: string;
   items: OrderItemView[];
+  /**
+   * Livraison choisie par l'acheteur, vendeur par vendeur (migration 56).
+   * Vide tant que la migration n'est pas exécutée — aucune donnée inventée.
+   */
+  deliveries: OrderDeliveryView[];
+}
+
+/** Livraison retenue pour un vendeur, telle qu'enregistrée par le serveur. */
+export interface OrderDeliveryView {
+  id: string;
+  sellerId: string;
+  mode: string;
+  rateModel: string;
+  /** `fixed` | `estimated` | `quote` — décide du libellé affiché. */
+  priceKind: string;
+  /** `null` = sur devis : le vendeur n'a pas encore donné son prix. */
+  amount: number | null;
+  currency: string;
+  distanceKm: number | null;
+  status: string;
+  breakdown: { label: string; amount: number }[];
 }
 
 type Row = Record<string, unknown>;
@@ -63,7 +100,35 @@ export function mapOrderItemRow(row: Row, imageUrl: string | null = null): Order
   };
 }
 
-export function mapOrderRow(row: Row, items: OrderItemView[] = []): OrderView {
+/** Livraison enregistrée → objet du domaine. */
+export function mapOrderDeliveryRow(row: Row): OrderDeliveryView {
+  const breakdown = Array.isArray(row.breakdown)
+    ? (row.breakdown as Row[]).map((line) => ({
+        label: String(line.label ?? ""),
+        amount: asNumber(line.amount),
+      }))
+    : [];
+
+  return {
+    id: String(row.id),
+    sellerId: String(row.seller_id),
+    mode: String(row.mode ?? ""),
+    rateModel: String(row.rate_model ?? "quote"),
+    priceKind: String(row.price_kind ?? "quote"),
+    amount: row.amount === null || row.amount === undefined ? null : asNumber(row.amount),
+    currency: String(row.currency ?? "XOF"),
+    distanceKm:
+      row.distance_km === null || row.distance_km === undefined ? null : asNumber(row.distance_km),
+    status: String(row.status ?? "selected"),
+    breakdown,
+  };
+}
+
+export function mapOrderRow(
+  row: Row,
+  items: OrderItemView[] = [],
+  deliveries: OrderDeliveryView[] = [],
+): OrderView {
   return {
     id: String(row.id),
     userId: String(row.user_id),
@@ -71,11 +136,20 @@ export function mapOrderRow(row: Row, items: OrderItemView[] = []): OrderView {
     totalAmount: asNumber(row.total_amount),
     currency: String(row.currency ?? "XOF"),
     paymentMethod: asText(row.payment_method),
+    paymentStatus: String(row.payment_status ?? "unpaid"),
+    codExpectedAmount:
+      row.cod_expected_amount === null || row.cod_expected_amount === undefined
+        ? null
+        : asNumber(row.cod_expected_amount),
     note: asText(row.note),
     addressId: asText(row.address_id),
+    // Colonnes ajoutées par la migration 47 : absentes = commande sans promo.
+    promoCode: asText(row.promo_code),
+    discountAmount: asNumber(row.discount_amount),
     createdAt: asText(row.created_at) ?? "",
     updatedAt: asText(row.updated_at) ?? "",
     items,
+    deliveries,
   };
 }
 
@@ -113,6 +187,33 @@ export function describeOrderDatabaseError(message: string): { status: number; m
     return {
       status: 400,
       message: text.split("COMMANDE_INVALIDE:")[1]?.trim() || "Demande de commande invalide.",
+    };
+  }
+
+  // Codes promo (migration 47) : le motif réel est renvoyé à l'acheteur.
+  if (text.includes("CODE_PROMO_EXPIRE")) {
+    return {
+      status: 409,
+      message:
+        text.split("CODE_PROMO_EXPIRE:")[1]?.trim() || "Ce code promo a expiré.",
+    };
+  }
+
+  if (text.includes("CODE_PROMO_MINIMUM")) {
+    return {
+      status: 409,
+      message:
+        text.split("CODE_PROMO_MINIMUM:")[1]?.trim() ||
+        "Le montant minimum de cette promotion n'est pas atteint.",
+    };
+  }
+
+  if (text.includes("CODE_PROMO_INVALIDE")) {
+    return {
+      status: 409,
+      message:
+        text.split("CODE_PROMO_INVALIDE:")[1]?.trim() ||
+        "Ce code promo n'existe pas ou n'est plus actif.",
     };
   }
 

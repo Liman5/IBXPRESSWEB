@@ -27,11 +27,16 @@ export async function GET(request: Request): Promise<Response> {
       isAvailable: result.driver.isAvailable,
       level: result.driver.level,
       activeDeliveries: result.driver.activeDeliveries,
+      // §9 : la vérification est exposée au livreur concerné uniquement, avec le
+      // minimum exigé par son niveau : c'est ce qui explique une liste vide.
+      verificationLevel: result.driver.verificationLevel,
+      requiredVerificationLevel: result.requiredVerificationLevel ?? 0,
       locationBlocked: result.locationBlocked,
       locationBlockReason: result.locationBlockReason,
       active: result.active,
       available: result.available,
       rejectedCount: result.rejectedCount,
+      rejectedReasons: result.rejectedReasons,
     });
   } catch (error) {
     return handleApiError(error);

@@ -18,6 +18,7 @@ import MissionTimeline from "../components/delivery/MissionTimeline";
 import MissionTrackingIndicator from "../components/delivery/MissionTrackingIndicator";
 import BuyerDeliveryCodePanel from "../components/delivery/BuyerDeliveryCodePanel";
 import MissionIssuePanel from "../components/delivery/MissionIssuePanel";
+import MissionMapPanel from "../components/delivery/MissionMapPanel";
 import { deliveryApiFetch, formatApiDetails } from "../lib/delivery/clientApi";
 import {
   DELIVERY_MODE_LABELS,
@@ -177,6 +178,13 @@ export default function DeliveriesPage() {
 
                 {open && (
                   <div className="mt-4 border-t border-gray-100 pt-4">
+                    {/* Carte + itinéraire (§4, §16). Le tracé vient du serveur
+                        (Routes API) : aucune clé Google n'est exposée ici. */}
+                    <MissionMapPanel
+                      missionId={mission.id}
+                      status={mission.status}
+                      className="mb-4"
+                    />
                     <MissionTrackingIndicator missionId={mission.id} status={mission.status} />
                     <BuyerDeliveryCodePanel missionId={mission.id} status={mission.status} />
                     <MissionIssuePanel missionId={mission.id} />

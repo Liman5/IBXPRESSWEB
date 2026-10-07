@@ -12,6 +12,8 @@
 
 import { DELIVERY_MODE_LABELS, type DeliveryMode } from "../../lib/delivery/constants";
 import { MISSION_RISK_LABELS, type MissionRiskLevel } from "../../lib/delivery/missionVisibility";
+import { describeDropoffDetails } from "../../lib/delivery/missionDisplay";
+import { retakeBlockedNotice } from "../../lib/delivery/missionCooldown";
 import type { DriverMissionView } from "../../lib/delivery/apiTypes";
 
 function formatAmount(amount: number | null, currency: string): string {
@@ -44,6 +46,8 @@ export default function MissionAcceptDialog({
   const distance = mission.pricing.distanceKm;
   const duration = mission.pricing.durationMinutes;
   const currency = mission.pricing.currency;
+  // §6/§20.5 : mission refusée ou libérée il y a moins de 24 h par ce livreur.
+  const retakeNotice = retakeBlockedNotice(view.retakeBlockedUntil);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-gray-900/60 p-0 sm:p-4">
@@ -70,6 +74,11 @@ export default function MissionAcceptDialog({
               <span className="material-icons text-base text-green-600" aria-hidden="true">place</span>
               {mission.dropoff.city ?? mission.dropoff.address}
             </p>
+            {describeDropoffDetails(mission.dropoff) && (
+              <p className="text-xs text-amber-700 pl-6">
+                {describeDropoffDetails(mission.dropoff)}
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-3 gap-2">
@@ -114,6 +123,25 @@ export default function MissionAcceptDialog({
               <span>{DELIVERY_MODE_LABELS[mission.mode as DeliveryMode] ?? mission.mode}</span>
             </p>
           </div>
+
+          {/*
+            §6/§20.5 : le livreur a refusé ou libéré cette mission il y a moins de
+            24 h. La décision appartient à la base (`delivery_accept_mission`) :
+            on l'annonce AVANT le clic plutôt que de laisser afficher une erreur.
+          */}
+          {retakeNotice !== null && (
+            <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs text-red-800 flex gap-2">
+              <span className="material-icons text-base shrink-0" aria-hidden="true">hourglass_top</span>
+              <div className="flex flex-col gap-1.5">
+                <p className="font-extrabold">Reprise impossible pour le moment</p>
+                <p>{retakeNotice}</p>
+                <p>
+                  La mission reste affichée car elle est toujours ouverte : un autre livreur peut la
+                  prendre entre-temps.
+                </p>
+              </div>
+            </div>
+          )}
 
           <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900 flex gap-2">
             <span className="material-icons text-base shrink-0" aria-hidden="true">schedule</span>
@@ -164,10 +192,14 @@ export default function MissionAcceptDialog({
           <button
             type="button"
             onClick={onConfirm}
-            disabled={busy}
+            disabled={busy || retakeNotice !== null}
             className="flex-[1.4] py-3 rounded-xl bg-green-600 text-white text-sm font-extrabold hover:bg-green-700 disabled:opacity-60"
           >
-            {busy ? "Traitement…" : "Accepter la mission"}
+            {busy
+              ? "Traitement…"
+              : retakeNotice !== null
+                ? "Reprise après 24 h"
+                : "Accepter la mission"}
           </button>
         </div>
       </div>

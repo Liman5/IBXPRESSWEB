@@ -4,14 +4,24 @@
  * AddressForm – formulaire d'ajout / modification d'une adresse de livraison.
  *
  * Le formulaire écrit dans `public.addresses` (via la page) : il transmet
- * désormais la **position GPS exacte** mesurée par le navigateur, la précision,
+ * la **position GPS exacte** mesurée par le navigateur, la précision,
  * l'adresse reconnue par le géocodage inverse et le contact du destinataire.
  * La clé cartographique reste côté serveur (`/api/maps/reverse-geocode`).
+ *
+ * Suggestions d'adresse : pendant la saisie du champ « Adresse », le serveur
+ * (`/api/maps/places`, `client=web`) propose des lieux — Places API côté
+ * serveur, et à défaut les villes desservies par IBXpress ainsi que les
+ * adresses déjà enregistrées par le compte. Aucune clé n'est exposée.
  */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { getAccessToken } from "../../lib/delivery/clientApi";
+import {
+  fetchPlaceDetails,
+  fetchPlaceSuggestions,
+  PLACES_MIN_QUERY_LENGTH,
+} from "../../lib/delivery/placesClient";
 
 const EMPTY_FORM = {
   label: "Domicile",
@@ -29,6 +39,62 @@ const EMPTY_FORM = {
   isDefault: false,
 };
 
+/**
+ * Champ texte du formulaire.
+ *
+ * Défini **au niveau du module** (et non dans le corps de `AddressForm`) : un
+ * composant recréé à chaque rendu change d'identité, React le démonte et le
+ * remonte, et la saisie perdait le focus après le premier caractère.
+ */
+function Field({
+  label,
+  name,
+  type = "text",
+  placeholder,
+  required,
+  value,
+  error,
+  onFieldChange,
+  onKeyDown,
+  autoComplete,
+  ariaExpanded,
+  ariaControls,
+  activeDescendant,
+}) {
+  return (
+    <div>
+      <label className="block text-sm font-semibold text-gray-700 mb-1">
+        {label}{required && <span className="text-red-500 ml-0.5">*</span>}
+      </label>
+      <input
+        type={type}
+        name={name}
+        value={value}
+        onChange={(e) => onFieldChange(name, e.target.value)}
+        onKeyDown={onKeyDown}
+        placeholder={placeholder}
+        autoComplete={autoComplete}
+        aria-expanded={ariaExpanded}
+        aria-controls={ariaControls}
+        aria-autocomplete={ariaControls ? "list" : undefined}
+        aria-activedescendant={activeDescendant}
+        className={`w-full border rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 transition-colors ${
+          error ? "border-red-400 bg-red-50" : "border-gray-200"
+        }`}
+      />
+      {error && <p className="text-xs text-red-500 mt-1">{error}</p>}
+    </div>
+  );
+}
+
+/** Libellé court de la provenance d'une suggestion. */
+const SOURCE_LABELS = {
+  places_new: "Google",
+  places: "Google",
+  saved_address: "Mes adresses",
+  catalog_city: "IBXpress",
+};
+
 export default function AddressForm({ onSave, onCancel, initial = null }) {
   const [form, setForm] = useState(initial ? { ...EMPTY_FORM, ...initial } : { ...EMPTY_FORM });
   const [gpsLoading, setGpsLoading] = useState(false);
@@ -38,6 +104,144 @@ export default function AddressForm({ onSave, onCancel, initial = null }) {
   const set = (key, value) => {
     setForm((f) => ({ ...f, [key]: value }));
     setErrors((e) => ({ ...e, [key]: undefined }));
+  };
+
+  /* ── Suggestions d'adresse (Places côté serveur, repli IBXpress) ── */
+
+  const [suggestions, setSuggestions] = useState([]);
+  const [suggestOpen, setSuggestOpen] = useState(false);
+  const [suggestIndex, setSuggestIndex] = useState(-1);
+  const [suggestNotice, setSuggestNotice] = useState("");
+  const [suggestLoading, setSuggestLoading] = useState(false);
+
+  /** Empêche de relancer une recherche juste après un choix. */
+  const skipLookupRef = useRef(false);
+  /** Pas de recherche au premier rendu (formulaire ouvert en modification). */
+  const didMountRef = useRef(false);
+  /** Identifiant de la dernière requête : ignore les réponses périmées. */
+  const requestIdRef = useRef(0);
+
+  /** Ferme la liste et invalide toute réponse encore en vol. */
+  const closeSuggestions = () => {
+    requestIdRef.current += 1;
+    setSuggestions([]);
+    setSuggestOpen(false);
+    setSuggestIndex(-1);
+    setSuggestNotice("");
+  };
+
+  /** Saisie de l'adresse : en dessous du seuil, plus rien à proposer. */
+  const handleAddressChange = (key, value) => {
+    set(key, value);
+    if (value.trim().length < PLACES_MIN_QUERY_LENGTH) closeSuggestions();
+  };
+
+  useEffect(() => {
+    const query = form.address.trim();
+
+    if (skipLookupRef.current) {
+      skipLookupRef.current = false;
+      return undefined;
+    }
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return undefined;
+    }
+    if (query.length < PLACES_MIN_QUERY_LENGTH) return undefined;
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      const requestId = requestIdRef.current + 1;
+      requestIdRef.current = requestId;
+      setSuggestLoading(true);
+
+      const result = await fetchPlaceSuggestions({
+        query,
+        country: form.country,
+        platform: "web",
+        signal: controller.signal,
+      });
+
+      // Une réponse tardive ne doit jamais écraser une saisie plus récente.
+      if (requestId !== requestIdRef.current) return;
+
+      setSuggestLoading(false);
+      setSuggestions(result.suggestions);
+      setSuggestIndex(-1);
+      setSuggestOpen(result.suggestions.length > 0);
+      setSuggestNotice(result.error ?? (result.suggestions.length === 0 ? (result.reason ?? "") : ""));
+    }, 300);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [form.address, form.country]);
+
+  /**
+   * Remplit le formulaire avec la suggestion choisie.
+   *
+   * La position exacte n'est écrite que si le serveur en renvoie une : pour une
+   * ville du catalogue IBXpress (pas de coordonnées), seuls les champs texte
+   * sont remplis et le message du serveur est affiché tel quel.
+   */
+  const applySuggestion = async (suggestion) => {
+    skipLookupRef.current = true;
+    closeSuggestions();
+    setSuggestLoading(true);
+
+    const result = await fetchPlaceDetails({ placeId: suggestion.id, platform: "web" });
+    setSuggestLoading(false);
+
+    const parts = result.parts;
+    setForm((f) => {
+      const next = { ...f };
+
+      if (parts) {
+        next.address = parts.street || suggestion.primary;
+        if (parts.city) next.city = parts.city;
+        if (parts.state) next.state = parts.state;
+        // Le pays est un code à 2 lettres : on n'écrit que s'il en est un.
+        const countryCode = (parts.country ?? "").trim().toUpperCase();
+        if (/^[A-Z]{2}$/.test(countryCode)) next.country = countryCode;
+        if (parts.postalCode) next.postalCode = parts.postalCode;
+      } else if (suggestion.primary) {
+        next.address = suggestion.primary;
+      }
+
+      if (result.place) {
+        next.lat = result.place.lat.toFixed(7);
+        next.lng = result.place.lng.toFixed(7);
+        next.accuracy = "";
+        next.formattedAddress = result.place.formattedAddress;
+      }
+
+      return next;
+    });
+
+    setErrors((e) => ({ ...e, address: undefined, city: undefined }));
+
+    if (result.reason) setSuggestNotice(result.reason);
+    else if (result.error) setSuggestNotice(result.error);
+  };
+
+  /** Clavier : ↑/↓ pour parcourir, Entrée pour choisir, Échap pour fermer. */
+  const handleAddressKeyDown = (event) => {
+    if (!suggestOpen || suggestions.length === 0) return;
+
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setSuggestIndex((index) => (index + 1) % suggestions.length);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setSuggestIndex((index) => (index <= 0 ? suggestions.length - 1 : index - 1));
+    } else if (event.key === "Enter" && suggestIndex >= 0) {
+      event.preventDefault();
+      void applySuggestion(suggestions[suggestIndex]);
+    } else if (event.key === "Escape") {
+      setSuggestOpen(false);
+      setSuggestIndex(-1);
+    }
   };
 
   const validate = () => {
@@ -121,24 +325,6 @@ export default function AddressForm({ onSave, onCancel, initial = null }) {
     );
   };
 
-  const Field = ({ label, name, type = "text", placeholder, required }) => (
-    <div>
-      <label className="block text-sm font-semibold text-gray-700 mb-1">
-        {label}{required && <span className="text-red-500 ml-0.5">*</span>}
-      </label>
-      <input
-        type={type}
-        value={form[name]}
-        onChange={(e) => set(name, e.target.value)}
-        placeholder={placeholder}
-        className={`w-full border rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 transition-colors ${
-          errors[name] ? "border-red-400 bg-red-50" : "border-gray-200"
-        }`}
-      />
-      {errors[name] && <p className="text-xs text-red-500 mt-1">{errors[name]}</p>}
-    </div>
-  );
-
   return (
     <form onSubmit={handleSubmit} className="bg-white rounded-2xl border border-gray-100 p-5 space-y-4">
       <h3 className="font-extrabold text-gray-900 flex items-center gap-2">
@@ -147,21 +333,151 @@ export default function AddressForm({ onSave, onCancel, initial = null }) {
       </h3>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <Field label="Libellé" name="label" placeholder="Domicile, Bureau…" />
-        <Field label="Nom complet" name="fullName" placeholder="Ex : Awa Kossi" required />
+        <Field
+          label="Libellé"
+          name="label"
+          placeholder="Domicile, Bureau…"
+          value={form.label}
+          error={errors.label}
+          onFieldChange={set}
+        />
+        <Field
+          label="Nom complet"
+          name="fullName"
+          placeholder="Ex : Awa Kossi"
+          required
+          value={form.fullName}
+          error={errors.fullName}
+          onFieldChange={set}
+        />
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <Field label="Téléphone" name="phone" type="tel" placeholder="+228 90 00 00 00" required />
-        <Field label="Ville" name="city" placeholder="Ex : Lomé" required />
+        <Field
+          label="Téléphone"
+          name="phone"
+          type="tel"
+          placeholder="+228 90 00 00 00"
+          required
+          value={form.phone}
+          error={errors.phone}
+          onFieldChange={set}
+        />
+        <Field
+          label="Ville"
+          name="city"
+          placeholder="Ex : Lomé"
+          required
+          value={form.city}
+          error={errors.city}
+          onFieldChange={set}
+        />
       </div>
 
-      <Field label="Adresse" name="address" placeholder="Rue, numéro, quartier" required />
+      {/* Suggestions pendant la saisie : la liste est un simple frère du
+          champ (aucun composant recréé), donc le focus reste dans la saisie. */}
+      <div
+        className="relative"
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setSuggestOpen(false);
+        }}
+      >
+        <Field
+          label="Adresse"
+          name="address"
+          placeholder="Rue, numéro, quartier"
+          required
+          value={form.address}
+          error={errors.address}
+          onFieldChange={handleAddressChange}
+          onKeyDown={handleAddressKeyDown}
+          autoComplete="off"
+          ariaExpanded={suggestOpen}
+          ariaControls="address-suggestions"
+          activeDescendant={
+            suggestIndex >= 0 ? `address-suggestion-${suggestIndex}` : undefined
+          }
+        />
+
+        {suggestOpen && suggestions.length > 0 && (
+          <ul
+            id="address-suggestions"
+            role="listbox"
+            aria-label="Suggestions d'adresse"
+            className="absolute left-0 right-0 top-full mt-1 z-20 bg-white border border-gray-200 rounded-xl shadow-lg overflow-hidden max-h-72 overflow-y-auto"
+          >
+            {suggestions.map((suggestion, index) => (
+              <li key={suggestion.id} role="presentation">
+                <button
+                  type="button"
+                  id={`address-suggestion-${index}`}
+                  role="option"
+                  aria-selected={index === suggestIndex}
+                  // `preventDefault` garde le focus dans le champ : le clic
+                  // remplit le formulaire sans interrompre la saisie.
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => void applySuggestion(suggestion)}
+                  onMouseEnter={() => setSuggestIndex(index)}
+                  className={`w-full text-left px-3 py-2.5 flex items-start gap-2 transition-colors ${
+                    index === suggestIndex ? "bg-orange-50" : "hover:bg-gray-50"
+                  }`}
+                >
+                  <span className="material-icons text-base text-gray-400 mt-0.5" aria-hidden="true">
+                    {suggestion.source === "saved_address" ? "bookmark" : "place"}
+                  </span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-sm font-semibold text-gray-800 truncate">
+                      {suggestion.primary}
+                    </span>
+                    {suggestion.secondary && (
+                      <span className="block text-xs text-gray-500 truncate">
+                        {suggestion.secondary}
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-[10px] font-bold text-gray-400 shrink-0 mt-0.5">
+                    {SOURCE_LABELS[suggestion.source] ?? ""}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {suggestLoading && (
+          <p className="text-xs text-gray-400 mt-1">Recherche d&apos;adresses…</p>
+        )}
+
+        {!suggestLoading && suggestNotice && (
+          <p className="text-xs text-gray-500 mt-1">{suggestNotice}</p>
+        )}
+      </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <Field label="Région (optionnel)" name="state" placeholder="Maritime" />
-        <Field label="Pays (2 lettres)" name="country" placeholder="TG" />
-        <Field label="Code postal (optionnel)" name="postalCode" placeholder="—" />
+        <Field
+          label="Région (optionnel)"
+          name="state"
+          placeholder="Maritime"
+          value={form.state}
+          error={errors.state}
+          onFieldChange={set}
+        />
+        <Field
+          label="Pays (2 lettres)"
+          name="country"
+          placeholder="TG"
+          value={form.country}
+          error={errors.country}
+          onFieldChange={set}
+        />
+        <Field
+          label="Code postal (optionnel)"
+          name="postalCode"
+          placeholder="—"
+          value={form.postalCode}
+          error={errors.postalCode}
+          onFieldChange={set}
+        />
       </div>
 
       {/* GPS section */}

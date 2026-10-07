@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 
 import { DELIVERY_CONFIG, getConfiguredActiveCountries, isZeroDecimalCurrency } from "../../app/lib/delivery/config";
 import { DEFAULT_DRIVER_LEVEL, DRIVER_LEVELS, getDriverLevelDefinition } from "../../app/lib/delivery/driverLevels";
-import { DELIVERY_MODES } from "../../app/lib/delivery/constants";
+import { DELIVERY_MODES, MODES_REQUIRING_MISSION } from "../../app/lib/delivery/constants";
 
 test("les niveaux de livreur sont centralisés et cohérents", () => {
   assert.equal(DRIVER_LEVELS.length, 4);
@@ -76,12 +76,21 @@ test("le Togo est le pays par défaut et la seule activation de repli", () => {
   assert.equal(isZeroDecimalCurrency("EUR"), false);
 });
 
-test("les cinq modes de livraison du cahier des charges existent", () => {
+test("les modes de livraison du cahier des charges existent", () => {
+  // Les cinq modes de transport, PLUS le mode « contacter le vendeur pour le
+  // prix » (spec §3) : ce dernier ne transporte rien, il ouvre la négociation —
+  // le vendeur n'a alors aucun tarif à publier.
   assert.deepEqual(Object.values(DELIVERY_MODES).sort(), [
+    "contact_seller",
     "external_carrier",
     "ibxpress_driver",
     "pickup_point",
     "seller_driver",
     "seller_pickup",
   ]);
+
+  // Aucun mode de transport n'est créé pour « contacter le vendeur » : le
+  // vendeur organise lui-même la livraison une fois le prix convenu.
+  assert.equal(MODES_REQUIRING_MISSION.includes(DELIVERY_MODES.CONTACT_SELLER), false);
+  assert.equal(MODES_REQUIRING_MISSION.includes(DELIVERY_MODES.SELLER_PICKUP), false);
 });

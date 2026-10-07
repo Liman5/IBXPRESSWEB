@@ -38,7 +38,6 @@ export default function AdminPayoutsPanel() {
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [notes, setNotes] = useState<Record<string, string>>({});
-  const [references, setReferences] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     setError("");
@@ -114,9 +113,10 @@ export default function AdminPayoutsPanel() {
 
       {!providerConfigured && (
         <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 mb-3">
-          Aucun prestataire de paiement n&apos;est intégré : « Enregistrer un versement » sert
-          uniquement à consigner un versement RÉELLEMENT effectué par ailleurs (référence
-          obligatoire). Aucun paiement n&apos;est déclenché par la plateforme.
+          Le versement de la rémunération passe par le <strong>portefeuille du livreur</strong> : elle
+          y est créditée automatiquement (en attente, puis disponible après le délai de sécurité).
+          Vous ne réglez plus ici que les cas particuliers : mise à disposition anticipée motivée, ou
+          retenue.
         </p>
       )}
 
@@ -173,17 +173,6 @@ export default function AdminPayoutsPanel() {
                 placeholder="Motif (dérogation, retenue…)"
                 className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-xs"
               />
-              <input
-                value={references[payout.deliveryId] ?? ""}
-                onChange={(event) =>
-                  setReferences((current) => ({
-                    ...current,
-                    [payout.deliveryId]: event.target.value,
-                  }))
-                }
-                placeholder="Référence du versement réel"
-                className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-xs"
-              />
             </div>
 
             <div className="mt-2 flex flex-wrap gap-2">
@@ -214,21 +203,6 @@ export default function AdminPayoutsPanel() {
                 disabled={busyId === payout.deliveryId}
                 onClick={() =>
                   act(payout.deliveryId, {
-                    action: "mark_paid",
-                    provider: "manual",
-                    reference: references[payout.deliveryId] ?? "",
-                    note: notes[payout.deliveryId] ?? "",
-                  })
-                }
-                className="text-xs font-bold px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 disabled:opacity-50"
-              >
-                Enregistrer un versement
-              </button>
-              <button
-                type="button"
-                disabled={busyId === payout.deliveryId}
-                onClick={() =>
-                  act(payout.deliveryId, {
                     action: "withhold",
                     reason: notes[payout.deliveryId] ?? "",
                   })
@@ -238,6 +212,16 @@ export default function AdminPayoutsPanel() {
                 Retenir (motif obligatoire)
               </button>
             </div>
+
+            {/* LE VERSEMENT NE SE FAIT PLUS ICI (migration 72) : l'argent du livreur
+                sort par son portefeuille. Deux portes de sortie pour la même course
+                seraient un risque de double paiement — on explique au lieu de
+                proposer un bouton refusé par le serveur. */}
+            <p className="mt-2 text-[11px] text-gray-500 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2">
+              Le versement se fait par le <strong>portefeuille du livreur</strong> : la rémunération
+              y est créditée dès qu&apos;elle est {payout.status === "available" ? "disponible" : "mise à disposition"}, le livreur
+              demande son retrait, et elle est marquée « versée » avec la référence de ce retrait.
+            </p>
           </div>
         ))}
       </div>

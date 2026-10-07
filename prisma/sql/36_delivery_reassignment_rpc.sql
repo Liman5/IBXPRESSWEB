@@ -119,7 +119,9 @@ SET search_path = public
 AS $$
 DECLARE
   v_delivery public.delivery_orders;
-  v_from     TEXT;
+  -- Type EXACT de `delivery_events.status_from` : déclarer TEXT provoquait
+  -- l'erreur 42804 (text → delivery_status_enum) à l'INSERT (cf. migration 48).
+  v_from     public.delivery_status_enum;
 BEGIN
   SELECT * INTO v_delivery
     FROM public.delivery_orders

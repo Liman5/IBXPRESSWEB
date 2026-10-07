@@ -12,12 +12,13 @@
  * Aucun secret n'est présent côté client : les clés R2 restent sur le serveur.
  */
 
+import { getFreshAccessToken } from "../auth/accessToken";
 import { supabase } from "../supabaseClient";
 
 async function authHeaders() {
   if (!supabase) return null;
-  const { data } = await supabase.auth.getSession();
-  const token = data?.session?.access_token ?? null;
+  // Jeton FRAIS : un envoi de fichier refusé en 401 obligerait à tout reprendre.
+  const token = await getFreshAccessToken();
   if (!token) return null;
   return { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
 }
@@ -48,11 +49,15 @@ export function readVideoDurationSeconds(file) {
  * @param {object} options
  * @param {string} options.scope       scope de stockage (product_image, shop_banner…)
  * @param {string} [options.productId] produit concerné (médias produit)
+ * @param {string} [options.conversationId] conversation concernée (images de chat)
  * @param {string} [options.kind]      type de média de boutique (banner, logo, gallery)
  * @param {number} [options.replaceIndex] index remplacé (galerie)
  * @param {string} [options.registerPath] route d'enregistrement
+ * @param {boolean} [options.skipRegister] vrai quand l'enregistrement se fait
+ *        ailleurs (chat : c'est l'envoi du message qui référence l'image)
  * @param {File}   options.file
- * @returns {Promise<{ok: boolean, reason?: string, mediaList?: any, publicUrl?: string|null}>}
+ * @returns {Promise<{ok: boolean, reason?: string, mediaList?: any, publicUrl?: string|null,
+ *                    objectKey?: string, mimeType?: string, sizeBytes?: number}>}
  */
 export async function uploadToStorage(options) {
   const { file, scope, registerPath } = options;
@@ -78,6 +83,7 @@ export async function uploadToStorage(options) {
       body: JSON.stringify({
         scope,
         productId: options.productId ?? null,
+        conversationId: options.conversationId ?? null,
         kind: options.kind ?? null,
         mimeType: file.type,
         sizeBytes: file.size,
@@ -111,6 +117,21 @@ export async function uploadToStorage(options) {
       ok: false,
       reason:
         "Envoi vers le stockage impossible. Vérifiez la configuration du bucket (CORS) et votre connexion.",
+    };
+  }
+
+  /**
+   * Envoi sans enregistrement immédiat : le fichier est dans le stockage, c'est
+   * l'appelant qui le référence (chat : la clé d'objet part dans le message, et
+   * le serveur revérifie alors l'existence et le type du fichier).
+   */
+  if (options.skipRegister === true) {
+    return {
+      ok: true,
+      objectKey: ticket.objectKey ?? null,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      publicUrl: ticket.publicUrl ?? null,
     };
   }
 

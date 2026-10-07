@@ -15,7 +15,12 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import MainLayout from "../components/layout/MainLayout";
-import { deliveryApiFetch, formatApiDetails } from "../lib/delivery/clientApi";
+import {
+  deliveryApiFetch,
+  formatApiDetails,
+  orderDeliveryQuoteAction,
+} from "../lib/delivery/clientApi";
+import { DELIVERY_MODE_LABELS } from "../lib/delivery/constants";
 
 const STATUS_CONFIG = {
   pending: { label: "En attente", icon: "hourglass_empty", color: "bg-yellow-100 text-yellow-800" },
@@ -25,6 +30,18 @@ const STATUS_CONFIG = {
   delivered: { label: "Livrée", icon: "inventory", color: "bg-green-100 text-green-800" },
   cancelled: { label: "Annulée", icon: "cancel", color: "bg-red-100 text-red-800" },
   refunded: { label: "Remboursée", icon: "replay", color: "bg-gray-200 text-gray-700" },
+};
+
+/* Retrait chez le vendeur : états propres, sans expédition (spec §10). */
+STATUS_CONFIG.ready_for_pickup = {
+  label: "Prête à retirer",
+  icon: "storefront",
+  color: "bg-orange-100 text-orange-800",
+};
+STATUS_CONFIG.picked_up = {
+  label: "Récupérée",
+  icon: "inventory_2",
+  color: "bg-green-100 text-green-800",
 };
 
 const STEPS = ["pending", "confirmed", "shipped", "delivered"];
@@ -41,6 +58,15 @@ export default function MyOrdersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [needsSignIn, setNeedsSignIn] = useState(false);
+  /** Acceptation d'un prix de livraison proposé par le vendeur. */
+  const [quoteBusy, setQuoteBusy] = useState(null);
+  const [quoteNotice, setQuoteNotice] = useState("");
+  /** Refus d'un prix : confirmation en deux temps, motif facultatif. */
+  const [declineTarget, setDeclineTarget] = useState(null);
+  const [declineReason, setDeclineReason] = useState("");
+  /** Retrait chez le vendeur : le client saisit le code donné par le vendeur. */
+  const [pickupCodes, setPickupCodes] = useState({});
+  const [pickupBusy, setPickupBusy] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -67,6 +93,85 @@ export default function MyOrdersPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  /**
+   * Le client accepte le prix de livraison proposé : c'est SEULEMENT à ce
+   * moment que le montant entre dans le total (spec §7).
+   */
+  async function acceptDeliveryQuote(order, delivery) {
+    setQuoteBusy(`${order.id}:${delivery.sellerId}`);
+    setQuoteNotice("");
+
+    const result = await orderDeliveryQuoteAction(order.id, {
+      action: "accept",
+      sellerId: delivery.sellerId,
+    });
+
+    setQuoteBusy(null);
+
+    if (!result.ok) {
+      setQuoteNotice(result.error ?? "Acceptation impossible.");
+      return;
+    }
+
+    setQuoteNotice(
+      `Prix accepté : ${Number(result.data?.amount ?? 0).toLocaleString("fr-FR")} ${result.data?.currency ?? ""}. Il est ajouté au total de la commande.`,
+    );
+    await load();
+  }
+
+  /**
+   * Retrait chez le vendeur (spec §10) : le client confirme la remise avec le
+   * code que le vendeur lui a donné. Aucun livreur n'intervient.
+   */
+  async function confirmPickup(order) {
+    setPickupBusy(order.id);
+    setQuoteNotice("");
+
+    const result = await deliveryApiFetch(`/api/orders/${order.id}/pickup`, {
+      method: "POST",
+      body: JSON.stringify({ action: "confirm", code: (pickupCodes[order.id] ?? "").trim() }),
+    });
+
+    setPickupBusy(null);
+
+    if (!result.ok) {
+      setQuoteNotice(`${result.error} ${formatApiDetails(result.details)}`.trim());
+      return;
+    }
+
+    setPickupCodes((current) => ({ ...current, [order.id]: "" }));
+    setQuoteNotice("Retrait confirmé : votre commande est marquée comme récupérée.");
+    await load();
+  }
+
+  /**
+   * Le client refuse le prix proposé. Rien n'a été facturé : le devis repart en
+   * attente et le vendeur peut proposer un autre montant.
+   */
+  async function declineDeliveryQuote(order, delivery) {
+    const key = `${order.id}:${delivery.sellerId}`;
+    setQuoteBusy(key);
+    setQuoteNotice("");
+
+    const result = await orderDeliveryQuoteAction(order.id, {
+      action: "decline",
+      sellerId: delivery.sellerId,
+      reason: declineReason.trim() || null,
+    });
+
+    setQuoteBusy(null);
+    setDeclineTarget(null);
+    setDeclineReason("");
+
+    if (!result.ok) {
+      setQuoteNotice(result.error ?? "Refus impossible.");
+      return;
+    }
+
+    setQuoteNotice("Prix refusé : le vendeur peut vous en proposer un autre.");
+    await load();
+  }
 
   const filtered = orders.filter((order) => filter === "all" || order.status === filter);
   const totalItems = orders.reduce(
@@ -114,6 +219,13 @@ export default function MyOrdersPage() {
         {loading && (
           <div className="bg-white rounded-2xl border border-gray-100 p-8 text-center text-gray-500">
             Chargement de vos commandes…
+          </div>
+        )}
+
+        {quoteNotice && (
+          <div className="mb-4 flex items-center gap-2 text-sm text-green-700 bg-green-50 border border-green-100 rounded-xl px-4 py-2.5">
+            <span className="material-icons text-base" aria-hidden="true">check_circle</span>
+            {quoteNotice}
           </div>
         )}
 
@@ -234,6 +346,182 @@ export default function MyOrdersPage() {
                               style={{ width: `${((stepIdx + 1) / STEPS.length) * 100}%` }}
                             />
                           </div>
+                        </div>
+                      )}
+
+                      {/* Paiement à la livraison : il ne porte QUE sur les frais de
+                          livraison — le prix du produit est réglé sur IBXpress. */}
+                      {order.paymentStatus === "cod_pending" && (
+                        <p className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                          <span className="font-bold">
+                            {order.codExpectedAmount === null
+                              ? "Frais de livraison à régler au livreur à la remise."
+                              : `Frais de livraison à régler au livreur : ${formatAmount(
+                                  order.codExpectedAmount,
+                                  order.currency,
+                                )}.`}
+                          </span>{" "}
+                          Les produits sont déjà payés sur IBXpress — rien d&apos;autre à préparer.
+                        </p>
+                      )}
+                      {order.paymentStatus === "cod_collected" && (
+                        <p className="mb-5 rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-xs text-green-700">
+                          Frais de livraison encaissés par le livreur.
+                        </p>
+                      )}
+
+                      {/* Commande clôturée comme impayée (décision administrative) :
+                          on le DIT clairement — le client ne doit pas attendre une
+                          relance ni croire qu'il a payé. */}
+                      {order.paymentStatus === "written_off" && (
+                        <p className="mb-5 rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-600">
+                          <span className="font-bold">Commande clôturée comme impayée.</span> Elle
+                          n&apos;est plus à régler. Si vous contestez cette décision, écrivez au
+                          support IBXpress.
+                        </p>
+                      )}
+
+                      {/* Retrait chez le vendeur : code donné en main propre. */}
+                      {order.status === "ready_for_pickup" && (
+                        <div className="mb-5 rounded-xl border border-orange-200 bg-orange-50 p-3">
+                          <p className="text-xs font-bold text-orange-800 flex items-center gap-1.5 mb-1">
+                            <span className="material-icons text-base" aria-hidden="true">
+                              storefront
+                            </span>
+                            Commande prête à retirer
+                          </p>
+                          <p className="text-[11px] text-orange-700 mb-2">
+                            Présentez-vous chez le vendeur : il vous donnera un code à saisir ici pour
+                            confirmer que vous avez récupéré votre colis.
+                          </p>
+                          <div className="flex items-center gap-2">
+                            <input
+                              value={pickupCodes[order.id] ?? ""}
+                              onChange={(event) =>
+                                setPickupCodes((current) => ({ ...current, [order.id]: event.target.value }))
+                              }
+                              placeholder="Code de retrait"
+                              inputMode="numeric"
+                              maxLength={10}
+                              className="w-32 border border-orange-200 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-orange-400"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void confirmPickup(order)}
+                              disabled={pickupBusy === order.id}
+                              className="px-3 py-1.5 rounded-lg bg-orange-500 text-white text-[11px] font-bold hover:bg-orange-600 disabled:opacity-50"
+                            >
+                              {pickupBusy === order.id ? "…" : "J'ai récupéré ma commande"}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Livraison choisie : prix du vendeur, distance, ou « à confirmer » */}
+                      {(order.deliveries || []).length > 0 && (
+                        <div className="mb-5 rounded-xl border border-gray-100 bg-gray-50 p-3">
+                          <p className="text-xs font-bold text-gray-700 mb-2 flex items-center gap-1.5">
+                            <span className="material-icons text-base text-orange-500" aria-hidden="true">
+                              local_shipping
+                            </span>
+                            Livraison
+                          </p>
+                          {(order.deliveries || []).map((delivery) => (
+                            <div
+                              key={delivery.id}
+                              className="flex items-start justify-between gap-3 text-xs py-1"
+                            >
+                              <span className="min-w-0">
+                                <span className="block font-semibold text-gray-800">
+                                  {DELIVERY_MODE_LABELS[delivery.mode] ?? delivery.mode}
+                                </span>
+                                {delivery.distanceKm !== null && (
+                                  <span className="block text-[11px] text-gray-500">
+                                    Distance estimée : {delivery.distanceKm} km
+                                  </span>
+                                )}
+                                {delivery.status === "quote_requested" && (
+                                  <span className="block text-[11px] text-amber-600">
+                                    Prix en attente de confirmation du vendeur.
+                                  </span>
+                                )}
+                                {delivery.status === "quote_proposed" && (
+                                  <span className="block text-[11px] text-amber-700 font-semibold">
+                                    Le vendeur propose un prix : acceptez-le pour qu&apos;il soit ajouté
+                                    au total.
+                                  </span>
+                                )}
+                              </span>
+                              <span className="shrink-0 flex flex-col items-end gap-1">
+                                <span
+                                  className={`font-bold ${
+                                    delivery.amount === null ? "text-gray-400" : "text-gray-800"
+                                  }`}
+                                >
+                                  {delivery.status === "quote_proposed" && delivery.quoteAmount !== null
+                                    ? formatAmount(delivery.quoteAmount, delivery.currency)
+                                    : delivery.amount === null
+                                      ? "Sur devis"
+                                      : `${delivery.priceKind === "estimated" ? "≈ " : ""}${formatAmount(delivery.amount, delivery.currency)}`}
+                                </span>
+
+                                {delivery.status === "quote_proposed" &&
+                                  (declineTarget === `${order.id}:${delivery.sellerId}` ? (
+                                    <span className="flex items-center gap-1">
+                                      <input
+                                        value={declineReason}
+                                        onChange={(event) => setDeclineReason(event.target.value)}
+                                        placeholder="Motif (facultatif)"
+                                        maxLength={300}
+                                        className="w-28 border border-gray-200 rounded-lg px-2 py-1 text-[11px] focus:outline-none focus:ring-2 focus:ring-red-400"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => void declineDeliveryQuote(order, delivery)}
+                                        disabled={quoteBusy === `${order.id}:${delivery.sellerId}`}
+                                        className="px-2.5 py-1 rounded-lg bg-red-600 text-white text-[11px] font-bold hover:bg-red-700 disabled:opacity-50"
+                                      >
+                                        {quoteBusy === `${order.id}:${delivery.sellerId}` ? "…" : "Confirmer"}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setDeclineTarget(null);
+                                          setDeclineReason("");
+                                        }}
+                                        className="px-2 py-1 rounded-lg bg-gray-100 text-gray-600 text-[11px] font-bold hover:bg-gray-200"
+                                      >
+                                        Non
+                                      </button>
+                                    </span>
+                                  ) : (
+                                    <span className="flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => void acceptDeliveryQuote(order, delivery)}
+                                        disabled={quoteBusy === `${order.id}:${delivery.sellerId}`}
+                                        className="px-3 py-1 rounded-lg bg-orange-500 text-white text-[11px] font-bold hover:bg-orange-600 disabled:opacity-50"
+                                      >
+                                        {quoteBusy === `${order.id}:${delivery.sellerId}`
+                                          ? "…"
+                                          : `Accepter ${delivery.quoteAmount !== null ? formatAmount(delivery.quoteAmount, delivery.currency) : ""}`}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setDeclineTarget(`${order.id}:${delivery.sellerId}`);
+                                          setDeclineReason("");
+                                          setQuoteNotice("");
+                                        }}
+                                        className="px-2 py-1 rounded-lg text-red-600 text-[11px] font-bold hover:bg-red-50"
+                                      >
+                                        Refuser
+                                      </button>
+                                    </span>
+                                  ))}
+                              </span>
+                            </div>
+                          ))}
                         </div>
                       )}
 

@@ -10,6 +10,11 @@
  */
 
 import type { ValidationResult } from "../delivery/types";
+import {
+  PROMO_CODE_MAX_LENGTH,
+  isValidPromoCodeFormat,
+  normalizePromoCode,
+} from "../promos/promoService";
 
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const CURRENCY_RE = /^[A-Z]{3}$/;
@@ -25,6 +30,12 @@ export const ORDER_PAYMENT_METHODS = [
   "card",
   "cash_on_delivery",
   "bank_transfer",
+  /**
+   * Paiement par le SOLDE du portefeuille IBX : la commande est débitée
+   * immédiatement du solde disponible (fonction `wallet_charge_order`). La valeur
+   * existe aussi dans l'enum Postgres `payment_method_enum` (migration 66).
+   */
+  "wallet",
 ] as const;
 
 export type OrderPaymentMethod = (typeof ORDER_PAYMENT_METHODS)[number];
@@ -36,10 +47,16 @@ export interface OrderLineInput {
 
 export interface OrderCreateValue {
   items: OrderLineInput[];
-  addressId: string | null;
+  /** Adresse de livraison : OBLIGATOIRE (une commande sans adresse n'est pas expédiable). */
+  addressId: string;
   paymentMethod: OrderPaymentMethod | null;
   note: string | null;
   currency: string | null;
+  /**
+   * Code promo saisi par l'acheteur. Seul le CODE circule : la remise est
+   * recalculée en base par `public.create_order` (migration 47).
+   */
+  promoCode: string | null;
 }
 
 function asText(value: unknown, max: number): string | null {
@@ -135,8 +152,23 @@ export function validateOrderCreateInput(payload: unknown): ValidationResult<Ord
     return { ok: false, errors: [`Maximum ${ORDER_LIMITS.maxLines} articles différents par commande.`] };
   }
 
+  /**
+   * L'adresse de livraison est OBLIGATOIRE.
+   *
+   * Une commande sans adresse ne peut être ni expédiée ni livrée : elle reste
+   * bloquée chez le vendeur et n'apparaît jamais au livreur. On refuse donc la
+   * commande AVANT de la créer, avec un message qui explique quoi faire.
+   */
   const rawAddressId = asText(body.addressId, 64);
-  if (rawAddressId !== null && !UUID_RE.test(rawAddressId)) {
+  if (rawAddressId === null) {
+    return {
+      ok: false,
+      errors: [
+        "Adresse de livraison requise : ajoutez une adresse complète (rue, ville, pays, nom et téléphone du destinataire) avant de commander.",
+      ],
+    };
+  }
+  if (!UUID_RE.test(rawAddressId)) {
     return { ok: false, errors: ["Adresse de livraison invalide."] };
   }
 
@@ -159,6 +191,16 @@ export function validateOrderCreateInput(payload: unknown): ValidationResult<Ord
     currency = upper;
   }
 
+  // Code promo : format vérifié ici, validité réelle vérifiée en base.
+  const rawPromoCode = asText(body.promoCode, PROMO_CODE_MAX_LENGTH);
+  let promoCode: string | null = null;
+  if (rawPromoCode !== null) {
+    promoCode = normalizePromoCode(rawPromoCode);
+    if (!promoCode || !isValidPromoCodeFormat(promoCode)) {
+      return { ok: false, errors: ["Code promo invalide (lettres et chiffres uniquement)."] };
+    }
+  }
+
   return {
     ok: true,
     errors: [],
@@ -168,6 +210,7 @@ export function validateOrderCreateInput(payload: unknown): ValidationResult<Ord
       paymentMethod,
       note: asText(body.note, ORDER_LIMITS.maxNoteLength),
       currency,
+      promoCode,
     },
   };
 }

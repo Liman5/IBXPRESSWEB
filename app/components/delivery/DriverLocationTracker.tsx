@@ -17,6 +17,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { startPolling } from "../../lib/client/polling";
 import { declareDriverLocation, postDriverLocation } from "../../lib/delivery/clientApi";
 import { DELIVERY_CONFIG } from "../../lib/delivery/config";
 
@@ -186,17 +187,30 @@ export default function DriverLocationTracker({ activeMissionIds, onChanged }: P
       maximumAge: 5000,
     });
 
-    // Envoi périodique même sans déplacement (position « vivante »).
-    const interval = setInterval(() => {
-      const position = positionsRef.current;
-      if (position && !cancelled) void sendPosition(position);
-    }, DELIVERY_CONFIG.location.clientIntervalSeconds * 1000);
+    /*
+     * Envoi périodique même sans déplacement (position « vivante »).
+     *
+     * Sondage sobre : RIEN n'est envoyé tant que l'onglet est masqué (une position
+     * poussée depuis un onglet en arrière-plan n'a aucune valeur et coûte une
+     * écriture en base), et un envoi a lieu dès le retour sur l'onglet.
+     */
+    const polling = startPolling(
+      () => {
+        const position = positionsRef.current;
+        if (!position || cancelled) return undefined;
+        return sendPosition(position);
+      },
+      {
+        intervalMs: DELIVERY_CONFIG.location.clientIntervalSeconds * 1000,
+        runImmediately: false,
+      },
+    );
 
     return () => {
       cancelled = true;
       navigator.geolocation.clearWatch(watchId);
       if (retryTimer) clearTimeout(retryTimer);
-      clearInterval(interval);
+      polling.stop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [missionIds, sendPosition, declareUnavailable]);

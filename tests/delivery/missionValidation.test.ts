@@ -71,9 +71,15 @@ test("les informations de colis et de livraison sont contrôlées", () => {
     false,
   );
   assert.equal(validateMissionCreateInput({ ...VALID_CREATE, dropoff: null }).ok, false);
+  // L'adresse définie par l'acheteur est reprise telle quelle : elle doit
+  // exister, mais sa longueur n'est pas un critère (« Lomé » est acceptée).
   assert.equal(
-    validateMissionCreateInput({ ...VALID_CREATE, dropoff: { address: "ab" } }).ok,
+    validateMissionCreateInput({ ...VALID_CREATE, dropoff: { address: "" } }).ok,
     false,
+  );
+  assert.equal(
+    validateMissionCreateInput({ ...VALID_CREATE, dropoff: { address: "Lomé" } }).ok,
+    true,
   );
   assert.equal(
     validateMissionCreateInput({

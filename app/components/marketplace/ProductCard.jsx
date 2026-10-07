@@ -6,11 +6,18 @@ import StarRating from "./StarRating";
 import ProductHighlight from "./ProductHighlight";
 import DynamicBadges from "./DynamicBadges";
 import { useMarketplaceCatalog } from "../../lib/products/useMarketplaceCatalog";
+import { useDisplayCurrency } from "../../lib/useDisplayCurrency";
 
 export default function ProductCard({ product, onAddToCart }) {
   const router = useRouter();
   const [imgErr, setImgErr] = useState(false);
   const [added, setAdded] = useState(false);
+  /**
+   * Les prix du catalogue sont enregistrés en FCFA : `money` les CONVERTIT dans la
+   * devise d'affichage choisie par l'utilisateur (avant, la carte affichait la
+   * devise du produit — « 5 000 FCFA » — même après un changement de devise).
+   */
+  const { money } = useDisplayCurrency();
 
   // Vendeur résolu depuis le catalogue RÉEL (base), avec repli sur la vitrine.
   const { sellerOf } = useMarketplaceCatalog();
@@ -87,15 +94,24 @@ export default function ProductCard({ product, onAddToCart }) {
           </h3>
         </Link>
         <div className="hidden sm:block">
-          <StarRating rating={product.rating} count={product.reviewCount} size="xs" />
+          {product.reviewCount > 0 ? (
+            <StarRating rating={product.rating} count={product.reviewCount} size="xs" />
+          ) : (
+            /* Aucun avis : on l'écrit, plutôt que « 0.0 » et cinq étoiles vides. */
+            <span className="text-[10px] text-gray-400 leading-none">Aucun avis</span>
+          )}
         </div>
         <div className="flex items-baseline gap-1 sm:gap-2 flex-wrap">
-          <span className="text-xs sm:text-base font-extrabold text-gray-900">${product.price.toFixed(2)}</span>
+          {/* Prix réels du catalogue (enregistrés en FCFA) convertis dans la devise
+              d'affichage de l'utilisateur. */}
+          <span className="text-xs sm:text-base font-extrabold text-gray-900">
+            {money(product.price, product.currency)}
+          </span>
           {/* Prix barré TOUJOURS visible quand une remise existe : le vendeur peut
               vérifier d'un coup d'œil d'où vient le pourcentage affiché. */}
           {product.originalPrice > product.price && (
             <span className="text-[10px] sm:text-xs text-gray-400 line-through">
-              ${product.originalPrice.toFixed(2)}
+              {money(product.originalPrice, product.currency)}
             </span>
           )}
           {product.sold > 0 && (

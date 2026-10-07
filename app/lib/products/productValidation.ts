@@ -42,6 +42,11 @@ export interface ProductFields {
   delivery_days: number | null;
   free_shipping: boolean;
   shipping_cost: number;
+  /**
+   * Poids unitaire en kg (facultatif). Il permet d'estimer le supplément au
+   * kilo AVANT l'achat, au lieu d'annoncer un montant incomplet.
+   */
+  weight_kg: number | null;
   carousel_autoplay: boolean;
   tags: string[];
   attributes: Record<string, string>;
@@ -176,6 +181,13 @@ export function validateProductInput(payload: unknown): ProductValidation {
   const stock = optionalNumber(body.stock);
   if (stock !== null && stock < 0) errors.push("Le stock ne peut pas être négatif.");
 
+  // Poids : facultatif, mais s'il est fourni il doit être plausible — il sert
+  // à calculer le supplément au kilo de la livraison.
+  const weightKg = optionalNumber(body.weightKg ?? body.weight_kg);
+  if (weightKg !== null && (weightKg <= 0 || weightKg > 1000)) {
+    errors.push("Le poids doit être compris entre 0 et 1000 kg.");
+  }
+
   const tags = Array.isArray(body.tags)
     ? (body.tags as unknown[])
         .map((tag) => text(tag, 30))
@@ -201,6 +213,7 @@ export function validateProductInput(payload: unknown): ProductValidation {
       delivery_days: deliveryDays !== null ? Math.trunc(deliveryDays) : null,
       free_shipping: body.freeShipping === true,
       shipping_cost: shippingCost ?? 0,
+      weight_kg: weightKg === null ? null : Math.round(weightKg * 1000) / 1000,
       carousel_autoplay: body.carouselAutoplay !== false,
       tags,
       attributes: sanitizeAttributes(body.attributes),

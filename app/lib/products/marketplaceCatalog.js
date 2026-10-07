@@ -16,6 +16,7 @@ import { supabase } from "../supabaseClient";
 import { mockProducts, mockSellers } from "../mockMarketplace";
 import { indexVariantsByProduct } from "./variantIndex";
 import { resolveProductBadges } from "../badges/resolve";
+import { countryName } from "../countryNames";
 
 export const CATALOG_SOURCES = {
   DATABASE: "database",
@@ -61,6 +62,38 @@ export function indexMediaByProduct(mediaRows) {
   return map;
 }
 
+/**
+ * Regroupe les AVIS par produit : note moyenne (1 décimale) et nombre d'avis.
+ *
+ * `products.rating` et `seller_profiles.rating` ne sont écrits par aucun code de
+ * la plateforme : les seules données réelles sont dans la table `reviews` (dont
+ * la lecture est publique). Sans ce calcul, les cartes affichaient « 0.0 » et
+ * cinq étoiles vides même quand des avis existaient.
+ */
+export function indexRatingByProduct(reviewRows) {
+  const totals = new Map();
+
+  for (const row of reviewRows ?? []) {
+    const productId = String(row.product_id ?? "");
+    const value = optionalNum(row.rating);
+    if (!productId || value === null || value <= 0) continue;
+
+    const entry = totals.get(productId) ?? { sum: 0, count: 0 };
+    entry.sum += value;
+    entry.count += 1;
+    totals.set(productId, entry);
+  }
+
+  const map = new Map();
+  for (const [productId, entry] of totals) {
+    map.set(productId, {
+      rating: Math.round((entry.sum / entry.count) * 10) / 10,
+      count: entry.count,
+    });
+  }
+  return map;
+}
+
 /** Ligne `products` → forme attendue par l'interface (identique au mock). */
 export function mapProductRow(row, media = { images: [], video: null }, variants = []) {
   const price = num(row.price);
@@ -79,6 +112,8 @@ export function mapProductRow(row, media = { images: [], video: null }, variants
     title: row.name ?? "",
     price,
     originalPrice,
+    /** Devise du prix : FCFA (XOF) depuis la normalisation (migration 63). */
+    currency: row.currency ?? "XOF",
     discount,
     rating: num(row.rating),
     reviewCount: num(row.review_count),
@@ -112,16 +147,21 @@ export function mapProductRow(row, media = { images: [], video: null }, variants
   };
 }
 
-/** Ligne `seller_profiles` → forme attendue par l'interface (identique au mock). */
-export function mapSellerRow(row, productCount = 0) {
+/** Ligne `seller_profiles` → forme attendue par l'interface (identique au mock).
+ *
+ * `stats` porte les valeurs RÉELLES calculées depuis les produits et les avis
+ * (`total_sales` et `rating` de la table ne sont écrits par aucun code).
+ */
+export function mapSellerRow(row, productCount = 0, stats = {}) {
   return {
     id: String(row.id),
     name: row.shop_name ?? "Boutique IBXpress",
     logo: row.logo_url ?? "",
     banner: row.banner_url ?? "",
     verified: row.is_verified === true,
-    sales: num(row.total_sales),
-    rating: num(row.rating),
+    sales: stats.sales ?? num(row.total_sales),
+    rating: stats.rating ?? num(row.rating),
+    reviewCount: stats.reviewCount ?? 0,
     followers: 0,
     description: row.description ?? "",
     isLive: row.is_live === true,
@@ -172,7 +212,7 @@ export function applyShopSettings(seller, shop) {
     isPaused: shop.is_paused === true,
     isOnHoliday: shop.is_on_holiday === true,
     countryCode: shop.country_code ?? "TG",
-    countryName: shop.country ?? seller.country,
+    countryName: countryName(shop.country ?? seller.country),
   };
 }
 
@@ -210,7 +250,7 @@ export async function fetchCatalogFromDatabase() {
     const productIds = rows.map((row) => String(row.id));
     const sellerIds = [...new Set(rows.map((row) => String(row.seller_id)).filter(Boolean))];
 
-    const [mediaRes, sellersRes, variantsRes, badgesRes, promosRes, shopsRes] = await Promise.all([
+    const [mediaRes, sellersRes, variantsRes, badgesRes, promosRes, shopsRes, reviewsRes] = await Promise.all([
       supabase
         .from("product_media")
         .select("*")
@@ -231,6 +271,9 @@ export async function fetchCatalogFromDatabase() {
       // VITRINE du vendeur (logo, bannière, slogan, thème… définis dans
       // « Ma boutique »). Sans elle, le profil affiché était vide/incomplet.
       supabase.from("seller_shop_settings").select("*").in("seller_id", sellerIds),
+      // AVIS des acheteurs : la SEULE source réelle de notation (lecture
+      // publique). `products.rating` n'est jamais mis à jour par la plateforme.
+      supabase.from("reviews").select("product_id, rating").in("product_id", productIds),
     ]);
 
     // Médias, vendeurs et variantes sont facultatifs : une table absente ne doit
@@ -241,13 +284,32 @@ export async function fetchCatalogFromDatabase() {
     const badgeRows = badgesRes?.error ? [] : badgesRes?.data ?? [];
     const promoRows = promosRes?.error ? [] : promosRes?.data ?? [];
     const shopRows = shopsRes?.error ? [] : shopsRes?.data ?? [];
+    const reviewRows = reviewsRes?.error ? [] : reviewsRes?.data ?? [];
 
     const mediaByProduct = indexMediaByProduct(mediaRows);
     const variantsByProduct = indexVariantsByProduct(variantRows);
+    const ratingByProduct = indexRatingByProduct(reviewRows);
     const countBySeller = new Map();
     for (const row of rows) {
       const key = String(row.seller_id);
       countBySeller.set(key, (countBySeller.get(key) ?? 0) + 1);
+    }
+
+    // Ventes (unités) et note par VENDEUR : mêmes données réelles que le mobile
+    // (`products.sold` + moyenne des avis de ses produits).
+    const salesBySeller = new Map();
+    const ratingSumBySeller = new Map();
+    for (const row of rows) {
+      const key = String(row.seller_id);
+      salesBySeller.set(key, (salesBySeller.get(key) ?? 0) + num(row.sold));
+
+      const aggregate = ratingByProduct.get(String(row.id));
+      if (!aggregate) continue;
+
+      const entry = ratingSumBySeller.get(key) ?? { sum: 0, count: 0 };
+      entry.sum += aggregate.rating * aggregate.count;
+      entry.count += aggregate.count;
+      ratingSumBySeller.set(key, entry);
     }
 
     return {
@@ -284,6 +346,10 @@ export async function fetchCatalogFromDatabase() {
 
         return {
           ...mapped,
+          // Note moyenne et nombre d'avis RÉELS : calculés depuis `reviews`
+          // (la colonne `products.rating` n'est alimentée par personne).
+          rating: ratingByProduct.get(String(row.id))?.rating ?? 0,
+          reviewCount: ratingByProduct.get(String(row.id))?.count ?? 0,
           badges: resolveProductBadges({
             product: {
               id: String(row.id),
@@ -298,12 +364,21 @@ export async function fetchCatalogFromDatabase() {
           }),
         };
       }),
-      sellers: sellerRows.map((row) =>
-        applyShopSettings(
-          mapSellerRow(row, countBySeller.get(String(row.id)) ?? 0),
-          shopRows.find((shop) => String(shop.seller_id) === String(row.id)) ?? null,
-        ),
-      ),
+      sellers: sellerRows.map((row) => {
+        const sellerId = String(row.id);
+        const ratingEntry = ratingSumBySeller.get(sellerId);
+        return applyShopSettings(
+          mapSellerRow(row, countBySeller.get(sellerId) ?? 0, {
+            // Ventes (unités) et note RÉELLES : mêmes données que le mobile.
+            sales: salesBySeller.get(sellerId) ?? 0,
+            rating: ratingEntry
+              ? Math.round((ratingEntry.sum / ratingEntry.count) * 10) / 10
+              : 0,
+            reviewCount: ratingEntry ? ratingEntry.count : 0,
+          }),
+          shopRows.find((shop) => String(shop.seller_id) === sellerId) ?? null,
+        );
+      }),
       source: CATALOG_SOURCES.DATABASE,
       error: null,
     };

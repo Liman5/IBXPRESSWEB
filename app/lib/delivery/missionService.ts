@@ -28,13 +28,23 @@ import {
 } from "./constants";
 import { DELIVERY_CONFIG } from "./config";
 import { mapRateRow } from "./mappers";
-import { mapDeliveryEventRow, mapDeliveryOrderRow, toDeliveryOrderInsertRow } from "./missionMappers";
+import {
+  completeDropoffFromAddress,
+  mapDeliveryEventRow,
+  mapDeliveryOrderRow,
+  toCoordinate,
+  toDeliveryOrderInsertRow,
+  type DeliveryAddressSource,
+} from "./missionMappers";
 import {
   MISSION_ACTIONS,
   canPerformMissionAction,
   type MissionActor,
 } from "./missionPermissions";
+import { isValidPoint } from "./maps/geo";
+import type { GeoPoint } from "./maps/types";
 import { applyFreeDeliveryThreshold, computeDeliveryFee, splitDeliveryAmounts } from "./pricing";
+import { estimateTrip } from "./tripDistance";
 import type { DeliveryEvent, DeliveryOrder, DeliveryPlace } from "./types";
 import type { MissionCreateValue } from "./validation";
 import type { DbRow } from "./mappers";
@@ -143,19 +153,100 @@ export interface CreateMissionParams {
 }
 
 /** Une expédition ne peut être créée que sur une commande non expédiée. */
-const ORDER_STATUSES_ALLOWING_DELIVERY = ["pending", "confirmed"];
+export const ORDER_STATUSES_ALLOWING_DELIVERY: readonly string[] = ["pending", "confirmed"];
+
+/**
+ * États de paiement qui AUTORISENT l'expédition d'une commande.
+ *
+ * POURQUOI CETTE GARDE : rien n'empêchait d'expédier — puis de LIVRER — une
+ * commande jamais réglée. On a réellement observé des commandes `delivered` avec
+ * `payment_status = 'unpaid'` : le vendeur livrait sans être payé, et le client
+ * découvrait une dette à traiter plus tard. Au lancement, c'est intenable.
+ *
+ *   paid          → réglé (portefeuille ou partenaire) ;
+ *   cod_pending   → paiement à la livraison accordé : le livreur encaisse les frais ;
+ *   cod_collected → frais déjà encaissés par le livreur ;
+ *   cod_incident  → incident déclaré, la décision revient à l'administration.
+ */
+export const PAYMENT_STATUSES_ALLOWING_DELIVERY: readonly string[] = [
+  "paid",
+  "cod_pending",
+  "cod_collected",
+  "cod_incident",
+];
+
+/**
+ * Une commande peut-elle être expédiée au regard de son paiement ?
+ *
+ * Un état VIDE (colonne absente d'une base non migrée) ne bloque pas : l'objectif
+ * est de fermer le trou, pas de paralyser une installation en cours de mise à jour.
+ * Un état explicite `unpaid`/`pending`, en revanche, refuse l'expédition.
+ */
+export function paymentAllowsDelivery(paymentStatus: unknown): boolean {
+  const value = typeof paymentStatus === "string" ? paymentStatus.trim().toLowerCase() : "";
+  if (value.length === 0) return true;
+  return PAYMENT_STATUSES_ALLOWING_DELIVERY.includes(value);
+}
+
+/** Colonne absente (migration non appliquée) : PostgREST 204 / PostgreSQL 42703. */
+function isMissingColumnError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return (
+    error.code === "PGRST204" ||
+    error.code === "42703" ||
+    /column .* does not exist/i.test(error.message ?? "")
+  );
+}
+
+/**
+ * Adresse enregistrée par l'acheteur pour sa commande (position + pays).
+ *
+ * LECTURE SEULE, tolérante : une adresse absente, supprimée ou illisible ne doit
+ * jamais empêcher la création de l'expédition — elle prive simplement le livreur
+ * de la position exacte, ce qui est signalé dans le journal du serveur.
+ */
+async function loadDeliveryAddress(
+  supabase: ServiceClient,
+  addressId: unknown,
+): Promise<DeliveryAddressSource | null> {
+  const id = typeof addressId === "string" && addressId.length > 0 ? addressId : null;
+  if (!id) return null;
+
+  const { data, error } = await supabase
+    .from("addresses")
+    .select("lat, lng, country, formatted_address, accuracy_m")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (error) {
+    console.warn("[delivery-api] adresse de livraison illisible:", error.message);
+    return null;
+  }
+  if (!data) return null;
+
+  return {
+    lat: toCoordinate(data.lat),
+    lng: toCoordinate(data.lng),
+    country: typeof data.country === "string" ? data.country : null,
+    formattedAddress:
+      typeof data.formatted_address === "string" && data.formatted_address.trim().length > 0
+        ? data.formatted_address
+        : null,
+    accuracyM: toCoordinate(data.accuracy_m),
+  };
+}
 
 export async function createMission(
   supabase: ServiceClient,
   params: CreateMissionParams,
 ): Promise<DeliveryOrder> {
   const { actorType, actorId, isAdmin, input } = params;
-  const { dropoff } = input;
+  const { dropoff: requestedDropoff } = input;
 
   /* 1. La commande doit exister et l'appelant doit y être autorisé. */
   const orderRes = await supabase
     .from("orders")
-    .select("id, user_id, status")
+    .select("id, user_id, status, address_id, payment_status, payment_method")
     .eq("id", input.orderId)
     .maybeSingle();
   assertDbOk(orderRes.error, "orders");
@@ -165,6 +256,18 @@ export async function createMission(
   const orderOwnerId = String(order.user_id);
   const orderStatus = String(order.status);
 
+  /**
+   * 1bis. L'adresse de livraison appartient à l'acheteur : sa POSITION exacte
+   * (et son pays) complètent la demande quand l'appelant ne les fournit pas —
+   * sans elles, le livreur n'a ni itinéraire ni distance. Le texte de l'adresse
+   * n'est jamais réécrit, et une coordonnée explicitement transmise reste
+   * prioritaire. Une adresse illisible ne bloque jamais la création.
+   */
+  const dropoff = completeDropoffFromAddress(
+    requestedDropoff,
+    await loadDeliveryAddress(supabase, order.address_id),
+  );
+
   if (actorType === "buyer" && orderOwnerId !== actorId) {
     throw new HttpError(403, "Vous n'avez pas accès à cette commande.");
   }
@@ -172,6 +275,23 @@ export async function createMission(
     throw new HttpError(
       409,
       `Cette commande ne peut plus recevoir d'expédition (statut : ${orderStatus}).`,
+    );
+  }
+
+  /**
+   * 1ter. GARDE DE PAIEMENT (§3) : on n'expédie pas une commande non réglée.
+   *
+   * Sans ce contrôle, un vendeur pouvait livrer une commande jamais payée — le
+   * cas s'est produit. Le paiement à la livraison reste autorisé : dans ce cas le
+   * livreur encaisse les frais de livraison à la remise.
+   */
+  const orderPaymentStatus = (order as DbRow).payment_status;
+  if (!paymentAllowsDelivery(orderPaymentStatus)) {
+    throw new HttpError(
+      409,
+      "Cette commande n'est pas réglée : demandez le paiement au client avant de l'expédier. "
+        + "(Le paiement à la livraison, accordé dans une facture, l'autorise : il reste alors "
+        + "à encaisser les frais de livraison à la remise.)",
     );
   }
 
@@ -363,12 +483,34 @@ export async function createMission(
   if (!rateRow) rateRow = rates.find((row) => row.zone_id === null) ?? null;
 
   /* 8. Calcul du prix CÔTÉ SERVEUR (§3, §7, §20). */
+  /**
+   * DISTANCE vendeur → acheteur, mesurée AVANT le calcul du prix.
+   *
+   * Un tarif « base + prix/km » ne peut pas être chiffré sans elle : sans cette
+   * estimation, le vendeur qui a configuré 50 FCFA/km obtenait systématiquement
+   * « sur devis », alors que la distance est calculable depuis son point de
+   * collecte et l'adresse de livraison. Le résultat est étiqueté (« itinéraire »
+   * ou approximation à vol d'oiseau) et mémorisé sur la mission.
+   */
+  const pointCoords: GeoPoint | null =
+    point.lat === null || point.lat === undefined || point.lng === null || point.lng === undefined
+      ? null
+      : { lat: Number(point.lat), lng: Number(point.lng) };
+
+  const dropoffPoint: GeoPoint | null =
+    dropoff.lat === null || dropoff.lat === undefined || dropoff.lng === null || dropoff.lng === undefined
+      ? null
+      : { lat: Number(dropoff.lat), lng: Number(dropoff.lng) };
+
+  const tripDistance = await estimateTrip(
+    pointCoords && isValidPoint(pointCoords) ? pointCoords : null,
+    dropoffPoint && isValidPoint(dropoffPoint) ? dropoffPoint : null,
+  );
+
   const pricingResult = rateRow
     ? computeDeliveryFee({
         rate: mapRateRow(rateRow),
-        // La distance réelle arrivera avec le MapsProvider (Phase 8) : tant
-        // qu'elle est inconnue, un tarif "distance" bascule en devis.
-        distanceKm: null,
+        distanceKm: tripDistance ? tripDistance.distanceKm : null,
         weightKg: input.parcel.weightKg,
         parcelValue: input.parcel.value,
       })
@@ -449,8 +591,9 @@ export async function createMission(
     pricing: {
       rateModel: pricingResult.model,
       currency: sellerCurrency,
-      distanceKm: null,
-      durationMinutes: null,
+      // Distance mesurée à la création (itinéraire ou approximation étiquetée).
+      distanceKm: tripDistance ? tripDistance.distanceKm : null,
+      durationMinutes: tripDistance ? tripDistance.durationMinutes : null,
       productAmount,
       deliveryFee,
       platformFee: split ? split.platformFee : null,
@@ -464,11 +607,31 @@ export async function createMission(
     createdBy: actorId,
   });
 
-  const inserted = await supabase
+  /**
+   * Insertion TOLÉRANTE : `dropoff_formatted_address` et `dropoff_accuracy_m`
+   * viennent de la migration 50. Sur une base qui ne l'a pas encore reçue,
+   * PostgreSQL refuse l'insertion (« column does not exist ») : on la rejoue
+   * sans ces deux colonnes plutôt que de bloquer la livraison (§14).
+   */
+  let inserted = await supabase
     .from("delivery_orders")
     .insert(insertRow)
     .select("*")
     .maybeSingle();
+
+  if (inserted.error && isMissingColumnError(inserted.error)) {
+    console.warn(
+      "[delivery-api] migration 50 absente : expédition créée sans adresse reconnue ni précision GPS.",
+    );
+    const { dropoff_formatted_address: _formatted, dropoff_accuracy_m: _accuracy, ...withoutOptional } =
+      insertRow;
+    inserted = await supabase
+      .from("delivery_orders")
+      .insert(withoutOptional)
+      .select("*")
+      .maybeSingle();
+  }
+
   assertDbOk(inserted.error, "delivery_orders");
   if (!inserted.data) throw new HttpError(500, "L'expédition n'a pas pu être créée.");
 

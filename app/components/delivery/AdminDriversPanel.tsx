@@ -20,6 +20,7 @@ import {
   type DriverDocumentType,
 } from "../../lib/delivery/driverDocuments";
 import { DRIVER_STATUS, DRIVER_STATUS_LABELS, type DriverStatus } from "../../lib/delivery/constants";
+import { DRIVER_LEVELS, getDriverLevelDefinition } from "../../lib/delivery/driverLevels";
 import type {
   AdminDriverDetailResponse,
   AdminDriversResponse,
@@ -45,6 +46,33 @@ const STATUS_FILTERS: Array<{ key: string; label: string }> = [
   { key: "expired", label: "Expirés" },
 ];
 
+/** Niveaux de vérification admis (0 à 5), comme la contrainte en base. */
+const VERIFICATION_LEVELS = [0, 1, 2, 3, 4, 5] as const;
+
+/**
+ * §9 / §11 : un livreur n'est proposé une mission que si son niveau de
+ * vérification atteint celui exigé par son niveau. Une promotion (niveau 1 → 4)
+ * sans vérification correspondante rend le livreur inéligible à TOUTES les
+ * missions : l'interface le dit AVANT d'appliquer la décision.
+ */
+function ineligibilityWarning(
+  level: number,
+  verificationLevel: number,
+): string | null {
+  const definition = getDriverLevelDefinition(level);
+  if (!definition) return null;
+  if (verificationLevel >= definition.requiredVerificationLevel) return null;
+  return `Inéligible aux missions : le niveau ${definition.level} (${definition.name}) exige une vérification ${definition.requiredVerificationLevel}, actuellement ${verificationLevel}. Ce livreur ne verra aucune mission.`;
+}
+
+/** Référence affichée : niveau de vérification exigé par chaque niveau. */
+function requiredVerificationLabel(): string {
+  return DRIVER_LEVELS.map(
+    (definition) =>
+      `N${definition.level} → vérif. ${definition.requiredVerificationLevel}`,
+  ).join(" · ");
+}
+
 export default function AdminDriversPanel() {
   const [data, setData] = useState<AdminDriversResponse | null>(null);
   const [filter, setFilter] = useState("all");
@@ -55,6 +83,7 @@ export default function AdminDriversPanel() {
   const [detail, setDetail] = useState<AdminDriverDetailResponse | null>(null);
   const [noteDraft, setNoteDraft] = useState<Record<string, string>>({});
   const [levelDraft, setLevelDraft] = useState<Record<string, string>>({});
+  const [verificationDraft, setVerificationDraft] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     setError("");
@@ -102,6 +131,17 @@ export default function AdminDriversPanel() {
     const level = levelDraft[driverId];
     if (level) payload.level = Number(level);
 
+    /**
+     * §9 : le niveau de vérification conditionne l'éligibilité aux missions
+     * (niveau 4 ⇒ vérification 3). Il est envoyé explicitement ici : sans cela,
+     * une promotion de niveau laissait `verification_level` à 0 et le livreur ne
+     * voyait plus aucune mission.
+     */
+    const verification = verificationDraft[driverId];
+    if (verification !== undefined && verification !== "") {
+      payload.verificationLevel = Number(verification);
+    }
+
     const result = await deliveryApiFetch<{ driver: unknown }>(
       `/api/delivery/admin/drivers/${driverId}`,
       { method: "PATCH", body: JSON.stringify(payload) },
@@ -114,7 +154,11 @@ export default function AdminDriversPanel() {
       return;
     }
 
+    // Les brouillons sont vidés après application : aucun risque de réappliquer
+    // plus tard un niveau ou une vérification laissés à l'écran.
     setNoteDraft((current) => ({ ...current, [driverId]: "" }));
+    setLevelDraft((current) => ({ ...current, [driverId]: "" }));
+    setVerificationDraft((current) => ({ ...current, [driverId]: "" }));
     await load();
     if (expandedId === driverId) await loadDetail(driverId);
   }
@@ -193,6 +237,14 @@ export default function AdminDriversPanel() {
         data?.drivers.map((item) => {
           const { driver } = item;
           const open = expandedId === driver.id;
+          // Aperçu AVANT décision : niveau/vérification en cours de saisie.
+          const pendingLevel = Number(levelDraft[driver.id] || "") || driver.level;
+          const pendingVerification = verificationDraft[driver.id];
+          const nextVerification =
+            pendingVerification !== undefined && pendingVerification !== ""
+              ? Number(pendingVerification)
+              : driver.verificationLevel;
+          const eligibilityWarning = ineligibilityWarning(pendingLevel, nextVerification);
           return (
             <div key={driver.id} className="bg-white rounded-2xl border border-gray-100 p-5">
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -219,6 +271,11 @@ export default function AdminDriversPanel() {
                   {driver.reviewNote && (
                     <p className="text-xs text-amber-700 mt-1">Motif : {driver.reviewNote}</p>
                   )}
+                  {eligibilityWarning && (
+                    <p className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 mt-2">
+                      {eligibilityWarning}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -233,6 +290,25 @@ export default function AdminDriversPanel() {
                     {[1, 2, 3, 4].map((level) => (
                       <option key={level} value={level}>
                         Niveau {level}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={verificationDraft[driver.id] ?? ""}
+                    onChange={(event) =>
+                      setVerificationDraft((current) => ({
+                        ...current,
+                        [driver.id]: event.target.value,
+                      }))
+                    }
+                    title={`Niveau de vérification (condition d'éligibilité des missions) — ${requiredVerificationLabel()}`}
+                    className="border border-gray-200 rounded-lg px-2 py-1.5 text-xs"
+                  >
+                    <option value="">Vérification : inchangée</option>
+                    {VERIFICATION_LEVELS.map((level) => (
+                      <option key={level} value={level}>
+                        Vérification {level}
                       </option>
                     ))}
                   </select>

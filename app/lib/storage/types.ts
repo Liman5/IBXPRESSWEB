@@ -20,6 +20,12 @@ export const STORAGE_SCOPES = {
   ORDER_PROOF: "order_proof",
   DISPUTE_FILE: "dispute_file",
   ADMIN_FILE: "admin_file",
+  /**
+   * Photo envoyée dans une conversation (acheteur ↔ vendeur).
+   * Bucket PRIVÉ : seuls les participants du fil peuvent la lire, via une URL
+   * signée demandée au serveur — jamais un lien public devinable.
+   */
+  CHAT_ATTACHMENT: "chat_attachment",
 } as const;
 
 export type StorageScope = (typeof STORAGE_SCOPES)[keyof typeof STORAGE_SCOPES];

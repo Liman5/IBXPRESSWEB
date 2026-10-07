@@ -3,6 +3,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import MainLayout from "../../components/layout/MainLayout";
+import { useDisplayCurrency } from "../../lib/useDisplayCurrency";
 
 // Full order status flow
 const ALL_STATUSES = [
@@ -32,8 +33,8 @@ const MOCK_ORDERS = [
   {
     id: "ORDER001",
     date: "2025-10-15T14:30:00Z",
-    total: 59.99,
-    currency: "USD",
+    total: 40000,
+    currency: "XOF",
     status: "in_delivery",
     sellerId: "s1",
     sellerName: "TechHub Pro",
@@ -130,6 +131,8 @@ function StatusTimeline({ order }) {
 
 export default function OrderDetailsPage() {
   const { orderId } = useParams();
+  /** Commandes enregistrées en FCFA : affichées dans la devise choisie. */
+  const { money } = useDisplayCurrency();
   const [orders, setOrders] = useState(MOCK_ORDERS);
   const [confirming, setConfirming] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
@@ -243,13 +246,13 @@ export default function OrderDetailsPage() {
                   </Link>
                   <div className="text-xs text-gray-500 mt-0.5">Quantité : {item.quantity}</div>
                 </div>
-                <span className="font-extrabold text-orange-500 shrink-0">${item.price.toFixed(2)}</span>
+                <span className="font-extrabold text-orange-500 shrink-0">{money(item.price, order.currency)}</span>
               </div>
             ))}
           </div>
           <div className="border-t border-gray-100 mt-5 pt-4 flex justify-between font-extrabold text-gray-900">
             <span>Total</span>
-            <span className="text-orange-500">${order.total.toFixed(2)}</span>
+            <span className="text-orange-500">{money(order.total, order.currency)}</span>
           </div>
         </div>
 

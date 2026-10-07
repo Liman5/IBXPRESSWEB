@@ -4,6 +4,7 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { useMarketplaceCatalog } from "../../../lib/products/useMarketplaceCatalog";
 import StarRating from "../../../components/marketplace/StarRating";
+import SkeletonCard from "../../../components/marketplace/SkeletonCard";
 import ProductCard from "../../../components/marketplace/ProductCard";
 import EmptyState from "../../../components/marketplace/EmptyState";
 import SellerActions from "../../../components/marketplace/SellerActions";
@@ -45,9 +46,39 @@ export default function VendorProfilePage() {
   const { id } = useParams();
   // SOURCE DE VÉRITÉ : la base (mêmes données que le marketplace et le mobile),
   // vitrine du vendeur incluse (logo, bannière, slogan, thème, localisation…).
-  const { products: catalogProducts, sellerOf } = useMarketplaceCatalog();
+  const { products: catalogProducts, sellerOf, loading: catalogLoading } = useMarketplaceCatalog();
   const seller = sellerOf(id) ?? null;
   const products = (catalogProducts ?? []).filter((p) => p.sellerId === id);
+
+  // Catalogue en cours de lecture : on patiente au lieu d'annoncer une boutique
+  // introuvable alors que la vitrine arrive juste après.
+  if (!seller && catalogLoading) {
+    return (
+      <div className="space-y-6" aria-busy="true" aria-live="polite">
+        {/* Squelette de la boutique : mêmes formes que le contenu final (bannière,
+            identité, grille de produits), sans aucun faux contenu. Une roue qui
+            tourne sur une page vide n'était ni claire ni soignée. */}
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+          <div className="h-32 bg-gray-100 animate-pulse" />
+          <div className="px-5 pb-5 -mt-10 flex items-end gap-4">
+            <div className="w-20 h-20 rounded-2xl bg-gray-200 border-4 border-white animate-pulse" />
+            <div className="flex-1 space-y-2 pb-1">
+              <div className="h-4 w-1/3 bg-gray-100 rounded animate-pulse" />
+              <div className="h-3 w-1/2 bg-gray-100 rounded animate-pulse" />
+            </div>
+          </div>
+        </div>
+
+        <p className="text-sm text-gray-400">Chargement de la boutique…</p>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
+          {Array.from({ length: 8 }).map((_unused, index) => (
+            <SkeletonCard key={`skeleton-${index}`} />
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   if (!seller) {
     return (
@@ -297,7 +328,14 @@ export default function VendorProfilePage() {
           </Link>
         </div>
 
-        {products.length === 0 ? (
+        {catalogLoading && products.length === 0 ? (
+          /* Catalogue en cours de lecture : cartes fantômes, jamais de démo. */
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
+            {Array.from({ length: 4 }).map((_unused, index) => (
+              <SkeletonCard key={`skeleton-${index}`} />
+            ))}
+          </div>
+        ) : products.length === 0 ? (
           <EmptyState
             icon="inventory_2"
             title="Aucun produit"

@@ -82,6 +82,72 @@ export function straightLineEstimate(
   };
 }
 
+/**
+ * Nombre maximal de points transmis à une interface : un tracé national peut
+ * contenir plusieurs milliers de points et alourdir inutilement la réponse.
+ */
+export const MAX_ROUTE_POINTS = 1200;
+
+/**
+ * Décodage d'une polyligne encodée Google (algorithme officiel, aucune
+ * dépendance). Utilisé UNIQUEMENT côté serveur : le navigateur et le mobile
+ * reçoivent des points déjà décodés et n'ont besoin d'aucune clé Google (§4).
+ */
+export function decodePolyline(encoded: string): GeoPoint[] {
+  const points: GeoPoint[] = [];
+  if (typeof encoded !== "string" || encoded.length === 0) return points;
+
+  let index = 0;
+  let lat = 0;
+  let lng = 0;
+
+  while (index < encoded.length) {
+    let result = 1;
+    let shift = 0;
+    let byte = 0;
+
+    do {
+      byte = encoded.charCodeAt(index++) - 63 - 1;
+      result += byte << shift;
+      shift += 5;
+    } while (byte >= 0x1f && index < encoded.length);
+    lat += result & 1 ? ~(result >> 1) : result >> 1;
+
+    result = 1;
+    shift = 0;
+    do {
+      byte = encoded.charCodeAt(index++) - 63 - 1;
+      result += byte << shift;
+      shift += 5;
+    } while (byte >= 0x1f && index < encoded.length);
+    lng += result & 1 ? ~(result >> 1) : result >> 1;
+
+    points.push({ lat: lat * 1e-5, lng: lng * 1e-5 });
+  }
+
+  return points;
+}
+
+/**
+ * Réduit un tracé à `max` points en conservant le départ et l'arrivée.
+ * Le tracé reste fidèle à la route : seuls des points intermédiaires sont
+ * écartés, jamais remplacés par une ligne droite inventée.
+ */
+export function simplifyPoints(points: GeoPoint[], max: number = MAX_ROUTE_POINTS): GeoPoint[] {
+  if (!Array.isArray(points) || points.length <= max || max < 2) return points ?? [];
+
+  const step = (points.length - 1) / (max - 1);
+  const kept: GeoPoint[] = [];
+  for (let i = 0; i < max; i += 1) {
+    const source = points[Math.round(i * step)];
+    if (source && isValidPoint(source)) kept.push(source);
+  }
+
+  const last = points[points.length - 1];
+  if (kept.length > 0 && last && kept[kept.length - 1] !== last) kept.push(last);
+  return kept;
+}
+
 /** Libellé destiné à l'interface : jamais de chiffre présenté comme exact. */
 export function describeEstimate(estimate: RouteEstimate): string {
   if (estimate.kind === "route") {

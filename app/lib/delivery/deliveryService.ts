@@ -294,8 +294,12 @@ export async function verifyDeliveryCode(
   });
 
   if (error) {
+    // Même règle que pour la collecte : le motif SQL exact est joignable dans
+    // `details` sans exposer de message interne au client final.
     console.error("[delivery-api] verify delivery code:", error.message);
-    throw new HttpError(500, "La vérification du code de livraison n'a pas abouti.");
+    throw new HttpError(500, "La vérification du code de livraison n'a pas abouti.", {
+      sqlCode: (error as { code?: string }).code ?? null,
+    });
   }
 
   const rows = Array.isArray(data) ? data : data ? [data] : [];

@@ -3,6 +3,7 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import MainLayout from "../../components/layout/MainLayout";
+import { formatNumber } from "../../lib/formatNumber";
 
 export default function BlogPostPage() {
   const { slug } = useParams();
@@ -90,7 +91,7 @@ export default function BlogPostPage() {
           </span>
           <span className="flex items-center gap-1.5">
             <span className="material-icons text-base" aria-hidden="true">visibility</span>
-            {post.views?.toLocaleString()} lectures
+            {formatNumber(post.views)} lectures
           </span>
           <span className="flex items-center gap-1.5">
             <span className="material-icons text-base" aria-hidden="true">schedule</span>

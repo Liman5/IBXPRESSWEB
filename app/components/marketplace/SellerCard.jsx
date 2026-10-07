@@ -27,7 +27,12 @@ export default function SellerCard({ seller }) {
               <span className="text-[10px] font-semibold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded-full">Verified</span>
             )}
           </div>
-          <StarRating rating={seller.rating} size="xs" />
+          {seller.reviewCount > 0 ? (
+            <StarRating rating={seller.rating} count={seller.reviewCount} size="xs" />
+          ) : (
+            /* Aucun avis : on l'écrit, plutôt que « 0.0 » et cinq étoiles vides. */
+            <span className="text-[10px] text-gray-400">Aucun avis</span>
+          )}
           <p className="text-[11px] text-gray-500 line-clamp-2 mt-1 leading-relaxed">{seller.description}</p>
           <div className="flex items-center gap-3 mt-2 flex-wrap">
             <span className="text-[11px] text-gray-500 flex items-center gap-0.5">

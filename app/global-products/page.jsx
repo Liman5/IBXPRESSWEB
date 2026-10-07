@@ -2,11 +2,14 @@
 import { useState } from "react";
 import Link from "next/link";
 import MainLayout from "../components/layout/MainLayout";
+import { useDisplayCurrency } from "../lib/useDisplayCurrency";
 import { mockProducts } from "../lib/mockMarketplace";
 
 const GLOBAL_SOURCES = ["Tous", "AliExpress", "Amazon", "Jumia", "Cdiscount"];
 
 export default function GlobalProductsPage() {
+  /** Produits enregistrés en FCFA : affichés dans la devise choisie. */
+  const { money } = useDisplayCurrency();
   const [source, setSource] = useState("Tous");
   const [search, setSearch] = useState("");
 
@@ -83,8 +86,8 @@ export default function GlobalProductsPage() {
               <div className="p-3">
                 <div className="text-xs font-medium text-gray-700 line-clamp-2 mb-2">{p.title}</div>
                 <div className="flex items-center gap-1">
-                  <span className="text-orange-500 font-extrabold text-sm">${p.price}</span>
-                  <span className="text-gray-400 text-xs line-through">${p.originalPrice}</span>
+                  <span className="text-orange-500 font-extrabold text-sm">{money(p.price, p.currency)}</span>
+                  <span className="text-gray-400 text-xs line-through">{money(p.originalPrice, p.currency)}</span>
                 </div>
               </div>
             </Link>

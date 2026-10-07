@@ -3,11 +3,14 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import MainLayout from "../components/layout/MainLayout";
 import { useMarketplaceCatalog } from "../lib/products/useMarketplaceCatalog";
+import { useDisplayCurrency } from "../lib/useDisplayCurrency";
 
 export default function ComparePage() {
   // Catalogue RÉEL (base de données) : le comparateur utilise les mêmes produits.
   const catalog = useMarketplaceCatalog();
   const mockProducts = catalog.products;
+  /** Produits enregistrés en FCFA : comparés et affichés dans la devise choisie. */
+  const { money } = useDisplayCurrency();
 
   const [compareList, setCompareList] = useState([]);
   const [search, setSearch] = useState("");
@@ -49,7 +52,7 @@ export default function ComparePage() {
   }
 
   const specs = [
-    { label: "Prix", getValue: (p) => `$${p.price}`, highlight: (vals) => Math.min(...vals.map((v) => parseFloat(v.replace("$", ""))).filter(Number.isFinite)) },
+    { label: "Prix", getValue: (p) => money(p.price, p.currency), highlight: (vals) => Math.min(...vals.map((v) => Number(String(v).replace(/[^\d.,-]/g, "").replace(/\s/g, "").replace(",", "."))).filter(Number.isFinite)) },
     { label: "Note", getValue: (p) => `${typeof p.rating === "number" ? p.rating.toFixed(1) : "—"} / 5` },
     { label: "Avis", getValue: (p) => `${p.rating?.count || 0} avis` },
     { label: "Catégorie", getValue: (p) => p.category || "—" },
@@ -87,7 +90,7 @@ export default function ComparePage() {
                     <img src={p.images?.[0] || p.image} alt={p.title} className="w-10 h-10 rounded-lg object-cover bg-gray-50" />
                     <div>
                       <div className="text-sm font-semibold text-gray-800 line-clamp-1">{p.title}</div>
-                      <div className="text-orange-500 font-bold text-sm">${p.price}</div>
+                      <div className="text-orange-500 font-bold text-sm">{money(p.price, p.currency)}</div>
                     </div>
                     <span className="material-icons text-gray-400 ml-auto" aria-hidden="true">add</span>
                   </button>

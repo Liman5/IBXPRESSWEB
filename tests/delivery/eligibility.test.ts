@@ -7,6 +7,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  ELIGIBILITY_REASON_LABELS,
   ELIGIBILITY_REASONS,
   checkDriverEligibility,
   rankDriverCandidates,
@@ -186,5 +187,21 @@ test("la performance départage les candidats équivalents", () => {
   };
   const ranked = rankDriverCandidates([slow, good], mission());
   assert.equal(ranked[0].driverId, "bbb");
+});
+
+/**
+ * L'espace livreur affiche les motifs d'exclusion tels quels : chaque motif
+ * produit par le moteur d'éligibilité doit donc avoir un libellé, sinon
+ * l'interface montrerait un code technique au livreur.
+ */
+test("chaque motif d'éligibilité possède un libellé affichable", () => {
+  const reasons = Object.values(ELIGIBILITY_REASONS);
+  assert.ok(reasons.length > 0);
+  for (const reason of reasons) {
+    const label = ELIGIBILITY_REASON_LABELS[reason];
+    assert.equal(typeof label, "string");
+    assert.ok(label.length > 0, `libellé manquant pour ${reason}`);
+    assert.notEqual(label, reason);
+  }
 });
 

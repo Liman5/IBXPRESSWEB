@@ -7,6 +7,10 @@ import { supabase } from "../lib/supabaseClient";
 import AdminDriversPanel from "../components/delivery/AdminDriversPanel";
 import AdminPayoutsPanel from "../components/delivery/AdminPayoutsPanel";
 import AdminBannersPanel from "../components/admin/AdminBannersPanel";
+import AdminOrdersPanel from "../components/admin/AdminOrdersPanel";
+import AdminCurrencyPanel from "../components/admin/AdminCurrencyPanel";
+import AdminWalletPanel from "../components/admin/AdminWalletPanel";
+import AdminAiPanel from "../components/admin/AdminAiPanel";
 import AdminCasesPanel from "../components/delivery/AdminCasesPanel";
 import AdminPartnersPanel from "../components/delivery/AdminPartnersPanel";
 import AdminPickupPointsPanel from "../components/delivery/AdminPickupPointsPanel";
@@ -29,6 +33,9 @@ const ADMIN_SECTIONS = [
   { id: "products", icon: "inventory_2", label: "Produits" },
   { id: "orders", icon: "receipt_long", label: "Commandes" },
   { id: "payments", icon: "payments", label: "Paiements" },
+  { id: "currency", icon: "currency_exchange", label: "Devises & taux" },
+  { id: "wallet", icon: "account_balance_wallet", label: "Portefeuilles & registre" },
+  { id: "ai", icon: "smart_toy", label: "IA – Centre de contrôle" },
   { id: "sellers", icon: "store", label: "Vendeurs" },
   { id: "drivers", icon: "delivery_dining", label: "Livreurs" },
   { id: "payouts", icon: "payments", label: "Rémunérations" },
@@ -331,7 +338,66 @@ export default function AdminPage() {
             {/* POINTS RELAIS – §32 */}
             {section === "relay" && <AdminPickupPointsPanel />}
 
-            {!['overview', 'users', 'sellers', 'drivers', 'payouts', 'cases', 'partners', 'relay', 'team'].includes(section) && (
+            {/* COMMANDES DE LA PLATEFORME – §20, §30 (lecture serveur, sans RLS) */}
+            {section === "orders" && (
+              <div className="flex flex-col gap-5">
+                <div className="bg-white rounded-2xl border border-gray-100 p-6">
+                  <h2 className="font-bold text-gray-900 mb-1">Commandes de la plateforme</h2>
+                  <p className="text-xs text-gray-400">
+                    Toutes les commandes : acheteur, adresse de livraison, lignes par vendeur,
+                    expéditions et montants réels. Aucun chiffre n&apos;est simulé.
+                  </p>
+                </div>
+                <AdminOrdersPanel />
+              </div>
+            )}
+
+            {/* DEVISES & TAUX DE CONVERSION – migration 64 */}
+            {section === "currency" && (
+              <div className="flex flex-col gap-5">
+                <div className="bg-white rounded-2xl border border-gray-100 p-6">
+                  <h2 className="font-bold text-gray-900 mb-1">Devises & taux de conversion</h2>
+                  <p className="text-xs text-gray-400">
+                    Le FCFA est la devise de référence : les montants enregistrés n&apos;en
+                    changent pas. Les taux réglés ici servent à l&apos;affichage, pour tout le
+                    monde (site web et application mobile).
+                  </p>
+                </div>
+                <AdminCurrencyPanel />
+              </div>
+            )}
+
+            {/* PORTEFEUILLES & REGISTRE – migration 65 (IBX Wallet & Ledger) */}
+            {section === "wallet" && (
+              <div className="flex flex-col gap-5">
+                <div className="bg-white rounded-2xl border border-gray-100 p-6">
+                  <h2 className="font-bold text-gray-900 mb-1">Portefeuilles & registre</h2>
+                  <p className="text-xs text-gray-400">
+                    Registre en double-entrée : chaque mouvement est équilibré et ne se modifie
+                    jamais. Les soldes en découlent. Traiter un retrait, approuver un ajustement,
+                    vérifier un litige — sans jamais écrire un solde à la main.
+                  </p>
+                </div>
+                <AdminWalletPanel />
+              </div>
+            )}
+
+            {/* CENTRE DE CONTRÔLE IA – migration 77 (IBX AI Core) */}
+            {section === "ai" && (
+              <div className="flex flex-col gap-5">
+                <div className="bg-white rounded-2xl border border-gray-100 p-6">
+                  <h2 className="font-bold text-gray-900 mb-1">Centre de contrôle IA</h2>
+                  <p className="text-xs text-gray-400">
+                    Interrupteur de l&apos;IA, fonctions actives, plafonds de dépense, routage par
+                    fonction, prix des modèles et consommation réelle. Les coûts affichés sont des
+                    ESTIMATIONS, jamais des montants facturés — et un coût inconnu reste inconnu.
+                  </p>
+                </div>
+                <AdminAiPanel />
+              </div>
+            )}
+
+            {!['overview', 'users', 'sellers', 'drivers', 'payouts', 'cases', 'partners', 'relay', 'team', 'promotion', 'orders', 'currency', 'wallet', 'ai'].includes(section) && (
               <div className="flex flex-col items-center justify-center py-24 gap-4 bg-white rounded-2xl border border-gray-100">
                 <span className="material-icons text-5xl text-gray-300" aria-hidden="true">
                   {ADMIN_SECTIONS.find((s) => s.id === section)?.icon || "settings"}

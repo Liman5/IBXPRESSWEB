@@ -84,8 +84,6 @@ export async function GET(_request: Request, context: RouteContext): Promise<Res
       currency: settings?.currency ?? "XOF",
       freeDeliveryAbove: settings?.free_delivery_above ?? null,
       cashOnDelivery: settings?.accepts_cod === true,
-      requiresQuote: settings?.requires_quote === true,
-      notes: settings?.notes ?? null,
       zones: { local, national, international },
       /** Le vendeur expédie-t-il hors de son pays ? (calculé, jamais supposé) */
       shipsInternational: international.length > 0,

@@ -85,7 +85,160 @@ prisma/sql/33_addresses_position.sql        -- position GPS exacte des adresses 
 prisma/sql/34_addresses_contact.sql         -- nom et téléphone du destinataire
 prisma/sql/35_delivery_reassignment.sql     -- statut `reassignment_required` (§6)
 prisma/sql/36_delivery_reassignment_rpc.sql -- libération d'affectation + remise à disposition
+prisma/sql/37_product_media.sql             -- médias produit (galerie, vidéo)
+prisma/sql/38_product_variants.sql          -- variantes produit (taille, couleur…)
+prisma/sql/39_shop_activity.sql             -- état d'activité de la boutique (pause, vacances)
+prisma/sql/40_product_badges.sql            -- badges produit
+prisma/sql/41_seller_social.sql             -- suivi et réseaux du vendeur
+prisma/sql/42_marketplace_banners.sql       -- bannières de la place de marché
+prisma/sql/43_fix_orders_rls_recursion.sql  -- ⚠️ CORRECTIF OBLIGATOIRE : récursion RLS orders/order_items
+prisma/sql/44_fix_pickup_code_ambiguous_column.sql -- ⚠️ CORRECTIF OBLIGATOIRE : validation des codes (42702)
+prisma/sql/47_promo_code_checkout.sql       -- ⚠️ CODES PROMO : la remise est appliquée à la commande
+prisma/sql/48_fix_requeue_status_enum.sql   -- ⚠️ CORRECTIF OBLIGATOIRE : remise en pool après libération (42804)
+prisma/sql/49_driver_retake_cooldown.sql    -- délai de reprise de 24 h après refus ou libération (§6/§20.5)
+prisma/sql/60_seller_coverage_zones.sql     -- ⚠️ ZONES DE COUVERTURE : catalogue pays (presque tous les pays),
+                                            --    zone de base du vendeur, suppression des colonnes orphelines
+prisma/sql/61_delivery_cities_africa.sql    -- villes de référence des 54 pays d'Afrique (région + code de zone + position)
+prisma/sql/62_delivery_fee_cod.sql          -- ⚠️ PAIEMENT À LA LIVRAISON : les FRAIS DE LIVRAISON seulement
+prisma/sql/63_currency_normalization.sql    -- ⚠️ DEVISES : le FCFA devient la devise de référence (prix, commandes, factures)
+                                            --    + profils.preferred_currency (devise d'affichage, choisie à l'inscription)
+prisma/sql/64_currency_rates.sql            -- ⚠️ TAUX DE CHANGE : table `currency_rates` + écran Administration > Devises & taux
+                                            --    (ajustables par l'administration, suivis par le site ET le mobile)
+prisma/sql/65_wallet_ledger.sql             -- ⚠️ IBX WALLET & LEDGER : registre double-entrée append-only, soldes calculés,
+                                            --    retraits, litiges, ajustements (double approbation), webhooks PSP vérifiés,
+                                            --    rapprochement et journal. AUCUN solde n'est stocké ni modifiable.
+prisma/sql/66_wallet_payment_method.sql     -- moyen de paiement « wallet » (règlement d'une commande avec le solde)
+                                            --    ⚠️ fichier SEUL : ALTER TYPE ADD VALUE
+prisma/sql/67_wallet_sandbox.sql            -- traçabilité des paiements + MODE SIMULATION (dépôt/retrait de test,
+                                            --    plafonnés et identifiables `SIM-…`, à retirer avant la mise en service)
+                                            --    (`orders.cod_expected_amount`, le produit se règle sur IBXpress)
+prisma/sql/68_chat_invoice_declared_amount.sql -- facture libellée en FCFA mais PAYÉE dans la devise du client
+                                            --    (`declared_amount` / `declared_currency` / `declared_matches`) :
+                                            --    le serveur convertit et RECONNAÎT l'équivalence, arrondi compris
+prisma/sql/69_wallet_settings.sql           -- ⚠️ MODE SIMULATION PILOTÉ PAR L'ADMIN : table `wallet_settings`
+                                            --    (interrupteur + plafonds + commission IBXpress), réglé depuis
+                                            --    /admin > Portefeuilles & registre (plus besoin de variable serveur)
+prisma/sql/70_fix_seller_wallet_owner.sql   -- ⚠️ CORRECTIF OBLIGATOIRE : le vendeur d'une commande est une BOUTIQUE
+                                            --    (`seller_profiles.id`) alors que `wallets.owner_id` est un COMPTE
+                                            --    (`profiles.id`). Sans lui, tout paiement par le solde échoue
+                                            --    (« violates foreign key constraint wallets_owner_id_fkey »)
+prisma/sql/71_wallet_transfer.sql           -- TRANSFERT ENTRE PERSONNES : `wallet_transfer()` deplace un solde
+                                            --    disponible d'un compte vers un autre (double-entree, idempotent,
+                                            --    aucun frais ; montants en attente / en litige jamais touches)
+prisma/sql/72_courier_wallet_bridge.sql       -- PONT GAINS DE LIVRAISON ⇄ PORTEFEUILLE LIVREUR : la base crédite
+                                            --    elle-même (déclencheurs sur `delivery_payouts`), le gain passe en
+                                            --    attente puis devient retirable ; un retrait payé solde la course
+prisma/sql/75_wallet_overview_and_pin_email.sql   -- ⚠️ `wallet_overview()` (portefeuille + soldes en UN appel :
+                                            --    le portefeuille s'affiche plus vite) + CHANGEMENT DU CODE PIN PAR
+                                            --    E-MAIL : code à 6 chiffres, haché, valable 10 min, 5 essais max
+prisma/sql/74_wallet_pin.sql                 -- ⚠️ CODE PIN DU PORTEFEUILLE : hachage scrypt + sel par utilisateur,
+                                            --    verrouillage 15 min après 5 essais ; une fois activé, le code est
+                                            --    demandé à chaque retrait et chaque transfert (choix de l'utilisateur)
+prisma/sql/73_drop_unused_wallet_tables.sql     -- ⚙️ OPTIONNEL : supprime les 4 tables du registre non utilisées
+                                            --    (withdrawal_attempts, provider_accounts, provider_balances,
+                                            --    reconciliation_records — prévues pour le rapprochement futur ;
+                                            --    la 65 les recrée si besoin). Refuse de supprimer si non vides.
+prisma/sql/76_order_payment_write_off.sql     -- ⚠️ CLÔTURE DES COMMANDES IMPAYÉES : état `written_off`, motif
+                                            --    obligatoire (10 caractères), trace acteur + date. À utiliser
+                                            --    depuis Administration → Commandes. ⚠️ Exécuter en entier, mais la
+                                            --    ligne `ALTER TYPE ... ADD VALUE` doit passer SEULE si votre
+                                            --    éditeur SQL enveloppe le script dans une transaction.
+
 ```
+
+### Deux portefeuilles, deux règles (à ne pas confondre)
+
+| | Portefeuille CLIENT | Portefeuille VENDEUR (et livreur) |
+|---|---|---|
+| Sert à | recharger, payer ses commandes, recevoir un **remboursement de litige** | encaisser ses **ventes**, retirer ses gains |
+| Soldes affichés | **disponible** + **montants en litige** | disponible, **en attente** (ventes), **retrait en cours**, litiges |
+| Retrait vers l'extérieur | **JAMAIS** : l'argent reste sur IBXpress (`isWithdrawableWallet`) | oui, plafonné et vérifié (2FA, risque) |
+| Demande de retrait | refusée par le serveur (403, message explicite) | enregistrée, fonds réservés |
+
+Un compte sans boutique approuvée ne voit que le portefeuille client ; un livreur utilise
+son espace livreur et garde l'accès au portefeuille client.
+
+### ⚠️ Installation existante : exécuter `43_fix_orders_rls_recursion.sql`
+
+Sans ce fichier, `orders` et `order_items` échouent en erreur PostgreSQL **42P17**
+(« infinite recursion detected in policy ») : **le vendeur ne voit aucune commande**
+dans son tableau de bord. Le correctif remplace les deux politiques qui se
+référençaient mutuellement par des fonctions `SECURITY DEFINER`
+(`order_belongs_to_user`, `order_has_seller_line`), comme `public.is_admin()`.
+Vérification : `npx tsx scripts/_smoke-seller-rls.mts` (lecture seule).
+
+### ⚠️ Installation existante : exécuter `44_fix_pickup_code_ambiguous_column.sql`
+
+Sans ce fichier, la validation d'un code **correct** (collecte comme livraison)
+échoue en erreur PostgreSQL **42702** (« column reference "attempts" is
+ambiguous ») : l'API répond **500** et la mission reste bloquée en
+`driver_arrived_pickup`. La fonction déclarait une colonne OUT `attempts`
+(`RETURNS TABLE`) tout en écrivant `attempts = attempts + 1`. La table est
+désormais aliasée (`dc.attempts`). Le fichier `18_delivery_codes_proofs.sql` est
+corrigé à la source pour les nouvelles installations.
+Vérification : `npx tsx scripts/_verify-pickup-fix.mts <missionId>`.
+
+### ⚠️ Installation existante : exécuter `47_promo_code_checkout.sql` (codes promo)
+
+Sans ce fichier, les codes promo **ne peuvent pas réduire le total** : la table
+`orders` n'a pas de colonne de remise et `public.create_order` n'accepte aucun
+code. Le champ « Code promo » du site web était purement décoratif (un seul code
+`IBX10` en dur) et l'application mobile n'en avait pas du tout.
+
+Le fichier ajoute `orders.promo_code` / `orders.discount_amount` et remplace
+`create_order` par une version qui valide le code **en base** (`seller_promos`,
+type `coupon` : actif, non expiré, montant minimum atteint, produits du vendeur
+réellement présents dans le panier) et applique la remise au sous-total éligible.
+Seul le CODE circule depuis le client : la remise est toujours recalculée.
+
+- Aperçu du panier : `POST /api/promos/validate` (web et mobile, mêmes règles).
+- Tant que la migration n'est pas exécutée, les commandes **sans** code promo
+  continuent de fonctionner ; une commande **avec** code est refusée avec un
+  message explicite (jamais de remise silencieusement ignorée).
+- Endpoint `POST /api/orders` accepte désormais `promoCode` (facultatif).
+
+### ⚠️ Installation existante : exécuter `48_fix_requeue_status_enum.sql` (remise en pool)
+
+Un livreur qui ne peut plus assurer la collecte libère sa mission : elle doit **repartir
+immédiatement dans le pool**. La fonction `delivery_requeue_mission` déclarait
+`v_from TEXT` puis l'insérait dans `delivery_events.status_from`
+(`delivery_status_enum`) : erreur PostgreSQL **42804**, transaction annulée, mission
+laissée en `reassignment_required` avec `driver_id = NULL` — **invisible de tous les
+livreurs**, et l'échec n'était que journalisé (`console.error`).
+Le correctif type correctement la variable ; l'API remonte désormais un
+`requeueWarning` visible dans l'espace livreur.
+Vérification / réparation : `npx tsx scripts/_requeue-stuck-missions.mts` (lecture seule)
+puis `--apply` si des missions sont bloquées.
+
+### ℹ️ Règle métier : délai de reprise de 24 h (`49_driver_retake_cooldown.sql`)
+
+Règle appliquée **en base**, donc impossible à contourner depuis l'interface :
+
+| Situation | Autres livreurs | Le livreur concerné |
+|---|---|---|
+| Mission **livrée** (menée à son terme) | plus proposée (`delivered`) | plus proposée |
+| Mission **libérée** avant collecte (§6/§20.5) | proposée immédiatement | **visible**, acceptation refusée pendant 24 h |
+| Mission **refusée** (`declined`) | proposée immédiatement | **visible**, acceptation refusée pendant 24 h |
+
+- La décision vient de `public.delivery_driver_retake_blocked_until(delivery_id, driver_id)`
+  (utilisée par `delivery_accept_mission`) : elle lit `delivery_offers`
+  (`declined` → `responded_at`, `cancelled` → `released_at`) et renvoie la date limite
+  (`instant + INTERVAL '24 hours'`), ou `NULL` si elle est dépassée.
+- Lecture groupée pour l'interface : `public.delivery_driver_retake_blocks(driver_id, uuid[])`
+  → `driverMissionService.loadRetakeBlocks()` remplit `retakeBlockedUntil` sur chaque
+  mission disponible (aucune règle dupliquée en TypeScript).
+- Refus : HTTP **409** avec le code machine `RETAKE_TOO_SOON|<epoch>`, reformulé en
+  français par `app/lib/delivery/missionCooldown.ts` (« Reprise possible à partir du
+  26/09/2026 à 14:30 »).
+- Interface : la mission reste dans la liste avec la mention du délai ; la fenêtre
+  d'acceptation explique le blocage et désactive le bouton.
+- Le délai ne concerne **que le couple (mission, livreur)** : il ne bloque ni une autre
+  mission, ni un autre livreur sur la même mission.
+
+Vérification : `npx tsx scripts/_verify-retake-cooldown.mts` (lecture seule) puis
+`--probe` pour déclencher un vrai refus d'acceptation (sans écriture).
+Tests unitaires : `tests/delivery/missionCooldown.test.ts`.
+
 
 Notes :
 - `ALTER TYPE ... ADD VALUE` est isolé dans le fichier 11 : rien d'autre dans ce fichier
@@ -121,6 +274,157 @@ select public.delivery_purge_locations();  -- aligne la conservation sur DELIVER
 ```
 
 ---
+
+## 2 bis. Prix de livraison : qui décide quoi
+
+> **IBXpress ne fixe pas le prix de livraison.** Il calcule, suggère et met en relation ;
+> **le vendeur décide**, et l'acheteur voit exactement ce qui est certain et ce qui reste
+> à confirmer.
+
+| Qui | Ce qu'il fait |
+| --- | --- |
+| **Vendeur** | Configure ses zones et ses tarifs (`delivery_rates`) : forfait, tarif par zone, base + prix/km (+ prix/kg), plafonds, seuil de livraison offerte. Il choisit aussi les modes qu'il propose (livreur IBXpress, son équipe, transporteur externe, point relais, retrait). |
+| **IBXpress** | Mesure la distance entre **son point de collecte** et **l'adresse de l'acheteur**, applique SES tarifs, et propose un montant. Le calculateur de ses réglages lui montre ce que le client paiera, et compare avec le prix qu'il compte proposer. |
+| **Acheteur** | Au panier, il voit les modes que chaque vendeur a activés, avec leur prix, et il choisit. Il ne saisit jamais un montant. |
+
+### Trois formulations, jamais mélangées
+
+| Situation | Affichage |
+| --- | --- |
+| Forfait, tarif de zone, tarif partenaire | **Prix fixe : 1 500 XOF** |
+| Base + prix/km (distance mesurée) | **Livraison estimée : 1 120 XOF** — la distance est une estimation |
+| Aucun tarif exploitable, ou modèle « sur devis » | **Sur devis** — le vendeur donnera son prix |
+| Montant d'achat au-dessus du seuil | **Livraison offerte** |
+
+Un supplément au kilo n'est jamais oublié en silence : tant que le vendeur n'a pas pesé le
+colis, l'option l'annonce (« le supplément au kilo sera ajouté après pesée »).
+
+### Livraison « sur devis » : le vendeur propose, le client accepte
+
+Quand le vendeur a choisi « sur devis » (ou qu'aucun tarif ne s'applique), le
+client ne paie **jamais** un prix incertain. Le prix suit un chemin explicite :
+
+| État | Qui agit | Effet |
+| --- | --- | --- |
+| `quote_requested` | le client (à la commande) | une demande est écrite dans la conversation + notification au vendeur |
+| `quote_proposed` | le vendeur | il propose un montant ; **rien n'est facturé** |
+| `quote_confirmed` | le client (il accepte) | **c'est ici seulement** que le montant entre dans le total de la commande |
+| `quote_requested` (retour) | le client (il refuse, motif facultatif) | le devis repart en attente ; le vendeur peut proposer un autre montant — rien n'a jamais été facturé |
+
+Chaque étape laisse un message système dans le fil et prévient l'autre partie.
+Le vendeur propose depuis **ses commandes** (web : onglet Commandes ; mobile : hub
+Vendeur → Commandes) ; le client accepte depuis **ses commandes** (web
+`/my-orders`, mobile onglet Commandes).
+
+Route : `POST /api/orders/{orderId}/delivery` — `{ action: "propose", sellerId, amount }`
+(vendeur), `{ action: "accept", sellerId }` ou `{ action: "decline", sellerId, reason? }`
+(client). Le montant proposé est conservé après un refus, pour que le vendeur
+retrouve sa dernière proposition.
+
+### Poids des produits
+
+Le poids unitaire se renseigne sur la fiche produit (**facultatif**). Quand tous
+les articles d'un vendeur sont pesés, le supplément au kilo est chiffré **dès le
+panier** ; sinon l'interface annonce honnêtement « le supplément au kilo sera
+ajouté après pesée » au lieu d'afficher un montant incomplet. Le poids vit sur
+`products.weight_kg` (migration 57) et n'est jamais deviné.
+
+### Mode de livraison repris à l'expédition
+
+Quand le vendeur prépare une expédition, le mode choisi par le client est
+**pré-rempli** dans le formulaire, avec un rappel (« Le client a choisi
+“Livraison IBXpress” (1 500 XOF). Vous pouvez le modifier. »). Il n'a plus à
+retrouver l'information lui-même.
+
+### Ce qui est enregistré
+
+- `delivery_rates` : les règles du vendeur (inchangé) ;
+- `order_deliveries` (migration 56) : le **choix du client**, vendeur par vendeur, avec le
+  montant recalculé par le serveur, la distance et le détail du calcul ;
+- `orders.total_amount` : articles + livraisons **dont le prix est connu**. Une livraison
+  « sur devis » n'est jamais facturée d'office : elle est enregistrée en attente et le
+  vendeur est prévenu **dans la conversation** (il peut répondre, ou envoyer une facture).
+
+### Panier multi-vendeurs
+
+Un panier peut contenir les articles de plusieurs vendeurs : chacun a **sa** livraison
+(« 1 000 FCFA pour A, 2 000 FCFA pour B, retrait pour C »), et le total additionne les
+montants connus. Un même vendeur ne peut avoir qu'un seul mode par commande.
+
+### Routes
+
+| Méthode | Route | Rôle |
+| --- | --- | --- |
+| POST | `/api/delivery/options` | options par vendeur pour l'adresse choisie (prix recalculés en base) |
+| POST | `/api/orders` | création de la commande **avec** les modes choisis (`deliveries`) |
+
+### ⚠️ Installation existante : exécuter `56_order_deliveries.sql` (livraison choisie)
+
+Sans elle, le panier affiche les options mais **le choix n'est pas enregistré** (l'API le
+signale explicitement : « exécutez la migration 56 »). Les migrations 53 à 55 sont décrites
+dans `README_CHAT.md` (factures, paiement passif, adresse de livraison obligatoire).
+
+### ⚠️ Installation existante : exécuter `57_product_weight_and_delivery_quote.sql`
+
+Deux ajouts : le **poids des produits** (`products.weight_kg`) et l'état
+`quote_proposed` du devis de livraison. Sans elle, tout fonctionne sauf ces deux
+points (le poids n'est pas chiffré au panier, et le vendeur ne peut pas proposer
+de prix — la route le dit explicitement).
+
+### ⚠️ Installation existante : exécuter `60_seller_coverage_zones.sql` (zones + tarifs)
+
+Refonte de « Param. livraison » → **Zones de couverture et tarifs** :
+
+1. **Catalogue pays** : presque tous les pays du monde sont ajoutés à `delivery_countries`
+   (`is_active = TRUE`), avec les villes de référence des pays voisins. Sans pays au
+   catalogue, un vendeur ne peut pas déclarer livrer hors de son pays ;
+2. **Zone de base du vendeur** : `seller_delivery_settings.base_city_id` +
+   `base_zone_code` (étape 1 : « Ma zone »). Sans ces colonnes, l'enregistrement renvoie
+   un message explicite demandant la migration 60 ;
+3. **Colonnes orphelines supprimées** (l'interface ne les propose plus) :
+   `seller_delivery_settings.default_rate_model` (« Modèle de tarification par défaut »),
+   `requires_quote` (« Livraison sur devis par défaut ») et `notes` (« Note interne »).
+   Le devis reste possible : il vient du mode « Contacter le vendeur » ou du modèle de
+   tarif `quote` d'une zone.
+
+Ensuite, le vendeur coche les zones qu'il dessert et fixe leur prix : chaque ligne
+`delivery_zones` est nommée « <zone du vendeur> - <zone choisie> » (local = zones du
+catalogue de son pays, national = régions de son pays, international = pays desservis) et
+son `delivery_rates` porte le tarif (`zone` = forfait, `distance` = base + prix/km).
+Un acheteur ne se voit proposer que les zones du pays de destination.
+
+### ⚠️ Installation existante : exécuter `61_delivery_cities_africa.sql` (villes d'Afrique)
+
+Exactement la même méthode que le Togo dans `13_delivery_catalog.sql`, appliquée aux
+**54 pays d'Afrique** : **499 villes de référence**, chacune avec sa **région**
+(1er niveau administratif), son **code de zone IBXpress** (`<ISO2>-<REGION>`, ex.
+`NG-LAGOS`, `CD-HAUT-KATANGA`, `TG-MARITIME`) et sa **position approximative**
+(arrondie au centième de degré : elle sert au zonage, pas à la navigation). Les
+22 villes posées sans coordonnées par la migration 60 sont complétées.
+
+Ces lignes alimentent les listes « local » et « national » du bloc **« Zones de
+couverture et tarifs »** du vendeur : un pays sans ville ne peut recevoir aucune
+zone locale ou nationale. Le `ON CONFLICT (country_code, name)` ne complète que
+les champs vides — **aucune valeur déjà saisie n'est écrasée**.
+
+Prochaines étapes, dans cet ordre :
+1. une migration `62…` pour les autres continents (Amériques, Asie, Europe, Océanie) ;
+2. les **localités / quartiers** (ex. quartiers de Lomé), ville par ville, au fur et
+   à mesure de l'ouverture des dessertes.
+
+### ⚠️ Installation existante : exécuter `62_delivery_fee_cod.sql` (frais à la livraison)
+
+Règle produit : « payer à la livraison » = **payer les frais de livraison** à la remise.
+Le **produit** se règle sur IBXpress (paiement en ligne / facture du chat) : le livreur
+ne l'encaisse jamais.
+
+* nouvelle colonne `orders.cod_expected_amount` : le montant à encaisser par le livreur
+  (les frais de livraison), figé à la création de la commande ;
+* `cod_amount` reste le montant **réellement** encaissé (écrit par le livreur, plafonné
+  au montant attendu) ;
+* sans cette migration, le montant attendu retombe sur le total de la commande (repli
+  explicite, aucune donnée inventée) — exécutez-la pour que le livreur n'encaisse que
+  les frais.
 
 ## 3. Variables d'environnement
 
@@ -160,6 +464,12 @@ npm run build       # build de production
 - `driverLevels.ts` – reflet exact de `public.driver_levels` (source de vérité en base).
 - `stateMachine.ts` – transitions autorisées + transitions exigeant un code à usage unique.
 - `pricing.ts` – 5 modèles de tarification, `splitDeliveryAmounts` (§20), seuil de gratuité.
+- `tripDistance.ts` – distance vendeur → acheteur (Routes API, sinon estimation à vol
+  d'oiseau **étiquetée comme telle**). Un seul endroit calcule les kilomètres, avant l'achat
+  comme à la création de l'expédition.
+- `deliveryOptions.ts` – options proposées au client : prix **fixe**, **estimé** (calculé sur
+  une distance) ou **sur devis**. Aucun montant n'est inventé : sans tarif exploitable,
+  l'option reste un devis.
 - `eligibility.ts` – éligibilité (§11) et classement des candidats.
 - `validation.ts` – validation serveur ; le `sellerId` y est **injecté**, jamais lu du payload.
 - `types.ts`, `apiTypes.ts`, `mappers.ts` – typage et conversion base ⇄ domaine.
@@ -180,10 +490,13 @@ au vendeur connecté (aucune fuite d'existence).
 
 ### Interface
 
-- `app/components/delivery/SellerDeliverySettings.tsx` – orchestration, modes, couverture,
-  délais, enregistrement, bascule « mode local ».
-- `app/components/delivery/DeliveryZonesEditor.tsx` – zones desservies.
-- `app/components/delivery/DeliveryRatesEditor.tsx` – grille tarifaire (5 modèles).
+- `app/components/delivery/SellerDeliverySettings.tsx` – orchestration du panneau
+  « Param. livraison » (modes, enregistrement, bascule « mode local », outil d'estimation,
+  point de collecte).
+- `app/components/delivery/SellerCoverageEditor.tsx` – **zones de couverture et tarifs** :
+  1. « Ma zone » (pays + ville de référence du vendeur) ; 2. délais et conditions ;
+  3. zones desservies local / national / international, avec leur prix. Chaque zone
+  enregistrée s'appelle « <zone du vendeur> - <zone choisie> ».
 - `app/components/delivery/PickupPointsEditor.tsx` – point de collecte + bouton GPS.
 - `app/lib/delivery/clientApi.ts` – ajoute le jeton de session, décode l'enveloppe
   `{ ok, data }` / `{ ok, error }`.
@@ -362,6 +675,11 @@ ligne** (`SELECT ... FOR UPDATE`) : deux livreurs ne peuvent jamais obtenir la m
 
 Le livreur ne voit **jamais** une mission pour laquelle il n'est pas éligible.
 
+Cas particulier (§6/§20.5) — **délai de reprise de 24 h** : une mission que **ce** livreur a
+libérée ou refusée reste affichée dans sa liste (elle existe toujours, un autre livreur peut la
+prendre) mais son acceptation est refusée pendant 24 h. Le champ `retakeBlockedUntil` renvoyé
+par l'API porte la date limite calculée en base, et la fenêtre d'acceptation l'explique.
+
 ### Masquage avant acceptation (§12)
 
 | Visible avant acceptation | Masqué avant acceptation |
@@ -376,6 +694,9 @@ Le livreur ne voit **jamais** une mission pour laquelle il n'est pas éligible.
 Dans **une seule transaction** :
 1. verrou de la mission + contrôle du statut et de l'absence de livreur ;
 2. verrou de la fiche livreur : **approuvé**, **disponible**, niveau connu ;
+2 bis. **délai de reprise** (§6/§20.5) : refus si **ce** livreur a refusé ou libéré cette
+   mission il y a moins de 24 h — erreur `RETAKE_TOO_SOON|<epoch>` traduite en **409**
+   « Reprise possible à partir du … » ;
 3. capacité **recalculée depuis la base** (nombre de missions réellement en cours) puis
    plafonds `max_parcel_value` et `max_weight_kg` du niveau ;
 4. `waiting_for_driver → driver_assigned` (événement `DRIVER_ASSIGNED`) puis

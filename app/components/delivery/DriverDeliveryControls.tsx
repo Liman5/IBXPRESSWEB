@@ -12,7 +12,7 @@
  * Le code saisi est vérifié côté serveur ; l'interface ne décide rien.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { deliveryApiFetch, deliveryApiUpload } from "../../lib/delivery/clientApi";
 import { DELIVERY_STATUS, type DeliveryStatus } from "../../lib/delivery/constants";
@@ -124,6 +124,72 @@ export default function DriverDeliveryControls({ view, onChanged }: Props) {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
+  /**
+   * Paiement à la livraison (spec §21) : le livreur déclare ce qu'il encaisse
+   * AVANT la remise. Sans cette déclaration, le code de livraison est refusé.
+   */
+  const [cod, setCod] = useState<{
+    paymentStatus: string;
+    expectedAmount: number;
+    currency: string;
+    collectedAmount: number | null;
+    incident: string | null;
+  } | null>(null);
+  const [codAmount, setCodAmount] = useState("");
+  const [codIncident, setCodIncident] = useState("");
+  const [codMode, setCodMode] = useState<"collect" | "incident">("collect");
+
+  useEffect(() => {
+    let active = true;
+
+    void (async () => {
+      const result = await deliveryApiFetch<{ cod: typeof cod }>(
+        `/api/delivery/driver/missions/${mission.id}/cod`,
+      );
+      if (!active || !result.ok) return;
+      setCod(result.data.cod ?? null);
+      if (result.data.cod) setCodAmount(String(result.data.cod.expectedAmount));
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [mission.id]);
+
+  async function declareCod(collected: boolean) {
+    setBusy(true);
+    setError("");
+    setMessage("");
+
+    try {
+      const result = await deliveryApiFetch<{ cod: typeof cod }>(
+        `/api/delivery/driver/missions/${mission.id}/cod`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            collected,
+            amount: collected ? Number(codAmount) : null,
+            incident: collected ? null : codIncident,
+          }),
+        },
+      );
+
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+
+      setCod(result.data.cod ?? null);
+      setMessage(
+        collected
+          ? "Encaissement enregistré. Vous pouvez maintenant saisir le code du client."
+          : "Incident enregistré : la remise sera tracée sans paiement.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function progress(action: string) {
     setBusy(true);
     setError("");
@@ -186,6 +252,84 @@ export default function DriverDeliveryControls({ view, onChanged }: Props) {
         <p className={`text-[11px] mb-2 ${error ? "text-red-600" : "text-green-700"}`}>
           {error || message}
         </p>
+      )}
+
+      {/* Paiement à la livraison : à déclarer AVANT la remise (spec §21). Il ne
+          porte que sur les FRAIS DE LIVRAISON — le produit est déjà payé. */}
+      {cod && cod.paymentStatus !== "paid" && (
+        <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-2.5">
+          <p className="text-[11px] font-bold text-amber-800">
+            Frais de livraison à encaisser — {Number(cod.expectedAmount).toLocaleString("fr-FR")}{" "}
+            {cod.currency}
+          </p>
+
+          {cod.paymentStatus === "cod_collected" ? (
+            <p className="text-[11px] text-green-700 mt-1">
+              Encaissé : {Number(cod.collectedAmount ?? 0).toLocaleString("fr-FR")} {cod.currency}.
+              Saisissez maintenant le code du client.
+            </p>
+          ) : cod.incident ? (
+            <p className="text-[11px] text-red-700 mt-1">
+              Remise sans paiement déclarée — motif : {cod.incident}
+            </p>
+          ) : (
+            <div className="mt-2 space-y-2">
+              {codMode === "collect" ? (
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    value={codAmount}
+                    onChange={(event) => setCodAmount(event.target.value)}
+                    className="w-28 border border-amber-200 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void declareCod(true)}
+                    className="text-xs font-bold px-3 py-1.5 rounded-lg bg-green-600 text-white hover:bg-green-700 disabled:opacity-50"
+                  >
+                    J&apos;ai encaissé
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCodMode("incident")}
+                    className="text-[11px] font-semibold text-amber-800 underline"
+                  >
+                    Le client n&apos;a pas payé les frais
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <input
+                    value={codIncident}
+                    onChange={(event) => setCodIncident(event.target.value)}
+                    placeholder="Motif (obligatoire : le colis part sans paiement)"
+                    maxLength={500}
+                    className="w-full border border-amber-200 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={busy || codIncident.trim().length === 0}
+                      onClick={() => void declareCod(false)}
+                      className="text-xs font-bold px-3 py-1.5 rounded-lg bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
+                    >
+                      Déclarer l&apos;incident
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCodMode("collect")}
+                      className="text-[11px] font-semibold text-gray-600 underline"
+                    >
+                      Retour
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       )}
 
       <div className="flex flex-wrap gap-2">

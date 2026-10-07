@@ -1,5 +1,5 @@
 "use client";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { CATEGORIES } from "../../lib/mockMarketplace";
 
@@ -10,14 +10,54 @@ import { CATEGORIES } from "../../lib/mockMarketplace";
  *   onSelect       – (category) => void  (optional, for in-page filtering)
  *   useLinks       – boolean, if true render <Link> to /category/[slug] instead of calling onSelect
  */
-export default function CategoryBar({ activeCategory = "All", onSelect, useLinks = false }) {
+export default function CategoryBar({
+  activeCategory = "All",
+  onSelect,
+  useLinks = false,
+  /**
+   * Catégories à proposer. Par défaut, la liste officielle complète. La boutique
+   * n'y passe que celles qui contiennent des produits : une catégorie vide menait
+   * à « Aucun produit trouvé » et donnait l'impression d'un filtre cassé.
+   */
+  categories = CATEGORIES,
+}) {
   const scrollRef = useRef(null);
 
+  /**
+   * Amène la catégorie ACTIVE au milieu de la barre.
+   *
+   * On ne fait défiler QUE la piste horizontale. L'ancien code utilisait
+   * `scrollIntoView`, qui fait défiler TOUS les ancêtres défilables — la PAGE
+   * comprise. D'où le symptôme signalé : la barre semblait « repartir à sa
+   * place » et la catégorie choisie n'était plus visible.
+   */
+  function centrerActif() {
+    const piste = scrollRef.current;
+    if (!piste) return;
+    const actif = categories.find((cat) => cat.value === activeCategory);
+    if (!actif) return;
+    const puce = document.getElementById(`cat-bar-${actif.slug}`);
+    if (!puce) return;
+    const rectPiste = piste.getBoundingClientRect();
+    const rectPuce = puce.getBoundingClientRect();
+    const position = rectPuce.left - rectPiste.left + piste.scrollLeft;
+    const cible = position - piste.clientWidth / 2 + rectPuce.width / 2;
+    piste.scrollTo({ left: Math.max(0, cible), behavior: "smooth" });
+  }
+
+  // Au montage ET à chaque changement de catégorie (appui, retour, lien direct) :
+  // la catégorie sélectionnée est toujours visible, au milieu de la barre.
+  useEffect(() => {
+    const minuteur = setTimeout(centrerActif, 0);
+    return () => clearTimeout(minuteur);
+    // La dépendance utile est la catégorie : recalculer à chaque rendu serait inutile.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCategory]);
+
   const handleClick = (cat) => {
+    // Le recentrage suit le changement de catégorie (effet ci-dessus) ; en mode
+    // lien, il s'appliquera au montage de la page suivante.
     if (onSelect) onSelect(cat);
-    // Scroll clicked item into view
-    const el = document.getElementById(`cat-bar-${cat.slug}`);
-    if (el) el.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
   };
 
   return (
@@ -29,7 +69,7 @@ export default function CategoryBar({ activeCategory = "All", onSelect, useLinks
         aria-label="Catégories"
         style={{ WebkitOverflowScrolling: "touch" }}
       >
-        {CATEGORIES.map((cat) => {
+        {categories.map((cat) => {
           const isActive = activeCategory === cat.value;
 
           const inner = (
@@ -52,7 +92,7 @@ export default function CategoryBar({ activeCategory = "All", onSelect, useLinks
               <Link
                 key={cat.value}
                 id={`cat-bar-${cat.slug}`}
-                href={cat.slug === "all" ? "/dashboard" : `/category/${cat.slug}`}
+                href={`/category/${cat.slug}`}
                 onClick={() => handleClick(cat)}
                 className="flex-shrink-0"
               >

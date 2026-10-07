@@ -12,12 +12,13 @@
  * `profiles.avatar_url` (le propriétaire y a accès via la politique RLS).
  */
 
+import { getFreshAccessToken } from "../auth/accessToken";
 import { supabase } from "../supabaseClient";
 
 async function accessToken() {
   if (!supabase) return null;
-  const { data } = await supabase.auth.getSession();
-  return data?.session?.access_token ?? null;
+  // Jeton FRAIS : la photo de profil ne doit pas échouer après une veille d'onglet.
+  return getFreshAccessToken();
 }
 
 export async function fetchMyAvatar() {

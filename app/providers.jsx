@@ -1,11 +1,34 @@
 "use client";
+import { useEffect } from "react";
 import { AuthProvider } from "./lib/AuthContext";
 import { CartProvider } from "./lib/CartContext";
+import { loadCurrencyRates } from "./lib/currency";
+import { DisplayCurrencyProvider } from "./lib/useDisplayCurrency";
 
 export default function Providers({ children }) {
+  /**
+   * Taux de conversion réglés par l'administration IBXpress (migration 64).
+   *
+   * Chargés UNE fois par session, au niveau racine : tous les écrans qui affichent
+   * un prix utilisent ainsi les mêmes taux que le reste de la plateforme. En cas
+   * d'échec (hors ligne, migration non exécutée), les taux de référence du module
+   * `lib/currency` restent appliqués : l'affichage n'est jamais bloqué.
+   */
+  useEffect(() => {
+    void loadCurrencyRates();
+  }, []);
+
   return (
     <AuthProvider>
-      <CartProvider>{children}</CartProvider>
+      <CartProvider>
+        {/*
+          Devise d'AFFICHAGE : montée ici pour que TOUS les prix du site (cartes
+          produit, fiche, panier, commandes, facture du chat, portefeuille) suivent
+          la devise choisie par l'utilisateur, et se mettent à jour dès qu'il la
+          change dans ses Paramètres — sans rechargement.
+        */}
+        <DisplayCurrencyProvider>{children}</DisplayCurrencyProvider>
+      </CartProvider>
     </AuthProvider>
   );
 }

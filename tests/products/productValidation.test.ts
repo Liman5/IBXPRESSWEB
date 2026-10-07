@@ -126,3 +126,21 @@ test("le libellé d'une variante combine ses options", () => {
   assert.equal(variantLabel({}), "");
   assert.equal(variantLabel(null), "");
 });
+
+test("le poids du produit est facultatif mais contrôlé", () => {
+  const base = { name: "iPhone 12", category: "Electronics", price: 5000 };
+
+  // Facultatif : sans poids, la fiche reste valide (le poids sera null).
+  const withoutWeight = validateProductInput(base);
+  assert.equal(withoutWeight.ok, true);
+  assert.equal(withoutWeight.value?.weight_kg, null);
+
+  // Fourni : il est conservé tel quel, arrondi au gramme.
+  const withWeight = validateProductInput({ ...base, weightKg: 1.5 });
+  assert.equal(withWeight.value?.weight_kg, 1.5);
+
+  // Un poids nul ou négatif n'a pas de sens, et un poids démesuré est refusé.
+  assert.equal(validateProductInput({ ...base, weightKg: 0 }).ok, false);
+  assert.equal(validateProductInput({ ...base, weightKg: -2 }).ok, false);
+  assert.equal(validateProductInput({ ...base, weightKg: 5000 }).ok, false);
+});

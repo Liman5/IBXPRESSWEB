@@ -1,0 +1,440 @@
+/**
+ * IBXpress – Chat marketplace : validation et formatage (PUR, testable).
+ *
+ * Aucune dépendance serveur : ces fonctions sont utilisées par les routes API
+ * ET par les interfaces (aperçu de la liste, compteurs). Elles ne devinent
+ * jamais rien et n'inventent aucune donnée.
+ */
+
+import { isSafeObjectKey } from "../storage/paths";
+import { CHAT_PAYMENT_METHODS } from "./types";
+import type {
+  ChatAttachment,
+  ChatInvoice,
+  ChatInvoiceItem,
+  ChatMessage,
+  ChatMessageMetadata,
+  ChatMessageType,
+  ChatPaymentMethod,
+  ConversationPreview,
+  ConversationSummary,
+} from "./types";
+
+export const MAX_MESSAGE_LENGTH = 4000;
+export const MAX_ATTACHMENTS_PER_MESSAGE = 4;
+export const MESSAGES_PAGE_SIZE = 50;
+
+/**
+ * Types qu'un CLIENT peut envoyer.
+ *
+ * `system` et `order_reference` sont produits par le serveur (événement de
+ * commande, référence). `invoice` l'est aussi désormais : une facture est créée
+ * par le VENDEUR via sa route dédiée, où les prix sont relus dans le catalogue
+ * et les montants recalculés. Sans cela, n'importe qui pourrait fabriquer une
+ * fausse demande de paiement avec un montant libre.
+ */
+export const CLIENT_MESSAGE_TYPES: readonly ChatMessageType[] = ["text", "image"] as const;
+
+/** Bornes d'une facture : mêmes limites que le panier. */
+export const INVOICE_LIMITS = {
+  maxItems: 50,
+  maxQuantityPerLine: 99,
+  maxDescriptionLength: 300,
+} as const;
+
+export interface MessageInputValue {
+  type: ChatMessageType;
+  body: string | null;
+  metadata: ChatMessageMetadata;
+  attachments: ChatAttachment[];
+}
+
+export type ValidationResult<T> =
+  | { ok: true; errors: []; value: T }
+  | { ok: false; errors: string[]; value: null };
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function asText(value: unknown, max: number): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  return trimmed.slice(0, max);
+}
+
+/** Montant monétaire : nombre fini, positif ou nul, arrondi à 2 décimales. */
+function asAmount(value: unknown): number | null {
+  const number = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(number) || number < 0) return null;
+  return Math.round(number * 100) / 100;
+}
+
+/** Date ISO valide, ou null — jamais une date inventée. */
+function asIsoDate(value: unknown): string | null {
+  if (typeof value !== "string" || value.trim().length === 0) return null;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+/* ─────────────────────────── Pièces jointes ─────────────────────────── */
+
+export function validateAttachments(value: unknown): {
+  attachments: ChatAttachment[];
+  errors: string[];
+} {
+  const errors: string[] = [];
+  const list = Array.isArray(value) ? value : [];
+
+  if (list.length === 0) return { attachments: [], errors: ["Aucune pièce jointe."] };
+  if (list.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+    return {
+      attachments: [],
+      errors: [`${MAX_ATTACHMENTS_PER_MESSAGE} images maximum par message.`],
+    };
+  }
+
+  const attachments: ChatAttachment[] = [];
+  for (const item of list) {
+    const record = asRecord(item);
+    const objectKey = typeof record?.objectKey === "string" ? record.objectKey.trim() : "";
+    if (!isSafeObjectKey(objectKey)) {
+      errors.push("Clé de fichier invalide.");
+      continue;
+    }
+
+    const mimeType = typeof record?.mimeType === "string" ? record.mimeType.trim() : "";
+    if (!mimeType.startsWith("image/")) {
+      errors.push("Seules les images sont acceptées dans le chat.");
+      continue;
+    }
+
+    const size = Number(record?.sizeBytes);
+    if (!Number.isFinite(size) || size <= 0) {
+      errors.push("Taille de fichier invalide.");
+      continue;
+    }
+
+    attachments.push({
+      objectKey,
+      mimeType,
+      sizeBytes: Math.round(size),
+      name: asText(record?.name, 120),
+      width: Number.isFinite(Number(record?.width)) ? Math.round(Number(record?.width)) : null,
+      height: Number.isFinite(Number(record?.height)) ? Math.round(Number(record?.height)) : null,
+    });
+  }
+
+  return { attachments, errors };
+}
+
+/* ───────────────────────────── Factures ───────────────────────────── */
+
+const INVOICE_STATUSES = ["sent", "declared", "paid", "cancelled", "expired"] as const;
+
+/** Ligne de facture : quantité bornée, prix unitaire positif ou nul. */
+function validateInvoiceItems(value: unknown): { items: ChatInvoiceItem[]; errors: string[] } {
+  const errors: string[] = [];
+  const list = Array.isArray(value) ? value : [];
+  const items: ChatInvoiceItem[] = [];
+
+  if (list.length === 0) return { items, errors: [] };
+  if (list.length > INVOICE_LIMITS.maxItems) {
+    return { items, errors: [`${INVOICE_LIMITS.maxItems} lignes maximum par facture.`] };
+  }
+
+  for (const entry of list) {
+    const record = asRecord(entry);
+    if (!record) {
+      errors.push("Ligne de facture illisible.");
+      continue;
+    }
+
+    const name = asText(record.name, 200);
+    const quantity = Math.trunc(Number(record.quantity));
+    const unitPrice = asAmount(record.unit_price ?? 0);
+
+    if (!name) {
+      errors.push("Une ligne de facture n'a pas de libellé.");
+      continue;
+    }
+    if (!Number.isFinite(quantity) || quantity <= 0 || quantity > INVOICE_LIMITS.maxQuantityPerLine) {
+      errors.push(`Quantité invalide pour « ${name} » (1 à ${INVOICE_LIMITS.maxQuantityPerLine}).`);
+      continue;
+    }
+    if (unitPrice === null) {
+      errors.push(`Prix unitaire invalide pour « ${name} ».`);
+      continue;
+    }
+
+    items.push({
+      product_id: asText(record.product_id, 64),
+      name,
+      quantity,
+      unit_price: unitPrice,
+    });
+  }
+
+  return { items, errors };
+}
+
+export function validateInvoice(value: unknown): { invoice: ChatInvoice | null; errors: string[] } {
+  const record = asRecord(value);
+  if (!record) return { invoice: null, errors: ["Facture illisible."] };
+
+  const errors: string[] = [];
+
+  const currency = (typeof record.currency === "string" ? record.currency : "").trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency)) errors.push("Devise de la facture invalide (3 lettres).");
+
+  const productAmount = asAmount(record.product_amount);
+  if (productAmount === null) errors.push("Montant produit invalide.");
+
+  const deliveryFee = asAmount(record.delivery_fee ?? 0);
+  const discount = asAmount(record.discount ?? 0);
+  const additionalFee = asAmount(record.additional_fee ?? 0);
+  if (deliveryFee === null || discount === null || additionalFee === null) {
+    errors.push("Frais ou remise invalides.");
+  }
+
+  const totalAmount = asAmount(record.total_amount);
+  if (totalAmount === null) errors.push("Total de la facture invalide.");
+
+  // Cohérence arithmétique : un total incohérent est refusé (jamais corrigé en
+  // silence — l'acheteur doit voir un montant exact).
+  if (
+    productAmount !== null &&
+    deliveryFee !== null &&
+    discount !== null &&
+    additionalFee !== null &&
+    totalAmount !== null
+  ) {
+    const expected = Math.round((productAmount + deliveryFee + additionalFee - discount) * 100) / 100;
+    if (Math.abs(expected - totalAmount) > 0.01) {
+      errors.push(`Total incohérent : attendu ${expected} ${currency}, reçu ${totalAmount}.`);
+    }
+  }
+
+  const rawStatus = typeof record.status === "string" ? record.status.trim() : "sent";
+  if (!(INVOICE_STATUSES as readonly string[]).includes(rawStatus)) {
+    errors.push("Statut de facture inconnu.");
+  }
+
+  const itemsCheck = validateInvoiceItems(record.items);
+  errors.push(...itemsCheck.errors);
+
+  if (errors.length > 0) return { invoice: null, errors };
+
+  return {
+    invoice: {
+      invoice_id: asText(record.invoice_id, 60),
+      product_amount: productAmount as number,
+      delivery_fee: deliveryFee as number,
+      discount: discount as number,
+      additional_fee: additionalFee as number,
+      total_amount: totalAmount as number,
+      currency,
+      description: asText(record.description, INVOICE_LIMITS.maxDescriptionLength),
+      status: rawStatus as ChatInvoice["status"],
+      expires_at: asIsoDate(record.expires_at),
+      items: itemsCheck.items,
+      payment_method: CHAT_PAYMENT_METHODS.includes(record.payment_method as ChatPaymentMethod)
+        ? (record.payment_method as ChatPaymentMethod)
+        : null,
+      payment_note: asText(record.payment_note, 200),
+      order_id: asText(record.order_id, 64),
+    },
+    errors: [],
+  };
+}
+
+/**
+ * Calcule les montants d'une facture à partir de ses lignes.
+ *
+ * C'est LA source des montants : le vendeur choisit des produits et des
+ * quantités, jamais un prix. `product_amount` est la somme des lignes, et le
+ * total applique les frais et la remise — sans jamais devenir négatif.
+ */
+export function computeInvoiceTotals(input: {
+  items: readonly ChatInvoiceItem[];
+  deliveryFee: number;
+  additionalFee: number;
+  discount: number;
+}): { productAmount: number; totalAmount: number } {
+  const round = (value: number) => Math.round(value * 100) / 100;
+
+  const productAmount = round(
+    input.items.reduce((sum, item) => sum + item.quantity * item.unit_price, 0),
+  );
+  const fees = round(Math.max(0, input.deliveryFee) + Math.max(0, input.additionalFee));
+  const discount = round(Math.min(Math.max(0, input.discount), round(productAmount + fees)));
+
+  return { productAmount, totalAmount: round(productAmount + fees - discount) };
+}
+
+/**
+ * État affiché d'une facture : une facture `sent` dont l'échéance est passée est
+ * présentée comme expirée — sans réécrire la base au moment de l'affichage.
+ */
+export function invoiceDisplayStatus(
+  status: ChatInvoice["status"],
+  expiresAt: string | null | undefined,
+  now: Date = new Date(),
+): ChatInvoice["status"] {
+  if (status !== "sent" || !expiresAt) return status;
+  const deadline = new Date(expiresAt);
+  if (Number.isNaN(deadline.getTime())) return status;
+  return deadline.getTime() < now.getTime() ? "expired" : status;
+}
+
+/* ───────────────────────── Message entrant ───────────────────────── */
+
+/**
+ * Valide le corps d'un message envoyé par un client.
+ *
+ * `system` et `order_reference` sont REFUSÉS : ce sont des messages produits par
+ * le serveur (événement de commande, référence), jamais par un utilisateur.
+ */
+export function validateMessageInput(payload: unknown): ValidationResult<MessageInputValue> {
+  const record = asRecord(payload);
+  if (!record) return { ok: false, errors: ["Message illisible."], value: null };
+
+  const type = (typeof record.type === "string" ? record.type : "text") as ChatMessageType;
+  if (!CLIENT_MESSAGE_TYPES.includes(type)) {
+    return {
+      ok: false,
+      errors: ["Type de message non autorisé (réservé au serveur)."],
+      value: null,
+    };
+  }
+
+  const errors: string[] = [];
+  const metadata: ChatMessageMetadata = {};
+  let attachments: ChatAttachment[] = [];
+
+  const body = asText(record.body, MAX_MESSAGE_LENGTH);
+  if (typeof record.body === "string" && record.body.trim().length > MAX_MESSAGE_LENGTH) {
+    errors.push(`Message trop long (${MAX_MESSAGE_LENGTH} caractères maximum).`);
+  }
+
+  if (type === "text") {
+    if (!body) errors.push("Le message est vide.");
+  }
+
+  if (type === "image") {
+    const checked = validateAttachments(record.attachments);
+    attachments = checked.attachments;
+    errors.push(...checked.errors);
+    if (attachments.length > 0) metadata.attachments = attachments;
+  }
+
+  // `invoice` n'est pas traité ici : une facture n'est jamais construite par le
+  // client (voir `CLIENT_MESSAGE_TYPES`), mais par la route du vendeur qui relit
+  // les prix du catalogue.
+
+  if (errors.length > 0) return { ok: false, errors, value: null };
+
+  return { ok: true, errors: [], value: { type, body, metadata, attachments } };
+}
+
+/* ───────────────────────── Affichage ───────────────────────── */
+
+/** Aperçu court d'un message pour la liste des conversations. */
+export function buildMessagePreview(message: Pick<ChatMessage, "type" | "body" | "metadata">): string {
+  switch (message.type) {
+    case "image": {
+      const count = message.metadata.attachments?.length ?? 0;
+      return count > 1 ? `📷 ${count} photos` : "📷 Photo";
+    }
+    case "invoice":
+      return "🧾 Facture";
+    case "order_reference":
+      return "📦 Commande";
+    case "system":
+      return message.body ?? "Événement";
+    default: {
+      const text = (message.body ?? "").replace(/\s+/g, " ").trim();
+      return text.length > 90 ? `${text.slice(0, 89)}…` : text;
+    }
+  }
+}
+
+/**
+ * Nombre de messages non lus d'une conversation pour UN participant.
+ *
+ * `lastReadAt` null = le fil n'a jamais été ouvert : tout ce qui vient de
+ * l'autre côté est non lu.
+ */
+export function countUnread(
+  messages: readonly Pick<ChatMessage, "senderId" | "createdAt">[],
+  viewerId: string,
+  lastReadAt: string | null,
+): number {
+  const threshold = lastReadAt ? new Date(lastReadAt).getTime() : 0;
+
+  return messages.filter((message) => {
+    if (message.senderId === null || message.senderId === viewerId) return false;
+    const at = new Date(message.createdAt).getTime();
+    return Number.isFinite(at) ? at > threshold : false;
+  }).length;
+}
+
+/**
+ * Fusionne des messages reçus dans le fil affiché, SANS DOUBLON.
+ *
+ * Indispensable depuis le temps réel : un message envoyé par l'utilisateur
+ * arrive par deux chemins — la réponse de l'envoi ET l'événement Realtime (ou le
+ * rafraîchissement suivant). Sans cette fusion, le même message apparaîtrait
+ * deux fois, avec la même clé d'affichage.
+ */
+export function mergeMessages(
+  current: readonly ChatMessage[],
+  incoming: readonly ChatMessage[],
+): ChatMessage[] {
+  if (incoming.length === 0) return current as ChatMessage[];
+
+  // Les doublons internes à `incoming` sont filtrés aussi : une liste déjà
+  // abîmée est réparée au passage, pas propagée.
+  const known = new Set(current.map((message) => message.id));
+  const fresh: ChatMessage[] = [];
+
+  for (const message of incoming) {
+    if (known.has(message.id)) continue;
+    known.add(message.id);
+    fresh.push(message);
+  }
+
+  return fresh.length > 0 ? [...current, ...fresh] : (current as ChatMessage[]);
+}
+
+/**
+ * Total des messages non lus, tous fils confondus.
+ *
+ * Sert aux pastilles de l'en-tête : le chiffre affiché est la somme des
+ * compteurs calculés par le serveur, jamais un compteur local qui dériverait.
+ */
+export function totalUnread(
+  conversations: readonly Pick<ConversationSummary, "unreadCount">[],
+): number {
+  return conversations.reduce((sum, item) => {
+    const value = Number(item.unreadCount);
+    return sum + (Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0);
+  }, 0);
+}
+
+/** Aperçu complet d'une conversation à partir de son dernier message. */
+export function buildConversationPreview(
+  message: Pick<ChatMessage, "type" | "body" | "metadata" | "createdAt" | "senderId"> | null,
+  viewerId: string,
+): ConversationPreview | null {
+  if (!message) return null;
+  return {
+    type: message.type,
+    body: buildMessagePreview(message),
+    at: message.createdAt,
+    mine: message.senderId === viewerId,
+  };
+}

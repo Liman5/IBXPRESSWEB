@@ -15,6 +15,9 @@ import PaymentBadges from "../../../components/marketplace/PaymentBadges";
 import DynamicBadges from "../../../components/marketplace/DynamicBadges";
 import { useAuth } from "../../../lib/AuthContext";
 import { useMarketplaceCatalog } from "../../../lib/products/useMarketplaceCatalog";
+import { useDisplayCurrency } from "../../../lib/useDisplayCurrency";
+import { countryName } from "../../../lib/countryNames";
+import { formatNumber } from "../../../lib/formatNumber";
 
 /** Initiales d'une boutique : évite une image cassée quand le logo est absent. */
 function initialsOf(name) {
@@ -31,6 +34,12 @@ export default function ProductDetailPage() {
   const { id } = useParams();
   const router = useRouter();
   const { user } = useAuth() || {};
+  /**
+   * Prix affichés DANS LA DEVISE CHOISIE par l'utilisateur : le prix, le prix
+   * barré, l'économie et les frais de livraison sont enregistrés en FCFA et
+   * convertis ici.
+   */
+  const { money } = useDisplayCurrency();
 
   /**
    * SOURCE DE VÉRITÉ : le catalogue de la base. Un produit publié par un vendeur
@@ -157,6 +166,19 @@ export default function ProductDetailPage() {
     }
   };
 
+  // Catalogue en cours de lecture : on patiente au lieu d'afficher
+  // « Produit introuvable » alors que la fiche arrive juste après.
+  if (!product && catalog.loading) {
+    return (
+      <div className="flex flex-col items-center justify-center py-24 gap-3">
+        <span className="material-icons text-4xl text-orange-500 animate-spin" aria-hidden="true">
+          progress_activity
+        </span>
+        <p className="text-sm text-gray-500">Chargement du produit…</p>
+      </div>
+    );
+  }
+
   if (!product) {
     return (
       <EmptyState
@@ -172,6 +194,14 @@ export default function ProductDetailPage() {
   const savings = product.originalPrice > product.price
     ? (product.originalPrice - product.price).toFixed(2)
     : null;
+
+  /**
+   * Référence affichable. Le vendeur ne renseigne pas toujours de SKU : on
+   * affiche alors la MÊME référence dérivée que l'application mobile (les 8
+   * premiers caractères de l'identifiant). L'acheteur voit donc une référence
+   * identique sur le web et sur le téléphone — et non un tiret.
+   */
+  const reference = product.sku || String(product.id).slice(0, 8).toUpperCase();
 
   return (
     <div className="space-y-10">
@@ -294,9 +324,14 @@ export default function ProductDetailPage() {
 
           {/* Note et ventes */}
           <div className="flex items-center gap-3 flex-wrap">
-            <StarRating rating={product.rating} count={product.reviewCount} size="sm" />
+            {product.reviewCount > 0 ? (
+              <StarRating rating={product.rating} count={product.reviewCount} size="sm" />
+            ) : (
+              /* Aucun avis : aucune note inventée, on l'indique. */
+              <span className="text-xs text-gray-400">Aucun avis pour le moment</span>
+            )}
             <span className="text-xs text-gray-400">·</span>
-            <span className="text-xs text-gray-500 font-medium">{product.sold.toLocaleString()} vendu(s)</span>
+            <span className="text-xs text-gray-500 font-medium">{formatNumber(product.sold)} vendu(s)</span>
           </div>
 
           {/* Highlight ticker */}
@@ -360,14 +395,16 @@ export default function ProductDetailPage() {
           <div className="bg-gray-50 rounded-2xl p-4 space-y-1">
             <div className="flex items-baseline gap-3 flex-wrap">
               <span className="text-3xl font-extrabold text-gray-900">
-                ${(selectedVariant?.price ?? product.price).toFixed(2)}
+                {money(selectedVariant?.price ?? product.price, product.currency)}
               </span>
               {product.originalPrice > product.price && (
-                <span className="text-base text-gray-400 line-through">${product.originalPrice.toFixed(2)}</span>
+                <span className="text-base text-gray-400 line-through">
+                  {money(product.originalPrice, product.currency)}
+                </span>
               )}
               {savings && (
                 <span className="text-sm font-bold text-green-600 bg-green-50 px-2.5 py-1 rounded-full">
-                  Save ${savings}
+                  Économie {money(savings, product.currency)}
                 </span>
               )}
             </div>
@@ -449,7 +486,9 @@ export default function ProductDetailPage() {
                 {product.freeShipping ? (
                   <span className="text-green-600 font-semibold">Offerte</span>
                 ) : product.shippingCost > 0 ? (
-                  <span className="text-gray-600">{Number(product.shippingCost).toFixed(2)} $</span>
+                  <span className="text-gray-600">
+                    {money(product.shippingCost, product.currency)}
+                  </span>
                 ) : (
                   <span className="text-gray-600">Selon la destination (voir ci-dessous)</span>
                 )}
@@ -466,13 +505,100 @@ export default function ProductDetailPage() {
               <div className="flex items-center gap-2 text-gray-700">
                 <span className="material-icons text-blue-500 text-base" aria-hidden="true">storefront</span>
                 <span>
-                  <strong>Expédié depuis :</strong> {seller.country}
+                  <strong>Expédié depuis :</strong> {countryName(seller.country) ?? seller.country}
                 </span>
               </div>
             )}
           </div>
         </div>
       </div>
+      {/* ── Description du produit ── */}
+      <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+        <h2 className="text-sm font-bold text-gray-500 uppercase tracking-wider mb-4">
+          Description du produit
+        </h2>
+        {product.description ? (
+          <div className="prose prose-sm max-w-none text-gray-700 whitespace-pre-line leading-relaxed">
+            {product.description}
+          </div>
+        ) : (
+          <p className="text-sm text-gray-400">
+            Le vendeur n&apos;a pas encore renseigné de description pour ce produit.
+          </p>
+        )}
+
+        {/* Informations essentielles regroupées : le vendeur, les délais et la
+            disponibilité, pour que l'acheteur décide sans chercher. */}
+        <dl className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-5 text-xs">
+          <div className="bg-gray-50 rounded-xl p-3">
+            <dt className="text-gray-500 mb-0.5">Vendeur</dt>
+            <dd className="font-semibold text-gray-800">
+              {seller ? (
+                <Link href={`/dashboard/vendor/${seller.id}`} className="hover:text-orange-600">
+                  {seller.name}
+                </Link>
+              ) : (
+                "IBXpress"
+              )}
+            </dd>
+          </div>
+          <div className="bg-gray-50 rounded-xl p-3">
+            <dt className="text-gray-500 mb-0.5">Délai de livraison</dt>
+            <dd className="font-semibold text-gray-800">
+              {product.deliveryDays ? `${product.deliveryDays} jour(s)` : "À confirmer"}
+            </dd>
+          </div>
+          <div className="bg-gray-50 rounded-xl p-3">
+            <dt className="text-gray-500 mb-0.5">Frais de livraison</dt>
+            <dd className="font-semibold text-gray-800">
+              {product.freeShipping
+                ? "Offerts"
+                : product.shippingCost > 0
+                  ? money(product.shippingCost, product.currency)
+                  : "Selon la zone"}
+            </dd>
+          </div>
+          <div className="bg-gray-50 rounded-xl p-3">
+            <dt className="text-gray-500 mb-0.5">Disponibilité</dt>
+            <dd className="font-semibold text-gray-800">
+              {product.totalStock > 0 ? `${product.totalStock} en stock` : "Rupture de stock"}
+            </dd>
+          </div>
+          <div className="bg-gray-50 rounded-xl p-3">
+            <dt className="text-gray-500 mb-0.5">Catégorie</dt>
+            <dd className="font-semibold text-gray-800">
+              {product.category}
+              {product.subcategory ? ` · ${product.subcategory}` : ""}
+            </dd>
+          </div>
+          <div className="bg-gray-50 rounded-xl p-3">
+            <dt className="text-gray-500 mb-0.5">Référence</dt>
+            <dd className="font-semibold text-gray-800" title={product.sku ? "Référence du vendeur" : "Référence IBXpress (le vendeur n'a pas renseigné de SKU)"}>
+              {reference}
+            </dd>
+          </div>
+        </dl>
+
+        {/* Livraison RÉELLE du vendeur : délais, zones, international, COD… */}
+        <div className="mt-5 border-t border-gray-100 pt-4">
+          <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3">
+            Livraison proposée par le vendeur
+          </h3>
+          {seller ? (
+            <SellerDeliveryInfo sellerId={seller.id} />
+          ) : (
+            <p className="text-xs text-gray-500">
+              Les options de livraison seront précisées au moment de la commande.
+            </p>
+          )}
+        </div>
+      </section>
+
+      {/* ── Avis des acheteurs (note du produit) ── */}
+      <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+        <ProductReviews productId={product.id} />
+      </section>
+
 
       {/* ── Seller info card ── */}
       {seller && (
@@ -536,8 +662,8 @@ export default function ProductDetailPage() {
 
               {seller.rating > 0 && <StarRating rating={seller.rating} size="xs" />}
               <div className="flex gap-4 mt-2 flex-wrap text-xs text-gray-500">
-                <span><strong className="text-gray-800">{seller.sales.toLocaleString()}</strong> ventes</span>
-                <span><strong className="text-gray-800">{seller.followers.toLocaleString()}</strong> abonnés</span>
+                <span><strong className="text-gray-800">{formatNumber(seller.sales)}</strong> ventes</span>
+                <span><strong className="text-gray-800">{formatNumber(seller.followers)}</strong> abonnés</span>
                 <span><strong className="text-gray-800">{seller.productCount}</strong> produits</span>
                 {seller.responseTime && (
                   <span>Réponse : <strong className="text-gray-800">{seller.responseTime}</strong></span>
@@ -601,91 +727,6 @@ export default function ProductDetailPage() {
           )}
         </section>
       )}
-
-      {/* ── Description du produit ── */}
-      <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
-        <h2 className="text-sm font-bold text-gray-500 uppercase tracking-wider mb-4">
-          Description du produit
-        </h2>
-        {product.description ? (
-          <div className="prose prose-sm max-w-none text-gray-700 whitespace-pre-line leading-relaxed">
-            {product.description}
-          </div>
-        ) : (
-          <p className="text-sm text-gray-400">
-            Le vendeur n&apos;a pas encore renseigné de description pour ce produit.
-          </p>
-        )}
-
-        {/* Informations essentielles regroupées : le vendeur, les délais et la
-            disponibilité, pour que l'acheteur décide sans chercher. */}
-        <dl className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-5 text-xs">
-          <div className="bg-gray-50 rounded-xl p-3">
-            <dt className="text-gray-500 mb-0.5">Vendeur</dt>
-            <dd className="font-semibold text-gray-800">
-              {seller ? (
-                <Link href={`/dashboard/vendor/${seller.id}`} className="hover:text-orange-600">
-                  {seller.name}
-                </Link>
-              ) : (
-                "IBXpress"
-              )}
-            </dd>
-          </div>
-          <div className="bg-gray-50 rounded-xl p-3">
-            <dt className="text-gray-500 mb-0.5">Délai de livraison</dt>
-            <dd className="font-semibold text-gray-800">
-              {product.deliveryDays ? `${product.deliveryDays} jour(s)` : "À confirmer"}
-            </dd>
-          </div>
-          <div className="bg-gray-50 rounded-xl p-3">
-            <dt className="text-gray-500 mb-0.5">Frais de livraison</dt>
-            <dd className="font-semibold text-gray-800">
-              {product.freeShipping
-                ? "Offerts"
-                : product.shippingCost > 0
-                  ? `$${Number(product.shippingCost).toFixed(2)}`
-                  : "Selon la zone"}
-            </dd>
-          </div>
-          <div className="bg-gray-50 rounded-xl p-3">
-            <dt className="text-gray-500 mb-0.5">Disponibilité</dt>
-            <dd className="font-semibold text-gray-800">
-              {product.totalStock > 0 ? `${product.totalStock} en stock` : "Rupture de stock"}
-            </dd>
-          </div>
-          <div className="bg-gray-50 rounded-xl p-3">
-            <dt className="text-gray-500 mb-0.5">Catégorie</dt>
-            <dd className="font-semibold text-gray-800">
-              {product.category}
-              {product.subcategory ? ` · ${product.subcategory}` : ""}
-            </dd>
-          </div>
-          <div className="bg-gray-50 rounded-xl p-3">
-            <dt className="text-gray-500 mb-0.5">Référence</dt>
-            <dd className="font-semibold text-gray-800">{product.sku || "—"}</dd>
-          </div>
-        </dl>
-
-        {/* Livraison RÉELLE du vendeur : délais, zones, international, COD… */}
-        <div className="mt-5 border-t border-gray-100 pt-4">
-          <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3">
-            Livraison proposée par le vendeur
-          </h3>
-          {seller ? (
-            <SellerDeliveryInfo sellerId={seller.id} />
-          ) : (
-            <p className="text-xs text-gray-500">
-              Les options de livraison seront précisées au moment de la commande.
-            </p>
-          )}
-        </div>
-      </section>
-
-      {/* ── Avis des acheteurs (note du produit) ── */}
-      <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
-        <ProductReviews productId={product.id} />
-      </section>
 
       {/* ── PRODUITS RECOMMANDÉS : placés APRÈS toutes les autres informations ── */}
       {similar.length > 0 && (

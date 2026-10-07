@@ -27,7 +27,19 @@ function formatDateTime(value: string): string {
   });
 }
 
-export default function SellerPickupCodePanel({ missionId }: { missionId: string }) {
+export default function SellerPickupCodePanel({
+  missionId,
+  orderReference = null,
+}: {
+  missionId: string;
+  /**
+   * Référence lisible de la commande. Indispensable dès qu'un vendeur a
+   * PLUSIEURS expéditions en collecte : sans elle, il peut dicter au livreur le
+   * code d'une autre commande (le livreur reçoit alors un refus « code
+   * incorrect » alors que sa saisie est correcte).
+   */
+  orderReference?: string | null;
+}) {
   const [code, setCode] = useState<PickupCodeViewPayload | null>(null);
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
@@ -92,7 +104,10 @@ export default function SellerPickupCodePanel({ missionId }: { missionId: string
 
   return (
     <div className="border border-orange-200 bg-orange-50/50 rounded-xl px-4 py-3">
-      <p className="text-xs font-bold text-gray-800">Code de collecte à dicter au livreur</p>
+      <p className="text-xs font-bold text-gray-800">
+        Code de collecte à dicter au livreur
+        {orderReference ? ` — commande #${orderReference}` : ""}
+      </p>
 
       {consumed ? (
         <p className="text-sm text-gray-600 mt-2">

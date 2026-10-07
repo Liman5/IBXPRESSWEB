@@ -27,6 +27,7 @@ test("un panier valide est normalisé (produits + quantités uniquement)", () =>
       { productId: PRODUCT_A, quantity: 2 },
       { productId: PRODUCT_B, quantity: "3" },
     ],
+    addressId: ADDRESS,
   });
 
   assert.equal(result.ok, true);
@@ -39,6 +40,7 @@ test("un panier valide est normalisé (produits + quantités uniquement)", () =>
 test("aucun prix ni total envoyé par le client n'est repris dans la valeur validée", () => {
   const result = validateOrderCreateInput({
     items: [{ productId: PRODUCT_A, quantity: 1, unitPrice: 1, price: 1, lineTotal: 999 }],
+    addressId: ADDRESS,
     totalAmount: 1,
     total: 1,
   });
@@ -49,6 +51,30 @@ test("aucun prix ni total envoyé par le client n'est repris dans la valeur vali
   assert.equal(line.price, undefined);
   assert.equal(line.lineTotal, undefined);
   assert.equal((result.value as unknown as Record<string, unknown>).totalAmount, undefined);
+});
+
+test("le code promo est normalisé, un code mal formé est refusé", () => {
+  const ok = validateOrderCreateInput({
+    items: [{ productId: PRODUCT_A, quantity: 1 }],
+    addressId: ADDRESS,
+    promoCode: "  roger ",
+  });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.value?.promoCode, "ROGER");
+
+  // Aucun code fourni : aucune remise (jamais une valeur par défaut inventée).
+  const without = validateOrderCreateInput({
+    items: [{ productId: PRODUCT_A, quantity: 1 }],
+    addressId: ADDRESS,
+  });
+  assert.equal(without.value?.promoCode, null);
+
+  // Le format est vérifié AVANT toute requête ; la validité réelle l'est en base.
+  const bad = validateOrderCreateInput({
+    items: [{ productId: PRODUCT_A, quantity: 1 }],
+    promoCode: "RO GER!",
+  });
+  assert.equal(bad.ok, false);
 });
 
 test("un panier vide ou illisible est refusé", () => {
@@ -90,6 +116,7 @@ test("les doublons de produit sont regroupés avant le contrôle du plafond", ()
 test("le plafond de quantité par article est appliqué", () => {
   const allowed = validateOrderCreateInput({
     items: [{ productId: PRODUCT_A, quantity: ORDER_LIMITS.maxQuantityPerLine }],
+    addressId: ADDRESS,
   });
   assert.equal(allowed.ok, true);
 
@@ -145,6 +172,25 @@ test("une adresse et un moyen de paiement sont contrôlés", () => {
     validateOrderCreateInput({
       items: [{ productId: PRODUCT_A, quantity: 1 }],
       currency: "DOLLARS",
+    }).ok,
+    false,
+  );
+});
+
+test("une commande SANS adresse de livraison est refusée", () => {
+  // Sans adresse, la commande ne peut être ni expédiée ni livrée : on refuse
+  // AVANT de la créer, plutôt que de bloquer le vendeur plus tard.
+  const withoutAddress = validateOrderCreateInput({
+    items: [{ productId: PRODUCT_A, quantity: 1 }],
+  });
+
+  assert.equal(withoutAddress.ok, false);
+  assert.ok(withoutAddress.errors.some((message) => /Adresse de livraison requise/i.test(message)));
+
+  assert.equal(
+    validateOrderCreateInput({
+      items: [{ productId: PRODUCT_A, quantity: 1 }],
+      addressId: "   ",
     }).ok,
     false,
   );

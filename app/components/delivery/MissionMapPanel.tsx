@@ -1,0 +1,370 @@
+"use client";
+
+/**
+ * IBXpress – Livraison : carte de suivi d'une expédition (§4, §16, §18).
+ *
+ * PRINCIPE (phases 6 & 13) : l'itinéraire est calculé par le SERVEUR (Routes API)
+ * puis transmis DÉJÀ DÉCODÉ par `GET /api/delivery/missions/{id}/route`. Cette
+ * carte ne détient donc AUCUNE clé serveur et n'appelle jamais Google pour un
+ * calcul : elle affiche des points déjà reçus.
+ *
+ * La clé navigateur (`NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`, Maps JavaScript API) sert
+ * uniquement à dessiner la carte, avec `libraries=` vide : aucune bibliothèque
+ * Places / Directions n'est chargée (donc aucun coût supplémentaire).
+ *
+ * ROBUSTESSE (§14) : sans clé, en cas d'erreur Google, de quota atteint ou de
+ * réseau indisponible, le composant affiche un repli TEXTUEL (adresses,
+ * coordonnées, distance, lien d'itinéraire Google Maps gratuit) et ne bloque
+ * jamais le suivi de l'expédition.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { deliveryApiFetch } from "../../lib/delivery/clientApi";
+import type { MissionRouteResponse, MissionRouteView } from "../../lib/delivery/apiTypes";
+import { hasBrowserMapsApiKey, tryLoadGoogleMapsBrowser } from "../../lib/delivery/maps/browserClient";
+import type {
+  MapsBrowserMap,
+  MapsBrowserMarker,
+  MapsBrowserNamespace,
+  MapsBrowserPolyline,
+} from "../../lib/delivery/maps/browserClient";
+
+/* ─────────── Types minimaux de l'API Maps JavaScript ───────────
+ * Ils vivent dans `lib/delivery/maps/browserClient.ts` : c'est **le seul** module
+ * qui charge Maps JavaScript API côté navigateur (aucune copie locale, donc une
+ * seule clé Web et un seul `<script>` par session).
+ */
+
+/** Épingle SVG simple, sans dépendance à un sprite Google. */
+function pinIcon(color: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="40" viewBox="0 0 28 40"><path d="M14 0C6.3 0 0 6.3 0 14c0 10.5 14 26 14 26s14-15.5 14-26C28 6.3 21.7 0 14 0z" fill="${color}"/><circle cx="14" cy="14" r="5.5" fill="#FFFFFF"/></svg>`;
+  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
+}
+
+const MARKER_COLORS = {
+  pickup: "#F97316",
+  dropoff: "#16A34A",
+  driver: "#2563EB",
+} as const;
+
+const MARKER_LABELS = {
+  pickup: "Vendeur (collecte)",
+  dropoff: "Client (livraison)",
+  driver: "Livreur",
+} as const;
+
+type MarkerRole = keyof typeof MARKER_COLORS;
+
+interface MapMarker {
+  role: MarkerRole;
+  lat: number;
+  lng: number;
+  label: string;
+}
+
+/** Marqueurs réellement affichables : coordonnées connues uniquement. */
+function buildMarkers(view: MissionRouteView): MapMarker[] {
+  const markers: MapMarker[] = [];
+
+  if (view.pickup.lat !== null && view.pickup.lng !== null) {
+    markers.push({
+      role: "pickup",
+      lat: view.pickup.lat,
+      lng: view.pickup.lng,
+      label: MARKER_LABELS.pickup,
+    });
+  }
+
+  if (view.dropoff.lat !== null && view.dropoff.lng !== null) {
+    markers.push({
+      role: "dropoff",
+      lat: view.dropoff.lat,
+      lng: view.dropoff.lng,
+      label: MARKER_LABELS.dropoff,
+    });
+  }
+
+  if (view.driver) {
+    markers.push({
+      role: "driver",
+      lat: view.driver.lat,
+      lng: view.driver.lng,
+      label: view.driver.coarsened
+        ? `${MARKER_LABELS.driver} (position approximative)`
+        : MARKER_LABELS.driver,
+    });
+  }
+
+  return markers;
+}
+
+function formatSince(iso: string | null): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+}
+
+interface Props {
+  missionId: string;
+  /** Statut de l'expédition : détermine l'étape utile (vers le vendeur / le client). */
+  status?: string;
+  /** Force l'étape ; sinon elle est déduite du statut, comme sur le mobile. */
+  leg?: "pickup" | "dropoff";
+  className?: string;
+}
+
+export default function MissionMapPanel({ missionId, status = "", leg, className }: Props) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<MapsBrowserMap | null>(null);
+  const namespaceRef = useRef<MapsBrowserNamespace | null>(null);
+  const overlayRef = useRef<Array<MapsBrowserMarker | MapsBrowserPolyline>>([]);
+
+  const [view, setView] = useState<MissionRouteView | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [mapError, setMapError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  // Tant que le colis n'est pas collecté, l'itinéraire utile mène au vendeur.
+  const resolvedLeg = useMemo<"pickup" | "dropoff">(() => {
+    if (leg) return leg;
+    const collected = [
+      "picked_up",
+      "in_transit",
+      "driver_arrived_delivery",
+      "delivery_verification",
+      "delivered",
+    ];
+    return collected.includes(status) ? "dropoff" : "pickup";
+  }, [leg, status]);
+
+  // Clé **Web** uniquement (§10) : lue par `browserClient`, jamais une clé serveur.
+  const hasKey = hasBrowserMapsApiKey();
+
+  /**
+   * `withRoute=false` = rafraîchir les positions SANS recalculer d'itinéraire
+   * (aucun appel Google facturé) : c'est ce qu'utilise le rafraîchissement auto.
+   */
+  const load = useCallback(
+    async (withRoute: boolean) => {
+      setError("");
+      if (withRoute) setBusy(true);
+      try {
+        const result = await deliveryApiFetch<MissionRouteResponse>(
+          `/api/delivery/missions/${missionId}/route?leg=${resolvedLeg}&route=${withRoute ? "1" : "0"}`,
+        );
+        if (!result.ok) {
+          setError(result.error);
+          return;
+        }
+        setView(result.data.route);
+      } finally {
+        if (withRoute) setBusy(false);
+        setLoading(false);
+      }
+    },
+    [missionId, resolvedLeg],
+  );
+
+  useEffect(() => {
+    void load(true);
+  }, [load]);
+
+  /** Position recalculée : uniquement quand l'utilisateur clique. */
+  const [fitToken, setFitToken] = useState(0);
+
+  // Positions des SEULS marqueurs connus (aucune coordonnée inventée).
+  const markers = useMemo(() => (view ? buildMarkers(view) : []), [view]);
+  const path = useMemo(() => view?.route?.points ?? view?.fallback?.points ?? [], [view]);
+
+  // Création de la carte : une seule fois, dès qu'une coordonnée et une clé existent.
+  useEffect(() => {
+    if (!hasKey || mapError || mapRef.current) return;
+    if (markers.length === 0) return;
+    const element = containerRef.current;
+    if (!element) return;
+
+    let cancelled = false;
+
+    // `tryLoad…` ne lève jamais d'exception : le motif exact est affiché en clair.
+    void tryLoadGoogleMapsBrowser().then((outcome) => {
+      if (cancelled || !containerRef.current || mapRef.current) return;
+      if (!outcome.ok) {
+        setMapError(
+          `${outcome.message} Les informations de l'expédition restent disponibles ci-dessous.`,
+        );
+        return;
+      }
+      namespaceRef.current = outcome.namespace;
+      mapRef.current = new outcome.namespace.maps.Map(containerRef.current, {
+        center: { lat: markers[0].lat, lng: markers[0].lng },
+        zoom: 13,
+        mapTypeControl: false,
+        streetViewControl: false,
+        fullscreenControl: false,
+      });
+      setFitToken((token) => token + 1);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hasKey, mapError, markers]);
+
+  // Marqueurs et tracé (aucun appel Google facturé : ce sont de simples dessins).
+  useEffect(() => {
+    const map = mapRef.current;
+    const maps = namespaceRef.current?.maps;
+    if (!map || !maps) return;
+
+    overlayRef.current.forEach((item) => item.setMap(null));
+    overlayRef.current = [];
+
+    const bounds = new maps.LatLngBounds();
+
+    markers.forEach((marker) => {
+      const instance = new maps.Marker({
+        map,
+        position: { lat: marker.lat, lng: marker.lng },
+        title: marker.label,
+        icon: pinIcon(MARKER_COLORS[marker.role]),
+      });
+      overlayRef.current.push(instance);
+      bounds.extend({ lat: marker.lat, lng: marker.lng });
+    });
+
+    path.forEach((point) => bounds.extend(point));
+
+    if (path.length > 1) {
+      const routeLine = new maps.Polyline({
+        path,
+        geodesic: true,
+        strokeColor: "#F97316",
+        strokeOpacity: 0.9,
+        strokeWeight: 5,
+      });
+      routeLine.setMap(map);
+      overlayRef.current.push(routeLine);
+    }
+
+    if (markers.length > 0) map.fitBounds(bounds, 48);
+  }, [markers, path, fitToken]);
+
+  const driverSeenAt = view?.driver ? formatSince(view.driver.recordedAt) : "";
+
+  return (
+    <section
+      className={`bg-white rounded-2xl border border-gray-100 p-4 flex flex-col gap-3${
+        className ? ` ${className}` : ""
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-bold text-gray-900">Suivi de l&apos;expédition</h3>
+        <div className="flex items-center gap-2">
+          {view?.tracking && (
+            <span className="text-[11px] font-semibold text-gray-600 bg-gray-50 border border-gray-100 rounded-full px-2.5 py-1">
+              {view.tracking.label}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setFitToken((token) => token + 1)}
+            disabled={markers.length === 0}
+            className="text-[11px] font-bold text-orange-600 border border-orange-200 rounded-full px-3 py-1 hover:bg-orange-50 disabled:opacity-50"
+          >
+            Recentrer
+          </button>
+        </div>
+      </div>
+
+      {loading && <p className="text-xs text-gray-500">Chargement du suivi…</p>}
+
+      {error !== "" && (
+        <p className="text-xs text-red-700 bg-red-50 border border-red-100 rounded-xl px-3 py-2">
+          {error}
+        </p>
+      )}
+
+      {/* §14 : quota atteint, clé absente, réseau coupé… la carte tombe en repli
+          TEXTUEL et le suivi de l'expédition continue de fonctionner. */}
+      {mapError !== "" && (
+        <p className="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
+          {mapError}
+        </p>
+      )}
+
+      {markers.length > 0 && (
+        <div
+          ref={containerRef}
+          className="w-full h-64 rounded-xl overflow-hidden border border-gray-100 bg-gray-50"
+        />
+      )}
+
+      {view?.route && (
+        <p className="text-xs text-gray-600">
+          {view.route.leg === "pickup"
+            ? "Itinéraire vers le vendeur"
+            : "Itinéraire vers le client"}{" "}
+          · {view.route.distanceKm} km · {view.route.durationMinutes} min
+        </p>
+      )}
+
+      {!view?.route && view?.fallback && (
+        <p className="text-xs text-gray-500">
+          {view.fallback.label} · {view.fallback.distanceKm} km ·{" "}
+          {view.fallback.durationMinutes} min
+        </p>
+      )}
+
+      {view?.maps.configured === false && (
+        <p className="text-xs text-gray-500">{view.maps.message}</p>
+      )}
+
+      {view?.warnings?.map((warning) => (
+        <p key={warning} className="text-[11px] text-gray-500">
+          {warning}
+        </p>
+      ))}
+
+      {view && (
+        <ul className="flex flex-col gap-1 text-xs text-gray-600">
+          <li>
+            <span className="font-semibold text-gray-800">Vendeur (collecte) :</span>{" "}
+            {view.pickup.address}
+            {view.pickup.lat !== null && view.pickup.lng !== null
+              ? ` (${view.pickup.lat}, ${view.pickup.lng})`
+              : ""}
+          </li>
+          <li>
+            <span className="font-semibold text-gray-800">Client (livraison) :</span>{" "}
+            {view.dropoff.address}
+            {view.dropoff.lat !== null && view.dropoff.lng !== null
+              ? ` (${view.dropoff.lat}, ${view.dropoff.lng})`
+              : ""}
+          </li>
+          {view.driver && (
+            <li>
+              <span className="font-semibold text-gray-800">Livreur :</span>{" "}
+              {view.driver.lat}, {view.driver.lng}
+              {view.driver.coarsened ? " (position approximative)" : ""}
+              {driverSeenAt ? ` · vu à ${driverSeenAt}` : ""}
+            </li>
+          )}
+        </ul>
+      )}
+
+      {/* Seul appel Google déclenché par l'utilisateur (§13). */}
+      <button
+        type="button"
+        onClick={() => void load(true)}
+        disabled={busy}
+        className="self-start text-xs font-bold text-white bg-orange-500 rounded-xl px-4 py-2 hover:bg-orange-600 disabled:opacity-60"
+      >
+        {busy ? "Recalcul de l'itinéraire…" : "Recalculer l'itinéraire"}
+      </button>
+    </section>
+  );
+}
+

@@ -4,6 +4,7 @@ import { useState, useMemo, useEffect, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { SORT_OPTIONS, CATEGORIES } from "../lib/mockMarketplace";
+import { normalizeShopCategory } from "../lib/products/categories";
 import { useMarketplaceCatalog } from "../lib/products/useMarketplaceCatalog";
 import ProductCard from "../components/marketplace/ProductCard";
 import SkeletonCard from "../components/marketplace/SkeletonCard";
@@ -88,8 +89,14 @@ function DashboardContent() {
   };
 
   const filtered = useMemo(() => {
+    // La boutique montre TOUS les produits. Le choix d'une catégorie se fait sur
+    // la page de la catégorie (adresse dédiée) ; ici, seuls la recherche, le prix
+    // et la note restreignent la liste. La comparaison reste TOLÉRANTE : une
+    // valeur enregistrée sous une autre forme (ancienne catégorie, accents,
+    // majuscules) ne rend jamais un produit invisible.
+    const catChoisie = filters.category === "All" ? null : normalizeShopCategory(filters.category);
     let list = mockProducts.filter((p) => {
-      if (filters.category !== "All" && p.category !== filters.category) return false;
+      if (catChoisie && normalizeShopCategory(p.category) !== catChoisie) return false;
       if (filters.priceTouched && (p.price < filters.minPrice || p.price > filters.maxPrice)) {
         return false;
       }
@@ -198,11 +205,10 @@ function DashboardContent() {
         </div>
       )}
 
-      {/* ── Category bar ── */}
-      <CategoryBar
-        activeCategory={filters.category}
-        onSelect={(cat) => changeFilter("category", cat.value)}
-      />
+      {/* Boutique = TOUS les produits. La barre affiche TOUTES les catégories, et
+          chaque appui mène à la page de la catégorie (`/category/<slug>`), où le
+          même bandeau s'ouvre avec la catégorie choisie centrée. */}
+      <CategoryBar activeCategory="All" useLinks />
       {liveSellers.length > 0 && (
         <section>
           <div className="flex items-center gap-2 mb-3">
@@ -398,19 +404,29 @@ function DashboardContent() {
             </div>
 
             {loading ? (
-              <div className="grid grid-cols-3 sm:grid-cols-3 xl:grid-cols-4 gap-2 sm:gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
                 {Array.from({ length: 8 }).map((_, i) => <SkeletonCard key={i} />)}
               </div>
             ) : filtered.length === 0 ? (
               <EmptyState
                 icon="search_off"
-                title="No products found"
-                description="Try adjusting the filters or search term."
-                actionLabel="Reset filters"
+                title={
+                  filters.category === "All"
+                    ? "Aucun produit ne correspond"
+                    : `Aucun produit dans « ${filters.category} » pour l'instant`
+                }
+                description={
+                  mockProducts.length === 0
+                    ? "Aucun article n'est publié pour le moment : le catalogue se remplira dès qu'un vendeur publiera un produit."
+                    : "Le catalogue ne contient encore aucun article dans cette catégorie. Vous pouvez afficher tous les produits disponibles."
+                }
+                actionLabel={
+                  filters.category === "All" ? "Réinitialiser les filtres" : "Voir tous les produits"
+                }
                 onAction={() => setFilters(DEFAULT_FILTERS)}
               />
             ) : (
-              <div className="grid grid-cols-3 sm:grid-cols-3 xl:grid-cols-4 gap-2 sm:gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
                 {filtered.map((p) => (
                   <ProductCard key={p.id} product={p} onAddToCart={handleAddToCart} />
                 ))}
@@ -426,7 +442,7 @@ function DashboardContent() {
           <span aria-hidden="true" className="material-icons text-purple-500 text-lg">auto_awesome</span>
           <h2 className="text-base font-bold text-gray-900">Recommended for You</h2>
         </div>
-        <div className="grid grid-cols-3 sm:grid-cols-3 xl:grid-cols-6 gap-2 sm:gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-6 gap-3">
           {loading
             ? Array.from({ length: 6 }).map((_, i) => <SkeletonCard key={i} />)
             : recommended.map((p) => <ProductCard key={p.id} product={p} onAddToCart={handleAddToCart} />)}
@@ -479,7 +495,7 @@ export default function DashboardPage() {
   return (
     <Suspense
       fallback={
-        <div className="grid grid-cols-3 sm:grid-cols-3 xl:grid-cols-4 gap-2 sm:gap-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
           {Array.from({ length: 8 }).map((_, i) => (
             <SkeletonCard key={i} />
           ))}

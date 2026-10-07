@@ -159,6 +159,20 @@ export const SCOPE_POLICIES: Record<StorageScope, ScopePolicy> = {
     maxPerResource: 30,
     extension: (mime) => extFromMap(IMAGE_EXT, mime),
   },
+  /**
+   * Photo de conversation : comme les preuves de livraison — bucket PRIVÉ,
+   * types et taille imposés par le serveur, clé construite dans le dossier du
+   * fil (`chat/{conversationId}/`). Le client ne choisit jamais le chemin.
+   */
+  [STORAGE_SCOPES.CHAT_ATTACHMENT]: {
+    kind: "image",
+    folder: "chat",
+    bucket: "private",
+    mimeTypes: IMAGE_MIME,
+    maxSizeBytes: 8 * MB,
+    maxPerResource: 60,
+    extension: (mime) => extFromMap(IMAGE_EXT, mime),
+  },
   [STORAGE_SCOPES.DISPUTE_FILE]: {
     kind: "document",
     folder: "disputes",

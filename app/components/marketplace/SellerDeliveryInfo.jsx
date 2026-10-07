@@ -151,13 +151,6 @@ export default function SellerDeliveryInfo({ sellerId }) {
           {currency}.
         </p>
       )}
-      {info.requiresQuote && (
-        <p className="text-[11px] text-orange-700 bg-orange-50 rounded-lg px-3 py-2">
-          Certaines destinations font l&apos;objet d&apos;un devis : le tarif est confirmé avant
-          l&apos;expédition.
-        </p>
-      )}
-      {info.notes && <p className="text-[11px] text-gray-500">{info.notes}</p>}
     </div>
   );
 }

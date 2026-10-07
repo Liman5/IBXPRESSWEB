@@ -3,6 +3,8 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import Link from "next/link";
 import { useAuth } from "../lib/AuthContext";
 import MainLayout from "../components/layout/MainLayout";
+import { useDisplayCurrency } from "../lib/useDisplayCurrency";
+import { formatNumber } from "../lib/formatNumber";
 import {
   loadPromos as loadRemotePromos,
   loadShop as loadRemoteShop,
@@ -15,6 +17,7 @@ import {
   diffShopPayload,
 } from "../lib/seller/shopClient";
 import { useSellerProducts, isRealProductId } from "../lib/products/useSellerProducts";
+import { supabase } from "../lib/supabaseClient";
 import ProductFormModal from "../components/seller/ProductFormModal";
 import SellerBadgesPanel from "../components/seller/SellerBadgesPanel";
 import { useToast } from "../components/ui/Toast";
@@ -142,6 +145,12 @@ function ProductBadges({ p, promos }) {
 ═══════════════════════════════════════════ */
 export default function MyShopPage() {
   const { user } = useAuth() || {};
+  /**
+   * Aperçu de la vitrine : les prix sont enregistrés en FCFA et AFFICHÉS dans la
+   * devise choisie, comme sur la place de marché et la fiche produit. La SAISIE
+   * des prix (formulaire produit) reste en FCFA, avec son libellé explicite.
+   */
+  const { money } = useDisplayCurrency();
   const [tab, setTab]           = useState("vitrine");
 
   /* ── persistent state ── */
@@ -190,9 +199,18 @@ export default function MyShopPage() {
   /* ── UI state ── */
   const [saved,          setSaved]          = useState(false);
   /* ── auto-computed stats (from localStorage) ── */
-  const [autoSales,      setAutoSales]      = useState(0);
   const [autoFollowers,  setAutoFollowers]  = useState(0);
   const [autoMemberSince, setAutoMemberSince] = useState("");
+  /**
+   * Ventes et note RÉELLES de la boutique.
+   * `seller_profiles.total_sales` et `.rating` ne sont jamais mises à jour par la
+   * plateforme : s'y fier affichait 0 à vie. On calcule donc à partir des
+   * données réelles — `products.sold` (incrémenté par `create_order`) et la
+   * moyenne de la table `reviews` — exactement comme l'application mobile.
+   */
+  const [autoUnitsSold,   setAutoUnitsSold]   = useState(0);
+  const [autoRating,      setAutoRating]      = useState(0);
+  const [autoReviewCount, setAutoReviewCount] = useState(0);
   const [colModal,       setColModal]       = useState(false);
   const [colForm,        setColForm]        = useState({ name: "", productIds: [] });
   const [editColIdx,     setEditColIdx]     = useState(null);
@@ -232,12 +250,50 @@ export default function MyShopPage() {
     }
     setPromos(load(PROMOS_KEY, []));
     /* auto-computed stats */
-    const ordersData = load("ibx_seller_orders", []);
-    setAutoSales(ordersData.filter((o) => o.status === "delivered" || o.status === "confirmed").length);
     setAutoMemberSince(loadedSettings.registrationDate || "");
     const followsMap = load("ibx_follows", {});
     setAutoFollowers(loadedSettings.sellerId ? (followsMap[loadedSettings.sellerId] || 0) : 0);
   }, []);
+
+  /**
+   * Ventes (unités) et note moyenne : calculées depuis les produits RÉELS de la
+   * boutique. Sans avis, la note reste à 0 et l'interface affiche « — ».
+   */
+  useEffect(() => {
+    const rows = sellerProducts.products ?? [];
+    setAutoUnitsSold(rows.reduce((sum, row) => sum + (Number(row.sold) || 0), 0));
+
+    const productIds = rows.map((row) => String(row.id)).filter((id) => id.length > 0);
+    if (productIds.length === 0 || !supabase) {
+      setAutoRating(0);
+      setAutoReviewCount(0);
+      return;
+    }
+
+    let active = true;
+    void supabase
+      .from("reviews")
+      .select("rating")
+      .in("product_id", productIds)
+      .then(({ data }) => {
+        if (!active) return;
+        const values = (data ?? [])
+          .map((row) => Number(row.rating))
+          .filter((value) => Number.isFinite(value) && value > 0);
+        setAutoReviewCount(values.length);
+        setAutoRating(
+          values.length > 0
+            ? Math.round(
+                (values.reduce((sum, value) => sum + value, 0) / values.length) * 10,
+              ) / 10
+            : 0,
+        );
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [sellerProducts.products]);
 
   /**
    * Réglages partagés : dès qu'un vendeur est connecté, la boutique et les
@@ -527,7 +583,7 @@ export default function MyShopPage() {
                           className="w-4 h-4 accent-orange-500" />
                         {p.image && <img src={p.image} alt={p.title} className="w-9 h-9 rounded-lg object-cover shrink-0" />}
                         <span className="text-sm text-gray-800 flex-1 min-w-0 truncate">{p.title}</span>
-                        <span className="text-xs font-bold text-orange-500 shrink-0">${p.price}</span>
+                        <span className="text-xs font-bold text-orange-500 shrink-0">{money(p.price, p.currency)}</span>
                       </label>
                     ))}
                   </div>
@@ -623,7 +679,7 @@ export default function MyShopPage() {
                           setPromoForm({ ...promoForm, productIds: ids });
                         }} className="w-4 h-4 accent-orange-500" />
                         <span className="text-sm text-gray-800 flex-1 truncate">{p.title}</span>
-                        <span className="text-xs font-bold text-orange-500">${p.price}</span>
+                        <span className="text-xs font-bold text-orange-500">{money(p.price, p.currency)}</span>
                       </label>
                     ))}
                   </div>
@@ -890,12 +946,12 @@ export default function MyShopPage() {
                   <div className="grid grid-cols-3 gap-3 mb-4">
                     <div className="bg-gray-50 rounded-xl p-3 text-center">
                       <span className="material-icons text-orange-400 text-base">sell</span>
-                      <p className="text-lg font-extrabold text-gray-900 leading-tight">{autoSales > 0 ? autoSales.toLocaleString() : "—"}</p>
-                      <p className="text-[10px] text-gray-400">Ventes (livrées)</p>
+                      <p className="text-lg font-extrabold text-gray-900 leading-tight">{autoUnitsSold > 0 ? formatNumber(autoUnitsSold) : "—"}</p>
+                      <p className="text-[10px] text-gray-400">Ventes (unités)</p>
                     </div>
                     <div className="bg-gray-50 rounded-xl p-3 text-center">
                       <span className="material-icons text-orange-400 text-base">group</span>
-                      <p className="text-lg font-extrabold text-gray-900 leading-tight">{autoFollowers > 0 ? autoFollowers.toLocaleString() : "—"}</p>
+                      <p className="text-lg font-extrabold text-gray-900 leading-tight">{autoFollowers > 0 ? formatNumber(autoFollowers) : "—"}</p>
                       <p className="text-[10px] text-gray-400">Abonnés</p>
                     </div>
                     <div className="bg-gray-50 rounded-xl p-3 text-center">
@@ -1217,11 +1273,11 @@ export default function MyShopPage() {
                               <div className="flex items-baseline gap-1.5 mt-1.5">
                                 {discounted ? (
                                   <>
-                                    <span className="text-base font-extrabold text-orange-500">${discounted}</span>
-                                    <span className="text-xs text-gray-400 line-through">${p.price}</span>
+                                    <span className="text-base font-extrabold text-orange-500">{money(discounted, p.currency)}</span>
+                                    <span className="text-xs text-gray-400 line-through">{money(p.price, p.currency)}</span>
                                   </>
                                 ) : (
-                                  <span className="text-base font-extrabold text-orange-500">${p.price}</span>
+                                  <span className="text-base font-extrabold text-orange-500">{money(p.price, p.currency)}</span>
                                 )}
                                 {p.stock !== undefined && p.stock !== "" && (
                                   <span className="ml-auto text-xs text-gray-400">Stock: {p.stock}</span>
@@ -1477,9 +1533,11 @@ export default function MyShopPage() {
                 {/* Shop info bar */}
                 <div className="bg-white border-b border-gray-100 px-6 py-3 flex flex-wrap gap-4 items-center">
                   <div className="flex items-center gap-2">
-                    <Stars />
-                    <span className="text-sm font-semibold text-gray-700">4.8</span>
-                    <span className="text-xs text-gray-400">(128 avis)</span>
+                    <Stars rating={autoRating} />
+                    <span className="text-sm font-semibold text-gray-700">
+                      {autoRating > 0 ? autoRating.toFixed(1) : "—"}
+                    </span>
+                    <span className="text-xs text-gray-400">({autoReviewCount} avis)</span>
                   </div>
                   <div className="flex items-center gap-1.5 text-sm text-gray-500">
                     <span className="material-icons text-base text-green-500">check_circle</span>
@@ -1523,15 +1581,16 @@ export default function MyShopPage() {
                 </div>
 
                 {/* Stats row */}
-                {(autoSales > 0 || autoFollowers > 0 || autoMemberSince || shop.country || shop.responseTime || products.length > 0) && (
+                {(autoUnitsSold > 0 || autoRating > 0 || autoFollowers > 0 || autoMemberSince || shop.country || shop.responseTime || products.length > 0) && (
                   <div className="bg-white border-b border-gray-100 px-6 py-4 flex flex-wrap gap-6">
                     {[
-                      { icon: "sell",           label: "Sales",        value: autoSales > 0 ? autoSales.toLocaleString() : null },
-                      { icon: "group",          label: "Followers",    value: autoFollowers > 0 ? autoFollowers.toLocaleString() : null },
-                      { icon: "inventory_2",    label: "Products",     value: products.length > 0 ? products.length : null },
-                      { icon: "schedule",       label: "Response",     value: shop.responseTime || null },
-                      { icon: "calendar_month", label: "Member since", value: autoMemberSince || null },
-                      { icon: "public",         label: "Country",      value: shop.country || null },
+                      { icon: "sell",           label: "Ventes",        value: autoUnitsSold > 0 ? formatNumber(autoUnitsSold) : null },
+                      { icon: "star",           label: autoReviewCount > 0 ? `Note (${autoReviewCount})` : "Note", value: autoRating > 0 ? `${autoRating.toFixed(1)}/5` : null },
+                      { icon: "group",          label: "Abonnés",       value: autoFollowers > 0 ? formatNumber(autoFollowers) : null },
+                      { icon: "inventory_2",    label: "Produits",      value: products.length > 0 ? products.length : null },
+                      { icon: "schedule",       label: "Réponse",       value: shop.responseTime || null },
+                      { icon: "calendar_month", label: "Membre depuis", value: autoMemberSince || null },
+                      { icon: "public",         label: "Pays",          value: shop.country || null },
                     ].filter(({ value }) => value !== null).map(({ icon, label, value }) => (
                       <div key={label} className="text-center min-w-[72px]">
                         <span className="material-icons text-orange-400" style={{ fontSize: "18px" }}>{icon}</span>
@@ -1621,7 +1680,7 @@ export default function MyShopPage() {
                             )}
                             <div className="p-3">
                               <p className="text-xs font-semibold text-gray-800 truncate">{p.title}</p>
-                              <p className="text-sm font-extrabold mt-1" style={{ color: theme.hex }}>${p.price}</p>
+                              <p className="text-sm font-extrabold mt-1" style={{ color: theme.hex }}>{money(p.price, p.currency)}</p>
                             </div>
                             <ProductBadges p={p} promos={promos} />
                           </div>
@@ -1653,7 +1712,7 @@ export default function MyShopPage() {
                               )}
                               <div className="p-3">
                                 <p className="text-xs font-semibold text-gray-800 truncate">{p.title}</p>
-                                <p className="text-sm font-extrabold mt-1" style={{ color: theme.hex }}>${p.price}</p>
+                                <p className="text-sm font-extrabold mt-1" style={{ color: theme.hex }}>{money(p.price, p.currency)}</p>
                               </div>
                               <ProductBadges p={p} promos={promos} />
                             </div>
@@ -1698,11 +1757,11 @@ export default function MyShopPage() {
                                 <div className="flex items-baseline gap-1.5 mt-1">
                                   {discountedPrice ? (
                                     <>
-                                      <span className="text-sm font-extrabold" style={{ color: theme.hex }}>${discountedPrice}</span>
-                                      <span className="text-xs text-gray-400 line-through">${p.price}</span>
+                                      <span className="text-sm font-extrabold" style={{ color: theme.hex }}>{money(discountedPrice, p.currency)}</span>
+                                      <span className="text-xs text-gray-400 line-through">{money(p.price, p.currency)}</span>
                                     </>
                                   ) : (
-                                    <span className="text-sm font-extrabold" style={{ color: theme.hex }}>${p.price}</span>
+                                    <span className="text-sm font-extrabold" style={{ color: theme.hex }}>{money(p.price, p.currency)}</span>
                                   )}
                                 </div>
                               </div>

@@ -28,8 +28,9 @@ import {
 import type {
   MissionActionResponse,
   MissionsListResponse,
+  SellerShippableOrdersResponse,
 } from "../../lib/delivery/apiTypes";
-import type { DeliveryOrder } from "../../lib/delivery/types";
+import type { DeliveryOrder, ShippableOrder } from "../../lib/delivery/types";
 
 const STATUS_STYLES: Record<string, string> = {
   created: "bg-gray-100 text-gray-700",
@@ -59,6 +60,8 @@ function formatAmount(amount: number | null, currency: string): string {
 
 export default function SellerShipmentsPanel() {
   const [missions, setMissions] = useState<MissionsListResponse["missions"]>([]);
+  /** Commandes du vendeur encore expédiables (§6), proposées au choix. */
+  const [orders, setOrders] = useState<ShippableOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
@@ -72,23 +75,76 @@ export default function SellerShipmentsPanel() {
 
   const load = useCallback(async () => {
     setError("");
-    const result = await deliveryApiFetch<MissionsListResponse>(
-      "/api/delivery/missions?scope=seller",
-    );
-    if (!result.ok) {
-      if (result.status !== 401 && result.status !== 403) {
-        setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
+
+    const [missionsResult, ordersResult] = await Promise.all([
+      deliveryApiFetch<MissionsListResponse>("/api/delivery/missions?scope=seller"),
+      deliveryApiFetch<SellerShippableOrdersResponse>("/api/delivery/seller/orders"),
+    ]);
+
+    if (!missionsResult.ok) {
+      if (missionsResult.status !== 401 && missionsResult.status !== 403) {
+        setError(`${missionsResult.error} ${formatApiDetails(missionsResult.details)}`.trim());
       }
       setMissions([]);
     } else {
-      setMissions(result.data.missions);
+      setMissions(missionsResult.data.missions);
     }
+
+    /**
+     * Les commandes à expédier ne sont pas bloquantes : si ce périmètre est
+     * refusé, la saisie manuelle de l'identifiant de commande reste possible.
+     */
+    setOrders(ordersResult.ok ? ordersResult.data.orders : []);
+
     setLoading(false);
   }, []);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  /** Commandes sans expédition : celles qui attendent une action du vendeur. */
+  const shippableOrders = orders.filter((order) => order.missionId === null);
+
+  /**
+   * Mode de livraison choisi par le client pour la commande en cours de saisie
+   * (migration 56). Affiché en rappel, et repris automatiquement dans le
+   * formulaire par `selectOrder`.
+   */
+  const clientDeliveryOrder =
+    shippableOrders.find((order) => order.orderId === form.orderId && order.deliveryMode) ?? null;
+
+  const clientDelivery = clientDeliveryOrder
+    ? {
+        mode: clientDeliveryOrder.deliveryMode as DeliveryMode,
+        amount: clientDeliveryOrder.deliveryAmount,
+        currency: clientDeliveryOrder.deliveryCurrency ?? "",
+      }
+    : null;
+
+  /**
+   * §6 : choisir la commande remplit l'adresse de livraison, le contenu et la
+   * valeur du colis depuis la commande elle-même. Le vendeur n'a plus rien à
+   * recopier — et le bouton de création n'est plus inactif sans explication.
+   */
+  function selectOrder(orderId: string) {
+    const order = shippableOrders.find((item) => item.orderId === orderId);
+    if (!order) {
+      setForm({ ...form, orderId });
+      return;
+    }
+
+    setForm({
+      ...form,
+      orderId: order.orderId,
+      description: order.parcelDescription ?? form.description,
+      value: order.sellerAmount > 0 ? String(order.sellerAmount) : form.value,
+      address: order.dropoff.address,
+      city: order.dropoff.city ?? "",
+      contactName: order.dropoff.contactName ?? "",
+      contactPhone: order.dropoff.contactPhone ?? "",
+    });
+  }
 
   async function createShipment() {
     setCreating(true);
@@ -181,6 +237,36 @@ export default function SellerShipmentsPanel() {
         )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {shippableOrders.length > 0 && (
+            <select
+              value={
+                shippableOrders.some((order) => order.orderId === form.orderId)
+                  ? form.orderId
+                  : ""
+              }
+              onChange={(event) => selectOrder(event.target.value)}
+              className="sm:col-span-2 w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+            >
+              <option value="">Choisir une commande à expédier…</option>
+              {shippableOrders.map((order) => (
+                <option key={order.orderId} value={order.orderId}>
+                  {`Commande #${order.orderId.slice(0, 8)} · ${order.sellerAmount.toLocaleString(
+                    "fr-FR",
+                  )} ${order.currency}${order.dropoff.city ? ` · ${order.dropoff.city}` : ""} · ${
+                    order.items.reduce((total, item) => total + item.quantity, 0)
+                  } article(s)`}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {orders.length > 0 && shippableOrders.length === 0 && (
+            <p className="sm:col-span-2 text-xs text-green-700 bg-green-50 border border-green-100 rounded-xl px-3 py-2">
+              Toutes vos commandes en attente ont déjà une expédition. Saisissez l&apos;identifiant
+              d&apos;une autre commande si nécessaire.
+            </p>
+          )}
+
           <input
             value={form.orderId}
             onChange={(event) => setForm({ ...form, orderId: event.target.value })}
@@ -198,6 +284,21 @@ export default function SellerShipmentsPanel() {
               </option>
             ))}
           </select>
+
+          {/* Mode retenu par le client au panier : rappelé ici pour éviter les
+              allers-retours. Le vendeur reste libre de le changer. */}
+          {clientDelivery ? (
+            <p className="sm:col-span-2 text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
+              Le client a choisi «{" "}
+              {DELIVERY_MODE_LABELS[clientDelivery.mode as DeliveryMode] ?? clientDelivery.mode} » au
+              panier
+              {clientDelivery.amount !== null
+                ? ` (${clientDelivery.amount.toLocaleString("fr-FR")} ${clientDelivery.currency})`
+                : " (prix à confirmer)"}
+              . Vous pouvez le modifier ci-dessus.
+            </p>
+          ) : null}
+
           <input
             value={form.description}
             onChange={(event) => setForm({ ...form, description: event.target.value })}
@@ -267,12 +368,18 @@ export default function SellerShipmentsPanel() {
             type="button"
             onClick={createShipment}
             disabled={
-              creating || form.orderId.trim().length === 0 || form.address.trim().length < 5
+              creating || form.orderId.trim().length === 0 || form.address.trim().length === 0
             }
             className="px-5 py-2.5 bg-orange-500 text-white font-bold rounded-xl hover:bg-orange-600 transition-colors text-sm disabled:opacity-50"
           >
             {creating ? "Création…" : "Créer l'expédition"}
           </button>
+          {(form.orderId.trim().length === 0 || form.address.trim().length === 0) && (
+            <span className="text-xs text-gray-500">
+              Choisissez une commande (ou saisissez son identifiant) et une adresse de livraison :
+              la création s&apos;active ensuite.
+            </span>
+          )}
         </div>
       </div>
 
@@ -354,14 +461,23 @@ export default function SellerShipmentsPanel() {
                 </div>
               )}
 
-              {[
-                "driver_accepted",
-                "driver_en_route_to_pickup",
-                "driver_arrived_pickup",
-                "pickup_verification",
+              {/*
+                §13 – le code de collecte n'est émis qu'à partir de l'acceptation
+                par un livreur. Le panneau reste néanmoins VISIBLE avant cela :
+                sans encart, le vendeur ignorait que ce code existait et quand il
+                apparaîtrait (le panneau affiche alors l'explication).
+              */}
+              {![
+                "cancelled",
+                "delivered",
+                "returned_to_seller",
+                "failed",
               ].includes(mission.status) && (
                 <div className="mt-4">
-                  <SellerPickupCodePanel missionId={mission.id} />
+                  <SellerPickupCodePanel
+                    missionId={mission.id}
+                    orderReference={mission.orderId.slice(0, 8)}
+                  />
                 </div>
               )}
 

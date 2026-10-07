@@ -1,0 +1,756 @@
+/**
+ * IBXpress – Chat marketplace : service serveur (SERVEUR UNIQUEMENT).
+ *
+ * Règles appliquées ici, sans exception :
+ *   * l'identité vient de la SESSION (`userId`), jamais d'un identifiant envoyé
+ *     par le client ;
+ *   * l'appartenance à une conversation est revérifiée à CHAQUE lecture ou
+ *     écriture (`loadConversationAccess`) : un vendeur ne voit jamais les fils
+ *     d'un autre vendeur, un acheteur jamais ceux d'un autre acheteur ;
+ *   * le côté de l'auteur (`buyer` / `seller`) est déduit de la conversation,
+ *     pas du message reçu ;
+ *   * une pièce jointe doit appartenir au dossier du fil ET exister réellement
+ *     dans le stockage privé (taille et type revérifiés) ;
+ *   * les images ne sont jamais exposées par un lien public : le serveur délivre
+ *     une URL signée de courte durée, après contrôle d'accès.
+ *
+ * Rien ici ne déclenche de paiement ni de création de commande : les messages
+ * `invoice` et `order_reference` sont seulement transportés et affichés.
+ */
+
+import { HttpError } from "../http";
+import { STORAGE_BUCKETS, STORAGE_SCOPES, verifyUploadedFile } from "../storage";
+import { presignGet } from "../storage/r2Client";
+import { objectKeyBelongsTo } from "../storage/paths";
+import type { ServiceClient } from "../delivery/missionService";
+import type {
+  ChatAttachment,
+  ChatMessage,
+  ChatMessageMetadata,
+  ChatMessageType,
+  ChatSenderRole,
+  ConversationDetail,
+  ConversationSummary,
+} from "./types";
+import { buildConversationPreview, buildMessagePreview, MAX_ATTACHMENTS_PER_MESSAGE } from "./validation";
+import { isRecipientActive, notifyChat } from "./notify";
+import { dispatchToExternalChannel } from "./channels";
+import type { ChatChannelName } from "./channels";
+
+type DbRow = Record<string, unknown>;
+
+function asString(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function asNullableString(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function asIso(value: unknown): string {
+  if (typeof value === "string" && value.length > 0) {
+    const parsed = new Date(value);
+    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+  }
+  return new Date(0).toISOString();
+}
+
+function asMetadata(value: unknown): ChatMessageMetadata {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+  return value as ChatMessageMetadata;
+}
+
+/* ─────────────────────────── Lecture de base ─────────────────────────── */
+
+export interface SellerIdentity {
+  id: string;
+  shopName: string;
+}
+
+/** Fiche vendeur de l'utilisateur connecté — null s'il n'est pas vendeur. */
+export async function loadSellerIdentity(
+  supabase: ServiceClient,
+  userId: string,
+): Promise<SellerIdentity | null> {
+  const { data, error } = await supabase
+    .from("seller_profiles")
+    .select("id, shop_name")
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (error) throw new HttpError(500, `Fiche vendeur illisible : ${error.message}`);
+  if (!data) return null;
+  return { id: String(data.id), shopName: asString(data.shop_name, "Boutique") };
+}
+
+/**
+ * Identifiant du PROFIL derrière une fiche vendeur.
+ *
+ * Sert à prévenir le bon destinataire (une notification s'adresse à un profil,
+ * pas à une boutique).
+ */
+export async function loadSellerUserId(
+  supabase: ServiceClient,
+  sellerId: string,
+): Promise<string | null> {
+  if (typeof sellerId !== "string" || sellerId.length === 0) return null;
+
+  const { data } = await supabase
+    .from("seller_profiles")
+    .select("user_id")
+    .eq("id", sellerId)
+    .maybeSingle();
+
+  return data?.user_id ? String(data.user_id) : null;
+}
+
+/** Message enregistré → objet du domaine. */
+function mapMessageRow(row: DbRow): ChatMessage {
+  return {
+    id: String(row.id),
+    conversationId: String(row.conversation_id),
+    senderId: asNullableString(row.sender_id),
+    senderRole: asString(row.sender_role, "buyer") as ChatSenderRole,
+    type: asString(row.type, "text") as ChatMessageType,
+    body: asNullableString(row.body),
+    metadata: asMetadata(row.metadata),
+    createdAt: asIso(row.created_at),
+    editedAt: asNullableString(row.edited_at),
+    deletedAt: asNullableString(row.deleted_at),
+  };
+}
+
+export interface ConversationAccess {
+  conversation: DbRow;
+  /** Côté de l'appelant dans CE fil : `buyer` ou `seller`. */
+  side: "buyer" | "seller";
+}
+
+/**
+ * Charge une conversation SI l'appelant y participe.
+ * Sinon : 404 (fil inexistant) ou 403 (fil d'un autre) — jamais de fuite.
+ */
+export async function loadConversationAccess(
+  supabase: ServiceClient,
+  conversationId: string,
+  userId: string,
+): Promise<ConversationAccess> {
+  if (typeof conversationId !== "string" || conversationId.trim().length === 0) {
+    throw new HttpError(400, "Conversation manquante.");
+  }
+
+  const { data, error } = await supabase
+    .from("conversations")
+    .select("*")
+    .eq("id", conversationId)
+    .maybeSingle();
+
+  if (error) throw new HttpError(500, `Conversation illisible : ${error.message}`);
+  if (!data) throw new HttpError(404, "Conversation introuvable.");
+
+  const conversation = data as DbRow;
+  if (asString(conversation.buyer_id) === userId) return { conversation, side: "buyer" };
+
+  const seller = await loadSellerIdentity(supabase, userId);
+  if (seller && asString(conversation.seller_id) === seller.id) {
+    return { conversation, side: "seller" };
+  }
+
+  throw new HttpError(403, "Cette conversation ne vous appartient pas.");
+}
+
+/** Colonne d'état de lecture correspondant au côté de l'appelant. */
+function readColumn(side: "buyer" | "seller"): string {
+  return side === "buyer" ? "buyer_last_read_at" : "seller_last_read_at";
+}
+
+/* ───────────────────── Création / récupération d'un fil ───────────────────── */
+
+export interface FindConversationParams {
+  userId: string;
+  /** Flux acheteur → vendeur : identifiant de la fiche vendeur. */
+  sellerId?: string | null;
+  /** Produit concerné (facultatif : conversation générale). */
+  productId?: string | null;
+  /** Flux vendeur → acheteur : identifiant du client à contacter. */
+  buyerId?: string | null;
+}
+
+/**
+ * Retrouve la conversation ouverte (acheteur, vendeur, produit) ou la crée.
+ * Aucun doublon : l'index unique partiel de la migration 52 garantit qu'un
+ * second appel concurrent retombe sur la même ligne.
+ */
+export async function findOrCreateConversation(
+  supabase: ServiceClient,
+  params: FindConversationParams,
+): Promise<DbRow> {
+  const { userId } = params;
+  const productId = params.productId?.trim() || null;
+
+  let buyerId: string;
+  let sellerId: string;
+
+  if (params.buyerId && params.buyerId !== userId) {
+    // Le vendeur ouvre un fil vers un client : il doit être LE vendeur.
+    const seller = await loadSellerIdentity(supabase, userId);
+    if (!seller) throw new HttpError(403, "Réservé aux vendeurs.");
+    sellerId = seller.id;
+    buyerId = params.buyerId;
+  } else {
+    buyerId = userId;
+    sellerId = (params.sellerId ?? "").trim();
+    if (sellerId.length === 0) throw new HttpError(400, "Vendeur manquant.");
+  }
+
+  // Le produit, s'il est fourni, doit appartenir au vendeur de la conversation.
+  if (productId) {
+    const { data: product, error } = await supabase
+      .from("products")
+      .select("id, seller_id")
+      .eq("id", productId)
+      .maybeSingle();
+    if (error) throw new HttpError(500, `Produit illisible : ${error.message}`);
+    if (!product) throw new HttpError(404, "Produit introuvable.");
+    if (asString(product.seller_id) !== sellerId) {
+      throw new HttpError(409, "Ce produit n'appartient pas à ce vendeur.");
+    }
+  }
+
+  const findOpen = async (): Promise<DbRow | null> => {
+    let query = supabase
+      .from("conversations")
+      .select("*")
+      .eq("buyer_id", buyerId)
+      .eq("seller_id", sellerId)
+      .eq("status", "open");
+
+    query = productId ? query.eq("product_id", productId) : query.is("product_id", null);
+
+    const { data, error } = await query.limit(1).maybeSingle();
+    if (error) throw new HttpError(500, `Conversation illisible : ${error.message}`);
+    return (data as DbRow | null) ?? null;
+  };
+
+  const existing = await findOpen();
+  if (existing) return existing;
+
+  const { data: created, error: insertError } = await supabase
+    .from("conversations")
+    .insert({
+      buyer_id: buyerId,
+      seller_id: sellerId,
+      product_id: productId,
+      channel: "internal",
+      status: "open",
+    })
+    .select("*")
+    .maybeSingle();
+
+  if (insertError) {
+    // Course entre deux clics : la ligne vient d'être créée par le même
+    // utilisateur — on la relit au lieu d'échouer.
+    if (insertError.code === "23505" || /duplicate key/i.test(insertError.message)) {
+      const raced = await findOpen();
+      if (raced) return raced;
+    }
+    throw new HttpError(500, `Création de la conversation impossible : ${insertError.message}`);
+  }
+  if (!created) throw new HttpError(500, "La conversation n'a pas pu être créée.");
+
+  return created as DbRow;
+}
+
+/* ───────────────────────────── Liste des fils ───────────────────────────── */
+
+/**
+ * Conversations de l'appelant (côté acheteur ET côté vendeur), triées par
+ * dernière activité, avec aperçu du dernier message et compteur de non lus.
+ *
+ * Trois requêtes au total, quelle que soit la taille de la liste : les fils,
+ * leurs derniers messages, puis un comptage exact des non lus UNIQUEMENT pour
+ * les fils dont le dernier message n'est pas encore lu.
+ */
+export async function listConversations(
+  supabase: ServiceClient,
+  userId: string,
+): Promise<ConversationSummary[]> {
+  const seller = await loadSellerIdentity(supabase, userId);
+
+  const filter = seller
+    ? `buyer_id.eq.${userId},seller_id.eq.${seller.id}`
+    : `buyer_id.eq.${userId}`;
+
+  const { data: rows, error } = await supabase
+    .from("conversations")
+    .select("*")
+    .or(filter)
+    .order("last_message_at", { ascending: false })
+    .limit(60);
+
+  if (error) throw new HttpError(500, `Conversations illisibles : ${error.message}`);
+
+  const conversations = (rows ?? []) as DbRow[];
+  if (conversations.length === 0) return [];
+
+  const ids = conversations.map((row) => String(row.id));
+
+  // Derniers messages : une requête bornée, puis premier message par fil.
+  const { data: latestRows, error: latestError } = await supabase
+    .from("messages")
+    .select("id, conversation_id, sender_id, sender_role, type, body, metadata, created_at")
+    .in("conversation_id", ids)
+    .order("created_at", { ascending: false })
+    .limit(Math.min(ids.length * 8, 600));
+
+  if (latestError) throw new HttpError(500, `Messages illisibles : ${latestError.message}`);
+
+  const lastByConversation = new Map<string, DbRow>();
+  for (const row of (latestRows ?? []) as DbRow[]) {
+    const key = String(row.conversation_id);
+    if (!lastByConversation.has(key)) lastByConversation.set(key, row);
+  }
+
+  // Produits concernés (nom + visuel), boutiques et clients : lectures groupées.
+  const productIds = [...new Set(conversations.map((row) => asNullableString(row.product_id)).filter(Boolean))] as string[];
+  const sellerIds = [...new Set(conversations.map((row) => String(row.seller_id)))];
+  const buyerIds = [...new Set(conversations.map((row) => String(row.buyer_id)))];
+
+  const emptyResult = { data: [] as DbRow[] };
+
+  const [productsRes, sellersRes, buyersRes] = await Promise.all([
+    productIds.length > 0
+      ? supabase.from("products").select("id, name, image_url").in("id", productIds)
+      : Promise.resolve(emptyResult),
+    sellerIds.length > 0
+      ? supabase.from("seller_profiles").select("id, shop_name, user_id").in("id", sellerIds)
+      : Promise.resolve(emptyResult),
+    buyerIds.length > 0
+      ? supabase.from("profiles").select("id, full_name, email").in("id", buyerIds)
+      : Promise.resolve(emptyResult),
+  ]);
+
+  const productById = new Map<string, DbRow>(
+    ((productsRes.data ?? []) as DbRow[]).map((row) => [String(row.id), row]),
+  );
+  const sellerById = new Map<string, DbRow>(
+    ((sellersRes.data ?? []) as DbRow[]).map((row) => [String(row.id), row]),
+  );
+  const buyerById = new Map<string, DbRow>(
+    ((buyersRes.data ?? []) as DbRow[]).map((row) => [String(row.id), row]),
+  );
+
+  // Comptage exact des non lus, fil par fil, seulement si nécessaire.
+  const summaries: ConversationSummary[] = [];
+
+  for (const row of conversations) {
+    const id = String(row.id);
+    const side: "buyer" | "seller" = asString(row.buyer_id) === userId ? "buyer" : "seller";
+    const lastReadAt = asNullableString(row[readColumn(side)]);
+    const last = lastByConversation.get(id) ?? null;
+    const lastAt = last ? asIso(last.created_at) : asIso(row.last_message_at);
+
+    const fromOther = last !== null && asString(last.sender_id) !== userId;
+    const pending =
+      fromOther && (lastReadAt === null || new Date(lastAt).getTime() > new Date(lastReadAt).getTime());
+
+    let unreadCount = 0;
+    if (pending) {
+      let countQuery = supabase
+        .from("messages")
+        .select("id", { count: "exact", head: true })
+        .eq("conversation_id", id)
+        .not("sender_id", "is", null)
+        .neq("sender_id", userId);
+
+      if (lastReadAt) countQuery = countQuery.gt("created_at", lastReadAt);
+
+      const { count } = await countQuery;
+      unreadCount = typeof count === "number" ? count : 1;
+    }
+
+    const sellerRow = sellerById.get(asString(row.seller_id));
+    const productRow = asNullableString(row.product_id)
+      ? productById.get(asString(row.product_id))
+      : null;
+
+    // Nom affiché : la boutique côté acheteur, le client côté vendeur.
+    const buyerRow = buyerById.get(asString(row.buyer_id));
+    const counterpartName =
+      side === "buyer"
+        ? asString(sellerRow?.shop_name, "Boutique")
+        : asNullableString(buyerRow?.full_name) ??
+          asNullableString(buyerRow?.email) ??
+          "Client";
+
+    summaries.push({
+      id,
+      buyerId: asString(row.buyer_id),
+      sellerId: asString(row.seller_id),
+      side,
+      counterpartName,
+      productId: asNullableString(row.product_id),
+      productName: productRow ? asString(productRow.name) : null,
+      productImageUrl: productRow ? asNullableString(productRow.image_url) : null,
+      orderId: asNullableString(row.order_id),
+      channel: asString(row.channel, "internal") as ConversationSummary["channel"],
+      status: asString(row.status, "open") as ConversationSummary["status"],
+      lastMessageAt: lastAt,
+      lastMessage: buildConversationPreview(
+        last ? mapMessageRow(last) : null,
+        userId,
+      ),
+      unreadCount,
+      createdAt: asIso(row.created_at),
+    });
+  }
+
+  return summaries;
+}
+
+/** Détail d'un fil (panneau d'informations). */
+export async function loadConversationDetail(
+  supabase: ServiceClient,
+  conversationId: string,
+  userId: string,
+): Promise<ConversationDetail> {
+  const { conversation, side } = await loadConversationAccess(supabase, conversationId, userId);
+  const summaries = await listConversations(supabase, userId);
+  const summary = summaries.find((item) => item.id === conversationId);
+
+  const [sellerRes, buyerRes] = await Promise.all([
+    supabase
+      .from("seller_profiles")
+      .select("shop_name, user_id")
+      .eq("id", asString(conversation.seller_id))
+      .maybeSingle(),
+    supabase
+      .from("profiles")
+      .select("full_name, email")
+      .eq("id", asString(conversation.buyer_id))
+      .maybeSingle(),
+  ]);
+
+  return {
+    ...(summary ?? {
+      id: conversationId,
+      buyerId: asString(conversation.buyer_id),
+      sellerId: asString(conversation.seller_id),
+      side,
+      counterpartName: "—",
+      productId: asNullableString(conversation.product_id),
+      productName: null,
+      productImageUrl: null,
+      orderId: asNullableString(conversation.order_id),
+      channel: asString(conversation.channel, "internal") as ConversationSummary["channel"],
+      status: asString(conversation.status, "open") as ConversationSummary["status"],
+      lastMessageAt: asIso(conversation.last_message_at),
+      lastMessage: null,
+      unreadCount: 0,
+      createdAt: asIso(conversation.created_at),
+    }),
+    side,
+    buyerName: asNullableString(buyerRes.data?.full_name) ?? asNullableString(buyerRes.data?.email),
+    sellerName: asNullableString(sellerRes.data?.shop_name),
+    sellerUserId: asNullableString(sellerRes.data?.user_id),
+  };
+}
+
+/* ───────────────────────────── Messages ───────────────────────────── */
+
+export interface ListMessagesOptions {
+  /** Ne renvoyer que les messages POSTÉRIEURS à cet horodatage ISO (polling). */
+  after?: string | null;
+  limit?: number;
+}
+
+export async function listMessages(
+  supabase: ServiceClient,
+  conversationId: string,
+  userId: string,
+  options: ListMessagesOptions = {},
+): Promise<ChatMessage[]> {
+  await loadConversationAccess(supabase, conversationId, userId);
+
+  const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
+  const parsedAfter = options.after ? new Date(options.after) : null;
+  const afterIso =
+    parsedAfter && !Number.isNaN(parsedAfter.getTime()) ? parsedAfter.toISOString() : null;
+
+  // Rafraîchissement incrémental : uniquement ce qui est plus récent, dans
+  // l'ordre de lecture.
+  if (afterIso) {
+    const { data, error } = await supabase
+      .from("messages")
+      .select("*")
+      .eq("conversation_id", conversationId)
+      .is("deleted_at", null)
+      .gt("created_at", afterIso)
+      .order("created_at", { ascending: true })
+      .limit(limit);
+
+    if (error) throw new HttpError(500, `Messages illisibles : ${error.message}`);
+    return ((data ?? []) as DbRow[]).map(mapMessageRow);
+  }
+
+  // Ouverture du fil : les DERNIERS messages (et non les plus anciens), remis
+  // dans l'ordre de lecture — sur un fil long, la fin doit être visible tout de
+  // suite, sans attendre un premier rafraîchissement.
+  const { data, error } = await supabase
+    .from("messages")
+    .select("*")
+    .eq("conversation_id", conversationId)
+    .is("deleted_at", null)
+    .order("created_at", { ascending: false })
+    .limit(limit);
+
+  if (error) throw new HttpError(500, `Messages illisibles : ${error.message}`);
+
+  return ((data ?? []) as DbRow[]).reverse().map(mapMessageRow);
+}
+
+/* ───────────────────────── Envoi d'un message ───────────────────────── */
+
+export interface SendMessageInput {
+  type: ChatMessageType;
+  body: string | null;
+  metadata: ChatMessageMetadata;
+  attachments: ChatAttachment[];
+}
+
+/**
+ * Enregistre un message dans un fil dont l'appelant est participant.
+ * Les pièces jointes sont revérifiées : bon dossier, fichier présent, type et
+ * taille conformes à la politique du scope `chat_attachment`.
+ */
+export async function sendMessage(
+  supabase: ServiceClient,
+  conversationId: string,
+  userId: string,
+  input: SendMessageInput,
+): Promise<ChatMessage> {
+  const { conversation, side } = await loadConversationAccess(supabase, conversationId, userId);
+
+  const attachments: ChatAttachment[] = [];
+
+  for (const attachment of input.attachments.slice(0, MAX_ATTACHMENTS_PER_MESSAGE)) {
+    // 1) Le fichier doit être dans le dossier de CE fil.
+    if (
+      !objectKeyBelongsTo(attachment.objectKey, {
+        scope: STORAGE_SCOPES.CHAT_ATTACHMENT,
+        resourceId: conversationId,
+      })
+    ) {
+      throw new HttpError(403, "Cette pièce jointe n'appartient pas à cette conversation.");
+    }
+
+    // 2) Et il doit exister réellement, avec le bon type (relu dans le stockage).
+    const stored = await verifyUploadedFile({
+      bucket: STORAGE_BUCKETS.PRIVATE,
+      objectKey: attachment.objectKey,
+      expectedMimeType: attachment.mimeType,
+    });
+
+    attachments.push({
+      objectKey: stored.objectKey,
+      mimeType: stored.mimeType,
+      sizeBytes: stored.sizeBytes,
+      name: attachment.name ?? stored.originalName,
+      width: attachment.width ?? null,
+      height: attachment.height ?? null,
+    });
+  }
+
+  const metadata: ChatMessageMetadata = { ...input.metadata };
+  if (attachments.length > 0) metadata.attachments = attachments;
+  else delete metadata.attachments;
+
+  const { data, error } = await supabase
+    .from("messages")
+    .insert({
+      conversation_id: conversationId,
+      sender_id: userId,
+      // Le côté est DÉDUIT de la conversation : jamais du corps de la requête.
+      sender_role: side,
+      type: input.type,
+      body: input.body,
+      metadata,
+    })
+    .select("*")
+    .maybeSingle();
+
+  if (error) throw new HttpError(500, `Envoi du message impossible : ${error.message}`);
+  if (!data) throw new HttpError(500, "Le message n'a pas pu être enregistré.");
+
+  const stored = data as DbRow;
+
+  // Après l'enregistrement seulement : prévenir l'autre côté, puis transmettre
+  // au canal externe s'il y en a un. Ni l'un ni l'autre ne peut faire échouer
+  // l'envoi — le message est déjà dans le fil.
+  await notifyCounterpart(supabase, conversation, side, stored);
+  await dispatchToChannel(supabase, conversation, side, userId, stored);
+
+  return mapMessageRow(stored);
+}
+
+/**
+ * Prévient l'autre participant qu'un message est arrivé.
+ *
+ * On ne sonne pas si la personne vient de lire le fil (elle l'a sous les yeux),
+ * et les messages non lus d'un même fil sont regroupés en une seule
+ * notification (voir `notifyChat`).
+ */
+async function notifyCounterpart(
+  supabase: ServiceClient,
+  conversation: DbRow,
+  side: "buyer" | "seller",
+  message: DbRow,
+): Promise<void> {
+  const recipientId =
+    side === "buyer"
+      ? await loadSellerUserId(supabase, asString(conversation.seller_id))
+      : asString(conversation.buyer_id);
+
+  if (!recipientId || recipientId === asString(message.sender_id)) return;
+
+  const lastReadAt = asNullableString(
+    conversation[side === "buyer" ? "seller_last_read_at" : "buyer_last_read_at"],
+  );
+  if (isRecipientActive(lastReadAt)) return;
+
+  const preview = buildMessagePreview({
+    type: asString(message.type, "text") as ChatMessageType,
+    body: asNullableString(message.body),
+    metadata: asMetadata(message.metadata),
+  });
+
+  const senderName = await loadCounterpartLabel(supabase, conversation, side);
+
+  await notifyChat(supabase, {
+    userId: recipientId,
+    audience: side === "buyer" ? "seller" : "buyer",
+    type: "chat_message",
+    title: `Nouveau message — ${senderName}`,
+    body: preview.length > 0 ? preview : "Nouveau message",
+    conversationId: asString(conversation.id),
+    coalesce: true,
+  });
+}
+
+/** Nom affiché de l'auteur d'un message (boutique côté vendeur, client sinon). */
+async function loadCounterpartLabel(
+  supabase: ServiceClient,
+  conversation: DbRow,
+  side: "buyer" | "seller",
+): Promise<string> {
+  if (side === "seller") {
+    const { data } = await supabase
+      .from("seller_profiles")
+      .select("shop_name")
+      .eq("id", asString(conversation.seller_id))
+      .maybeSingle();
+    return asString(data?.shop_name, "Votre boutique");
+  }
+
+  const { data } = await supabase
+    .from("profiles")
+    .select("full_name, email")
+    .eq("id", asString(conversation.buyer_id))
+    .maybeSingle();
+
+  return asNullableString(data?.full_name) ?? asNullableString(data?.email) ?? "Un client";
+}
+
+/**
+ * Transmet le message au canal externe de la conversation (WhatsApp…).
+ * Sans configuration serveur, rien ne part : le résultat est consigné dans les
+ * métadonnées du message (`external`), pour ne jamais laisser croire à un envoi.
+ */
+async function dispatchToChannel(
+  supabase: ServiceClient,
+  conversation: DbRow,
+  side: "buyer" | "seller",
+  userId: string,
+  message: DbRow,
+): Promise<void> {
+  const channel = asString(conversation.channel, "internal") as ChatChannelName;
+  if (channel === "internal") return;
+
+  const body = asNullableString(message.body);
+  if (!body) return;
+
+  const label = await loadCounterpartLabel(supabase, conversation, side);
+  const result = await dispatchToExternalChannel({
+    conversationId: asString(conversation.id),
+    channel,
+    externalThreadId: asNullableString(conversation.external_thread_id),
+    authorLabel: label,
+    body,
+  });
+
+  const metadata = asMetadata(message.metadata);
+  const { error } = await supabase
+    .from("messages")
+    .update({
+      metadata: {
+        ...metadata,
+        external: {
+          channel,
+          status: result.status,
+          reason: result.reason,
+          provider_reference: result.providerReference ?? null,
+          at: new Date().toISOString(),
+          by: userId,
+        },
+      },
+    })
+    .eq("id", asString(message.id));
+
+  if (error) console.warn(`[chat] trace du canal externe non écrite : ${error.message}`);
+}
+
+/** Marque le fil comme lu pour l'appelant. */
+export async function markConversationRead(
+  supabase: ServiceClient,
+  conversationId: string,
+  userId: string,
+): Promise<{ readAt: string }> {
+  const { side } = await loadConversationAccess(supabase, conversationId, userId);
+  const readAt = new Date().toISOString();
+
+  const { error } = await supabase
+    .from("conversations")
+    .update({ [readColumn(side)]: readAt })
+    .eq("id", conversationId);
+
+  if (error) throw new HttpError(500, `Mise à jour de lecture impossible : ${error.message}`);
+  return { readAt };
+}
+
+/* ─────────────────────── Pièces jointes privées ─────────────────────── */
+
+/**
+ * URL signée de courte durée pour une image de conversation.
+ *
+ * Le dossier `chat/{conversationId}/` de la clé désigne le fil : l'appelant doit
+ * y participer. Une clé hors de ce schéma est refusée (jamais de lecture d'un
+ * fichier d'un autre dossier, même privé).
+ */
+export async function signChatAttachment(
+  supabase: ServiceClient,
+  objectKey: string,
+  userId: string,
+): Promise<{ url: string; expiresInSeconds: number }> {
+  const match = /^chat\/([0-9a-fA-F-]{36})\//.exec(objectKey);
+  if (!match) throw new HttpError(400, "Pièce jointe inconnue.");
+
+  await loadConversationAccess(supabase, match[1], userId);
+
+  const signed = await presignGet({
+    bucket: STORAGE_BUCKETS.PRIVATE,
+    objectKey,
+    ttlSeconds: 300,
+  });
+
+  return signed;
+}

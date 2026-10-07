@@ -13,6 +13,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { getFreshAccessToken } from "../auth/accessToken";
 import { supabase } from "../supabaseClient";
 
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
@@ -23,8 +24,9 @@ export function isRealProductId(id) {
 
 async function authHeaders() {
   if (!supabase) return null;
-  const { data } = await supabase.auth.getSession();
-  const token = data?.session?.access_token ?? null;
+  // Jeton FRAIS (renouvelé s'il était sur le point d'expirer) : évite les 401
+  // injustifiés après une veille de l'onglet.
+  const token = await getFreshAccessToken();
   if (!token) return null;
   return { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
 }

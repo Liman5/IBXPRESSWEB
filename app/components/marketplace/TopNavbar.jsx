@@ -3,7 +3,17 @@ import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { useAuth } from "../../lib/AuthContext";
+import { useChatUnread } from "../../lib/chat/useChat";
 import NotificationsBell from "../delivery/NotificationsBell";
+import { AiStatusDot, useAiStatus } from "../ai/AiStatusPill";
+import AiPhotoSearchButton from "../ai/AiPhotoSearchDialog";
+import AiSearchOverlay from "../ai/AiSearchOverlay";
+import Sidebar from "./Sidebar";
+import {
+  useRotatingSearchIdea,
+  useCompactScreen,
+  searchIdeaPlaceholder,
+} from "../ai/useRotatingSearchIdea";
 
 const BOTTOM_NAV = [
   { href: "/dashboard", icon: "home", label: "Accueil" },
@@ -13,27 +23,32 @@ const BOTTOM_NAV = [
   { href: "/profile", icon: "person", label: "Profil" },
 ];
 
-const DRAWER_NAV = [
-  { href: "/dashboard", icon: "home", label: "Accueil" },
-  { href: "/my-orders", icon: "local_shipping", label: "Mes commandes" },
-  { href: "/dashboard/vendors", icon: "storefront", label: "Vendeurs" },
-  { href: "/seller-space", icon: "sell", label: "Vendre sur IBX" },
-  { href: "/recommended", icon: "thumb_up", label: "Recommandés" },
-];
-
-const PROFILE_LINKS = [
-  { href: "/profile", icon: "manage_accounts", label: "Mon profil" },
-  { href: "/my-orders", icon: "local_shipping", label: "Mes commandes" },
-  { href: "/addresses", icon: "location_on", label: "Mes adresses" },
-  { href: "/my-shop", icon: "storefront", label: "Ma boutique" },
-];
+/**
+ * Les listes du tiroir mobile (`DRAWER_NAV`, `PROFILE_LINKS`) ont été
+ * supprimées : le tiroir affiche `Sidebar` en variante « drawer », c'est-à-dire
+ * exactement la même navigation que la colonne de gauche du bureau. Deux listes
+ * séparées finissaient toujours par diverger.
+ */
 
 export default function TopNavbar() {
   const router = useRouter();
   const pathname = usePathname();
   const { user, logout } = useAuth() || {};
+  // Pastille « Messages » : compteur réel (acheteur comme vendeur).
+  const unreadMessages = useChatUnread(Boolean(user));
+  // État RÉEL de l'IA (prête / coupée / sans clé), lu une fois au montage : le
+  // badge de la barre de recherche doit afficher CET état — sinon il reste bloqué
+  // sur « vérification » et la personne croit que l'IA ne fonctionne pas.
+  const { status: aiStatus } = useAiStatus();
 
-  const [query, setQuery] = useState("");
+  /** L'idée qui défile dans la barre : elle change une par une. */
+  const idea = useRotatingSearchIdea();
+  /** Écran étroit : le texte indicatif doit être court, sinon il est coupé. */
+  const compact = useCompactScreen();
+  /** Fenêtre de recherche : elle s'ouvre au clic sur la barre. */
+  const [searchOpen, setSearchOpen] = useState(false);
+  /** Demande transmise à la fenêtre : vide = la personne écrit la sienne. */
+  const [searchSeed, setSearchSeed] = useState("");
   const [cartCount, setCartCount] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -71,9 +86,30 @@ export default function TopNavbar() {
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
-  const handleSearch = (e) => {
+  /**
+   * Recherche : la fenêtre IBX AI s'ouvre sur la demande et MONTRE le travail
+   * (étapes, puis produits réels du catalogue).
+   *
+   * Une phrase passe par l'IA ; des mots-clés (« iphone 13 ») restent une recherche
+   * de catalogue, donc GRATUITE. Et si l'IA est indisponible, on l'écrit.
+   */
+  /**
+   * Le bouton « Rechercher » lance l'IDÉE AFFICHÉE : la proposition qui défile dans
+   * la barre devient la demande envoyée.
+   */
+  const searchCurrentIdea = (e) => {
     e.preventDefault();
-    if (query.trim()) router.push(`/dashboard?q=${encodeURIComponent(query.trim())}`);
+    setSearchSeed(idea);
+    setSearchOpen(true);
+  };
+
+  /**
+   * Un clic sur la barre ouvre la fenêtre VIDE : c'est là que la personne écrit sa
+   * propre demande (et qu'elle voit les étapes de la recherche).
+   */
+  const openForTyping = () => {
+    setSearchSeed("");
+    setSearchOpen(true);
   };
 
   const handleLogout = async () => {
@@ -179,6 +215,11 @@ export default function TopNavbar() {
                           >
                             <span className="material-icons text-[18px] text-gray-400">{l.icon}</span>
                             {l.label}
+                            {l.href === "/messages" && unreadMessages > 0 && (
+                              <span className="ml-auto min-w-5 h-5 px-1.5 bg-orange-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center">
+                                {unreadMessages > 9 ? "9+" : unreadMessages}
+                              </span>
+                            )}
                           </Link>
                         ))}
                       </div>
@@ -209,19 +250,32 @@ export default function TopNavbar() {
           </div>
         </div>
 
-        {/* Barre de recherche */}
+        {/* Barre de recherche : les propositions DÉFILENT ICI, une par une. Un clic
+            (ou Entrée) ouvre la fenêtre de recherche, où la personne écrit la sienne. */}
         <div className="border-t border-gray-100 px-3 sm:px-4 lg:px-6 py-2 bg-white">
           <div className="max-w-screen-2xl mx-auto">
-            <form onSubmit={handleSearch}>
+            <form onSubmit={searchCurrentIdea}>
               <div className="flex items-center bg-gray-50 border-2 border-gray-200 rounded-xl focus-within:border-orange-400 transition-colors overflow-hidden">
-                <span className="material-icons text-gray-400 ml-3 text-xl flex-shrink-0">search</span>
+                <span className="ai-star material-icons text-orange-500 ml-2 sm:ml-3 text-lg sm:text-xl flex-shrink-0" aria-hidden="true">
+                  auto_awesome
+                </span>
                 <input
-                  type="search"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Rechercher des produits, marques, vendeurs…"
-                  className="flex-1 bg-transparent px-3 py-2.5 text-sm text-gray-800 placeholder-gray-400 outline-none min-w-0"
+                  type="text"
+                  readOnly
+                  inputMode="none"
+                  onClick={openForTyping}
+                  placeholder={searchIdeaPlaceholder(idea, compact)}
+                  aria-label="Ouvrir la recherche"
+                  className="flex-1 bg-transparent px-2 sm:px-3 py-2.5 text-xs sm:text-sm text-gray-800 placeholder-gray-500 placeholder:truncate outline-none min-w-0 cursor-pointer"
                 />
+                {/* Recherche par PHOTO : l'IA reconnaît l'objet sur la photo, puis
+                    cherche des produits RÉELS du catalogue. */}
+                <AiPhotoSearchButton className="p-2 flex-shrink-0 rounded-lg text-gray-500 hover:text-orange-500 hover:bg-white transition-colors" />
+                {/* État de l'IA : un point MINUSCULE (vert = prêt). Le détail est
+                    dans l'infobulle — la barre n'a pas besoin d'un texte. */}
+                <span className="flex items-center px-1.5 sm:px-2 flex-shrink-0">
+                  <AiStatusDot status={aiStatus} task="search" />
+                </span>
                 <button type="submit" className="bg-orange-500 hover:bg-orange-600 text-white px-4 sm:px-5 py-2.5 text-sm font-semibold transition-colors flex-shrink-0 flex items-center gap-1">
                   <span className="material-icons text-base sm:hidden">search</span>
                   <span className="hidden sm:inline">Rechercher</span>
@@ -271,52 +325,9 @@ export default function TopNavbar() {
               </div>
             )}
 
-            <nav className="px-3 py-2 flex-1">
-              <p className="px-3 mb-2 text-[10px] font-bold text-gray-400 uppercase tracking-widest">Navigation</p>
-              <ul className="space-y-0.5">
-                {DRAWER_NAV.map((l) => {
-                  const active = isActive(l.href);
-                  return (
-                    <li key={l.href}>
-                      <Link href={l.href} onClick={() => setDrawerOpen(false)}
-                        className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-colors ${active ? "bg-orange-500 text-white" : "text-gray-700 hover:bg-orange-50 hover:text-orange-600"}`}>
-                        <span className={`material-icons text-xl ${active ? "text-white" : "text-gray-400"}`}>{l.icon}</span>
-                        {l.label}
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-
-              {user && (
-                <>
-                  <p className="px-3 mt-5 mb-2 text-[10px] font-bold text-gray-400 uppercase tracking-widest">Mon compte</p>
-                  <ul className="space-y-0.5">
-                    {PROFILE_LINKS.map((l) => {
-                      const active = isActive(l.href);
-                      return (
-                        <li key={l.href}>
-                          <Link href={l.href} onClick={() => setDrawerOpen(false)}
-                            className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-colors ${active ? "bg-orange-500 text-white" : "text-gray-700 hover:bg-orange-50 hover:text-orange-600"}`}>
-                            <span className={`material-icons text-xl ${active ? "text-white" : "text-gray-400"}`}>{l.icon}</span>
-                            {l.label}
-                          </Link>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </>
-              )}
-            </nav>
-
-            {user && (
-              <div className="px-4 py-3 border-t border-gray-100">
-                <button onClick={handleLogout} className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-red-500 hover:bg-red-50 transition-colors">
-                  <span className="material-icons text-xl">logout</span>
-                  Déconnexion
-                </button>
-              </div>
-            )}
+            {/* MÊME navigation que la colonne de gauche du bureau : une seule
+                liste de liens pour tout le site (tiroir = variante « drawer »). */}
+            <Sidebar variant="drawer" onNavigate={() => setDrawerOpen(false)} />
           </aside>
         </div>
       )}
@@ -349,6 +360,14 @@ export default function TopNavbar() {
           })}
         </div>
       </nav>
+
+      {/* Fenêtre de recherche : ouverte par la barre (vierge) ou par « Rechercher »
+          (l'idée affichée devient la demande), ou par le bouton photo. */}
+      <AiSearchOverlay
+        open={searchOpen}
+        initialQuery={searchSeed}
+        onClose={() => setSearchOpen(false)}
+      />
     </>
   );
 }

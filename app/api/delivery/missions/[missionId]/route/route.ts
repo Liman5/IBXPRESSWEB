@@ -1,0 +1,205 @@
+/**
+ * IBXpress – Livraison : itinéraire et positions d'une mission (§4, §16).
+ *
+ * GET ?leg=pickup|dropoff&route=0|1
+ *
+ * Sert UNIQUEMENT de relais : le tracé est calculé par le SERVEUR via Routes API
+ * (clé serveur `GOOGLE_MAPS_API_KEY`). Aucune clé Google n'est jamais transmise
+ * au navigateur ni au mobile — Web et Mobile consomment donc le même endpoint.
+ *
+ * Accès : acheteur, vendeur, livreur assigné, administration (le serveur décide
+ * à partir du jeton, §33).
+ *
+ * Robustesse (§14) : une indisponibilité de Google (quota, clé, réseau) renvoie
+ * `route: null` + un motif lisible, mais TOUJOURS les adresses et coordonnées
+ * disponibles : la livraison n'est jamais bloquée par la carte.
+ */
+
+import { jsonOk, handleApiError, jsonError } from "../../../../../lib/http";
+import { createServiceClient, isAdminUser, requireUser } from "../../../../../lib/supabaseServer";
+import { DELIVERY_CONFIG } from "../../../../../lib/delivery/config";
+import { loadMissionTracking } from "../../../../../lib/delivery/locationService";
+import { loadMissionBundle, loadSellerIdForUser } from "../../../../../lib/delivery/missionService";
+import { describeMapsStatus, getMapsProvider } from "../../../../../lib/delivery/maps";
+import { decodePolylineSampled } from "../../../../../lib/delivery/maps/polyline";
+import { cachedRoutePath } from "../../../../../lib/delivery/maps/routeCache";
+import { buildMissionRoutePlan, fallbackLegGeometry } from "../../../../../lib/delivery/maps/routePlan";
+import type { GeoPoint } from "../../../../../lib/delivery/maps/types";
+import type { DeliveryPlace } from "../../../../../lib/delivery/types";
+
+export const dynamic = "force-dynamic";
+
+interface RouteContext {
+  params: Promise<{ missionId: string }>;
+}
+
+function place(place: DeliveryPlace) {
+  return {
+    address: place.address,
+    city: place.city ?? null,
+    countryCode: place.countryCode ?? "",
+    lat: typeof place.lat === "number" ? place.lat : null,
+    lng: typeof place.lng === "number" ? place.lng : null,
+  };
+}
+
+function pointOf(place: {
+  lat: number | null;
+  lng: number | null;
+}): GeoPoint | null {
+  if (typeof place.lat !== "number" || typeof place.lng !== "number") return null;
+  return { lat: place.lat, lng: place.lng };
+}
+
+export async function GET(request: Request, context: RouteContext): Promise<Response> {
+  try {
+    const user = await requireUser(request);
+    const { missionId } = await context.params;
+
+    const url = new URL(request.url);
+    const leg = url.searchParams.get("leg") === "pickup" ? "pickup" : "dropoff";
+    // `route=0` : rafraîchissement des positions seulement (aucun appel Google).
+    const withRoute = url.searchParams.get("route") !== "0";
+
+    const supabase = createServiceClient();
+
+    const bundle = await loadMissionBundle(supabase, missionId);
+    if (!bundle) return jsonError(404, "Expédition introuvable.");
+
+    const mission = bundle.mission;
+
+    const isBuyer = mission.buyerId === user.id;
+    const isSeller = (await loadSellerIdForUser(supabase, user.id)) === mission.sellerId;
+    const isAdmin = await isAdminUser(request);
+
+    let isDriver = false;
+    if (!isBuyer && !isSeller && !isAdmin && mission.driverId) {
+      const driverRes = await supabase
+        .from("delivery_drivers")
+        .select("id")
+        .eq("user_id", user.id)
+        .maybeSingle();
+      const driverId = driverRes.data?.id ? String(driverRes.data.id) : null;
+      isDriver = driverId !== null && driverId === mission.driverId;
+    }
+
+    if (!isBuyer && !isSeller && !isAdmin && !isDriver) {
+      return jsonError(403, "Vous n'avez pas accès à l'itinéraire de cette expédition.");
+    }
+
+    const tracking = await loadMissionTracking(supabase, missionId, { includeExact: isAdmin });
+
+    // Position partagée (arrondie) pour tous ; exacte uniquement pour l'admin.
+    const position = isAdmin ? tracking.exact : tracking.shared;
+    const driver = position
+      ? {
+          lat: position.lat,
+          lng: position.lng,
+          accuracyM: position.accuracyM,
+          recordedAt: position.recordedAt,
+          coarsened: !isAdmin,
+        }
+      : null;
+
+    const pickup = place(mission.pickup);
+    const dropoff = place(mission.dropoff);
+
+    const maps = describeMapsStatus();
+
+    const plan = buildMissionRoutePlan({
+      pickup,
+      dropoff,
+      driver: position
+        ? {
+            lat: position.lat,
+            lng: position.lng,
+            recordedAt: position.recordedAt,
+            approximate: !isAdmin,
+          }
+        : null,
+      objective: leg === "pickup" ? "to_pickup" : "to_dropoff",
+    });
+
+    let route: {
+      leg: "pickup" | "dropoff";
+      encodedPolyline: string;
+      points: GeoPoint[];
+      distanceKm: number;
+      durationMinutes: number;
+      provider: string;
+    } | null = null;
+
+    const provider = getMapsProvider();
+    const destination = leg === "pickup" ? pointOf(pickup) : pointOf(dropoff);
+    const origin = driver ? { lat: driver.lat, lng: driver.lng } : pointOf(pickup);
+
+    if (
+      withRoute &&
+      provider.configured &&
+      origin &&
+      destination &&
+      (origin.lat !== destination.lat || origin.lng !== destination.lng)
+    ) {
+      // Cache court (§13) : un rafraîchissement de position ne doit pas
+      // déclencher un appel facturé à Routes API à chaque battement d'interface.
+      const path = await cachedRoutePath(provider, origin, destination);
+      if (path) {
+        route = {
+          leg,
+          encodedPolyline: path.encodedPolyline,
+          // Tracé DÉJÀ décodé côté serveur (§4) : le Web et le mobile dessinent
+          // la route sans décodeur ni bibliothèque Google supplémentaire.
+          points: decodePolylineSampled(path.encodedPolyline),
+          distanceKm: path.distanceKm,
+          durationMinutes: path.durationMinutes,
+          provider: path.provider,
+        };
+      }
+    }
+
+    /*
+     * Repli (§14) : sans itinéraire réel disponible, l'interface doit pouvoir
+     * afficher quelque chose d'HONNÊTE — le droit entre les deux points, étiqueté
+     * « estimation à vol d'oiseau » — et jamais bloquer la livraison.
+     */
+    const fallback = (() => {
+      if (route || !DELIVERY_CONFIG.maps.allowStraightLineEstimate) return null;
+      const plan_leg =
+        leg === "pickup"
+          ? plan.legs.find((item) => item.to === "pickup")
+          : plan.legs.find((item) => item.to === "dropoff");
+      if (!plan_leg) return null;
+      return fallbackLegGeometry(plan_leg);
+    })();
+
+    return jsonOk({
+      route: {
+        missionId,
+        status: mission.status,
+        viewerRole: isAdmin ? "admin" : isBuyer ? "buyer" : isSeller ? "seller" : "driver",
+        pickup,
+        dropoff,
+        driver,
+        markers: plan.markers,
+        legs: plan.legs,
+        primaryLeg: plan.primaryLeg,
+        warnings: plan.warnings,
+        route,
+        fallback,
+        tracking: {
+          shared: tracking.shared !== null,
+          lost: tracking.lost,
+          required: tracking.required,
+          label: tracking.label,
+        },
+        maps: {
+          provider: maps.provider,
+          configured: maps.configured,
+          message: maps.message,
+        },
+      },
+    });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}

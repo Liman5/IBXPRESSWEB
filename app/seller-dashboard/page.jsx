@@ -1,17 +1,27 @@
 ﻿"use client";
 import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
+import { useCallback } from "react";
 import { useAuth } from "../lib/AuthContext";
+import { cancelSellerOrder as cancelSellerOrderRequest } from "../lib/orders/orderActionsClient";
+import { deliveryApiFetch, formatApiDetails, orderDeliveryQuoteAction } from "../lib/delivery/clientApi";
 import MainLayout from "../components/layout/MainLayout";
+import AiListingPanel from "../components/ai/AiListingPanel";
+import AiSellerAssistantPanel from "../components/ai/AiSellerAssistantPanel";
+import { applyListingFields } from "../lib/ai/listingApply";
 import SellerDeliverySettings from "../components/delivery/SellerDeliverySettings";
 import SellerShipmentsPanel from "../components/delivery/SellerShipmentsPanel";
 import SellerDeliveryTeamPanel from "../components/delivery/SellerDeliveryTeamPanel";
 import ProductImageField from "../components/storage/ProductImageField";
 import { CATEGORIES } from "../lib/mockMarketplace";
+import { useDisplayCurrency } from "../lib/useDisplayCurrency";
 import { useSellerProducts } from "../lib/products/useSellerProducts";
 import SellerCampaignPanel from "../components/seller/SellerCampaignPanel";
+import ChatWorkspace from "../components/chat/ChatWorkspace";
 import { useToast } from "../components/ui/Toast";
 import { getAccessToken } from "../lib/delivery/clientApi";
+import { openConversation } from "../lib/chat/client";
+import { useChatUnread } from "../lib/chat/useChat";
 import { saveShop, loadShop } from "../lib/seller/shopClient";
 import {
   fetchProductIndicators,
@@ -60,16 +70,21 @@ const STATUS_BADGES = {
 
 const NAV_ITEMS = [
   { id: "overview",  icon: "dashboard",    label: "Tableau de bord" },
+  { id: "assistant", icon: "auto_awesome", label: "Assistant IA"      },
   { id: "products",  icon: "inventory_2",  label: "Produits"        },
   { id: "orders",    icon: "receipt_long", label: "Commandes"       },
+  { id: "messages",  icon: "forum",        label: "Messages"        },
   { id: "shipments", icon: "local_shipping", label: "Livraisons"    },
   { id: "delivery",  icon: "settings_suggest", label: "Param. livraison" },
   { id: "analytics", icon: "analytics",    label: "Analytics"       },
   { id: "settings",  icon: "settings",     label: "Parametres"      },
 ];
 
+/** Statuts pour lesquels une annulation reste possible (le reste est figé). */
+const CANCELLABLE_STATUSES = ["pending", "paid", "preparing", "processing", "confirmed", "shipped", "in_delivery"];
+
 const EMPTY_FORM   = { title: "", category: "Electronics", price: "", stock: "", description: "", image: "", freeShipping: false, deliveryDays: 5,
-  sku: "", subcategory: "", oldPrice: "", shippingCost: "0", carouselAutoplay: true,
+  sku: "", subcategory: "", oldPrice: "", shippingCost: "0", weightKg: "", carouselAutoplay: true,
   attributes: [], variants: [] };
 const SETTINGS_KEY = "ibx_seller_settings";
 
@@ -78,6 +93,12 @@ const OPTION_NAME_SUGGESTIONS = ["Couleur", "Taille", "Pointure", "Capacité", "
 
 export default function SellerDashboardPage() {
   const { user } = useAuth() || {};
+  /**
+   * Prix affichés dans la devise choisie (les produits sont enregistrés en FCFA) :
+   * un vendeur qui a choisi le dollar voit « 8,02 $ » au lieu de « 5 000 FCFA ».
+   * La SAISIE des prix reste en FCFA, avec son libellé explicite.
+   */
+  const { money } = useDisplayCurrency();
   const [activeTab, setActiveTab] = useState("overview");
 
   /* products — SOURCE DE VÉRITÉ : l'API + la base (plus de localStorage) */
@@ -98,6 +119,8 @@ export default function SellerDashboardPage() {
         deliveryDays: row.delivery_days ?? 5,
         freeShipping: row.free_shipping === true,
         shippingCost: row.shipping_cost ?? 0,
+        // Poids unitaire : sert au calcul du supplément au kilo de la livraison.
+        weightKg: row.weight_kg ?? null,
         carouselAutoplay: row.carousel_autoplay !== false,
         attributes: row.attributes ?? {},
         isActive: row.is_active !== false,
@@ -125,6 +148,58 @@ export default function SellerDashboardPage() {
   const [productIndicators, setProductIndicators] = useState(null);
   const [statsError, setStatsError] = useState("");
 
+  /*
+   * Messagerie du vendeur : le MÊME espace que `/messages`, branché sur
+   * `/api/chat/*`. `chatTargetId` est le fil ouvert depuis une commande,
+   * `chatUnread` alimente la pastille du menu.
+   */
+  const chatUnread = useChatUnread(Boolean(user));
+  const [chatTargetId, setChatTargetId] = useState(null);
+  const [chatBusy, setChatBusy] = useState(null);
+  const [chatNotice, setChatNotice] = useState("");
+
+  /* Retrait chez le vendeur : le vendeur prépare, puis dicte le code. */
+  const [pickupBusyId, setPickupBusyId] = useState(null);
+  const [pickupCode, setPickupCode] = useState(null);
+
+  /* Devis de livraison : le vendeur propose un prix, le client l'accepte. */
+  const [quoteTargetId, setQuoteTargetId] = useState(null);
+  const [quoteAmount, setQuoteAmount] = useState("");
+  const [quoteBusyId, setQuoteBusyId] = useState(null);
+
+  /* Annulation de commande : confirmation en deux temps, sans fenêtre système. */
+  const [cancelTargetId, setCancelTargetId] = useState(null);
+  const [cancelBusyId, setCancelBusyId] = useState(null);
+  const [cancelReason, setCancelReason] = useState("");
+  const [orderNotice, setOrderNotice] = useState("");
+
+  /**
+   * Ouvre la conversation avec l'acheteur d'une commande (elle est créée si elle
+   * n'existe pas encore, puis rouverte ensuite — jamais de doublon).
+   * L'identité du vendeur et celle du client sont vérifiées côté serveur.
+   */
+  const openChatWithClient = async (order) => {
+    if (!order?.buyerId) {
+      setChatNotice("Cette commande n'a pas de client identifiable.");
+      return;
+    }
+
+    setChatBusy(order.id);
+    setChatNotice("");
+
+    const result = await openConversation({ buyerId: order.buyerId });
+    setChatBusy(null);
+
+    const conversationId = result.data?.conversation?.id;
+    if (!result.ok || !conversationId) {
+      setChatNotice(result.error ?? "Conversation indisponible pour le moment.");
+      return;
+    }
+
+    setChatTargetId(conversationId);
+    setActiveTab("messages");
+  };
+
   const openAdd  = () => { setEditTarget(null); setForm(EMPTY_FORM); setProductNotice(""); setShowModal(true); };
   const openEdit = (p) => {
     setEditTarget(p);
@@ -142,6 +217,7 @@ export default function SellerDashboardPage() {
       sku: p.sku || "",
       subcategory: p.subcategory || "",
       shippingCost: String(p.shippingCost ?? 0),
+      weightKg: p.weightKg === null || p.weightKg === undefined ? "" : String(p.weightKg),
       carouselAutoplay: p.carouselAutoplay !== false,
       // Attributs et variantes existants, convertis pour l'édition.
       attributes: Object.entries(p.attributes || {}).map(([key, value]) => ({ key, value })),
@@ -205,6 +281,8 @@ export default function SellerDashboardPage() {
       deliveryDays: form.deliveryDays === "" ? null : Number(form.deliveryDays),
       freeShipping: !!form.freeShipping,
       shippingCost: Number(form.shippingCost) || 0,
+      // Vide = poids inconnu : on n'invente aucune valeur.
+      weightKg: form.weightKg?.toString().trim() === "" ? null : Number(form.weightKg),
       carouselAutoplay: form.carouselAutoplay !== false,
       attributes,
       variants,
@@ -398,30 +476,117 @@ export default function SellerDashboardPage() {
    */
 
   /* ── effets : chargement des commandes et des indicateurs produits ── */
-  useEffect(() => {
-    let active = true;
+  const loadSellerOrders = useCallback(async () => {
+    const result = await fetchSellerOrders();
 
-    const load = async () => {
-      const result = await fetchSellerOrders();
-      if (!active) return;
-
-      if (!result.ok) {
-        if (result.reason !== "signed_out" && result.reason !== "not_seller") {
-          setStatsError(`Commandes indisponibles : ${result.reason}`);
-        }
-        return;
+    if (!result.ok) {
+      if (result.reason !== "signed_out" && result.reason !== "not_seller") {
+        setStatsError(`Commandes indisponibles : ${result.reason}`);
       }
+      return;
+    }
 
-      setStatsError("");
-      setSellerOrders(result.orders);
-      setSellerStats(await fetchSellerStats(result.orders));
-    };
-
-    void load();
-    return () => {
-      active = false;
-    };
+    setStatsError("");
+    setSellerOrders(result.orders);
+    setSellerStats(await fetchSellerStats(result.orders));
   }, []);
+
+  useEffect(() => {
+    void loadSellerOrders();
+  }, [loadSellerOrders]);
+
+  /**
+   * Retrait chez le vendeur (spec §10) : le vendeur marque la commande prête et
+   * reçoit le code de retrait à communiquer au client. Aucune expédition n'est
+   * créée — c'est le client qui se déplace.
+   */
+  const markReadyForPickup = async (order) => {
+    setPickupBusyId(order.id);
+    setOrderNotice("");
+    setPickupCode(null);
+
+    const result = await deliveryApiFetch(`/api/orders/${order.id}/pickup`, {
+      method: "POST",
+      body: JSON.stringify({ action: "ready" }),
+    });
+
+    setPickupBusyId(null);
+
+    if (!result.ok) {
+      setOrderNotice(`${result.error} ${formatApiDetails(result.details)}`.trim());
+      return;
+    }
+
+    const code = result.data?.pickup?.code ?? null;
+    setPickupCode(code ? { orderId: order.id, code } : null);
+    setOrderNotice(
+      code
+        ? `Commande prête. Communiquez ce code au client : ${code}`
+        : "Commande déjà prête : le code précédent reste valable.",
+    );
+    await loadSellerOrders();
+  };
+
+  /**
+   * Le vendeur propose un PRIX DE LIVRAISON pour une commande dont le client a
+   * demandé un devis. Le montant n'est facturé qu'après acceptation du client.
+   */
+  const proposeDeliveryQuote = async (order) => {
+    const amount = Number(String(quoteAmount).replace(",", "."));
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setOrderNotice("Indiquez un montant de livraison valide.");
+      return;
+    }
+
+    setQuoteBusyId(order.id);
+    setOrderNotice("");
+
+    const result = await orderDeliveryQuoteAction(order.id, {
+      action: "propose",
+      sellerId: order.sellerId ?? "",
+      amount,
+    });
+
+    setQuoteBusyId(null);
+
+    if (!result.ok) {
+      setOrderNotice(result.error ?? "Proposition impossible.");
+      return;
+    }
+
+    setQuoteTargetId(null);
+    setQuoteAmount("");
+    setOrderNotice(
+      `Prix de livraison proposé : ${amount.toLocaleString("fr-FR")} ${result.data?.currency ?? ""}. Le client doit maintenant l'accepter.`,
+    );
+    await loadSellerOrders();
+  };
+
+  /**
+   * Annulation d'une commande : le serveur rend le stock au catalogue et laisse
+   * une trace dans la conversation. Le bouton demande une confirmation en deux
+   * temps (aucune fenêtre système).
+   */
+  const confirmCancelOrder = async (order) => {
+    setCancelBusyId(order.id);
+    setOrderNotice("");
+
+    const result = await cancelSellerOrderRequest(order.id, cancelReason.trim() || null);
+    setCancelBusyId(null);
+    setCancelTargetId(null);
+
+    if (!result.ok) {
+      setOrderNotice(result.error ?? "Annulation impossible.");
+      return;
+    }
+
+    setCancelReason("");
+    setOrderNotice(
+      `Commande ${order.reference ?? order.id.slice(0, 8).toUpperCase()} annulée : le stock est revenu au catalogue et le client est prévenu.`,
+    );
+    await loadSellerOrders();
+  };
 
   useEffect(() => {
     let active = true;
@@ -449,7 +614,7 @@ export default function SellerDashboardPage() {
             <th className="pb-3 pr-3">Montant</th>
             {!compact && <th className="pb-3 pr-3">Date</th>}
             <th className="pb-3 pr-3">Statut</th>
-            <th className="pb-3">Action livraison</th>
+            <th className="pb-3">Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -466,21 +631,155 @@ export default function SellerDashboardPage() {
                 </span>
               </td>
               <td className="py-3">
-                {/* L'avancement suit les expéditions réelles : aucun statut simulé. */}
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("shipments")}
-                  className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 text-gray-700 text-xs font-bold rounded-xl hover:bg-gray-200 whitespace-nowrap"
-                >
-                  <span className="material-icons text-sm" aria-hidden="true">local_shipping</span>
-                  Voir l&apos;expédition
-                </button>
+                <div className="flex items-center gap-1.5">
+                  {/* L'avancement suit les expéditions réelles : aucun statut simulé. */}
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("shipments")}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 text-gray-700 text-xs font-bold rounded-xl hover:bg-gray-200 whitespace-nowrap"
+                  >
+                    <span className="material-icons text-sm" aria-hidden="true">local_shipping</span>
+                    Voir l&apos;expédition
+                  </button>
+
+                  {!compact && (
+                    <button
+                      type="button"
+                      onClick={() => void openChatWithClient(o)}
+                      disabled={chatBusy === o.id || !o.buyerId}
+                      className="flex items-center gap-1.5 px-3 py-1.5 bg-orange-50 text-orange-600 text-xs font-bold rounded-xl hover:bg-orange-100 disabled:opacity-50 whitespace-nowrap"
+                      title={o.buyerId ? `Écrire à ${o.customer}` : "Client non identifiable"}
+                    >
+                      <span className="material-icons text-sm" aria-hidden="true">forum</span>
+                      {chatBusy === o.id ? "Ouverture…" : "Écrire au client"}
+                    </button>
+                  )}
+
+                  {/* Retrait chez le vendeur : préparer et dicter le code au client. */}
+                  {!compact &&
+                    o.delivery?.mode === "seller_pickup" &&
+                    !["picked_up", "delivered", "cancelled", "refunded", "ready_for_pickup"].includes(o.status) && (
+                      <button
+                        type="button"
+                        onClick={() => void markReadyForPickup(o)}
+                        disabled={pickupBusyId === o.id}
+                        className="flex items-center gap-1 px-3 py-1.5 bg-orange-50 text-orange-600 text-xs font-bold rounded-xl hover:bg-orange-100 disabled:opacity-50 whitespace-nowrap"
+                        title="Le client viendra chercher sa commande"
+                      >
+                        <span className="material-icons text-sm" aria-hidden="true">storefront</span>
+                        {pickupBusyId === o.id ? "…" : "Prêt pour retrait"}
+                      </button>
+                    )}
+
+                  {/* Livraison sur devis : le vendeur propose un prix. */}
+                  {!compact &&
+                    o.delivery &&
+                    (o.delivery.status === "quote_requested" ||
+                      o.delivery.status === "quote_proposed") &&
+                    (quoteTargetId === o.id ? (
+                      <span className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          min="0"
+                          value={quoteAmount}
+                          onChange={(event) => setQuoteAmount(event.target.value)}
+                          placeholder={`${o.delivery.quoteAmount ?? o.delivery.amount ?? 0}`}
+                          className="w-24 border border-gray-200 rounded-lg px-2 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-orange-400"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void proposeDeliveryQuote(o)}
+                          disabled={quoteBusyId === o.id}
+                          className="px-2.5 py-1.5 bg-orange-500 text-white text-xs font-bold rounded-xl hover:bg-orange-600 disabled:opacity-50 whitespace-nowrap"
+                        >
+                          {quoteBusyId === o.id ? "…" : "Proposer"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuoteTargetId(null);
+                            setQuoteAmount("");
+                          }}
+                          className="px-2 py-1.5 bg-gray-100 text-gray-600 text-xs font-bold rounded-xl hover:bg-gray-200"
+                        >
+                          Non
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuoteTargetId(o.id);
+                          setQuoteAmount(
+                            o.delivery.quoteAmount !== null && o.delivery.quoteAmount !== undefined
+                              ? String(o.delivery.quoteAmount)
+                              : "",
+                          );
+                          setOrderNotice("");
+                        }}
+                        className="flex items-center gap-1 px-3 py-1.5 bg-amber-50 text-amber-700 text-xs font-bold rounded-xl hover:bg-amber-100 whitespace-nowrap"
+                        title="Le client a demandé un prix de livraison"
+                      >
+                        <span className="material-icons text-sm" aria-hidden="true">request_quote</span>
+                        {o.delivery.status === "quote_proposed"
+                          ? `Proposé : ${Number(o.delivery.quoteAmount ?? 0).toLocaleString("fr-FR")}`
+                          : "Prix de livraison"}
+                      </button>
+                    ))}
+
+                  {/* Annulation : confirmation en deux temps, motif facultatif. */}
+                  {!compact && CANCELLABLE_STATUSES.includes(o.status) && (
+                    cancelTargetId === o.id ? (
+                      <span className="flex items-center gap-1">
+                        <input
+                          value={cancelReason}
+                          onChange={(event) => setCancelReason(event.target.value)}
+                          placeholder="Motif"
+                          maxLength={300}
+                          className="w-28 border border-gray-200 rounded-lg px-2 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-red-400"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void confirmCancelOrder(o)}
+                          disabled={cancelBusyId === o.id}
+                          className="px-2.5 py-1.5 bg-red-600 text-white text-xs font-bold rounded-xl hover:bg-red-700 disabled:opacity-50 whitespace-nowrap"
+                        >
+                          {cancelBusyId === o.id ? "…" : "Confirmer"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCancelTargetId(null);
+                            setCancelReason("");
+                          }}
+                          className="px-2 py-1.5 bg-gray-100 text-gray-600 text-xs font-bold rounded-xl hover:bg-gray-200"
+                        >
+                          Non
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCancelTargetId(o.id);
+                          setCancelReason("");
+                          setOrderNotice("");
+                        }}
+                        className="flex items-center gap-1 px-3 py-1.5 text-red-600 text-xs font-bold rounded-xl hover:bg-red-50 whitespace-nowrap"
+                        title="Annuler la commande et rendre le stock"
+                      >
+                        <span className="material-icons text-sm" aria-hidden="true">cancel</span>
+                        Annuler
+                      </button>
+                    )
+                  )}
+                </div>
               </td>
             </tr>
           ))}
           {orders.length === 0 && (
             <tr>
-              <td colSpan={6} className="py-6 text-center text-sm text-gray-400">
+              <td colSpan={compact ? 5 : 7} className="py-6 text-center text-sm text-gray-400">
                 Aucune commande pour le moment. Les commandes réelles apparaîtront ici.
               </td>
             </tr>
@@ -505,6 +804,22 @@ export default function SellerDashboardPage() {
               </button>
             </div>
             <div className="p-6 flex flex-col gap-4">
+              {/* Assistant de fiche IA : visible dès l'ouverture de « Ajouter un
+                  produit ». Il ne remplit que les champs VIDES et n'enregistre rien. */}
+              <AiListingPanel
+                disabled={saving}
+                onApply={(fields) => {
+                  // Le formulaire de CET écran conserve ses attributs sous forme de
+                  // PAIRES ({ key, value }) — c'est aussi la forme qu'attend le report
+                  // IA. Aucune conversion n'est donc nécessaire ici, et surtout pas
+                  // vers un objet : cela casserait la liste (elle ne serait plus un
+                  // tableau, `(form.attributes || []).map` échouerait).
+                  const result = applyListingFields(form, fields);
+                  setForm(result.form);
+                  return { applied: result.applied, skipped: result.skipped };
+                }}
+              />
+
               <div>
                 <label className="block text-xs font-semibold text-gray-600 mb-1">Titre *</label>
                 <input type="text" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })}
@@ -520,7 +835,7 @@ export default function SellerDashboardPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gray-600 mb-1">Prix (USD) *</label>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">Prix (FCFA) *</label>
                   <input type="number" min="0" step="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })}
                     placeholder="0.00"
                     className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" />
@@ -568,10 +883,22 @@ export default function SellerDashboardPage() {
               {/* Livraison du produit + carrousel */}
               <div className="grid grid-cols-2 gap-3 items-end">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-600 mb-1">Frais de livraison</label>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">Frais de livraison (FCFA)</label>
                   <input type="number" min="0" step="0.01" value={form.shippingCost}
                     onChange={(e) => setForm({ ...form, shippingCost: e.target.value })}
                     className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">
+                    Poids (kg) <span className="text-gray-400 font-normal">— facultatif</span>
+                  </label>
+                  <input type="number" min="0" step="0.01" value={form.weightKg}
+                    onChange={(e) => setForm({ ...form, weightKg: e.target.value })}
+                    placeholder="Ex. 1.5"
+                    className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400" />
+                  <p className="text-[10px] text-gray-400 mt-1">
+                    Permet d&apos;estimer le supplément au kilo chez le client.
+                  </p>
                 </div>
                 <label className="flex items-center gap-2 cursor-pointer select-none pb-2">
                   <input type="checkbox" checked={form.carouselAutoplay}
@@ -741,6 +1068,11 @@ export default function SellerDashboardPage() {
             <p className="text-gray-500 text-sm">Bienvenue, {user?.displayName || user?.email?.split("@")[0] || "Visiteur"}</p>
           </div>
           <div className="flex gap-3 flex-wrap">
+            <Link href="/wallet"
+              className="flex items-center gap-2 px-5 py-2.5 bg-white border border-gray-200 text-gray-700 font-semibold rounded-xl hover:bg-gray-50 transition-colors text-sm">
+              <span className="material-icons text-base" aria-hidden="true">account_balance_wallet</span>
+              Mon portefeuille
+            </Link>
             <Link href="/my-shop"
               className="flex items-center gap-2 px-5 py-2.5 bg-white border border-gray-200 text-gray-700 font-semibold rounded-xl hover:bg-gray-50 transition-colors text-sm">
               <span className="material-icons text-base" aria-hidden="true">storefront</span>
@@ -764,6 +1096,15 @@ export default function SellerDashboardPage() {
                     activeTab === item.id ? "bg-orange-500 text-white" : "text-gray-600 hover:bg-gray-50"}`}>
                   <span className="material-icons text-base" aria-hidden="true">{item.icon}</span>
                   {item.label}
+                  {item.id === "messages" && chatUnread > 0 && (
+                    <span
+                      className={`ml-auto min-w-5 h-5 px-1.5 rounded-full text-[10px] font-bold flex items-center justify-center ${
+                        activeTab === item.id ? "bg-white text-orange-600" : "bg-orange-500 text-white"
+                      }`}
+                    >
+                      {chatUnread > 99 ? "99+" : chatUnread}
+                    </span>
+                  )}
                 </button>
               ))}
             </nav>
@@ -771,6 +1112,13 @@ export default function SellerDashboardPage() {
 
           {/* Content */}
           <div className="flex-1 min-w-0">
+
+            {/* ASSISTANT IA : réponses fondées sur les chiffres RÉELS de la boutique. */}
+            {activeTab === "assistant" && (
+              <div className="flex flex-col gap-6">
+                <AiSellerAssistantPanel />
+              </div>
+            )}
 
             {/* OVERVIEW */}
             {activeTab === "overview" && (
@@ -871,7 +1219,7 @@ export default function SellerDashboardPage() {
                           <div className="font-semibold text-sm text-gray-900 truncate">{p.title}</div>
                           <div className="text-xs text-gray-500 mt-0.5">{p.category} - Stock : {p.stock} unites</div>
                         </div>
-                        <div className="font-extrabold text-orange-500 shrink-0">${p.price}</div>
+                        <div className="font-extrabold text-orange-500 shrink-0">{money(p.price, p.currency)}</div>
                         <span className={`text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${STATUS_BADGES[p.status]}`}>
                           {p.status === "active" ? "Actif" : "Rupture"}
                         </span>
@@ -897,7 +1245,43 @@ export default function SellerDashboardPage() {
                 <p className="text-xs text-gray-400 mb-5">
                   Le statut suit vos expéditions réelles : ouvrez l&apos;onglet Livraisons pour le faire avancer.
                 </p>
+
+                {orderNotice.length > 0 && (
+                  <p className="mb-4 flex items-center gap-2 text-sm text-gray-700 bg-orange-50 border border-orange-100 rounded-xl px-4 py-2.5">
+                    <span className="material-icons text-base text-orange-500" aria-hidden="true">info</span>
+                    {orderNotice}
+                  </p>
+                )}
+
                 <OrdersTable />
+              </div>
+            )}
+
+            {/* MESSAGES – conversations avec les clients (mêmes fils que /messages) */}
+            {activeTab === "messages" && (
+              <div className="flex flex-col gap-4">
+                <div>
+                  <h2 className="text-xl font-extrabold text-gray-900">Messages</h2>
+                  <p className="text-gray-500 text-sm">
+                    Vos échanges avec les clients : répondez ici, ils reçoivent la réponse sur le site
+                    comme sur l&apos;application mobile.
+                  </p>
+                </div>
+
+                {chatNotice && (
+                  <div className="flex items-center gap-2 text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl px-4 py-2.5">
+                    <span className="material-icons text-base" aria-hidden="true">error_outline</span>
+                    {chatNotice}
+                  </div>
+                )}
+
+                <ChatWorkspace
+                  key={chatTargetId ?? "seller-all"}
+                  currentUserId={user?.uid ?? user?.id ?? null}
+                  initialConversationId={chatTargetId}
+                  heightClass="h-[70vh]"
+                  emptyListHint="Aucune conversation pour le moment. Écrivez à un client depuis l'onglet Commandes."
+                />
               </div>
             )}
 

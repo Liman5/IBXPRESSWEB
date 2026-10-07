@@ -10,6 +10,7 @@
 import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../../../../../lib/http";
 import { createServiceClient, requireDriver } from "../../../../../../lib/supabaseServer";
 import { verifyDeliveryCode } from "../../../../../../lib/delivery/deliveryService";
+import { assertCodSettledBeforeDelivery } from "../../../../../../lib/orders/codService";
 import { listDriverMissions } from "../../../../../../lib/delivery/driverMissionService";
 import { loadMission } from "../../../../../../lib/delivery/missionService";
 import { syncDriverEarning } from "../../../../../../lib/delivery/payoutService";
@@ -46,6 +47,14 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     if (mission.driverId !== driverId) {
       return jsonError(403, "Cette mission n'est pas la vôtre.");
     }
+
+    /**
+     * Paiement à la livraison (spec §21) : le code de livraison prouve la REMISE
+     * du produit, jamais le paiement. Tant que le livreur n'a rien déclaré (ni
+     * encaissement, ni incident motivé), la remise est refusée — c'est ce qui
+     * empêche de livrer sans être payé par simple oubli.
+     */
+    await assertCodSettledBeforeDelivery(supabase, mission);
 
     const updated = await verifyDeliveryCode(supabase, {
       mission,

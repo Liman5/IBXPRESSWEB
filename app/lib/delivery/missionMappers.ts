@@ -123,6 +123,10 @@ export function toDeliveryOrderInsertRow(values: DeliveryOrderInsertValues): DbR
     dropoff_instructions: values.dropoff.instructions ?? null,
     dropoff_contact_name: values.dropoff.contactName ?? null,
     dropoff_contact_phone: values.dropoff.contactPhone ?? null,
+    // Colonnes ajoutées par la migration 50 : si elle n'est pas encore
+    // appliquée, l'insertion est rejouée sans elles (voir `missionService`).
+    dropoff_formatted_address: values.dropoff.formattedAddress ?? null,
+    dropoff_accuracy_m: values.dropoff.accuracyM ?? null,
     parcel_description: values.parcel.description,
     parcel_value: values.parcel.value,
     parcel_weight_kg: values.parcel.weightKg,
@@ -165,6 +169,8 @@ export function mapDeliveryOrderRow(row: DbRow): DeliveryOrder {
     contactName: asNullableString(row.dropoff_contact_name),
     contactPhone: asNullableString(row.dropoff_contact_phone),
     instructions: asNullableString(row.dropoff_instructions),
+    formattedAddress: asNullableString(row.dropoff_formatted_address),
+    accuracyM: asNumber(row.dropoff_accuracy_m),
   };
 
   const parcel: DeliveryParcel = {
@@ -215,5 +221,91 @@ export function mapDeliveryOrderRow(row: DbRow): DeliveryOrder {
     cancelReason: asNullableString(row.cancel_reason),
     createdAt: asString(row.created_at),
     updatedAt: asString(row.updated_at),
+  };
+}
+
+/**
+ * Coordonnées civiles enregistrées par l'acheteur (table `addresses`).
+ *
+ * `formattedAddress` et `accuracyM` sont facultatifs : tous les appelants ne
+ * chargent pas ces colonnes (et un acheteur peut ne jamais avoir mesuré sa
+ * position). Absents = inconnus, jamais inventés.
+ */
+export interface DeliveryAddressSource {
+  lat: number | null;
+  lng: number | null;
+  country: string | null;
+  formattedAddress?: string | null;
+  accuracyM?: number | null;
+}
+
+/**
+ * Coordonnée SQL (NUMERIC, souvent renvoyée en texte par PostgREST) → nombre.
+ *
+ * ATTENTION : `Number(null)` vaut **0** et `Number("")` vaut **0**. Une
+ * conversion naïve transformerait donc une position ABSENTE en coordonnée
+ * (0, 0) — soit un point au large du golfe de Guinée, pire qu'aucune position.
+ * Seuls un nombre fini ou un texte numérique non vide sont acceptés.
+ */
+export function toCoordinate(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string" && value.trim().length > 0) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+/**
+ * Complète l'adresse de livraison d'une expédition avec ce que l'ACHETEUR a
+ * défini pour sa commande (`orders.address_id` → `addresses`).
+ *
+ * Règle : le texte de l'adresse reste celui de l'acheteur, jamais réécrit. On
+ * n'ajoute que ce qui manque et qui sert au livreur dans sa course :
+ *   * `lat` / `lng` — sans elles, aucun itinéraire ni distance n'est calculable
+ *     (« Coordonnées de collecte ou de livraison manquantes ») ;
+ *   * `countryCode` — seulement s'il n'a pas été fourni explicitement (une
+ *     valeur par défaut ne doit pas masquer le pays réel de l'adresse).
+ *
+ * Une coordonnée fournie explicitement par l'appelant n'est jamais écrasée.
+ * Une adresse dont la position est (0, 0) — sentinelle d'une mesure jamais
+ * faite — est traitée comme SANS position : on n'envoie pas le livreur au large.
+ */
+export function completeDropoffFromAddress<
+  T extends {
+    countryCode: string;
+    countryProvided?: boolean;
+    lat: number | null;
+    lng: number | null;
+    formattedAddress?: string | null;
+    accuracyM?: number | null;
+  },
+>(
+  dropoff: T,
+  address: DeliveryAddressSource | null,
+): T & { formattedAddress: string | null; accuracyM: number | null } {
+  if (!address) {
+    return {
+      ...dropoff,
+      formattedAddress: dropoff.formattedAddress ?? null,
+      accuracyM: dropoff.accuracyM ?? null,
+    };
+  }
+
+  const country = (address.country ?? "").trim().toUpperCase();
+  const useAddressCountry =
+    dropoff.countryProvided !== true && /^[A-Z]{2}$/.test(country);
+
+  const addressHasPosition =
+    address.lat !== null && address.lng !== null && !(address.lat === 0 && address.lng === 0);
+
+  return {
+    ...dropoff,
+    lat: dropoff.lat ?? (addressHasPosition ? address.lat : null),
+    lng: dropoff.lng ?? (addressHasPosition ? address.lng : null),
+    countryCode: useAddressCountry ? country : dropoff.countryCode,
+    // Adresse reconnue et précision : seulement si l'appelant n'en a pas fourni.
+    formattedAddress: dropoff.formattedAddress ?? address.formattedAddress ?? null,
+    accuracyM: dropoff.accuracyM ?? address.accuracyM ?? null,
   };
 }

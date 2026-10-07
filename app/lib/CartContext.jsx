@@ -33,7 +33,7 @@ export function CartProvider({ children }) {
             title: product.title || product.name,
             image: product.images?.[0] || product.image,
             priceSnapshot: product.price,
-            currency: product.currency || "USD",
+            currency: product.currency || "XOF",
             source: product.source || "dropship",
             category: product.category || "Général",
             affiliateUrl: product.affiliateUrl || null,

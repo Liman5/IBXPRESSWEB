@@ -2,10 +2,10 @@
  * IBXpress – Commandes : service serveur (§20, §33).
  *
  * La création passe par la fonction SQL `public.create_order` (migration 27) :
- *  - elle se déroule dans UNE transaction (commande + lignes + stock) ;
- *  - elle relit les prix en base : un montant envoyé par le client est ignoré ;
- *  - elle échoue entièrement si un article est indisponible ou en stock
- *    insuffisant, ce qui évite les commandes partielles.
+ * - elle se déroule dans UNE transaction (commande + lignes + stock) ;
+ * - elle relit les prix en base : un montant envoyé par le client est ignoré ;
+ * - elle échoue entièrement si un article est indisponible ou en stock
+ * insuffisant, ce qui évite les commandes partielles.
  *
  * Aucun paiement n'est déclenché ici : le statut de paiement reste la
  * responsabilité du prestataire choisi par IBXpress (aucun n'est configuré).
@@ -15,8 +15,10 @@ import { HttpError } from "../http";
 import type { ServiceClient } from "../delivery/missionService";
 import {
   describeOrderDatabaseError,
+  mapOrderDeliveryRow,
   mapOrderItemRow,
   mapOrderRow,
+  type OrderDeliveryView,
   type OrderItemView,
   type OrderView,
 } from "./orderMappers";
@@ -28,13 +30,27 @@ function assertDbOk(error: { message: string } | null, table: string): void {
   }
 }
 
+/**
+ * La base signale-t-elle que `create_order` n'accepte pas encore le code promo ?
+ * (migration 47 non exécutée : la fonction à 7 arguments n'existe pas.)
+ */
+function isPromoArgumentMissing(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  const code = error.code ?? "";
+  const message = error.message ?? "";
+  return (
+    code === "PGRST202" ||
+    (/create_order/i.test(message) && /(could not find|schema cache)/i.test(message))
+  );
+}
+
 export async function createOrder(
   supabase: ServiceClient,
   params: { userId: string; value: OrderCreateValue },
 ): Promise<OrderView> {
   const { userId, value } = params;
 
-  const { data, error } = await supabase.rpc("create_order", {
+  const baseArgs = {
     p_user_id: userId,
     p_items: value.items.map((item) => ({
       productId: item.productId,
@@ -44,14 +60,39 @@ export async function createOrder(
     p_payment_method: value.paymentMethod,
     p_note: value.note,
     p_currency: value.currency,
+  };
+
+  let { data, error } = await supabase.rpc("create_order", {
+    ...baseArgs,
+    // Seul le CODE est transmis : la remise est validée et calculée en base
+    // (migration 47), jamais fournie par le client.
+    p_promo_code: value.promoCode,
   });
+
+  /**
+   * Migration 47 pas encore appliquée : une commande SANS code promo doit
+   * continuer de fonctionner exactement comme avant (aucune régression). Avec
+   * un code, on refuse clairement au lieu de laisser passer une commande dont
+   * la remise serait ignorée.
+   */
+  if (isPromoArgumentMissing(error as { code?: string; message?: string } | null)) {
+    if (value.promoCode) {
+      throw new HttpError(409, "Les codes promo ne sont pas encore activés sur la plateforme .");
+    }
+
+    const retry = await supabase.rpc("create_order", baseArgs);
+    data = retry.data;
+    error = retry.error;
+  }
 
   if (error) {
     const described = describeOrderDatabaseError(error.message);
     throw new HttpError(described.status, described.message);
   }
 
-  const created = Array.isArray(data) ? (data[0] as Record<string, unknown> | undefined) : undefined;
+  const created = Array.isArray(data)
+    ? (data[0] as Record<string, unknown> | undefined)
+    : undefined;
   const orderId = created?.order_id ? String(created.order_id) : null;
 
   if (!orderId) {
@@ -112,6 +153,42 @@ async function loadItems(
   return map;
 }
 
+/**
+ * Livraisons enregistrées pour ces commandes (migration 56).
+ *
+ * Lecture TOLÉRANTE : si la table n'existe pas encore, on renvoie une liste vide
+ * au lieu de faire échouer l'affichage d'une commande. Aucune livraison n'est
+ * inventée pour autant.
+ */
+async function loadDeliveries(
+  supabase: ServiceClient,
+  orderIds: string[],
+): Promise<Map<string, OrderDeliveryView[]>> {
+  const map = new Map<string, OrderDeliveryView[]>();
+  if (orderIds.length === 0) return map;
+
+  const { data, error } = await supabase
+    .from("order_deliveries")
+    .select("*")
+    .in("order_id", orderIds);
+
+  if (error) {
+    if (!/order_deliveries|does not exist|schema cache/i.test(error.message ?? "")) {
+      console.warn(`[orders] livraisons illisibles : ${error.message}`);
+    }
+    return map;
+  }
+
+  for (const row of (data ?? []) as Record<string, unknown>[]) {
+    const orderId = String(row.order_id);
+    const list = map.get(orderId) ?? [];
+    list.push(mapOrderDeliveryRow(row));
+    map.set(orderId, list);
+  }
+
+  return map;
+}
+
 export interface OrderBundle {
   order: OrderView;
 }
@@ -124,8 +201,18 @@ export async function loadOrderBundle(
   assertDbOk(error, "orders");
   if (!data) return null;
 
-  const itemsByOrder = await loadItems(supabase, [orderId]);
-  return { order: mapOrderRow(data as Record<string, unknown>, itemsByOrder.get(orderId) ?? []) };
+  const [itemsByOrder, deliveriesByOrder] = await Promise.all([
+    loadItems(supabase, [orderId]),
+    loadDeliveries(supabase, [orderId]),
+  ]);
+
+  return {
+    order: mapOrderRow(
+      data as Record<string, unknown>,
+      itemsByOrder.get(orderId) ?? [],
+      deliveriesByOrder.get(orderId) ?? [],
+    ),
+  };
 }
 
 export async function listOrdersForUser(
@@ -148,22 +235,23 @@ export async function listOrdersForUser(
     rows.map((row) => String(row.id)),
   );
 
-  return rows.map((row) => mapOrderRow(row, itemsByOrder.get(String(row.id)) ?? []));
+  const deliveriesByOrder = await loadDeliveries(
+    supabase,
+    rows.map((row) => String(row.id)),
+  );
+
+  return rows.map((row) =>
+    mapOrderRow(
+      row,
+      itemsByOrder.get(String(row.id)) ?? [],
+      deliveriesByOrder.get(String(row.id)) ?? [],
+    ),
+  );
 }
 
-/** Vérifie qu'une adresse appartient bien à l'acheteur avant de l'attacher. */
-export async function isAddressOwnedBy(
-  supabase: ServiceClient,
-  addressId: string,
-  userId: string,
-): Promise<boolean> {
-  const { data, error } = await supabase
-    .from("addresses")
-    .select("id")
-    .eq("id", addressId)
-    .eq("user_id", userId)
-    .maybeSingle();
-
-  assertDbOk(error, "addresses");
-  return Boolean(data);
-}
+/*
+ * La vérification d'adresse vit désormais dans `app/lib/addresses/addressService.ts`
+ * (`requireCompleteAddress`) : elle contrôle à la fois l'appartenance ET le
+ * caractère complet (rue, ville, pays, nom, téléphone). Une seule règle, un seul
+ * endroit — c'est ce qui rend une commande réellement expédiable.
+ */

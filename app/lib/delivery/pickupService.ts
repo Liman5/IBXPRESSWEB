@@ -464,8 +464,13 @@ export async function verifyPickupCode(
   });
 
   if (error) {
+    // Le code SQL est exposé dans `details` : la réponse reste générique pour le
+    // livreur, mais le support (onglet Réseau / journaux) dispose du motif exact
+    // au lieu d'un 500 muet — comme l'ambiguïté de colonne 42702 corrigée en 44.
     console.error("[delivery-api] verify code:", error.message);
-    throw new HttpError(500, "La vérification du code de collecte n'a pas abouti.");
+    throw new HttpError(500, "La vérification du code de collecte n'a pas abouti.", {
+      sqlCode: (error as { code?: string }).code ?? null,
+    });
   }
 
   const rows = Array.isArray(data) ? data : data ? [data] : [];

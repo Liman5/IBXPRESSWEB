@@ -26,6 +26,7 @@ import {
   type StorageScope,
 } from "../../../lib/storage";
 import { loadOwnedProduct } from "../../../lib/products/productMediaService";
+import { loadConversationAccess } from "../../../lib/chat/service";
 import { loadSellerIdForUser } from "../../../lib/delivery/missionService";
 import { HttpError } from "../../../lib/http";
 
@@ -98,6 +99,19 @@ export async function POST(request: Request): Promise<Response> {
       // Photo de profil : le dossier est celui de l'utilisateur connecté.
       const user = await requireUser(request);
       resourceId = user.id;
+    } else if (scope === STORAGE_SCOPES.CHAT_ATTACHMENT) {
+      /**
+       * Image d'une conversation : le dossier est celui du FIL
+       * (`chat/{conversationId}/…`). Seuls les participants peuvent y déposer une
+       * image — l'appartenance est vérifiée ici, comme partout ailleurs.
+       */
+      const user = await requireUser(request);
+      const conversationId = typeof payload.conversationId === "string" ? payload.conversationId.trim() : "";
+      if (!conversationId) return jsonError(400, "Conversation concernée manquante.");
+
+      await loadConversationAccess(supabase, conversationId, user.id);
+
+      resourceId = conversationId;
     } else if (scope === STORAGE_SCOPES.DISPUTE_FILE) {
       // Pièces jointes d'un litige : réservées aux PARTIES de la livraison
       // (acheteur, vendeur concerné, livreur assigné) ou à l'administration.

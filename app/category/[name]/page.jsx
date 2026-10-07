@@ -1,18 +1,31 @@
 "use client";
-import { useState, useEffect, Suspense } from "react";
+import { useState, useEffect, useMemo, Suspense } from "react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import MainLayout from "../../components/layout/MainLayout";
 import CategoryBar from "../../components/marketplace/CategoryBar";
 import ProductCard from "../../components/marketplace/ProductCard";
+import SkeletonCard from "../../components/marketplace/SkeletonCard";
 import { CATEGORIES } from "../../lib/mockMarketplace";
 import { useMarketplaceCatalog } from "../../lib/products/useMarketplaceCatalog";
+import { normalizeShopCategory } from "../../lib/products/categories";
+import { useDisplayCurrency } from "../../lib/useDisplayCurrency";
+
+/**
+ * Plafond du curseur de prix.
+ *
+ * Les montants sont enregistrés en FCFA (devise de référence de la plateforme).
+ * Un plafond de 1 000 masquait donc TOUS les produits réels (15 000, 150 000…)
+ * et la page annonçait « Aucun produit trouvé » : c'est ce qui donnait
+ * l'impression que la page catégorie ne fonctionnait pas.
+ */
+const MAX_PRICE = 1000000;
 
 const DELIVERY_OPTIONS = [
   { label: "Tous", value: 99 },
-  { label: "â‰¤ 2 jours", value: 2 },
-  { label: "â‰¤ 5 jours", value: 5 },
-  { label: "â‰¤ 10 jours", value: 10 },
+  { label: "≤ 2 jours", value: 2 },
+  { label: "≤ 5 jours", value: 5 },
+  { label: "≤ 10 jours", value: 10 },
 ];
 
 function CategoryContent() {
@@ -21,38 +34,55 @@ function CategoryContent() {
   const q = searchParams.get("q") || "";
   const [sort, setSort] = useState("popular");
   const [minRating, setMinRating] = useState(0);
-  const [priceMax, setPriceMax] = useState(1000);
+  const [priceMax, setPriceMax] = useState(MAX_PRICE);
+  /** Le prix ne restreint RIEN tant que le curseur n'a pas été bougé. */
+  const [priceTouched, setPriceTouched] = useState(false);
   const [maxDelivery, setMaxDelivery] = useState(99);
   const [addedId, setAddedId] = useState(null);
+  /** Devise d'affichage : le montant du filtre suit le choix de l'acheteur. */
+  const { money } = useDisplayCurrency();
 
   const cat = CATEGORIES.find((c) => c.slug === name);
   const catValue = cat?.value || decodeURIComponent(name || "");
-  const catLabel = cat?.label || catValue;
+  // « /category/all » (l'entrée « Catégories » de la navigation) montre TOUT le
+  // catalogue — et non une catégorie qui s'appellerait « Tous ».
+  const catLabel = name === "all" ? "Tous les produits" : cat?.label || catValue;
+  /**
+   * Valeur canonique visée. Une ancienne adresse (`/category/Électronique`,
+   * `/category/electronics`) reste donc valide, et la comparaison ci-dessous est
+   * une ÉGALITÉ sur la forme normalisée — et non un `includes` approximatif qui
+   * faisait correspondre « Maison & Jardin » avec « Maison & Meubles ».
+   */
+  const catCible = name === "all" ? null : cat?.value ?? normalizeShopCategory(name);
+
+  // La barre affiche TOUTES les catégories (mêmes liens que la boutique) : la
+  // catégorie ouverte y apparaît centrée, et un appui change de catégorie.
 
   // Catalogue RÉEL (base de données) : mêmes données que le marché et le mobile.
   const catalog = useMarketplaceCatalog();
   const mockProducts = catalog.products;
 
-  const filtered = mockProducts
-    .filter((p) => {
-      const matchCat =
-        !name ||
-        name === "all" ||
-        p.category?.toLowerCase() === catValue.toLowerCase() ||
-        p.category?.toLowerCase().includes(catLabel.toLowerCase());
-      const matchQ = !q || p.name?.toLowerCase().includes(q.toLowerCase());
-      const matchRating = !minRating || (p.rating || 0) >= minRating;
-      const matchPrice = p.price <= priceMax;
-      const deliveryDays = p.deliveryDays ?? 99;
-      const matchDelivery = maxDelivery === 99 || deliveryDays <= maxDelivery;
-      return matchCat && matchQ && matchRating && matchPrice && matchDelivery;
-    })
-    .sort((a, b) => {
-      if (sort === "price_asc") return a.price - b.price;
-      if (sort === "price_desc") return b.price - a.price;
-      if (sort === "rating") return (b.rating || 0) - (a.rating || 0);
-      return (b.sold || b.reviewCount || 0) - (a.sold || a.reviewCount || 0);
-    });
+  const filtered = useMemo(
+    () =>
+      mockProducts
+        .filter((p) => {
+          const matchCat = !catCible || normalizeShopCategory(p.category) === catCible;
+          const matchQ = !q || p.name?.toLowerCase().includes(q.toLowerCase());
+          const matchRating = !minRating || (p.rating || 0) >= minRating;
+          // Le prix ne filtre QUE si l'acheteur a bougé le curseur.
+          const matchPrice = !priceTouched || p.price <= priceMax;
+          const deliveryDays = p.deliveryDays ?? 99;
+          const matchDelivery = maxDelivery === 99 || deliveryDays <= maxDelivery;
+          return matchCat && matchQ && matchRating && matchPrice && matchDelivery;
+        })
+        .sort((a, b) => {
+          if (sort === "price_asc") return a.price - b.price;
+          if (sort === "price_desc") return b.price - a.price;
+          if (sort === "rating") return (b.rating || 0) - (a.rating || 0);
+          return (b.sold || b.reviewCount || 0) - (a.sold || a.reviewCount || 0);
+        }),
+    [mockProducts, name, catValue, catLabel, q, minRating, priceTouched, priceMax, maxDelivery, sort],
+  );
 
   const handleAddToCart = (product) => {
     try {
@@ -90,13 +120,13 @@ function CategoryContent() {
           <div>
             <h1 className="text-2xl font-extrabold text-gray-900">{catLabel}</h1>
             <p className="text-gray-500 text-sm">
-              {filtered.length} produit{filtered.length !== 1 ? "s" : ""} trouvÃ©{filtered.length !== 1 ? "s" : ""}
+              {filtered.length} produit{filtered.length !== 1 ? "s" : ""} trouvé{filtered.length !== 1 ? "s" : ""}
             </p>
           </div>
         </div>
 
         <div className="flex flex-col lg:flex-row gap-6">
-          {/* â”€â”€ Filters sidebar â”€â”€ */}
+          {/* ── Filters sidebar ── */}
           <aside className="lg:w-60 shrink-0">
             <div className="bg-white rounded-2xl border border-gray-100 p-5 sticky top-36">
               <h2 className="font-bold text-gray-900 mb-4 flex items-center gap-2">
@@ -113,28 +143,37 @@ function CategoryContent() {
                   className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
                 >
                   <option value="popular">Populaires</option>
-                  <option value="rating">Mieux notÃ©s</option>
+                  <option value="rating">Mieux notés</option>
                   <option value="price_asc">Prix croissant</option>
-                  <option value="price_desc">Prix dÃ©croissant</option>
+                  <option value="price_desc">Prix décroissant</option>
                 </select>
               </div>
 
-              {/* Price range */}
+              {/* Prix : le curseur n'agit qu'à partir du moment où on le bouge.
+                  Les montants sont en FCFA, l'échelle va donc jusqu'à 1 000 000. */}
               <div className="mb-5">
                 <label className="block text-sm font-semibold text-gray-700 mb-2">
-                  Prix max : <span className="text-orange-500">{priceMax} $</span>
+                  Prix max :{" "}
+                  <span className="text-orange-500">
+                    {priceTouched ? money(priceMax) : "tous les prix"}
+                  </span>
                 </label>
                 <input
                   type="range"
-                  min={10}
-                  max={1000}
+                  min={0}
+                  max={MAX_PRICE}
+                  step={5000}
                   value={priceMax}
-                  onChange={(e) => setPriceMax(Number(e.target.value))}
+                  onChange={(e) => {
+                    setPriceMax(Number(e.target.value));
+                    setPriceTouched(true);
+                  }}
+                  aria-label="Prix maximum"
                   className="w-full accent-orange-500"
                 />
                 <div className="flex justify-between text-xs text-gray-400 mt-1">
-                  <span>10 $</span>
-                  <span>1 000 $</span>
+                  <span>{money(0)}</span>
+                  <span>{money(MAX_PRICE)}</span>
                 </div>
               </div>
 
@@ -164,7 +203,7 @@ function CategoryContent() {
                   <span className="material-icons text-sm align-middle text-orange-500 mr-1" aria-hidden="true">
                     local_shipping
                   </span>
-                  DÃ©lai de livraison
+                  Délai de livraison
                 </label>
                 <div className="flex flex-col gap-1.5">
                   {DELIVERY_OPTIONS.map((opt) => (
@@ -183,46 +222,53 @@ function CategoryContent() {
                 </div>
               </div>
 
-              {/* Other categories */}
-              <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">CatÃ©gories</label>
-                <div className="flex flex-col gap-1">
-                  {CATEGORIES.filter((c) => c.slug !== "all").map((c) => (
-                    <Link
-                      key={c.slug}
-                      href={`/category/${c.slug}`}
-                      className={`flex items-center gap-2 px-3 py-2 rounded-xl text-sm transition-colors ${
-                        c.slug === name
-                          ? "bg-orange-50 text-orange-600 font-semibold"
-                          : "text-gray-600 hover:bg-gray-50"
-                      }`}
-                    >
-                      <span className="material-icons text-sm" aria-hidden="true">{c.icon}</span>
-                      {c.label}
-                    </Link>
-                  ))}
-                </div>
-              </div>
+              {/* La liste « Catégories » a été RETIRÉE de ce panneau : la même
+                  liste apparaissait déjà dans la barre du haut ET dans la
+                  navigation de gauche. Une seule suffit — celle du haut, qui
+                  indique en plus où l'on se trouve. */}
             </div>
           </aside>
 
-          {/* â”€â”€ Products grid â”€â”€ */}
+          {/* ── Products grid ── */}
           <div className="flex-1">
-            {filtered.length === 0 ? (
+            {catalog.loading && filtered.length === 0 ? (
+              /* Catalogue en cours de lecture : cartes fantômes uniquement,
+                 jamais les produits de demonstration. */
+              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
+                {Array.from({ length: 8 }).map((_unused, index) => (
+                  <SkeletonCard key={`skeleton-${index}`} />
+                ))}
+              </div>
+            ) : filtered.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-20 gap-4">
                 <span className="material-icons text-5xl text-gray-300" aria-hidden="true">search_off</span>
-                <h3 className="text-xl font-bold text-gray-700">Aucun produit trouvÃ©</h3>
-                <p className="text-gray-400 text-sm">Essayez de modifier vos filtres.</p>
-                <button
-                  onClick={() => {
-                    setMinRating(0);
-                    setPriceMax(1000);
-                    setMaxDelivery(99);
-                  }}
-                  className="px-5 py-2 bg-orange-500 text-white rounded-xl text-sm font-bold hover:bg-orange-600 transition-colors"
-                >
-                  RÃ©initialiser les filtres
-                </button>
+                <h3 className="text-xl font-bold text-gray-700">
+                  Aucun produit dans « {catLabel} » pour l&apos;instant
+                </h3>
+                <p className="text-gray-400 text-sm text-center">
+                  Le catalogue ne contient encore aucun article dans cette catégorie.
+                  <br />
+                  Vous pouvez parcourir les autres catégories ou voir tous les produits.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  <Link
+                    href="/category/all"
+                    className="px-5 py-2 bg-orange-500 text-white rounded-xl text-sm font-bold hover:bg-orange-600 transition-colors"
+                  >
+                    Voir tous les produits
+                  </Link>
+                  <button
+                    onClick={() => {
+                      setMinRating(0);
+                      setPriceMax(MAX_PRICE);
+                      setPriceTouched(false);
+                      setMaxDelivery(99);
+                    }}
+                    className="px-5 py-2 border border-gray-200 text-gray-700 rounded-xl text-sm font-bold hover:border-orange-300 transition-colors"
+                  >
+                    Réinitialiser les filtres
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">

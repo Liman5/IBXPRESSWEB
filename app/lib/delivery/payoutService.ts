@@ -19,6 +19,8 @@ import {
 } from "./payoutPolicy";
 import type { ServiceClient } from "./missionService";
 import type { DbRow } from "./mappers";
+import { WALLET_CURRENCY } from "../wallet/constants";
+import { getWalletOverview } from "../wallet/walletService";
 
 export interface PayoutRecord extends PayoutLike {
   id: string;
@@ -160,7 +162,12 @@ export async function syncDriverEarning(
 export async function listDriverPayouts(
   supabase: ServiceClient,
   driverId: string,
-): Promise<{ payouts: PayoutRecord[]; summary: EarningsSummary }> {
+): Promise<{
+  payouts: PayoutRecord[];
+  summary: EarningsSummary;
+  /** Solde du PORTEFEUILLE LIVREUR : ce qu'il peut réellement retirer. */
+  wallet: { available: number; pending: number; currency: string } | null;
+}> {
   const { data, error } = await supabase
     .from("delivery_payouts")
     .select("*")
@@ -170,7 +177,42 @@ export async function listDriverPayouts(
 
   assertDbOk(error, "delivery_payouts");
   const payouts = ((data ?? []) as DbRow[]).map(mapPayoutRow);
-  return { payouts, summary: summarizeEarnings(payouts) };
+  const summary = summarizeEarnings(payouts);
+
+  /**
+   * LE PORTEFEUILLE EST LA SOURCE DU SOLDE (migration 72) : ce que le livreur peut
+   * retirer vient du registre, pas d'un cumul de lignes. `paid` et `withheld`
+   * restent lus sur les rémunérations (l'historique des courses).
+   *
+   * Si la migration 72 n'est pas exécutée, on n'invente rien : on garde le cumul
+   * des rémunérations et `wallet` reste `null`.
+   */
+  const { data: driverRow } = await supabase
+    .from("delivery_drivers")
+    .select("user_id")
+    .eq("id", driverId)
+    .maybeSingle();
+
+  const userId = driverRow?.user_id ? String(driverRow.user_id) : null;
+  if (!userId) return { payouts, summary, wallet: null };
+
+  try {
+    const overview = await getWalletOverview(supabase, userId, "courier", WALLET_CURRENCY);
+    const wallet = {
+      available: overview.summary.available,
+      pending: overview.summary.pending,
+      currency: overview.summary.currency,
+    };
+    return {
+      payouts,
+      wallet,
+      summary: { ...summary, available: wallet.available, pending: wallet.pending },
+    };
+  } catch {
+    // Portefeuille indisponible (migration absente) : les rémunérations restent
+    // affichées, seuls les soldes « du registre » manquent.
+    return { payouts, summary, wallet: null };
+  }
 }
 
 /** Vue administration : toutes les rémunérations, filtrables par état. */
@@ -213,7 +255,14 @@ export async function releaseEarning(
   return mapPayoutRow(row);
 }
 
-/** Enregistrement d'un versement RÉEL (référence du prestataire obligatoire). */
+/**
+ * Versement d'une rémunération ENREGISTRÉ par l'administration.
+ *
+ * ⛔ DEPUIS LE PORTEFEUILLE LIVREUR (migration 72), CETTE VOIE EST FERMÉE : les
+ * gains sont crédités dans le portefeuille du livreur, qui demande lui-même son
+ * retrait. Deux sorties d'argent parallèles pour la même course seraient un risque
+ * de double paiement — on refuse donc ici, avec la marche à suivre.
+ */
 export async function markPayoutPaid(
   supabase: ServiceClient,
   params: {
@@ -224,33 +273,13 @@ export async function markPayoutPaid(
     note: string | null;
   },
 ): Promise<PayoutRecord> {
-  const existing = await supabase
-    .from("delivery_payouts")
-    .select("id")
-    .eq("delivery_id", params.deliveryId)
-    .maybeSingle();
-  assertDbOk(existing.error, "delivery_payouts");
-
-  const payoutId = existing.data?.id ? String(existing.data.id) : null;
-  if (!payoutId) {
-    throw new HttpError(409, "Aucune rémunération n'a encore été initialisée pour cette mission.");
-  }
-
-  const { data, error } = await supabase.rpc("delivery_mark_driver_earning_paid", {
-    p_payout_id: payoutId,
-    p_actor_id: params.actorId,
-    p_provider: params.provider,
-    p_reference: params.reference,
-    p_note: params.note,
-  });
-
-  if (error) {
-    throw translatePayoutError(error.message, "Le versement n'a pas pu être enregistré.");
-  }
-
-  const row = firstRow(data);
-  if (!row) throw new HttpError(500, "L'enregistrement du versement n'a pas abouti.");
-  return mapPayoutRow(row);
+  void supabase;
+  void params;
+  throw new HttpError(
+    409,
+    "Les gains de livraison se règlent désormais par le portefeuille livreur : le livreur demande son retrait depuis « Mon portefeuille », et la rémunération est marquée versée automatiquement avec la référence de ce retrait.",
+    { reason: "wallet_is_source_of_truth" },
+  );
 }
 
 /** Retenue motivée (§21, §24) — jamais automatique. */

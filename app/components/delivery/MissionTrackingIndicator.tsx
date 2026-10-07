@@ -11,6 +11,7 @@
 
 import { useEffect, useState } from "react";
 
+import { startPolling } from "../../lib/client/polling";
 import { fetchMissionTracking } from "../../lib/delivery/clientApi";
 import type { MissionTrackingPayload } from "../../lib/delivery/apiTypes";
 
@@ -61,12 +62,13 @@ export default function MissionTrackingIndicator({ missionId, status }: Props) {
       }
     };
 
-    void load();
-    const interval = setInterval(load, REFRESH_MS);
+    // Sondage SOBRE : aucune requête quand l'onglet est masqué, rattrapage
+    // immédiat au retour, ralentissement si la route échoue.
+    const polling = startPolling(load, { intervalMs: REFRESH_MS });
 
     return () => {
       cancelled = true;
-      clearInterval(interval);
+      polling.stop();
     };
   }, [missionId, trackable]);
 

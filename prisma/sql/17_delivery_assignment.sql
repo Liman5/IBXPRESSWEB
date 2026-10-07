@@ -51,6 +51,16 @@ CREATE POLICY "delivery_offers_read_own"
 -- =============================================================================
 -- Les échecs métier lèvent une exception préfixée par 'CONFLIT_LIVRAISON:',
 -- que l'API traduit en réponse HTTP 409 avec un message lisible.
+--
+-- ⚠️ La version EN VIGUEUR de cette fonction est redéfinie par
+-- `prisma/sql/49_driver_retake_cooldown.sql` (délai de reprise de 24 h après un
+-- refus ou une libération, §6/§20.5). Ce fichier reste la base de référence :
+-- une installation neuve exécute les fichiers dans l'ordre, 49 compris.
+
+-- ⚠️ La version EN VIGUEUR de `delivery_accept_mission` est celle de la
+-- migration 49 (`prisma/sql/49_driver_retake_cooldown.sql`) : elle ajoute le
+-- délai de reprise de 24 h après un refus ou une libération (§6/§20.5).
+-- Rejouer ce fichier 17 seul retirerait cette garde.
 -- =============================================================================
 
 CREATE OR REPLACE FUNCTION public.delivery_accept_mission(

@@ -4,6 +4,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../lib/AuthContext";
 import MainLayout from "../components/layout/MainLayout";
+import SearchSelect from "../components/delivery/SearchSelect";
+import {
+  CURRENCY_OPTIONS,
+  DEFAULT_CURRENCY,
+  rememberPreferredCurrency,
+} from "../lib/currency";
 
 const ROLES = [
   {
@@ -56,6 +62,12 @@ export default function RegisterPage() {
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [confirmationSent, setConfirmationSent] = useState(false);
+  /**
+   * Devise d'AFFICHAGE choisie dès l'inscription (FCFA par défaut).
+   * Elle est enregistrée dans `profiles.preferred_currency` par le trigger
+   * `handle_new_user` (migration 63) : la base reste en FCFA, l'interface convertit.
+   */
+  const [currency, setCurrency] = useState(DEFAULT_CURRENCY);
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -104,6 +116,8 @@ export default function RegisterPage() {
         displayName: cleanName,
         phone: cleanPhone || null,
         role,
+        // Devise d'affichage : reprise par `handle_new_user` en base (migration 63).
+        currency,
       });
 
       /**
@@ -114,11 +128,16 @@ export default function RegisterPage() {
        */
       if (result?.session) {
         try {
-          await updateOwnProfile({ fullName: cleanName, phone: cleanPhone, role });
+          await updateOwnProfile({ fullName: cleanName, phone: cleanPhone, role, currency });
         } catch (profileError) {
           console.error("[register] profil:", profileError?.message || profileError);
         }
       }
+
+      // La devise choisie est aussi mémorisée sur l'appareil : les écrans de
+      // navigation (panier, fiches produit) s'affichent tout de suite dans la
+      // bonne devise, sans attendre la relecture du profil.
+      rememberPreferredCurrency(currency);
 
       if (result?.needsEmailConfirmation) {
         setConfirmationSent(true);
@@ -341,6 +360,18 @@ export default function RegisterPage() {
                         : " (activité, documents)."}
                     </p>
                   )}
+                </div>
+
+                {/* Devise d'AFFICHAGE (les montants restent enregistrés en FCFA). */}
+                <div>
+                  <SearchSelect
+                    label="Ma devise (prix affichés)"
+                    value={currency}
+                    options={CURRENCY_OPTIONS}
+                    onChange={setCurrency}
+                    searchPlaceholder="Rechercher une devise (XOF, euro, dollar…)"
+                    hint="Tous les prix sont enregistrés en FCFA : cette devise ne change que l'affichage. Modifiable à tout moment dans vos Paramètres."
+                  />
                 </div>
 
                 <div>

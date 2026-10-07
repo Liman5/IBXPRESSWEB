@@ -35,6 +35,20 @@ export interface ProductMediaView {
   durationSeconds: number | null;
   position: number;
   createdAt: string | null;
+  /**
+   * `true` = visuel CREE par une IA (marketing). L'acheteur doit alors voir la
+   * mention ci-dessous : la base refuse un visuel IA sans elle (migration 79).
+   */
+  aiGenerated: boolean;
+  /** Mention affichee avec un visuel IA (`null` pour une photo reelle). */
+  aiDisclosure: string | null;
+  /**
+   * `true` = visuel genere PROPOSE au vendeur, encore NON publie.
+   *
+   * Une proposition n'entre jamais dans la galerie publique et ne remplace jamais
+   * la photo d'origine : c'est le vendeur qui decide (migration 80).
+   */
+  aiProposal: boolean;
 }
 
 export function mapProductMediaRow(row: Row): ProductMediaView {
@@ -51,6 +65,12 @@ export function mapProductMediaRow(row: Row): ProductMediaView {
       : Number(row.duration_seconds),
     position: Number(row.position ?? 0),
     createdAt: typeof row.created_at === "string" ? row.created_at : null,
+    aiGenerated: row.ai_generated === true,
+    aiDisclosure:
+      typeof row.ai_disclosure === "string" && row.ai_disclosure.trim().length > 0
+        ? row.ai_disclosure
+        : null,
+    aiProposal: row.is_ai_proposal === true,
   };
 }
 
@@ -74,9 +94,17 @@ export async function loadOwnedProduct(
   return { id: String(data.id), sellerId: String(data.seller_id), name: String(data.name ?? "") };
 }
 
+/**
+ * Médias d'un produit.
+ *
+ * Par défaut, les PROPOSITIONS de l'IA sont EXCLUES : c'est ce qui garantit
+ * qu'elles ne rejoignent jamais la galerie publique ni `products.images`. Le
+ * vendeur les demande explicitement (`includeProposals: true`).
+ */
 export async function listProductMedia(
   supabase: ServiceClient,
   productId: string,
+  options: { includeProposals?: boolean } = {},
 ): Promise<ProductMediaView[]> {
   const { data, error } = await supabase
     .from("product_media")
@@ -87,7 +115,46 @@ export async function listProductMedia(
     .order("created_at", { ascending: true });
 
   if (error) throw new HttpError(500, `Lecture des médias impossible : ${error.message}`);
-  return ((data ?? []) as Row[]).map(mapProductMediaRow);
+
+  const media = ((data ?? []) as Row[]).map(mapProductMediaRow);
+  return options.includeProposals === true ? media : media.filter((item) => !item.aiProposal);
+}
+
+/**
+ * Médias de PLUSIEURS produits, en UNE SEULE requête.
+ *
+ * POURQUOI : avant, l'écran vendeur appelait `listProductMedia` dans une boucle —
+ * une requête PAR produit. Une boutique de 100 produits provoquait donc 100
+ * allers-retours à chaque chargement, ce qui suffit à épuiser un plan gratuit.
+ */
+export async function listMediaByProduct(
+  supabase: ServiceClient,
+  productIds: readonly string[],
+  options: { includeProposals?: boolean } = {},
+): Promise<Record<string, ProductMediaView[]>> {
+  const ids = [...new Set(productIds.filter((id) => typeof id === "string" && id.length > 0))];
+  const grouped: Record<string, ProductMediaView[]> = {};
+  for (const id of ids) grouped[id] = [];
+  if (ids.length === 0) return grouped;
+
+  const { data, error } = await supabase
+    .from("product_media")
+    .select("*")
+    .in("product_id", ids)
+    .order("media_type", { ascending: true })
+    .order("position", { ascending: true })
+    .order("created_at", { ascending: true });
+
+  if (error) throw new HttpError(500, `Lecture des médias impossible : ${error.message}`);
+
+  for (const item of ((data ?? []) as Row[]).map(mapProductMediaRow)) {
+    // Les propositions IA restent invisibles par défaut (galerie publique incluse).
+    if (item.aiProposal && options.includeProposals !== true) continue;
+    if (!grouped[item.productId]) grouped[item.productId] = [];
+    grouped[item.productId].push(item);
+  }
+
+  return grouped;
 }
 
 /**
@@ -225,7 +292,7 @@ export async function deleteProductWithMedia(
   // 1. Le produit doit appartenir au vendeur connecté (sinon 404).
   await loadOwnedProduct(supabase, { productId: params.productId, sellerId: params.sellerId });
 
-  const media = await listProductMedia(supabase, params.productId);
+  const media = await listProductMedia(supabase, params.productId, { includeProposals: true });
   const objectKeys = media
     .filter((item) => item.mediaType === "image" || item.mediaType === "video")
     .map((item) => item.objectKey)
@@ -316,4 +383,243 @@ export async function syncProductMediaColumns(
   if (error) {
     console.error("[products] synchronisation des médias:", error.message);
   }
+}
+
+/**
+ * Marque un média comme VISUEL GÉNÉRÉ PAR UNE IA, avec sa mention obligatoire.
+ *
+ * POURQUOI UNE FONCTION DÉDIÉE
+ *   La mention ne doit pas pouvoir être oubliée au moment de l'upload : la base
+ *   refuse un visuel `ai_generated` sans mention lisible
+ *   (`product_media_ai_disclosure_check`, migration 79). Cette fonction est donc
+ *   le SEUL chemin d'écriture de l'étiquette, et elle exige la mention.
+ *
+ * La propriété du produit est revérifiée ici (le vendeur vient de la session) :
+ * personne ne peut étiqueter le média d'un autre vendeur.
+ */
+export async function markMediaAsAiGenerated(
+  supabase: ServiceClient,
+  params: {
+    mediaId: string;
+    sellerId: string;
+    /** Mention affichée à l'acheteur (au moins 10 caractères). */
+    disclosure: string;
+    provider?: string | null;
+    model?: string | null;
+  },
+): Promise<ProductMediaView> {
+  const { data: media, error: readError } = await supabase
+    .from("product_media")
+    .select("id, product_id")
+    .eq("id", params.mediaId)
+    .maybeSingle();
+
+  if (readError) throw new HttpError(500, `Lecture du média impossible : ${readError.message}`);
+  if (!media) throw new HttpError(404, "Média introuvable.");
+
+  // 404 volontaire si le média appartient au produit d'un autre vendeur.
+  await loadOwnedProduct(supabase, {
+    productId: String(media.product_id),
+    sellerId: params.sellerId,
+  });
+
+  const disclosure = String(params.disclosure ?? "").trim();
+  if (disclosure.length < 10) {
+    throw new HttpError(
+      400,
+      "La mention « image générée par IA » est obligatoire et doit être explicite (10 caractères minimum).",
+    );
+  }
+
+  const { data, error } = await supabase
+    .from("product_media")
+    .update({
+      ai_generated: true,
+      ai_disclosure: disclosure.slice(0, 300),
+      ai_provider: params.provider ?? null,
+      ai_model: params.model ?? null,
+    })
+    .eq("id", params.mediaId)
+    .select("*")
+    .maybeSingle();
+
+  if (error) {
+    const message = String(error.message ?? "");
+    if (/ai_disclosure_check|check constraint/i.test(message)) {
+      throw new HttpError(
+        400,
+        "Un visuel généré par IA ne peut pas être enregistré sans sa mention : elle est obligatoire.",
+      );
+    }
+    throw new HttpError(500, `Étiquetage du média impossible : ${message}`);
+  }
+
+  if (!data) throw new HttpError(404, "Média introuvable.");
+
+  return mapProductMediaRow(data as Row);
+}
+
+/* ─────────────── Visuels générés : PROPOSITION, choix, mise à l'écart ─────── */
+
+/** Média possédé par la boutique du vendeur connecté (404 volontaire sinon). */
+async function loadOwnedMedia(
+  supabase: ServiceClient,
+  params: { mediaId: string; sellerId: string },
+): Promise<ProductMediaView> {
+  const { data, error } = await supabase
+    .from("product_media")
+    .select("*")
+    .eq("id", params.mediaId)
+    .maybeSingle();
+
+  if (error) throw new HttpError(500, `Lecture du média impossible : ${error.message}`);
+  if (!data) throw new HttpError(404, "Média introuvable.");
+
+  const media = mapProductMediaRow(data as Row);
+  await loadOwnedProduct(supabase, { productId: media.productId, sellerId: params.sellerId });
+  return media;
+}
+
+/**
+ * Enregistre un visuel IA comme PROPOSITION — jamais publié.
+ *
+ * Le fichier est déjà dans le stockage : cette fonction n'enregistre que ses
+ * métadonnées, en marquant `is_ai_proposal`. Conséquence VOULUE : la galerie
+ * publique et `products.image_url` l'ignorent jusqu'au choix du vendeur.
+ */
+export async function registerAiProposalMedia(
+  supabase: ServiceClient,
+  params: {
+    productId: string;
+    sellerId: string;
+    stored: { objectKey: string; publicUrl: string | null; mimeType: string; sizeBytes: number };
+    disclosure: string;
+    provider?: string | null;
+    model?: string | null;
+  },
+): Promise<ProductMediaView> {
+  // La boutique doit posséder le produit (404 volontaire sinon).
+  await loadOwnedProduct(supabase, { productId: params.productId, sellerId: params.sellerId });
+
+  const disclosure = String(params.disclosure ?? "").trim();
+  if (disclosure.length < 10) {
+    throw new HttpError(
+      400,
+      "La mention « image générée par IA » est obligatoire pour une proposition.",
+    );
+  }
+
+  // Position APRÈS les médias existants : même publiée plus tard sans décision
+  // explicite, elle ne prendrait pas la place de l'image principale.
+  const existing = await listProductMedia(supabase, params.productId, { includeProposals: true });
+  const position = existing.reduce((max, item) => Math.max(max, item.position), 0) + 1;
+
+  const { data, error } = await supabase
+    .from("product_media")
+    .insert({
+      product_id: params.productId,
+      seller_id: params.sellerId,
+      media_type: "image",
+      storage_provider: "cloudflare-r2",
+      storage_bucket: "public",
+      object_key: params.stored.objectKey,
+      public_url: params.stored.publicUrl,
+      mime_type: params.stored.mimeType,
+      size_bytes: Math.max(1, Math.trunc(params.stored.sizeBytes)),
+      position,
+      is_ai_proposal: true,
+      ai_generated: true,
+      ai_disclosure: disclosure.slice(0, 300),
+      ai_provider: params.provider ?? null,
+      ai_model: params.model ?? null,
+    })
+    .select("*")
+    .maybeSingle();
+
+  if (error) {
+    throw new HttpError(500, `Enregistrement de la proposition impossible : ${error.message}`);
+  }
+  if (!data) throw new HttpError(500, "La proposition n'a pas pu être enregistrée.");
+
+  return mapProductMediaRow(data as Row);
+}
+
+/**
+ * PUBLIE une proposition : le vendeur a choisi de la garder.
+ *
+ * Elle devient un média normal (elle entre alors dans la galerie) et les colonnes
+ * historiques du produit sont resynchronisées. La photo d'origine n'est PAS
+ * supprimée : le vendeur peut revenir en arrière.
+ */
+export async function applyAiProposal(
+  supabase: ServiceClient,
+  params: { mediaId: string; sellerId: string; makeMain?: boolean },
+): Promise<ProductMediaView> {
+  const media = await loadOwnedMedia(supabase, {
+    mediaId: params.mediaId,
+    sellerId: params.sellerId,
+  });
+
+  const patch: Record<string, unknown> = { is_ai_proposal: false };
+  if (params.makeMain === true) patch.position = 0;
+
+  const { data, error } = await supabase
+    .from("product_media")
+    .update(patch)
+    .eq("id", params.mediaId)
+    .select("*")
+    .maybeSingle();
+
+  if (error) throw new HttpError(500, `Publication du visuel impossible : ${error.message}`);
+  if (!data) throw new HttpError(404, "Média introuvable.");
+
+  if (params.makeMain === true) {
+    // Une seule image principale : les autres reculent d'un cran.
+    const others = (
+      await listProductMedia(supabase, media.productId, { includeProposals: true })
+    ).filter((item) => item.id !== params.mediaId && item.mediaType === "image");
+
+    for (const [index, item] of others.entries()) {
+      await supabase.from("product_media").update({ position: index + 1 }).eq("id", item.id);
+    }
+  }
+
+  await syncProductMediaColumns(supabase, media.productId);
+  return mapProductMediaRow(data as Row);
+}
+
+/**
+ * ÉCARTE une proposition : elle quitte la base ET le stockage.
+ * La photo d'origine n'a jamais été touchée.
+ */
+export async function deleteAiProposal(
+  supabase: ServiceClient,
+  params: { mediaId: string; sellerId: string },
+): Promise<{ deleted: boolean; fileRemoved: boolean }> {
+  const media = await loadOwnedMedia(supabase, {
+    mediaId: params.mediaId,
+    sellerId: params.sellerId,
+  });
+
+  const { error } = await supabase.from("product_media").delete().eq("id", params.mediaId);
+  if (error) {
+    throw new HttpError(500, `Suppression de la proposition impossible : ${error.message}`);
+  }
+
+  let fileRemoved = false;
+  const belongs = objectKeyBelongsTo(media.objectKey, {
+    scope: STORAGE_SCOPES.PRODUCT_IMAGE,
+    resourceId: media.productId,
+  });
+
+  if (belongs) {
+    try {
+      await removeFile({ bucket: "public", objectKey: media.objectKey });
+      fileRemoved = true;
+    } catch (cleanupError) {
+      console.error("[products] proposition non supprimée du stockage:", cleanupError);
+    }
+  }
+
+  return { deleted: true, fileRemoved };
 }

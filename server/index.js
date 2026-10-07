@@ -1,3 +1,29 @@
+// =============================================================================
+// SERVEUR DE DEVELOPPEMENT (MOCK) — NE PAS DEPLOYER
+// -----------------------------------------------------------------------------
+// Ce serveur ne parle PAS a Supabase : il rend des donnees de demonstration
+// (paiements, retraits, utilisateurs admin). L'authentification reelle, les
+// mots de passe et l'argent vivent dans l'application Next (`app/`) et dans
+// Supabase Auth.
+//
+// GARDE-FOU : en production, ce serveur REFUSE de demarrer. Sans cela, ses
+// routes de demonstration (mot de passe temporaire en clair, impersonation
+// factice) pourraient se retrouver exposees sur Internet.
+// =============================================================================
+const isProduction =
+  process.env.NODE_ENV === 'production' ||
+  process.env.IBX_ALLOW_MOCK_SERVER !== '1' && process.env.VERCEL === '1';
+
+if (process.env.NODE_ENV === 'production') {
+  console.error(
+    '[mock-server] Refus de demarrer : ce serveur de demonstration ne doit pas ' +
+      'tourner en production. Utilisez l\'application Next (`npm run dev` / `npm run build`).',
+  );
+  process.exit(1);
+}
+
+void isProduction;
+
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';

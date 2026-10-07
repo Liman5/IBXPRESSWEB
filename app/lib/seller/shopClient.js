@@ -14,14 +14,15 @@
  * connecté, la page fonctionne exactement comme avant (et le signale).
  */
 
+import { getFreshAccessToken } from "../auth/accessToken";
 import { supabase } from "../supabaseClient";
 
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 async function authHeaders() {
   if (!supabase) return null;
-  const { data } = await supabase.auth.getSession();
-  const token = data?.session?.access_token ?? null;
+  // Jeton FRAIS : même correctif que partout (voir lib/auth/accessToken.ts).
+  const token = await getFreshAccessToken();
   if (!token) return null;
   return { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
 }

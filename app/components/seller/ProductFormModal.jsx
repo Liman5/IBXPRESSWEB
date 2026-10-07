@@ -16,6 +16,8 @@
 import { useState } from "react";
 
 import ProductImageField from "../storage/ProductImageField";
+import ProductImageAiPanel from "../ai/ProductImageAiPanel";
+import AiListingPanel, { applyListingFields } from "../ai/AiListingPanel";
 import { SHOP_CATEGORY_OPTIONS } from "../../lib/products/categories";
 
 export const OPTION_NAME_SUGGESTIONS = [
@@ -39,6 +41,8 @@ export const EMPTY_PRODUCT_FORM = {
   sku: "",
   deliveryDays: 5,
   shippingCost: 0,
+  /** Poids en kilogrammes, s'il est connu : l'IA peut proposer la valeur du modèle. */
+  weightKg: "",
   freeShipping: false,
   carouselAutoplay: true,
   description: "",
@@ -71,6 +75,12 @@ export function productToForm(product) {
     sku: product.sku ?? "",
     deliveryDays: product.delivery_days ?? product.deliveryDays ?? 5,
     shippingCost: product.shipping_cost ?? product.shippingCost ?? 0,
+    weightKg:
+      product.weight_kg !== undefined && product.weight_kg !== null
+        ? String(product.weight_kg)
+        : product.weightKg !== undefined && product.weightKg !== null
+          ? String(product.weightKg)
+          : "",
     freeShipping: product.free_shipping === true || product.freeShipping === true,
     carouselAutoplay: product.carousel_autoplay !== false && product.carouselAutoplay !== false,
     description: product.description ?? "",
@@ -125,14 +135,13 @@ export function formToDraft(form) {
     sku: form.sku?.trim() || null,
     price: Number(form.price),
     oldPrice: form.oldPrice === "" || form.oldPrice === undefined ? null : Number(form.oldPrice),
-
-
-
     stock: Number(form.stock) || 0,
     description: form.description || null,
     deliveryDays: form.deliveryDays === "" ? null : Number(form.deliveryDays),
     freeShipping: !!form.freeShipping,
     shippingCost: Number(form.shippingCost) || 0,
+    // Vide = poids inconnu : on n'invente aucune valeur.
+    weightKg: form.weightKg === "" || form.weightKg === undefined ? null : Number(form.weightKg),
     carouselAutoplay: form.carouselAutoplay !== false,
     attributes,
     variants,
@@ -211,7 +220,7 @@ export default function ProductFormModal({
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1">Prix *</label>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">Prix (FCFA) *</label>
               <input
                 type="number"
                 min="0"
@@ -298,15 +307,27 @@ export default function ProductFormModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 items-end">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 items-end">
             <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1">Frais de livraison</label>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">Frais de livraison (FCFA)</label>
               <input
                 type="number"
                 min="0"
                 step="0.01"
                 value={form.shippingCost}
                 onChange={(e) => setForm({ ...form, shippingCost: e.target.value })}
+                className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-600 mb-1">Poids (kg)</label>
+              <input
+                type="number"
+                min="0"
+                step="0.001"
+                value={form.weightKg}
+                onChange={(e) => setForm({ ...form, weightKg: e.target.value })}
+                placeholder="ex. 0.174"
                 className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
               />
             </div>
@@ -343,6 +364,33 @@ export default function ProductFormModal({
               />
             )}
           </div>
+
+          {/* Amélioration IA de la photo : proposée dès que le produit a un identifiant
+              réel, car le visuel généré doit lui être rattaché. La photo d'origine n'est
+              jamais remplacée : l'IA propose, le vendeur décide. */}
+          {form.realId ? (
+            <ProductImageAiPanel productId={form.realId} />
+          ) : (
+            <div className="rounded-2xl border border-dashed border-gray-200 p-4 text-[11px] text-gray-500">
+              Enregistrez d&apos;abord le produit : l&apos;amélioration IA de la photo pourra
+              ensuite lui être rattachée (votre photo d&apos;origine sera conservée).
+            </div>
+          )}
+
+          {/* Assistant de fiche IA : TOUJOURS visible, dès l'ouverture du
+              formulaire — l'API existait sans interface, personne ne pouvait donc
+              deviner que l'IA servait ici. Rien n'est enregistré sans le vendeur. */}
+          <AiListingPanel
+            disabled={saving}
+            onApply={(fields) => {
+              // Calcul sur l'état COURANT puis enregistrement : le rapport renvoyé
+              // au panneau est donc exact (un updater React s'exécuterait plus tard,
+              // et le panneau annoncerait à tort « rien à appliquer »).
+              const result = applyListingFields(form, fields);
+              setForm(result.form);
+              return { applied: result.applied, skipped: result.skipped };
+            }}
+          />
 
           <div>
             <label className="block text-xs font-semibold text-gray-600 mb-1">Description</label>

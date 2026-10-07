@@ -103,6 +103,13 @@ export function mapReturnRow(row: DbRow): ReturnRecord {
   };
 }
 
+export interface DisputeNoteRecord {
+  id: string;
+  authorRole: string;
+  body: string;
+  createdAt: string;
+}
+
 export interface DisputeRecord {
   id: string;
   deliveryId: string;
@@ -115,9 +122,14 @@ export interface DisputeRecord {
   resolution: string | null;
   resolvedAt: string | null;
   createdAt: string;
+  /**
+   * Échanges du litige (§26). Sans eux, l'administration lit un dossier vide :
+   * elle voyait la plainte mais pas les messages qui l'accompagnent.
+   */
+  notes: DisputeNoteRecord[];
 }
 
-export function mapDisputeRow(row: DbRow): DisputeRecord {
+export function mapDisputeRow(row: DbRow, notes: DisputeNoteRecord[] = []): DisputeRecord {
   return {
     id: String(row.id),
     deliveryId: String(row.delivery_id),
@@ -132,6 +144,16 @@ export function mapDisputeRow(row: DbRow): DisputeRecord {
         : Number(row.financial_impact),
     resolution: asText(row.resolution),
     resolvedAt: asText(row.resolved_at),
+    createdAt: asText(row.created_at) ?? "",
+    notes,
+  };
+}
+
+function mapDisputeNoteRow(row: DbRow): DisputeNoteRecord {
+  return {
+    id: String(row.id),
+    authorRole: String(row.author_role ?? "unknown"),
+    body: String(row.body ?? ""),
     createdAt: asText(row.created_at) ?? "",
   };
 }
@@ -162,9 +184,36 @@ async function loadCases(
   assertDbOk(disputesRes.error, "delivery_disputes");
   assertDbOk(returnsRes.error, "delivery_returns");
 
+  const disputes = ((disputesRes.data ?? []) as DbRow[]).map((row) => mapDisputeRow(row));
+
+  // Échanges des litiges (§26) : une seule requête, regroupée par dossier. Sans
+  // eux, l'administration ne voyait ni les messages ni la demande du client.
+  if (disputes.length > 0) {
+    const notesRes = await supabase
+      .from("delivery_dispute_notes")
+      .select("*")
+      .in(
+        "dispute_id",
+        disputes.map((dispute) => dispute.id),
+      )
+      .order("created_at", { ascending: true });
+    assertDbOk(notesRes.error, "delivery_dispute_notes");
+
+    const notesByDispute = new Map<string, DisputeNoteRecord[]>();
+    for (const row of (notesRes.data ?? []) as DbRow[]) {
+      const disputeId = String(row.dispute_id);
+      const list = notesByDispute.get(disputeId) ?? [];
+      list.push(mapDisputeNoteRow(row));
+      notesByDispute.set(disputeId, list);
+    }
+    for (const dispute of disputes) {
+      dispute.notes = notesByDispute.get(dispute.id) ?? [];
+    }
+  }
+
   return {
     incidents: ((incidentsRes.data ?? []) as DbRow[]).map(mapIncidentRow),
-    disputes: ((disputesRes.data ?? []) as DbRow[]).map(mapDisputeRow),
+    disputes,
     returns: ((returnsRes.data ?? []) as DbRow[]).map(mapReturnRow),
   };
 }

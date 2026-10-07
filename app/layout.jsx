@@ -1,4 +1,5 @@
 import "./index.css";
+import "./ai-effects.css";
 import Providers from "./providers";
 
 export const metadata = {

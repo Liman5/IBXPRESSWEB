@@ -13,10 +13,11 @@
 
 import { getQueryParam, handleApiError, jsonError, jsonOk, readJsonBody } from "../../../lib/http";
 import { assertDbOk, createServiceClient, requireSeller } from "../../../lib/supabaseServer";
+import { scheduleProductIndexing } from "../../../lib/ai/indexing";
 import type { ServiceClient } from "../../../lib/delivery/missionService";
 import type { DbRow } from "../../../lib/delivery/mappers";
 import {
-  listProductMedia,
+  listMediaByProduct,
   syncProductMediaColumns,
 } from "../../../lib/products/productMediaService";
 import {
@@ -104,10 +105,12 @@ export async function GET(request: Request): Promise<Response> {
       return jsonOk({ sellerId, products, media: {} });
     }
 
-    const media: Record<string, unknown[]> = {};
-    for (const row of rows) {
-      media[String(row.id)] = await listProductMedia(supabase, String(row.id));
-    }
+    /*
+     * UNE SEULE requête pour tous les médias (au lieu d'une par produit).
+     * Voir `listMediaByProduct` : une boutique de 100 produits ne consomme plus
+     * 100 allers-retours à chaque ouverture de l'écran.
+     */
+    const media = await listMediaByProduct(supabase, ids);
     return jsonOk({ sellerId, products, media });
   } catch (error) {
     return handleApiError(error);
@@ -170,6 +173,15 @@ export async function POST(request: Request): Promise<Response> {
 
     // Les colonnes de médias sont normalisées (référence d'affichage du catalogue).
     await syncProductMediaColumns(supabase, savedId);
+
+    /*
+     * RÉINDEXATION SILENCIEUSE de la recherche sémantique.
+     *
+     * La fiche vient de changer (création ou modification) : son vecteur est donc
+     * obsolète. L'appel n'attend AUCUNE réponse et n'échoue jamais bruyamment :
+     * enregistrer un produit ne doit jamais dépendre de l'IA.
+     */
+    scheduleProductIndexing(supabase as unknown as never, savedId);
 
     return jsonOk(
       {

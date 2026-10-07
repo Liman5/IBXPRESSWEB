@@ -11,8 +11,9 @@ export default function DashboardLayout({ children }) {
       {/* Fixed top navbar */}
       <TopNavbar />
 
-      {/* Fixed left sidebar — desktop only */}
-      <Sidebar />
+      {/* Colonne de gauche : la MÊME que sur le reste du site (topPx = hauteur
+          réelle de la barre du haut de la marketplace : 120 px). */}
+      <Sidebar topPx={120} />
 
       {/* Scrollable main content pushed right of sidebar */}
       <main className="lg:pl-64 pt-[120px] min-h-screen">

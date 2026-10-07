@@ -11,7 +11,7 @@
 
 import { useEffect, useState } from "react";
 
-import { getSellerById, mockProducts, mockSellers } from "../mockMarketplace";
+import { getSellerById } from "../mockMarketplace";
 import {
   CATALOG_SOURCES,
   demoCatalog,
@@ -21,8 +21,24 @@ import {
 let cache = null;
 let pending = null;
 
+/**
+ * État initial : catalogue **vide** pendant la lecture de la base.
+ *
+ * Avant, l'état initial était le catalogue de DÉMONSTRATION : la page affichait
+ * des produits fictifs pendant ~1 s, puis les remplaçait par les vrais — ce qui
+ * donnait l'impression d'un rechargement (et montrait de faux prix/notes).
+ * Le repli de démonstration n'intervient plus QUE si la base est injoignable ou
+ * ne contient aucun produit publié (voir `pending` ci-dessous).
+ */
 function readCache() {
-  return cache ?? { products: mockProducts, sellers: mockSellers, source: CATALOG_SOURCES.DEMO, error: null };
+  return (
+    cache ?? {
+      products: [],
+      sellers: [],
+      source: null,
+      error: null,
+    }
+  );
 }
 
 /** Force un rechargement (après publication d'un produit par exemple). */
@@ -75,7 +91,9 @@ export function useMarketplaceCatalog() {
     source: state.source,
     error: state.error,
     loading: state.loading,
-    isDemo: state.source !== CATALOG_SOURCES.DATABASE,
+    // « Démonstration » seulement si le repli est réellement affiché — jamais
+    // pendant le chargement (sinon un bandeau d'alerte apparaissait à tort).
+    isDemo: state.source === CATALOG_SOURCES.DEMO,
     /** Résolution d'un vendeur à partir du catalogue chargé. */
     sellerOf: (sellerId) =>
       (state.sellers ?? []).find((seller) => seller.id === sellerId) ??

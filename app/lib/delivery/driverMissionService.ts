@@ -12,10 +12,15 @@
 import { HttpError } from "../http";
 import { assertDbOk } from "../supabaseServer";
 import { DELIVERY_STATUS, type DeliveryStatus } from "./constants";
-import { checkDriverEligibility, computeProximityRank } from "./eligibility";
+import {
+  checkDriverEligibility,
+  computeProximityRank,
+  type EligibilityReason,
+} from "./eligibility";
 import { getDriverLevelDefinition } from "./driverLevels";
 import { mapDriverRow } from "./driverMappers";
 import { isDriverLocationBlocked } from "./locationPolicy";
+import { describeRetakeTooSoon } from "./missionCooldown";
 import { assertDriverLocationAvailable } from "./locationService";
 import { mapDeliveryEventRow, mapDeliveryOrderRow } from "./missionMappers";
 import type { ServiceClient } from "./missionService";
@@ -46,6 +51,15 @@ export interface DriverMissionView {
   risk: MissionRiskAssessment;
   payoutAmount: number | null;
   proximityRank: number | null;
+  /**
+   * §6/§20.5 – date limite à partir de laquelle CE livreur peut reprendre cette
+   * mission : il l'a refusée ou libérée il y a moins de 24 h (migration 49).
+   *
+   * `null` = reprise libre. La mission reste **visible** dans son espace : c'est
+   * l'acceptation qui est refusée, et la décision est prise en base (ici on ne
+   * fait qu'afficher la date qu'elle renvoie).
+   */
+  retakeBlockedUntil: string | null;
 }
 
 export interface DriverMissionsResult {
@@ -58,6 +72,14 @@ export interface DriverMissionsResult {
   available: DriverMissionView[];
   /** Nombre de missions ouvertes écartées par le contrôle d'éligibilité. */
   rejectedCount: number;
+  /**
+   * Motifs distincts ayant écarté des missions ouvertes (§11). Permet à
+   * l'espace livreur d'expliquer une liste vide au lieu d'un « aucune mission »
+   * muet (diagnostic support : vérification, zone, poids, valeur…).
+   */
+  rejectedReasons: EligibilityReason[];
+  /** Niveau de vérification minimal exigé par le niveau courant (§9). */
+  requiredVerificationLevel: number | null;
 }
 
 export async function loadDriverProfile(
@@ -123,6 +145,44 @@ async function loadZoneCodes(
 
 /* ─────────────────────── Missions du livreur (§11, §12) ─────────────────── */
 
+/**
+ * §6/§20.5 – missions que CE livreur ne peut pas encore reprendre : il les a
+ * refusées ou libérées il y a moins de 24 h (migration 49).
+ *
+ * La décision est prise en base ; ce module relit seulement la date limite
+ * qu'elle renvoie. Si la lecture échoue (migration non appliquée), aucune date
+ * n'est affichée, mais l'acceptation reste protégée par `delivery_accept_mission`
+ * — l'interface n'est jamais la source de vérité.
+ */
+async function loadRetakeBlocks(
+  supabase: ServiceClient,
+  driverId: string,
+  missionIds: string[],
+): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  if (missionIds.length === 0) return map;
+
+  const { data, error } = await supabase.rpc("delivery_driver_retake_blocks", {
+    p_driver_id: driverId,
+    p_delivery_ids: missionIds,
+  });
+
+  if (error) {
+    console.error("[delivery-api] retake blocks:", error.message);
+    return map;
+  }
+
+  for (const row of (data ?? []) as DbRow[]) {
+    const deliveryId = row.delivery_id === undefined ? "" : String(row.delivery_id);
+    const until = row.blocked_until;
+    if (deliveryId.length > 0 && until !== null && until !== undefined) {
+      map.set(deliveryId, String(until));
+    }
+  }
+
+  return map;
+}
+
 export async function listDriverMissions(
   supabase: ServiceClient,
   driverId: string,
@@ -178,11 +238,20 @@ export async function listDriverMissions(
     ...openMissions.map((mission) => mission.id),
   ]);
 
+  // §6/§20.5 – missions encore bloquées pour CE livreur (refus ou libération
+  // de moins de 24 h). Elles restent visibles ci-dessous.
+  const retakeBlocks = await loadRetakeBlocks(
+    supabase,
+    driverId,
+    openMissions.map((mission) => mission.id),
+  );
+
   let rejectedCount = 0;
+  const rejectedReasons: EligibilityReason[] = [];
   const available: DriverMissionView[] = [];
 
   for (const mission of locationBlocked ? [] : openMissions) {
-    const zoneCode = mission.zoneId ? zoneCodes.get(mission.zoneId) ?? null : null;
+    const zoneCode = mission.zoneId ? (zoneCodes.get(mission.zoneId) ?? null) : null;
 
     const eligibility = checkDriverEligibility(driverSnapshot, level, {
       id: mission.id,
@@ -196,6 +265,9 @@ export async function listDriverMissions(
 
     if (!eligibility.eligible) {
       rejectedCount += 1;
+      for (const reason of eligibility.reasons) {
+        if (!rejectedReasons.includes(reason)) rejectedReasons.push(reason);
+      }
       continue;
     }
 
@@ -211,6 +283,9 @@ export async function listDriverMissions(
         pickupCity: mission.pickup.city,
         missionZone: zoneCode,
       }),
+      // §6/§20.5 : mission visible, mais reprise possible seulement après le
+      // délai de 24 h si ce livreur l'a refusée ou libérée.
+      retakeBlockedUntil: retakeBlocks.get(mission.id) ?? null,
     });
   }
 
@@ -233,9 +308,13 @@ export async function listDriverMissions(
       risk: assessMissionRisk(mission, level),
       payoutAmount: mission.pricing.driverAmount,
       proximityRank: null,
+      // Une mission en cours a été acceptée : aucun délai de reprise en vigueur.
+      retakeBlockedUntil: null,
     })),
     available,
     rejectedCount,
+    rejectedReasons,
+    requiredVerificationLevel: level?.requiredVerificationLevel ?? null,
   };
 }
 
@@ -245,7 +324,15 @@ function translateRpcError(message: string, fallback: string): HttpError {
   if (message.includes("CONFLIT_LIVRAISON")) {
     const parts = message.split("CONFLIT_LIVRAISON:");
     const detail = parts.length > 1 ? parts[1].trim() : "";
-    return new HttpError(409, detail.length > 0 ? detail : fallback);
+
+    if (detail.length > 0) {
+      // §6/§20.5 : le délai de reprise (migration 49) arrive sous forme machine
+      // (`RETAKE_TOO_SOON|<epoch>`) — on le reformule en phrase lisible. Tout
+      // autre conflit métier conserve le message de la base.
+      return new HttpError(409, describeRetakeTooSoon(detail) ?? detail);
+    }
+
+    return new HttpError(409, fallback);
   }
   console.error("[delivery-api] rpc:", message);
   return new HttpError(500, fallback);
@@ -305,20 +392,55 @@ export async function declineDriverMission(
  * §6 / §20.5 – le livreur affecté ne peut plus assurer la collecte.
  *
  * Deux étapes atomiques en base, jamais un simple effacement de `driver_id` :
- *   1. `delivery_release_assignment` → statut `reassignment_required`, le livreur
- *      est détaché, la ligne acceptée de `delivery_offers` est conservée avec la
- *      date et le motif de libération, événement `REASSIGNMENT_REQUIRED` ;
- *   2. `delivery_requeue_mission` → la mission repart immédiatement dans le pool
- *      (`waiting_for_driver`) et redevient visible des autres livreurs,
- *      événement `MISSION_REQUEUED`.
+ * 1. `delivery_release_assignment` → statut `reassignment_required`, le livreur
+ * est détaché, la ligne acceptée de `delivery_offers` est conservée avec la
+ * date et le motif de libération, événement `REASSIGNMENT_REQUIRED` ;
+ * 2. `delivery_requeue_mission` → la mission repart immédiatement dans le pool
+ * (`waiting_for_driver`) et redevient visible des autres livreurs,
+ * événement `MISSION_REQUEUED`.
  *
  * Refus après collecte : le colis est déjà chez le livreur, cela relève du
  * circuit de retour (§16), pas d'une réattribution.
  */
+/**
+ * Message destiné à l'utilisateur quand la re-diffusion échoue.
+ *
+ * L'erreur SQL exacte est conservée dans le texte : sans elle, la mission
+ * restait invisible des **tous** les livreurs sans la moindre trace visible
+ * (l'ancien code se contentait d'un `console.error`).
+ */
+function describeRequeueFailure(sqlMessage: string): string {
+  if (/42804|delivery_status_enum/i.test(sqlMessage)) {
+    // Référence technique pour l'exploitant, jamais pour le livreur.
+    console.warn(
+      "[delivery] remise en pool impossible (SQL 42804) : exécuter " +
+        "prisma/sql/48_fix_requeue_status_enum.sql puis " +
+        "npx tsx scripts/_requeue-stuck-missions.mts --apply",
+    );
+    return (
+      "La mission n'a pas pu être remise à disposition des livreurs. " +
+      "Réessayez dans quelques minutes ; si le problème persiste, signalez-le au support IBXpress."
+    );
+  }
+  return `La mission n'a pas pu être remise à disposition des livreurs (${sqlMessage}).`;
+}
+
+export interface ReleaseMissionResult {
+  released: DeliveryOrder;
+  requeued: DeliveryOrder | null;
+  /**
+   * Renseigné quand la re-diffusion immédiate a échoué. La mission reste alors
+   * en `reassignment_required`, c'est-à-dire **hors du pool** : plus aucun
+   * livreur ne peut la voir ni la reprendre. L'appelant doit relayer ce
+   * message à l'utilisateur (auparavant : échec totalement silencieux).
+   */
+  requeueWarning: string | null;
+}
+
 export async function releaseDriverMission(
   supabase: ServiceClient,
   params: { missionId: string; driverId: string; actorId?: string | null; reason: string | null },
-): Promise<{ released: DeliveryOrder; requeued: DeliveryOrder | null }> {
+): Promise<ReleaseMissionResult> {
   const { data, error } = await supabase.rpc("delivery_release_assignment", {
     p_delivery_id: params.missionId,
     p_driver_id: params.driverId,
@@ -339,19 +461,29 @@ export async function releaseDriverMission(
 
   // Re-diffusion immédiate : sans elle, la mission resterait bloquée en
   // `reassignment_required` et aucun livreur ne pourrait la reprendre.
-  const { data: requeueData, error: requeueError } = await supabase.rpc("delivery_requeue_mission", {
-    p_delivery_id: params.missionId,
-    p_actor_id: params.actorId ?? null,
-    p_actor_type: "driver",
-  });
+  const { data: requeueData, error: requeueError } = await supabase.rpc(
+    "delivery_requeue_mission",
+    {
+      p_delivery_id: params.missionId,
+      p_actor_id: params.actorId ?? null,
+      p_actor_type: "driver",
+    },
+  );
 
   if (requeueError) {
     // La libération a réussi : on signale le blocage sans la perdre.
     console.error("[delivery-api] requeue:", requeueError.message);
-    return { released, requeued: null };
+    return {
+      released,
+      requeued: null,
+      requeueWarning: describeRequeueFailure(requeueError.message),
+    };
   }
 
   const requeuedRow = firstRow(requeueData);
-  return { released, requeued: requeuedRow ? mapDeliveryOrderRow(requeuedRow) : null };
+  return {
+    released,
+    requeued: requeuedRow ? mapDeliveryOrderRow(requeuedRow) : null,
+    requeueWarning: null,
+  };
 }
-

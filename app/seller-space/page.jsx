@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useAuth } from "../lib/AuthContext";
 import MainLayout from "../components/layout/MainLayout";
 import { supabase } from "../lib/supabaseClient";
+import { getFreshAccessToken } from "../lib/auth/accessToken";
 
 const BENEFITS = [
   { icon: "trending_up", title: "Croissance rapide", desc: "Accédez à des milliers d'acheteurs dès votre premier jour." },
@@ -65,9 +66,10 @@ export default function SellerSpacePage() {
        * s'auto-approuver comme vendeur vérifié.
        */
       try {
-        // Jeton de session : l'API exige un utilisateur authentifié.
-        const sessionResult = supabase ? await supabase.auth.getSession() : null;
-        const accessToken = sessionResult?.data?.session?.access_token ?? null;
+        // Jeton de session : l'API exige un utilisateur authentifié. Le jeton est
+        // renouvelé s'il était sur le point d'expirer — sans quoi une candidature
+        // échouait en « Session expirée » alors que la personne était connectée.
+        const accessToken = await getFreshAccessToken();
         if (!accessToken) {
           alert("Session expirée : reconnectez-vous puis renvoyez votre candidature.");
           return;

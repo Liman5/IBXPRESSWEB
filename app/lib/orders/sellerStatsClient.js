@@ -66,6 +66,33 @@ export async function fetchSellerOrders() {
 
     const ordersById = new Map((ordersRes.data ?? []).map((row) => [String(row.id), row]));
 
+    /**
+     * Livraison choisie par le client (migration 56) : la RLS n'autorise le
+     * vendeur à lire que SES lignes. Lecture tolérante : sans cette table, la
+     * commande s'affiche normalement, simplement sans livraison.
+     */
+    const deliveriesByOrder = new Map();
+    if (orderIds.length > 0) {
+      const deliveriesRes = await supabase
+        .from("order_deliveries")
+        .select("order_id, mode, status, amount, currency, quote_amount")
+        .eq("seller_id", sellerId)
+        .in("order_id", orderIds);
+
+      for (const row of deliveriesRes?.data ?? []) {
+        deliveriesByOrder.set(String(row.order_id), {
+          mode: String(row.mode ?? ""),
+          status: String(row.status ?? ""),
+          amount: row.amount === null || row.amount === undefined ? null : Number(row.amount),
+          currency: String(row.currency ?? "XOF"),
+          quoteAmount:
+            row.quote_amount === null || row.quote_amount === undefined
+              ? null
+              : Number(row.quote_amount),
+        });
+      }
+    }
+
     const orders = orderIds
       .map((orderId) => {
         const order = ordersById.get(orderId);
@@ -82,6 +109,13 @@ export async function fetchSellerOrders() {
           product: myItems[0]?.product_name ?? `${myItems.length} article(s)`,
           extraItems: Math.max(myItems.length - 1, 0),
           customer: order.shipping_name ?? order.contact_name ?? "Client IBXpress",
+          // Acheteur de la commande (`orders.user_id`) : permet au vendeur de lui
+          // écrire. Sans identifiant, aucune conversation ne peut être ouverte.
+          buyerId: order.user_id ? String(order.user_id) : null,
+          /** Boutique concernée : nécessaire pour proposer un prix de livraison. */
+          sellerId,
+          /** Livraison choisie par le client : mode, état et prix. */
+          delivery: deliveriesByOrder.get(orderId) ?? null,
           date: order.created_at ?? null,
           paymentMethod: order.payment_method ?? null,
         };

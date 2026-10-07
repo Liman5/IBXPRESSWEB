@@ -9,3 +9,6 @@ dist/
 # Cache TypeScript (tsc --incremental)
 *.tsbuildinfo
 # ...autres fichiers ou dossiers à ignorer...
+
+# Journal local du serveur de developpement (cree par les scripts de diagnostic)
+web-dev.log

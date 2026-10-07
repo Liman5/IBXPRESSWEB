@@ -35,6 +35,25 @@ export const ELIGIBILITY_REASONS = {
 export type EligibilityReason =
   (typeof ELIGIBILITY_REASONS)[keyof typeof ELIGIBILITY_REASONS];
 
+/**
+ * Libellés lisibles des motifs (§11) : source unique partagée par les
+ * interfaces (web et mobile). Un motif affiché ne doit jamais être inventé
+ * ailleurs dans l'application.
+ */
+export const ELIGIBILITY_REASON_LABELS: Record<EligibilityReason, string> = {
+  driver_level_unknown: "Niveau de livreur inconnu",
+  driver_not_approved: "Dossier livreur non approuvé",
+  driver_suspended: "Compte livreur suspendu",
+  driver_unavailable: "Vous êtes indisponible",
+  max_active_deliveries_reached: "Nombre maximum de missions simultanées atteint",
+  parcel_value_exceeds_level: "Valeur du colis supérieure à votre niveau",
+  parcel_weight_exceeds_level: "Poids du colis supérieur à votre niveau",
+  zone_not_allowed: "Zone de livraison non couverte par votre niveau",
+  fragile_not_allowed: "Colis fragile non couvert par votre niveau",
+  verification_insufficient: "Niveau de vérification insuffisant pour votre niveau",
+  country_not_supported: "Pays de livraison différent du vôtre",
+};
+
 /** Résultat typé d'un contrôle d'éligibilité. */
 export interface DriverEligibilityResult {
   eligible: boolean;

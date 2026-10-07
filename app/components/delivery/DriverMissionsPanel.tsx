@@ -21,7 +21,9 @@ import DriverDeliveryControls from "./DriverDeliveryControls";
 import MissionIssuePanel from "./MissionIssuePanel";
 import MissionRadar from "./MissionRadar";
 import MissionAcceptDialog from "./MissionAcceptDialog";
+import { startPolling } from "../../lib/client/polling";
 import { deliveryApiFetch, formatApiDetails } from "../../lib/delivery/clientApi";
+import { describeDropoffDetails } from "../../lib/delivery/missionDisplay";
 import {
   DELIVERY_MODE_LABELS,
   DELIVERY_STATUS_LABELS,
@@ -29,8 +31,14 @@ import {
   type DeliveryStatus,
 } from "../../lib/delivery/constants";
 import { MISSION_RISK_LABELS, type MissionRiskLevel } from "../../lib/delivery/missionVisibility";
+import {
+  ELIGIBILITY_REASON_LABELS,
+  type EligibilityReason,
+} from "../../lib/delivery/eligibility";
+import { retakeBlockedNotice } from "../../lib/delivery/missionCooldown";
 import { DELIVERY_STATUS } from "../../lib/delivery/constants";
 import type {
+  DriverMissionReleaseResponse,
   DriverMissionRespondResponse,
   DriverMissionsResponse,
   DriverMissionView,
@@ -102,11 +110,13 @@ export default function DriverMissionsPanel() {
   useEffect(() => {
     if (!data?.activeForMissions || !data.isAvailable) return;
 
-    const interval = setInterval(() => {
-      void load();
-    }, 20000);
+    // Radar des missions : 20 s tant que la page est REGARDÉE. En pause dès que
+    // l'onglet passe en arrière-plan (aucune requête inutile), avec rattrapage
+    // immédiat au retour — un livreur qui laisse l'onglet ouvert ne consomme plus
+    // des milliers de requêtes par jour.
+    const polling = startPolling(load, { intervalMs: 20000, runImmediately: false });
 
-    return () => clearInterval(interval);
+    return () => polling.stop();
   }, [data?.activeForMissions, data?.isAvailable, load]);
 
   /** Met en évidence les missions qui viennent d'apparaître. */
@@ -161,7 +171,7 @@ export default function DriverMissionsPanel() {
     setError("");
     setInfo("");
 
-    const result = await deliveryApiFetch<DriverMissionsResponse>(
+    const result = await deliveryApiFetch<DriverMissionReleaseResponse>(
       `/api/delivery/driver/missions/${missionId}/release`,
       {
         method: "POST",
@@ -173,6 +183,18 @@ export default function DriverMissionsPanel() {
 
     if (!result.ok) {
       setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
+      await load();
+      return;
+    }
+
+    /**
+     * La re-diffusion peut échouer côté base : la mission reste alors en
+     * `reassignment_required`, c'est-à-dire **hors du pool** — plus aucun livreur
+     * ne la voit. Sans ce message, la panne restait invisible (le serveur se
+     * contentait d'un `console.error`) : on l'affiche donc en clair.
+     */
+    if (result.data?.requeueWarning) {
+      setError(result.data.requeueWarning);
       await load();
       return;
     }
@@ -253,6 +275,43 @@ export default function DriverMissionsPanel() {
         />
       )}
 
+      {/*
+        §9/§11 : deux explications distinctes d'une liste vide.
+        1. Vérification insuffisante : bloque TOUTES les missions, même futures —
+           sans ce message, le livreur attendrait indéfiniment sans comprendre.
+        2. Missions écartées par le contrôle d'éligibilité (valeur, poids, zone…).
+      */}
+      {!loading && data && data.activeForMissions && data.verificationLevel < data.requiredVerificationLevel && (
+        <div className="mt-4 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5">
+          <p className="font-bold">
+            Votre niveau de vérification n&apos;est pas encore suffisant pour recevoir des missions.
+          </p>
+          <p className="mt-1 text-xs">
+            Votre niveau {data.level} exige un niveau de vérification{" "}
+            {data.requiredVerificationLevel}, votre niveau enregistré est {data.verificationLevel}.
+            Tant qu&apos;IBXpress n&apos;a pas enregistré cette vérification, aucune mission ne peut
+            vous être proposée.
+          </p>
+        </div>
+      )}
+
+      {!loading && data && data.activeForMissions && data.rejectedCount > 0 && (
+        <div className="mt-4 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5">
+          <p className="font-bold">
+            {data.rejectedCount} mission(s) ouverte(s) ne vous ont pas été proposées.
+          </p>
+          {data.rejectedReasons.length > 0 && (
+            <ul className="mt-1 text-xs list-disc list-inside">
+              {data.rejectedReasons.map((reason) => (
+                <li key={reason}>
+                  {ELIGIBILITY_REASON_LABELS[reason as EligibilityReason] ?? reason}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
       {!loading && data && data.activeForMissions && (
         <div className="mt-4">
           <MissionRadar
@@ -271,7 +330,9 @@ export default function DriverMissionsPanel() {
         <div className="flex flex-col gap-3 mt-4">
           <p className="text-xs font-bold text-gray-700">
             Missions disponibles ({data.available.length})
-            {data.rejectedCount > 0 ? ` · ${data.rejectedCount} écartée(s) par votre niveau` : ""}
+            {data.rejectedCount > 0
+              ? ` · ${data.rejectedCount} écartée(s) par le contrôle d'éligibilité`
+              : ""}
           </p>
 
           {data.available.length === 0 && (
@@ -280,6 +341,10 @@ export default function DriverMissionsPanel() {
 
           {data.available.map((view: DriverMissionView) => {
             const { mission, risk, payoutAmount } = view;
+            // §6/§20.5 : mission que ce livreur a refusée ou libérée il y a moins
+            // de 24 h. Elle reste affichée (elle existe toujours), mais
+            // l'acceptation est refusée jusqu'à la date indiquée.
+            const retakeNotice = retakeBlockedNotice(view.retakeBlockedUntil);
             return (
               <div
                 key={mission.id}
@@ -314,6 +379,9 @@ export default function DriverMissionsPanel() {
                     </p>
                     {risk.reasons.length > 0 && (
                       <p className="text-[11px] text-gray-400 mt-1">{risk.reasons.join(" · ")}</p>
+                    )}
+                    {retakeNotice !== null && (
+                      <p className="text-[11px] font-semibold text-amber-700 mt-1">{retakeNotice}</p>
                     )}
                   </div>
                   <p className="text-[11px] text-gray-400 shrink-0">
@@ -388,6 +456,11 @@ export default function DriverMissionsPanel() {
                       {mission.dropoff.city ? `, ${mission.dropoff.city}` : ""}
                       {mission.dropoff.contactPhone ? ` · ${mission.dropoff.contactPhone}` : ""}
                     </p>
+                    {describeDropoffDetails(mission.dropoff) && (
+                      <p className="text-[11px] text-amber-700 mt-1">
+                        {describeDropoffDetails(mission.dropoff)}
+                      </p>
+                    )}
                     {mission.dropoff.instructions && (
                       <p className="text-[11px] text-gray-500 mt-1">
                         Instructions : {mission.dropoff.instructions}

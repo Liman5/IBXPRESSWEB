@@ -54,7 +54,13 @@ export function isAdminLevel(value: unknown): value is AdminLevel {
   return typeof value === "string" && (ADMIN_LEVEL_VALUES as readonly string[]).includes(value);
 }
 
-/** Permissions attribuées par défaut à chaque niveau. */
+/**
+ * Permissions attribuées par défaut à chaque niveau.
+ *
+ * `ai.view` : consulter le Centre de contrôle IA (usage et coûts ESTIMÉS).
+ * `ai.manage` : couper ou rallumer une fonction IA.
+ * `ai.settings` : fixer les plafonds, le quota par personne, le routage et les prix.
+ */
 export const ADMIN_LEVEL_PERMISSIONS: Record<AdminLevel, readonly string[]> = {
   owner: [
     "platform.manage",
@@ -64,6 +70,9 @@ export const ADMIN_LEVEL_PERMISSIONS: Record<AdminLevel, readonly string[]> = {
     "cases.manage",
     "partners.manage",
     "pickup_points.manage",
+    "ai.view",
+    "ai.manage",
+    "ai.settings",
   ],
   admin: [
     "platform.manage",
@@ -73,10 +82,19 @@ export const ADMIN_LEVEL_PERMISSIONS: Record<AdminLevel, readonly string[]> = {
     "cases.manage",
     "partners.manage",
     "pickup_points.manage",
+    "ai.view",
+    "ai.manage",
+    "ai.settings",
   ],
-  operations: ["drivers.review", "partners.manage", "pickup_points.manage", "cases.manage"],
-  support: ["cases.manage"],
-  finance: ["payouts.manage"],
+  operations: [
+    "drivers.review",
+    "partners.manage",
+    "pickup_points.manage",
+    "cases.manage",
+    "ai.view",
+  ],
+  support: ["cases.manage", "ai.view"],
+  finance: ["payouts.manage", "ai.view"],
 };
 
 /** Toutes les permissions connues (documentation + validation). */
@@ -88,6 +106,9 @@ export const ADMIN_PERMISSIONS: readonly string[] = [
   "cases.manage",
   "partners.manage",
   "pickup_points.manage",
+  "ai.view",
+  "ai.manage",
+  "ai.settings",
 ];
 
 /** Permissions effectives = niveau + permissions explicites supplémentaires. */

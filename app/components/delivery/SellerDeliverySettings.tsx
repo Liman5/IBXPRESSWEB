@@ -14,11 +14,9 @@ import { useCallback, useEffect, useState } from "react";
 
 import { deliveryApiFetch, formatApiDetails } from "../../lib/delivery/clientApi";
 import {
-  COVERAGE_LEVEL_LABELS,
+  COVERAGE_LEVELS,
   DELIVERY_MODES,
   DELIVERY_MODE_LABELS,
-  DELIVERY_RATE_MODELS,
-  DELIVERY_RATE_MODEL_LABELS,
 } from "../../lib/delivery/constants";
 import type { DeliveryMode } from "../../lib/delivery/constants";
 import type {
@@ -33,9 +31,9 @@ import type {
   SellerPickupPoint,
 } from "../../lib/delivery/types";
 
-import DeliveryRatesEditor from "./DeliveryRatesEditor";
-import DeliveryZonesEditor from "./DeliveryZonesEditor";
+import DeliveryEstimatorPanel from "./DeliveryEstimatorPanel";
 import PickupPointsEditor from "./PickupPointsEditor";
+import SellerCoverageEditor from "./SellerCoverageEditor";
 
 /** Clé historique utilisée par le tableau de bord vendeur (compatibilité). */
 const LEGACY_STORAGE_KEY = "ibx_seller_delivery";
@@ -53,11 +51,10 @@ const EMPTY_SETTINGS: SellerDeliverySettings = {
   currency: "XOF",
   minDays: 1,
   maxDays: 5,
-  defaultRateModel: DELIVERY_RATE_MODELS.SELLER_FLAT,
   freeDeliveryAbove: null,
   acceptsCod: false,
-  requiresQuote: false,
-  notes: null,
+  baseCityId: null,
+  baseZoneCode: null,
 };
 
 /** Récupère les anciens réglages localStorage (pour ne rien perdre). */
@@ -75,15 +72,18 @@ function readLegacySettings(): SellerDeliverySettings {
       minDays: Number.isFinite(minDays) ? minDays : EMPTY_SETTINGS.minDays,
       maxDays: Number.isFinite(maxDays) ? maxDays : EMPTY_SETTINGS.maxDays,
       freeDeliveryAbove: Number.isFinite(freeAbove) && freeAbove > 0 ? freeAbove : null,
-      notes: typeof parsed.zones === "string" ? parsed.zones : null,
     };
   } catch {
     return { ...EMPTY_SETTINGS };
   }
 }
 
-/** Miroir localStorage : conserve la compatibilité avec le tableau de bord. */
-function writeLegacyMirror(settings: SellerDeliverySettings): void {
+/**
+ * Miroir localStorage : conserve la compatibilité avec l'onglet « Paramètres »
+ * du tableau de bord, qui recopie ces valeurs dans `seller_shop_settings`.
+ * `baseLabel` remplace l'ancien champ libre « zones » (zones de couverture).
+ */
+function writeLegacyMirror(settings: SellerDeliverySettings, baseLabel: string): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(
@@ -91,7 +91,7 @@ function writeLegacyMirror(settings: SellerDeliverySettings): void {
       JSON.stringify({
         minDays: settings.minDays,
         maxDays: settings.maxDays,
-        zones: settings.notes ?? settings.countryCode,
+        zones: baseLabel || settings.countryCode,
         freeAbove: settings.freeDeliveryAbove ?? "",
       }),
     );
@@ -152,12 +152,21 @@ export default function SellerDeliverySettings() {
   const connected = mode === "connected";
   const countryCode = settings.countryCode || "TG";
   const locked = !connected || busy;
+  /** Nom de la zone du vendeur : miroir localStorage (onglet « Paramètres »). */
+  const baseCityLabel =
+    cities.find((city) => city.id === settings.baseCityId)?.name ?? countryCode;
 
   function update<K extends keyof SellerDeliverySettings>(
     key: K,
     value: SellerDeliverySettings[K],
   ) {
     setSettings((current) => ({ ...current, [key]: value }));
+    setSaved(false);
+  }
+
+  /** Applique plusieurs champs d'un seul coup (zone de base, délais). */
+  function patchSettings(patch: Partial<SellerDeliverySettings>) {
+    setSettings((current) => ({ ...current, ...patch }));
     setSaved(false);
   }
 
@@ -182,9 +191,34 @@ export default function SellerDeliverySettings() {
     setError("");
     setBusy(true);
 
+    /**
+     * La couverture n'est plus cochée à la main : elle se DÉDUIT des zones
+     * réellement enregistrées et de la zone de base. Le client ne voit ainsi
+     * jamais une couverture annoncée sans zone tarifée derrière.
+     *
+     * Local / national : zones du pays de base. International : zones dont le
+     * pays est la DESTINATION (migration 60), donc d'un autre pays que le sien.
+     */
+    const liveZones = zones.filter((zone) => zone.isActive !== false);
+    const baseCountryZones = liveZones.filter(
+      (zone) => zone.countryCode === settings.countryCode,
+    );
+    const payload: SellerDeliverySettings = {
+      ...settings,
+      supportsLocal:
+        Boolean(settings.baseCityId) ||
+        baseCountryZones.some((zone) => zone.coverageLevel === COVERAGE_LEVELS.LOCAL),
+      supportsNational: baseCountryZones.some(
+        (zone) => zone.coverageLevel === COVERAGE_LEVELS.NATIONAL,
+      ),
+      supportsInternational: liveZones.some(
+        (zone) => zone.coverageLevel === COVERAGE_LEVELS.INTERNATIONAL,
+      ),
+    };
+
     if (!connected) {
       // Mode local : on enregistre le miroir, sans annoncer une sauvegarde serveur.
-      writeLegacyMirror(settings);
+      writeLegacyMirror(payload, baseCityLabel);
       setBusy(false);
       setSaved(true);
       return;
@@ -192,7 +226,7 @@ export default function SellerDeliverySettings() {
 
     const result = await deliveryApiFetch<{ settings: SellerDeliverySettings }>(
       "/api/delivery/settings",
-      { method: "PUT", body: JSON.stringify(settings) },
+      { method: "PUT", body: JSON.stringify(payload) },
     );
 
     setBusy(false);
@@ -203,7 +237,7 @@ export default function SellerDeliverySettings() {
     }
 
     setSettings(result.data.settings);
-    writeLegacyMirror(result.data.settings);
+    writeLegacyMirror(result.data.settings, baseCityLabel);
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);
   }
@@ -287,6 +321,30 @@ export default function SellerDeliverySettings() {
                   </label>
                 );
               })}
+
+              {/* Le paiement à la livraison est une option que vous proposez au
+                  client : il se trouve donc dans la même liste que les modes. */}
+              <label
+                className={`flex items-start gap-3 border rounded-xl px-4 py-3 cursor-pointer transition-colors ${
+                  settings.acceptsCod ? "border-orange-400 bg-orange-50" : "border-gray-100 hover:bg-gray-50"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={settings.acceptsCod}
+                  disabled={busy}
+                  onChange={(event) => update("acceptsCod", event.target.checked)}
+                  className="w-4 h-4 accent-orange-500 mt-0.5"
+                />
+                <span className="text-sm font-semibold text-gray-800">
+                  Paiement à la livraison
+                  <span className="block text-[11px] font-normal text-gray-500">
+                    Le client règle le livreur à la remise du colis. Le statut de paiement est suivi
+                    séparément : la remise ne peut pas être validée sans encaissement déclaré (ou
+                    incident motivé).
+                  </span>
+                </span>
+              </label>
             </div>
 
             <div className="mt-4">
@@ -308,187 +366,21 @@ export default function SellerDeliverySettings() {
             </div>
           </div>
 
-          {/* ── Zones de couverture (§2) ─────────────────────────────────── */}
-          <div className="bg-white rounded-2xl border border-gray-100 p-6">
-            <h2 className="font-bold text-gray-900 mb-5 flex items-center gap-2">
-              <span className="material-icons text-orange-500 text-xl" aria-hidden="true">public</span>
-              Zones de couverture
-            </h2>
+          {/* ── Zones de couverture, tarifs et conditions (§2, §3) ───────── */}
+          <SellerCoverageEditor
+            settings={settings}
+            zones={zones}
+            rates={rates}
+            countries={countries}
+            cities={cities}
+            disabled={busy}
+            onSettingsChange={patchSettings}
+            onSaveSettings={save}
+            onChanged={load}
+          />
 
-            <div className="flex flex-col gap-3">
-              {[
-                { key: "supportsLocal" as const, label: COVERAGE_LEVEL_LABELS.local },
-                { key: "supportsNational" as const, label: COVERAGE_LEVEL_LABELS.national },
-                { key: "supportsInternational" as const, label: COVERAGE_LEVEL_LABELS.international },
-              ].map((item) => (
-                <label
-                  key={item.key}
-                  className="flex items-center justify-between gap-4 border border-gray-100 rounded-xl px-4 py-3 cursor-pointer"
-                >
-                  <span className="text-sm text-gray-700">{item.label}</span>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(settings[item.key])}
-                    disabled={busy}
-                    onChange={(event) => update(item.key, event.target.checked)}
-                    className="w-4 h-4 accent-orange-500"
-                  />
-                </label>
-              ))}
-            </div>
-
-            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-gray-600 mb-1">
-                  Pays de base
-                </label>
-                <select
-                  value={settings.countryCode}
-                  disabled={busy}
-                  onChange={(event) => update("countryCode", event.target.value)}
-                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
-                >
-                  {countries.length === 0 && <option value="TG">Togo</option>}
-                  {countries.map((country) => (
-                    <option key={country.countryCode} value={country.countryCode}>
-                      {country.name}
-                      {country.isActive ? "" : " (non activé par IBXpress)"}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex items-end text-xs text-gray-400">
-                Une livraison internationale n&apos;est jamais supposée disponible : elle doit être
-                explicitement activée par IBXpress.
-              </div>
-            </div>
-          </div>
-
-          {/* ── Délais et conditions ─────────────────────────────────────── */}
-          <div className="bg-white rounded-2xl border border-gray-100 p-6">
-            <h2 className="font-bold text-gray-900 mb-5 flex items-center gap-2">
-              <span className="material-icons text-orange-500 text-xl" aria-hidden="true">
-                schedule
-              </span>
-              Délais et conditions
-            </h2>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-gray-600 mb-1">
-                  Délai minimum (jours)
-                </label>
-                <input
-                  value={String(settings.minDays)}
-                  disabled={busy}
-                  inputMode="numeric"
-                  onChange={(event) => update("minDays", Number(event.target.value) || 0)}
-                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-gray-600 mb-1">
-                  Délai maximum (jours)
-                </label>
-                <input
-                  value={String(settings.maxDays)}
-                  disabled={busy}
-                  inputMode="numeric"
-                  onChange={(event) => update("maxDays", Number(event.target.value) || 0)}
-                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-gray-600 mb-1">
-                  Modèle de tarification par défaut
-                </label>
-                <select
-                  value={settings.defaultRateModel}
-                  disabled={busy}
-                  onChange={(event) =>
-                    update(
-                      "defaultRateModel",
-                      event.target.value as SellerDeliverySettings["defaultRateModel"],
-                    )
-                  }
-                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
-                >
-                  {Object.values(DELIVERY_RATE_MODELS).map((model) => (
-                    <option key={model} value={model}>
-                      {DELIVERY_RATE_MODEL_LABELS[model]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-gray-600 mb-1">
-                  Livraison offerte au-delà de ({settings.currency})
-                </label>
-                <input
-                  value={
-                    settings.freeDeliveryAbove === null ? "" : String(settings.freeDeliveryAbove)
-                  }
-                  disabled={busy}
-                  inputMode="numeric"
-                  placeholder="Laisser vide pour désactiver"
-                  onChange={(event) =>
-                    update(
-                      "freeDeliveryAbove",
-                      event.target.value.trim() === "" ? null : Number(event.target.value),
-                    )
-                  }
-                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-gray-600 mb-1">Devise</label>
-                <input
-                  value={settings.currency}
-                  disabled
-                  className="w-full border border-gray-100 bg-gray-50 rounded-xl px-3 py-2.5 text-sm text-gray-500"
-                />
-              </div>
-            </div>
-
-            <label className="flex items-center justify-between gap-4 mt-4 border border-gray-100 rounded-xl px-4 py-3 cursor-pointer">
-              <span className="text-sm text-gray-700">
-                Accepter le paiement à la livraison pour cette boutique
-              </span>
-              <input
-                type="checkbox"
-                checked={settings.acceptsCod}
-                disabled={busy}
-                onChange={(event) => update("acceptsCod", event.target.checked)}
-                className="w-4 h-4 accent-orange-500"
-              />
-            </label>
-
-            <label className="flex items-center justify-between gap-4 mt-3 border border-gray-100 rounded-xl px-4 py-3 cursor-pointer">
-              <span className="text-sm text-gray-700">
-                Livraison sur devis par défaut (tarif validé manuellement)
-              </span>
-              <input
-                type="checkbox"
-                checked={settings.requiresQuote}
-                disabled={busy}
-                onChange={(event) => update("requiresQuote", event.target.checked)}
-                className="w-4 h-4 accent-orange-500"
-              />
-            </label>
-
-            <div className="mt-4">
-              <label className="block text-xs font-semibold text-gray-600 mb-1">
-                Note interne (visible par vos équipes)
-              </label>
-              <textarea
-                value={settings.notes ?? ""}
-                disabled={busy}
-                rows={2}
-                onChange={(event) => update("notes", event.target.value || null)}
-                className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 resize-none"
-              />
-            </div>
-          </div>
+          {/* Les délais, la livraison offerte et le tarif vivent désormais dans le
+              bloc « Zones de couverture et tarifs » ci-dessus (§2, §3). */}
 
           {/* ── Enregistrement des paramètres ─────────────────────────────── */}
           <div className="flex items-center gap-4">
@@ -508,25 +400,19 @@ export default function SellerDeliverySettings() {
             )}
           </div>
 
-          {/* ── Zones, tarifs et collecte (nécessite une connexion) ──────── */}
+          {/* ── Outils et collecte (nécessitent une connexion) ────────────── */}
           {!connected ? (
             <div className="bg-gray-50 border border-gray-200 rounded-2xl p-6 text-sm text-gray-500">
               Connectez-vous pour gérer vos zones desservies, vos tarifs et vos points de collecte.
             </div>
           ) : (
             <>
-              <DeliveryZonesEditor
-                zones={zones}
-                cities={cities}
-                countryCode={countryCode}
-                disabled={locked}
-                onChanged={load}
-              />
-              <DeliveryRatesEditor
+              {/* Outil de décision : IBXpress suggère, le vendeur décide. */}
+              <DeliveryEstimatorPanel
                 rates={rates}
-                zones={zones}
-                disabled={locked}
-                onChanged={load}
+                modes={settings.enabledModes}
+                currency={settings.currency || "XOF"}
+                countryCode={countryCode}
               />
               <PickupPointsEditor
                 pickupPoints={pickupPoints}

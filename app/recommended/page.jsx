@@ -1,9 +1,12 @@
 "use client";
 import Link from "next/link";
 import MainLayout from "../components/layout/MainLayout";
+import { useDisplayCurrency } from "../lib/useDisplayCurrency";
 import { getRecommendedProducts } from "../lib/mockMarketplace";
 
 export default function RecommendedPage() {
+  /** Produits enregistrés en FCFA : affichés dans la devise choisie. */
+  const { money } = useDisplayCurrency();
   const products = getRecommendedProducts();
 
   return (
@@ -34,7 +37,7 @@ export default function RecommendedPage() {
               <div className="p-3">
                 <div className="text-xs font-medium text-gray-700 line-clamp-2 mb-2">{p.title}</div>
                 <div className="flex items-center justify-between">
-                  <span className="text-orange-500 font-extrabold text-sm">${p.price}</span>
+                  <span className="text-orange-500 font-extrabold text-sm">{money(p.price, p.currency)}</span>
                   <div className="flex items-center gap-0.5">
                     <span className="material-icons text-yellow-400 text-xs" aria-hidden="true">star</span>
                     <span className="text-xs text-gray-500">{typeof p.rating === "number" ? p.rating.toFixed(1) : ""}</span>

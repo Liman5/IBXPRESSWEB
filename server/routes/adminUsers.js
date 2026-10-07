@@ -81,7 +81,17 @@ router.post('/:id/activate', wrap((req, res) => {
 }));
 
 // Reset password (mock)
+// ⚠️ DEMONSTRATION UNIQUEMENT : le mot de passe temporaire est renvoye en clair.
+// En production, la reinitialisation passe par Supabase Auth (`resetPasswordForEmail`),
+// jamais par ce serveur. La route est donc DESACTIVEE hors developpement.
 router.post('/:id/reset-password', wrap((req, res) => {
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(403).json({
+      error:
+        'Route de demonstration desactivee. En production, la reinitialisation de mot de passe passe par Supabase Auth.',
+    });
+  }
+
   const { id } = req.params;
   const user = users.find((u) => u.id === id);
   if (!user) return res.status(404).json({ error: 'not found' });
@@ -89,11 +99,19 @@ router.post('/:id/reset-password', wrap((req, res) => {
   user.tempPassword = tempPw;
   user.updatedAt = new Date().toISOString();
   // In a real system we would send an email; here we return the temp password for dev/testing
-  res.json({ ok: true, tempPassword: tempPw });
+  res.json({ ok: true, tempPassword: tempPw, mock: true });
 }));
 
 // Impersonate (mock) - returns a short-lived token to simulate impersonation
+// ⚠️ Le jeton produit n'est PAS un JWT : il ne donne aucun droit. Route
+// DESACTIVEE hors developpement (voir reset-password ci-dessus).
 router.post('/:id/impersonate', wrap((req, res) => {
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(403).json({
+      error: 'Route de demonstration desactivee. Utilisez une session reelle (Supabase Auth).',
+    });
+  }
+
   const { id } = req.params;
   const user = users.find((u) => u.id === id);
   if (!user) return res.status(404).json({ error: 'not found' });

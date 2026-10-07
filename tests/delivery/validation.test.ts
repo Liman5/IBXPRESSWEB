@@ -28,7 +28,8 @@ test("les paramètres de livraison valides sont normalisés", () => {
       currency: "xof",
       minDays: 1,
       maxDays: 3,
-      defaultRateModel: "zone",
+      baseCityId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+      baseZoneCode: "TG-MARITIME",
     },
     SELLER_ID,
   );
@@ -38,7 +39,24 @@ test("les paramètres de livraison valides sont normalisés", () => {
   assert.deepEqual(result.value?.enabledModes, ["ibxpress_driver", "seller_pickup"]);
   assert.equal(result.value?.countryCode, "TG");
   assert.equal(result.value?.currency, "XOF");
-  assert.equal(result.value?.defaultRateModel, "zone");
+  // Zone de base du vendeur (étape 1 de la refonte des zones de couverture).
+  assert.equal(result.value?.baseCityId, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+  assert.equal(result.value?.baseZoneCode, "TG-MARITIME");
+});
+
+test("une zone de base invalide est ignorée, jamais devinée", () => {
+  const result = validateSellerDeliverySettings(
+    {
+      enabledModes: ["seller_pickup"],
+      baseCityId: "pas-un-uuid",
+      baseZoneCode: "  ",
+    },
+    SELLER_ID,
+  );
+
+  assert.equal(result.ok, true);
+  assert.equal(result.value?.baseCityId, null);
+  assert.equal(result.value?.baseZoneCode, null);
 });
 
 test("un vendeur ne peut pas imposer le sellerId d'un autre vendeur", () => {

@@ -87,6 +87,12 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     return jsonOk({
       mission: result.requeued ?? result.released,
       requeued: result.requeued !== null,
+      /**
+       * Non nul si la mission est restée coincée en `reassignment_required`
+       * (hors du pool, donc invisible des livreurs). L'interface doit le dire
+       * à l'utilisateur : c'est le seul signe d'une panne de re-diffusion.
+       */
+      requeueWarning: result.requeueWarning,
       active: refreshed.active,
       available: refreshed.available,
     });

@@ -20,6 +20,12 @@ export const DELIVERY_MODES = {
   EXTERNAL_CARRIER: "external_carrier",
   PICKUP_POINT: "pickup_point",
   SELLER_PICKUP: "seller_pickup",
+  /**
+   * « Contacter le vendeur pour le prix » (spec §3, §15) : le vendeur ne donne
+   * aucun tarif à l'avance — le client discute avec lui (chat) et reçoit un
+   * devis. Aucun prix n'est inventé, aucune expédition n'est créée.
+   */
+  CONTACT_SELLER: "contact_seller",
 } as const;
 
 export type DeliveryMode = (typeof DELIVERY_MODES)[keyof typeof DELIVERY_MODES];
@@ -30,14 +36,16 @@ export const DELIVERY_MODE_LIST: readonly DeliveryMode[] = [
   DELIVERY_MODES.EXTERNAL_CARRIER,
   DELIVERY_MODES.PICKUP_POINT,
   DELIVERY_MODES.SELLER_PICKUP,
+  DELIVERY_MODES.CONTACT_SELLER,
 ];
 
 export const DELIVERY_MODE_LABELS: Record<DeliveryMode, string> = {
-  ibxpress_driver: "Livraison IBXpress",
-  seller_driver: "Livraison par mon équipe",
+  ibxpress_driver: "Réseau de livreurs IBXpress",
+  seller_driver: "Livraison par l'équipe du vendeur",
   external_carrier: "Transporteur externe",
   pickup_point: "Point relais",
   seller_pickup: "Retrait chez le vendeur",
+  contact_seller: "Contacter le vendeur pour le prix",
 };
 
 /** Modes pour lesquels une mission de livraison (et donc un suivi) est créée. */

@@ -17,6 +17,9 @@ import { validateZoneInput } from "../../../lib/delivery/validation";
 
 export const dynamic = "force-dynamic";
 
+/** Violation d'unicité PostgreSQL : la zone existe déjà pour ce vendeur. */
+const UNIQUE_VIOLATION = "23505";
+
 function requireId(request: Request, body: Record<string, unknown>): string {
   const fromQuery = getQueryParam(request, "id");
   const fromBody = typeof body.id === "string" ? body.id : null;
@@ -39,6 +42,13 @@ export async function POST(request: Request): Promise<Response> {
     const supabase = createServiceClient();
     const { data, error } = await supabase.from("delivery_zones").insert(row).select("*").maybeSingle();
 
+    /**
+     * `UNIQUE (seller_id, name)` : « Lomé - Agoè » ne peut exister qu'une fois
+     * par vendeur. Un 409 explicite vaut mieux qu'une erreur SQL brute.
+     */
+    if (error && error.code === UNIQUE_VIOLATION) {
+      return jsonError(409, `La zone « ${validation.value.name} » existe déjà pour votre boutique.`);
+    }
     assertDbOk(error, "delivery_zones");
     if (!data) throw new HttpError(500, "La zone n'a pas pu être créée.");
 

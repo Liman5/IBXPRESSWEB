@@ -1,4 +1,5 @@
 import { requireSupabase, supabase } from "./supabaseClient";
+import { isSupportedCurrency, normalizeCurrency } from "./currency";
 
 function mapUser(user) {
   if (!user) return null;
@@ -7,6 +8,14 @@ function mapUser(user) {
     email: user.email,
     displayName: user.user_metadata?.displayName || user.user_metadata?.full_name || null,
     photoURL: user.user_metadata?.avatar_url || null,
+    /**
+     * Devise choisie à l'inscription (métadonnées Supabase). `public.profiles`
+     * reste la source de vérité ; cette valeur sert au premier affichage, avant
+     * même que le profil ne soit relu.
+     */
+    preferredCurrency: isSupportedCurrency(user.user_metadata?.currency)
+      ? String(user.user_metadata.currency).toUpperCase()
+      : null,
     raw: user,
   };
 }
@@ -84,7 +93,7 @@ export async function createUserWithEmailAndPassword(_auth, email, password, met
  * Complète le profil applicatif (public.profiles) après l'inscription.
  * La RLS `profiles_update_own` autorise l'utilisateur à modifier SA ligne.
  */
-export async function updateOwnProfile({ fullName, phone, role }) {
+export async function updateOwnProfile({ fullName, phone, role, currency }) {
   const client = requireSupabase();
   const { data } = await client.auth.getUser();
   const userId = data?.user?.id;
@@ -99,6 +108,13 @@ export async function updateOwnProfile({ fullName, phone, role }) {
   }
   if (typeof role === "string" && role.trim().length > 0) {
     patch.role = role.trim();
+  }
+  /**
+   * Devise d'affichage choisie à l'inscription. Un code inconnu n'est jamais
+   * écrit tel quel : il retombe sur le FCFA (contrainte `profiles_preferred_currency_check`).
+   */
+  if (isSupportedCurrency(currency)) {
+    patch.preferred_currency = normalizeCurrency(currency);
   }
 
   if (Object.keys(patch).length === 0) return null;
@@ -171,8 +187,20 @@ export async function resolveUserLanding() {
 
   let role = profile?.role ?? null;
 
+  /**
+   * Rattrapage du rôle choisi à l'inscription.
+   *
+   * ⚠️ Les métadonnées sont écrites par le CLIENT : elles ne doivent JAMAIS
+   * accorder `admin` (les droits d'administration viennent de la table
+   * `admins` — voir `is_admin()`), et elles ne doivent PAS écraser un rôle
+   * délibéré (un vendeur dont l'inscription disait `delivery_driver` resterait
+   * vendeur). On ne complète donc qu'un rôle absent ou resté par défaut.
+   */
   const patch = {};
-  if (metadataRole && metadataRole !== "buyer" && role !== metadataRole) patch.role = metadataRole;
+  const metadataRoleApplicable =
+    (metadataRole === "seller" || metadataRole === "delivery_driver") &&
+    (role === null || role === "buyer");
+  if (metadataRoleApplicable) patch.role = metadataRole;
   if (!profile?.phone && metadataPhone) patch.phone = metadataPhone;
   if (!profile?.full_name && metadataName) patch.full_name = metadataName;
 
@@ -209,13 +237,27 @@ export async function updateProfile(_user, data) {
   const { error } = await client.auth.updateUser({ data });
   if (error) throw error;
 
+  let nextCurrency = null;
+
   if (_user?.uid) {
+    /**
+     * `full_name` n'est écrit que s'il est fourni : enregistrer un autre réglage
+     * (la devise, par exemple) ne doit pas effacer le nom du compte.
+     */
+    const patch = {
+      full_name: data.full_name || data.displayName || _user.displayName || null,
+      avatar_url: data.avatar_url || data.photoURL || null,
+    };
+
+    // Devise d'affichage : validée avant écriture (contrainte de la migration 63).
+    if (isSupportedCurrency(data.preferred_currency)) {
+      patch.preferred_currency = normalizeCurrency(data.preferred_currency);
+      nextCurrency = patch.preferred_currency;
+    }
+
     const { error: profileError } = await client
       .from("profiles")
-      .update({
-        full_name: data.full_name || data.displayName || null,
-        avatar_url: data.avatar_url || data.photoURL || null,
-      })
+      .update(patch)
       .eq("id", _user.uid);
     if (profileError) throw profileError;
   }
@@ -223,6 +265,7 @@ export async function updateProfile(_user, data) {
   currentUser = {
     ...currentUser,
     displayName: data.displayName || data.full_name || currentUser?.displayName || null,
+    preferredCurrency: nextCurrency ?? currentUser?.preferredCurrency ?? null,
   };
   listeners.forEach((listener) => listener(currentUser));
   return currentUser;
