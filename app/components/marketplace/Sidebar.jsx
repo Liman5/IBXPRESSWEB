@@ -55,6 +55,8 @@ const ACCOUNT_ITEMS = [
 const SELLER_ITEMS = [
   { href: "/my-shop", icon: "inventory_2", label: "Ma boutique" },
   { href: "/seller-dashboard", icon: "insights", label: "Espace vendeur" },
+  // Espace publicitaire : sa propre page, comme les autres espaces du compte.
+  { href: "/promotion", icon: "campaign", label: "Promouvoir" },
 ];
 
 /** Vrai sur les pages qui ne doivent PAS montrer de navigation de compte. */

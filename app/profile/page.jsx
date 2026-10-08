@@ -538,6 +538,7 @@ export default function ProfilePage() {
             { href: "/addresses", icon: "location_on", label: "Adresses" },
             { href: "/cart", icon: "shopping_cart", label: "Panier" },
             { href: "/seller-space", icon: "storefront", label: "Vendre" },
+            { href: "/promotion", icon: "campaign", label: "Promouvoir" },
             { href: "/driver-dashboard", icon: "delivery_dining", label: "Espace livreur" },
             { href: "/notifications", icon: "notifications", label: "Notifications" },
           ].map((link) => (

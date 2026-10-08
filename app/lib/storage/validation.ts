@@ -182,6 +182,15 @@ export const SCOPE_POLICIES: Record<StorageScope, ScopePolicy> = {
     maxPerResource: 20,
     extension: (mime) => extFromMap(DOC_EXT, mime),
   },
+  [STORAGE_SCOPES.BANNER_IMAGE]: {
+    kind: "image",
+    folder: "banners",
+    bucket: "public",
+    mimeTypes: IMAGE_MIME,
+    maxSizeBytes: 8 * MB,
+    maxPerResource: 1,
+    extension: (mime) => extFromMap(IMAGE_EXT, mime),
+  },
   [STORAGE_SCOPES.ADMIN_FILE]: {
     kind: "document",
     folder: "admin",

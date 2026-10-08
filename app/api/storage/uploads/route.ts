@@ -154,6 +154,14 @@ export async function POST(request: Request): Promise<Response> {
 
       if (!isParty) throw new HttpError(403, "Vous ne faites pas partie de ce litige.");
       resourceId = deliveryId;
+    } else if (scope === STORAGE_SCOPES.BANNER_IMAGE) {
+      /**
+       * Visuel d'une CAMPAGNE PUBLICITAIRE : toute personne connectée peut
+       * préparer sa bannière (le paiement et la validation viennent ensuite).
+       * Le dossier est celui de la personne : aucun mélange entre comptes.
+       */
+      const user = await requireUser(request);
+      resourceId = user.id;
     } else {
       // `admin_file` : réservé à l'administration.
       const user = await requireUser(request);

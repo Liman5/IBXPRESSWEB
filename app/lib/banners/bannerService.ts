@@ -1,0 +1,901 @@
+/**
+ * IBXpress – Régie publicitaire : service SERVEUR.
+ *
+ * Ce module ne parle qu'à la base via la clé de service. Il ne décide d'AUCUN
+ * montant : le prix est calculé par `banner_price_for` (base) et le débit passe
+ * par `wallet_charge_banner_campaign` (registre). Ici, on orchestre :
+ *   réglages, emplacements, campagnes, paiement, file d'attente, statistiques.
+ */
+
+import { HttpError } from "../http";
+import { BANNER_CURRENCY, BANNER_DEFAULTS } from "./constants";
+
+export interface ServiceClient {
+  from: (table: string) => any;
+  rpc: (fn: string, params?: Record<string, unknown>) => any;
+}
+
+type Row = Record<string, unknown>;
+
+/* ─────────────────────────── Utilitaires de lecture ────────────────────────── */
+
+const num = (value: unknown, fallback = 0): number => {
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+};
+
+const int = (value: unknown, fallback = 0): number => Math.trunc(num(value, fallback));
+
+const optStr = (value: unknown): string | null => {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length === 0 ? null : trimmed;
+};
+
+const str = (value: unknown, fallback = ""): string => optStr(value) ?? fallback;
+
+const bool = (value: unknown, fallback = false): boolean => {
+  if (typeof value === "boolean") return value;
+  if (value === "true" || value === 1 || value === "1") return true;
+  if (value === "false" || value === 0 || value === "0") return false;
+  return fallback;
+};
+
+const optNum = (value: unknown): number | null =>
+  value === null || value === undefined || value === "" ? null : num(value);
+
+/* ─────────────────────────── 1. Réglages ──────────────────────────────────── */
+
+export interface BannerSettings {
+  currency: string;
+  basePrice24h: number;
+  price1d: number | null;
+  price2d: number | null;
+  price3d: number | null;
+  price4d: number | null;
+  price5d: number | null;
+  price7d: number | null;
+  discount7dPercent: number;
+  autoApprove: boolean;
+  capacityMode: string;
+  allowFutureBooking: boolean;
+  maxDays: number;
+  sandboxEnabled: boolean;
+  offeredDays: number[];
+  updatedAt: string | null;
+}
+
+export function mapSettingsRow(row: Row | null): BannerSettings {
+  if (!row) {
+    return {
+      currency: BANNER_CURRENCY,
+      basePrice24h: BANNER_DEFAULTS.basePrice24h,
+      price1d: null,
+      price2d: null,
+      price3d: null,
+      price4d: null,
+      price5d: null,
+      price7d: null,
+      discount7dPercent: BANNER_DEFAULTS.discount7dPercent,
+      autoApprove: BANNER_DEFAULTS.autoApprove,
+      capacityMode: BANNER_DEFAULTS.capacityMode,
+      allowFutureBooking: BANNER_DEFAULTS.allowFutureBooking,
+      maxDays: BANNER_DEFAULTS.maxDays,
+      sandboxEnabled: BANNER_DEFAULTS.sandboxEnabled,
+      offeredDays: BANNER_DEFAULTS.offeredDays,
+      updatedAt: null,
+    };
+  }
+
+  const offered = Array.isArray(row.offered_days)
+    ? (row.offered_days as unknown[]).map((value) => int(value)).filter((value) => value >= 1)
+    : BANNER_DEFAULTS.offeredDays;
+
+  return {
+    currency: str(row.currency, BANNER_CURRENCY),
+    basePrice24h: num(row.base_price_24h, BANNER_DEFAULTS.basePrice24h),
+    price1d: optNum(row.price_1d),
+    price2d: optNum(row.price_2d),
+    price3d: optNum(row.price_3d),
+    price4d: optNum(row.price_4d),
+    price5d: optNum(row.price_5d),
+    price7d: optNum(row.price_7d),
+    discount7dPercent: num(row.discount_7d_percent, BANNER_DEFAULTS.discount7dPercent),
+    autoApprove: bool(row.auto_approve, BANNER_DEFAULTS.autoApprove),
+    capacityMode: str(row.capacity_mode, BANNER_DEFAULTS.capacityMode),
+    allowFutureBooking: bool(row.allow_future_booking, BANNER_DEFAULTS.allowFutureBooking),
+    maxDays: int(row.max_days, BANNER_DEFAULTS.maxDays),
+    sandboxEnabled: bool(row.sandbox_enabled, BANNER_DEFAULTS.sandboxEnabled),
+    offeredDays: offered.length > 0 ? offered : BANNER_DEFAULTS.offeredDays,
+    updatedAt: str(row.updated_at) || null,
+  };
+}
+
+/**
+ * Lit les réglages. La migration 82 non exécutée n'est PAS une erreur : on répond
+ * alors les valeurs de repli, et l'interface le dit clairement.
+ */
+export async function loadSettings(
+  supabase: ServiceClient,
+): Promise<{ settings: BannerSettings; available: boolean }> {
+  const { data, error } = await supabase.from("banner_settings").select("*").eq("id", 1).maybeSingle();
+
+  if (error) {
+    console.warn("[banners] réglages indisponibles :", error.message);
+    return { settings: mapSettingsRow(null), available: false };
+  }
+
+  return { settings: mapSettingsRow((data as Row) ?? null), available: true };
+}
+
+export async function saveSettings(
+  supabase: ServiceClient,
+  patch: Record<string, unknown>,
+  adminId: string,
+): Promise<BannerSettings> {
+  const row: Row = { id: 1, updated_by: adminId };
+
+  const assignNumber = (key: string, column: string, minimum = 0) => {
+    const value = patch[key];
+    if (value === null) { row[column] = null; return; }
+    if (value === undefined || value === "") return;
+    const parsed = num(value, NaN);
+    if (!Number.isFinite(parsed) || parsed < minimum) {
+      throw new HttpError(400, `Valeur invalide pour « ${column} ».`);
+    }
+    row[column] = parsed;
+  };
+
+  assignNumber("basePrice24h", "base_price_24h");
+  assignNumber("price1d", "price_1d");
+  assignNumber("price2d", "price_2d");
+  assignNumber("price3d", "price_3d");
+  assignNumber("price4d", "price_4d");
+  assignNumber("price5d", "price_5d");
+  assignNumber("price7d", "price_7d");
+  assignNumber("discount7dPercent", "discount_7d_percent");
+  assignNumber("maxDays", "max_days", 1);
+
+  if (typeof patch.autoApprove === "boolean") row.auto_approve = patch.autoApprove;
+  if (typeof patch.allowFutureBooking === "boolean") row.allow_future_booking = patch.allowFutureBooking;
+  if (typeof patch.sandboxEnabled === "boolean") row.sandbox_enabled = patch.sandboxEnabled;
+  if (patch.capacityMode === "queue" || patch.capacityMode === "refuse") row.capacity_mode = patch.capacityMode;
+
+  if (Array.isArray(patch.offeredDays)) {
+    const days = (patch.offeredDays as unknown[])
+      .map((value) => int(value))
+      .filter((value) => value >= 1 && value <= 90);
+    if (days.length === 0) throw new HttpError(400, "Proposez au moins une durée.");
+    row.offered_days = [...new Set(days)].sort((a, b) => a - b);
+  }
+
+  const { data, error } = await supabase
+    .from("banner_settings")
+    .upsert(row, { onConflict: "id" })
+    .select("*")
+    .maybeSingle();
+
+  if (error) throw new HttpError(500, `Réglages non enregistrés : ${error.message}`);
+  return mapSettingsRow((data as Row) ?? null);
+}
+
+/* ─────────────────────────── 2. Emplacements ──────────────────────────────── */
+
+export interface PlacementView {
+  code: string;
+  label: string;
+  description: string | null;
+  page: string;
+  width: number;
+  height: number;
+  price24h: number | null;
+  capacity: number;
+  rotationMode: string;
+  priority: number;
+  capacityMode: string | null;
+  allowFutureBooking: boolean;
+  autoApprove: boolean | null;
+  isActive: boolean;
+  sortOrder: number;
+}
+
+export function mapPlacementRow(row: Row): PlacementView {
+  return {
+    code: str(row.code),
+    label: str(row.label, str(row.code)),
+    description: optStr(row.description),
+    page: str(row.page, "home"),
+    width: int(row.width, 1200),
+    height: int(row.height, 400),
+    price24h: optNum(row.price_24h),
+    capacity: int(row.capacity, 5),
+    rotationMode: str(row.rotation_mode, "round_robin"),
+    priority: int(row.priority, 1),
+    capacityMode: optStr(row.capacity_mode),
+    allowFutureBooking: bool(row.allow_future_booking, true),
+    autoApprove: row.auto_approve === null || row.auto_approve === undefined ? null : bool(row.auto_approve),
+    isActive: bool(row.is_active, true),
+    sortOrder: int(row.sort_order, 0),
+  };
+}
+
+/**
+ * Emplacements, avec — pour chacun — l'occupation RÉELLE de l'instant :
+ * combien de campagnes diffusent, combien attendent, et combien de places
+ * restent. Un vendeur voit ainsi immédiatement s'il peut réserver maintenant.
+ */
+export async function loadPlacements(
+  supabase: ServiceClient,
+  { onlyActive = true }: { onlyActive?: boolean } = {},
+): Promise<PlacementView[]> {
+  let query = supabase.from("banner_placements").select("*").order("sort_order", { ascending: true });
+  if (onlyActive) query = query.eq("is_active", true);
+
+  const { data, error } = await query;
+  if (error) throw new HttpError(500, `Emplacements indisponibles : ${error.message}`);
+
+  return ((data ?? []) as Row[]).map(mapPlacementRow);
+}
+
+/** Occupation d'un emplacement : actives, en file, places libres. */
+export async function placementOccupancy(
+  supabase: ServiceClient,
+  placement: PlacementView,
+): Promise<{ active: number; queued: number; free: number }> {
+  const [activeRes, queuedRes] = await Promise.all([
+    supabase
+      .from("banner_campaigns")
+      .select("id", { count: "exact", head: true })
+      .eq("placement_code", placement.code)
+      .in("status", ["active", "paused"]),
+    supabase
+      .from("banner_campaigns")
+      .select("id", { count: "exact", head: true })
+      .eq("placement_code", placement.code)
+      .in("status", ["paid", "pending_review", "scheduled"]),
+  ]);
+
+  const active = Number(activeRes?.count ?? 0);
+  const queued = Number(queuedRes?.count ?? 0);
+
+  return { active, queued, free: Math.max(0, placement.capacity - active) };
+}
+
+/** Création / mise à jour d'un emplacement par l'administration. */
+export async function savePlacement(
+  supabase: ServiceClient,
+  input: Record<string, unknown>,
+): Promise<PlacementView> {
+  const code = str(input.code).toUpperCase().replace(/[^A-Z0-9_]/g, "_");
+  if (code.length < 3) throw new HttpError(400, "Un code d'emplacement est requis (3 caractères minimum).");
+
+  const label = optStr(input.label);
+  if (!label) throw new HttpError(400, "Un nom d'emplacement est requis.");
+
+  const width = int(input.width);
+  const height = int(input.height);
+  if (width < 100 || width > 4000) throw new HttpError(400, "La largeur doit être comprise entre 100 et 4000 px.");
+  if (height < 60 || height > 4000) throw new HttpError(400, "La hauteur doit être comprise entre 60 et 4000 px.");
+
+  const row: Row = {
+    code,
+    label: label.slice(0, 120),
+    description: optStr(input.description),
+    page: ["home", "product", "shop", "global"].includes(str(input.page)) ? str(input.page) : "home",
+    width,
+    height,
+    price_24h: optNum(input.price24h),
+    capacity: Math.min(50, Math.max(1, int(input.capacity, 5))),
+    rotation_mode: ["round_robin", "weighted", "random"].includes(str(input.rotationMode))
+      ? str(input.rotationMode)
+      : "round_robin",
+    priority: Math.min(10, Math.max(1, int(input.priority, 1))),
+    capacity_mode: ["queue", "refuse"].includes(str(input.capacityMode)) ? str(input.capacityMode) : null,
+    allow_future_booking: input.allowFutureBooking !== false,
+    auto_approve: typeof input.autoApprove === "boolean" ? input.autoApprove : null,
+    is_active: input.isActive !== false,
+    sort_order: int(input.sortOrder, 0),
+  };
+
+  const { data, error } = await supabase
+    .from("banner_placements")
+    .upsert(row, { onConflict: "code" })
+    .select("*")
+    .maybeSingle();
+
+  if (error) throw new HttpError(500, `Emplacement non enregistré : ${error.message}`);
+  return mapPlacementRow((data as Row) ?? row);
+}
+
+/* ─────────────────────────── 3. Campagnes ─────────────────────────────────── */
+
+export interface CampaignView {
+  id: string;
+  kind: string;
+  sellerId: string | null;
+  sellerName: string | null;
+  payerId: string | null;
+  placementCode: string;
+  placementLabel: string | null;
+  objective: string;
+  productId: string | null;
+  shopId: string | null;
+  targetUrl: string | null;
+  ctaType: string;
+  title: string;
+  subtitle: string | null;
+  badge: string | null;
+  imageUrl: string;
+  isDynamic: boolean;
+  days: number;
+  startsAt: string | null;
+  endsAt: string | null;
+  price: number;
+  currency: string;
+  status: string;
+  queuePosition: number | null;
+  adminNote: string | null;
+  isSandbox: boolean;
+  impressions: number;
+  clicks: number;
+  productViews: number;
+  ordersCount: number;
+  createdAt: string | null;
+}
+
+export function mapCampaignRow(
+  row: Row,
+  sellerName: string | null = null,
+  placementLabel: string | null = null,
+): CampaignView {
+  return {
+    id: str(row.id),
+    kind: str(row.kind, "seller"),
+    sellerId: optStr(row.seller_id),
+    sellerName,
+    payerId: optStr(row.payer_id),
+    placementCode: str(row.placement_code),
+    placementLabel,
+    objective: str(row.objective, "url"),
+    productId: optStr(row.product_id),
+    shopId: optStr(row.shop_id),
+    targetUrl: optStr(row.target_url),
+    ctaType: str(row.cta_type, "discover"),
+    title: str(row.title),
+    subtitle: optStr(row.subtitle),
+    badge: optStr(row.badge),
+    imageUrl: str(row.image_url),
+    isDynamic: bool(row.is_dynamic),
+    days: int(row.days, 1),
+    startsAt: optStr(row.starts_at),
+    endsAt: optStr(row.ends_at),
+    price: num(row.price),
+    currency: str(row.currency, BANNER_CURRENCY),
+    status: str(row.status, "pending_payment"),
+    queuePosition: optNum(row.queue_position),
+    adminNote: optStr(row.admin_note),
+    isSandbox: bool(row.is_sandbox),
+    impressions: num(row.impressions),
+    clicks: num(row.clicks),
+    productViews: num(row.product_views),
+    ordersCount: num(row.orders_count),
+    createdAt: optStr(row.created_at),
+  };
+}
+
+/** Ajoute le nom de la boutique et le libellé de l'emplacement (jamais inventés). */
+async function enrichCampaigns(supabase: ServiceClient, rows: Row[]): Promise<CampaignView[]> {
+  if (rows.length === 0) return [];
+
+  const sellerIds = [...new Set(rows.map((row) => row.seller_id).filter(Boolean).map(String))];
+  const names = new Map<string, string>();
+
+  if (sellerIds.length > 0) {
+    const { data } = await supabase.from("seller_profiles").select("id, shop_name").in("id", sellerIds);
+    for (const seller of (data ?? []) as Row[]) {
+      names.set(String(seller.id), str(seller.shop_name, "Boutique IBXpress"));
+    }
+  }
+
+  const labels = new Map<string, string>();
+  const { data: placements } = await supabase.from("banner_placements").select("code, label");
+  for (const placement of (placements ?? []) as Row[]) {
+    labels.set(str(placement.code), str(placement.label));
+  }
+
+  return rows.map((row) =>
+    mapCampaignRow(
+      row,
+      row.seller_id ? names.get(String(row.seller_id)) ?? null : null,
+      labels.get(str(row.placement_code)) ?? null,
+    ),
+  );
+}
+
+/** Campagnes visibles par une personne : les siennes (payeur ou boutique). */
+export async function listCampaignsForUser(
+  supabase: ServiceClient,
+  userId: string,
+  sellerId: string | null,
+): Promise<CampaignView[]> {
+  const filters = [`payer_id.eq.${userId}`];
+  if (sellerId) filters.push(`seller_id.eq.${sellerId}`);
+
+  const { data, error } = await supabase
+    .from("banner_campaigns")
+    .select("*")
+    .or(filters.join(","))
+    .order("created_at", { ascending: false })
+    .limit(200);
+
+  if (error) throw new HttpError(500, `Campagnes indisponibles : ${error.message}`);
+  return enrichCampaigns(supabase, (data ?? []) as Row[]);
+}
+
+/** Toutes les campagnes (administration), filtrables. */
+export async function listAllCampaigns(
+  supabase: ServiceClient,
+  { status = null, placementCode = null, limit = 100 }: { status?: string | null; placementCode?: string | null; limit?: number } = {},
+): Promise<CampaignView[]> {
+  let query = supabase.from("banner_campaigns").select("*").order("created_at", { ascending: false });
+  if (status) query = query.eq("status", status);
+  if (placementCode) query = query.eq("placement_code", placementCode);
+  query = query.limit(Math.min(Math.max(limit, 1), 300));
+
+  const { data, error } = await query;
+  if (error) throw new HttpError(500, `Campagnes indisponibles : ${error.message}`);
+  return enrichCampaigns(supabase, (data ?? []) as Row[]);
+}
+
+/** Une campagne par son identifiant. */
+export async function getCampaign(supabase: ServiceClient, campaignId: string): Promise<CampaignView | null> {
+  const { data, error } = await supabase.from("banner_campaigns").select("*").eq("id", campaignId).maybeSingle();
+  if (error) throw new HttpError(500, `Campagne illisible : ${error.message}`);
+  if (!data) return null;
+
+  const [enriched] = await enrichCampaigns(supabase, [data as Row]);
+  return enriched ?? null;
+}
+
+/* ─────────────────────────── 4. Prix, création, paiement ─────────────────── */
+
+/** Le prix qui FAIT FOI : celui calculé par la base, jamais par l'interface. */
+export async function priceForCampaign(
+  supabase: ServiceClient,
+  placementCode: string,
+  days: number,
+): Promise<number> {
+  const { data, error } = await supabase.rpc("banner_price_for", {
+    p_placement: placementCode,
+    p_days: days,
+  });
+
+  if (error) throw new HttpError(500, `Prix indisponible : ${error.message}`);
+
+  const value = Array.isArray(data) ? data[0] : data;
+  return num(value);
+}
+
+export interface CreateCampaignParams {
+  payerId: string;
+  sellerId: string | null;
+  kind: "seller" | "admin";
+  /** Valeur déjà validée par `validateBannerCampaignInput`. */
+  value: Record<string, any>;
+  isSandbox: boolean;
+  adminNote?: string | null;
+  /** Une campagne créée par l'administration peut être offerte (prix forcé). */
+  forcedPrice?: number | null;
+}
+
+/** Crée la campagne en attente de paiement. Aucun argent ne bouge ici. */
+export async function createCampaign(
+  supabase: ServiceClient,
+  params: CreateCampaignParams,
+): Promise<CampaignView> {
+  const value = params.value;
+  const { settings } = await loadSettings(supabase);
+
+  const price = params.forcedPrice !== undefined && params.forcedPrice !== null
+    ? num(params.forcedPrice)
+    : await priceForCampaign(supabase, String(value.placementCode), int(value.days, 1));
+
+  const idempotencyKey = `BANNER-${crypto.randomUUID()}`;
+
+  const { data, error } = await supabase
+    .from("banner_campaigns")
+    .insert({
+      kind: params.kind,
+      seller_id: params.sellerId,
+      payer_id: params.payerId,
+      created_by: params.payerId,
+      placement_code: value.placementCode,
+      objective: value.objective,
+      product_id: value.productId,
+      shop_id: value.shopId,
+      target_url: value.targetUrl,
+      cta_type: value.ctaType,
+      title: value.title,
+      subtitle: value.subtitle,
+      badge: value.badge,
+      image_url: value.imageUrl,
+      image_original_url: value.imageOriginalUrl,
+      image_key: value.imageKey,
+      is_dynamic: Boolean(value.isDynamic),
+      days: value.days,
+      starts_at: value.startsAt,
+      ends_at: value.endsAt,
+      price,
+      currency: settings.currency,
+      status: "pending_payment",
+      idempotency_key: idempotencyKey,
+      is_sandbox: params.isSandbox,
+      admin_note: params.adminNote ?? null,
+    })
+    .select("*")
+    .maybeSingle();
+
+  if (error) throw new HttpError(500, `Campagne non créée : ${error.message}`);
+
+  const campaign = await getCampaign(supabase, str((data as Row | null)?.id));
+  if (!campaign) throw new HttpError(500, "La campagne n'a pas pu être relue.");
+  return campaign;
+}
+
+export interface PayResult {
+  campaign: CampaignView;
+  paid: boolean;
+  message: string;
+}
+
+/**
+ * Règle la campagne depuis le solde IBX (débit au registre).
+ *
+ * Le solde insuffisant n'est PAS une erreur technique : on le renvoie tel quel,
+ * la campagne restant « paiement en attente », pour que le vendeur puisse
+ * recharger puis reprendre — sans jamais payer deux fois (clé d'idempotence).
+ */
+export async function payCampaign(
+  supabase: ServiceClient,
+  campaignId: string,
+  payerId: string,
+): Promise<PayResult> {
+  const { data: row, error: readError } = await supabase
+    .from("banner_campaigns")
+    .select("*")
+    .eq("id", campaignId)
+    .maybeSingle();
+
+  if (readError) throw new HttpError(500, `Campagne illisible : ${readError.message}`);
+  if (!row) throw new HttpError(404, "Campagne introuvable.");
+
+  const campaignRow = row as Row;
+  if (str(campaignRow.payer_id) !== payerId) {
+    throw new HttpError(403, "Cette campagne ne vous appartient pas.");
+  }
+  if (campaignRow.status !== "pending_payment") {
+    return {
+      campaign: (await getCampaign(supabase, campaignId)) as CampaignView,
+      paid: campaignRow.status !== "cancelled" && campaignRow.status !== "rejected",
+      message: "Cette campagne est déjà réglée.",
+    };
+  }
+
+  const placement = (await loadPlacements(supabase, { onlyActive: false }))
+    .find((entry) => entry.code === str(campaignRow.placement_code));
+  const { settings } = await loadSettings(supabase);
+  const autoApprove = placement?.autoApprove ?? settings.autoApprove;
+
+  const idempotencyKey = str(campaignRow.idempotency_key) || `BANNER-${campaignId}`;
+
+  const { error: payError } = await supabase.rpc("wallet_charge_banner_campaign", {
+    p_campaign_id: campaignId,
+    p_payer_id: payerId,
+    p_idempotency_key: idempotencyKey,
+  });
+
+  if (payError) {
+    if (/solde insuffisant/i.test(payError.message ?? "")) {
+      return {
+        campaign: (await getCampaign(supabase, campaignId)) as CampaignView,
+        paid: false,
+        message: payError.message,
+      };
+    }
+    throw new HttpError(400, `Règlement impossible : ${payError.message}`);
+  }
+
+  const nextStatus = autoApprove ? "scheduled" : "pending_review";
+
+  const { error: updateError } = await supabase
+    .from("banner_campaigns")
+    .update({ status: nextStatus })
+    .eq("id", campaignId);
+
+  if (updateError) throw new HttpError(500, `Statut non mis à jour : ${updateError.message}`);
+
+  await runTick(supabase);
+
+  return {
+    campaign: (await getCampaign(supabase, campaignId)) as CampaignView,
+    paid: true,
+    message: autoApprove
+      ? "Campagne réglée et programmée."
+      : "Campagne réglée : elle sera diffusée après validation par IBXpress.",
+  };
+}
+
+/* ─────────────────────────── 5. Battement (tick) ──────────────────────────── */
+
+/**
+ * Fait vivre la régie : expiration, file d'attente, activation, diffusion.
+ * Volontairement silencieux en cas d'échec : une panne de maintenance ne doit
+ * jamais empêcher un acheteur de voir la vitrine.
+ */
+export async function runTick(supabase: ServiceClient): Promise<void> {
+  const { error } = await supabase.rpc("banner_campaigns_tick");
+  if (error) console.warn("[banners] tick:", error.message);
+}
+
+/* ─────────────────────────── 6. Actions de pilotage ──────────────────────── */
+
+export const CAMPAIGN_ACTIONS = ["approve", "reject", "pause", "resume", "end", "cancel", "activate"] as const;
+export type CampaignAction = (typeof CAMPAIGN_ACTIONS)[number];
+
+/** Transition demandée → statut cible. Rien d'autre n'est possible. */
+const ACTION_TARGET: Record<string, string> = {
+  approve: "scheduled",
+  reject: "rejected",
+  pause: "paused",
+  resume: "scheduled",
+  end: "expired",
+  cancel: "cancelled",
+  activate: "active",
+};
+
+/** États depuis lesquels chaque action est recevable (garde-fou serveur). */
+const ACTION_ALLOWED_FROM: Record<string, string[]> = {
+  approve: ["pending_review", "paid"],
+  reject: ["pending_review", "paid", "scheduled", "paused"],
+  pause: ["active", "scheduled"],
+  resume: ["paused"],
+  end: ["active", "paused", "scheduled", "pending_review"],
+  cancel: ["pending_payment", "pending_review", "paid", "scheduled", "paused"],
+  activate: ["scheduled", "paused", "pending_review"],
+};
+
+/** Actions qu'un VENDEUR peut demander sur sa propre campagne. */
+const OWNER_ACTIONS: string[] = ["cancel", "pause", "resume", "end"];
+
+export async function applyCampaignAction(
+  supabase: ServiceClient,
+  campaignId: string,
+  action: string,
+  { actorId, isAdmin, note = null }: { actorId: string; isAdmin: boolean; note?: string | null },
+): Promise<CampaignView> {
+  if (!(CAMPAIGN_ACTIONS as readonly string[]).includes(action)) {
+    throw new HttpError(400, "Action inconnue.");
+  }
+
+  const { data: row, error } = await supabase
+    .from("banner_campaigns")
+    .select("*")
+    .eq("id", campaignId)
+    .maybeSingle();
+
+  if (error) throw new HttpError(500, `Campagne illisible : ${error.message}`);
+  if (!row) throw new HttpError(404, "Campagne introuvable.");
+
+  const campaignRow = row as Row;
+  const status = str(campaignRow.status);
+
+  if (!isAdmin) {
+    const owns = str(campaignRow.payer_id) === actorId;
+    if (!owns) throw new HttpError(403, "Cette campagne ne vous appartient pas.");
+    if (!OWNER_ACTIONS.includes(action)) {
+      throw new HttpError(403, "Cette action est réservée à l'administration.");
+    }
+    // Une campagne DÉJÀ RÉGLÉE ne s'annule pas depuis l'espace vendeur :
+    // l'argent a été encaissé, seul IBXpress peut trancher (remboursement).
+    if (action === "cancel" && status !== "pending_payment") {
+      throw new HttpError(403, "Une campagne réglée ne peut plus être annulée depuis votre espace.");
+    }
+  }
+
+  const allowedFrom = ACTION_ALLOWED_FROM[action] ?? [];
+  if (!allowedFrom.includes(status)) {
+    throw new HttpError(400, "Cette action n'est pas possible dans l'état actuel de la campagne.");
+  }
+
+  const patch: Row = { status: ACTION_TARGET[action] };
+  if (["reject", "approve", "end", "activate"].includes(action)) {
+    patch.reviewed_by = actorId;
+    patch.reviewed_at = new Date().toISOString();
+  }
+  if (typeof note === "string" && note.trim().length > 0) patch.admin_note = note.trim().slice(0, 500);
+  if (action === "resume") patch.queue_position = null;
+
+  const { error: updateError } = await supabase.from("banner_campaigns").update(patch).eq("id", campaignId);
+  if (updateError) throw new HttpError(500, `Action impossible : ${updateError.message}`);
+
+  await runTick(supabase);
+
+  const campaign = await getCampaign(supabase, campaignId);
+  if (!campaign) throw new HttpError(500, "La campagne n'a pas pu être relue.");
+  return campaign;
+}
+
+/* ─────────────────────────── 7. Statistiques & suivi ─────────────────────── */
+
+export interface CampaignStats {
+  impressions: number;
+  clicks: number;
+  productViews: number;
+  orders: number;
+  ctr: number;
+  daily: { date: string; impressions: number; clicks: number }[];
+}
+
+/** Statistiques d'une campagne : compteurs réels + série des 14 derniers jours. */
+export async function campaignStats(
+  supabase: ServiceClient,
+  campaignId: string,
+): Promise<CampaignStats> {
+  const since = new Date(Date.now() - 14 * 24 * 3600 * 1000).toISOString();
+
+  const [campaignRes, eventsRes] = await Promise.all([
+    supabase
+      .from("banner_campaigns")
+      .select("impressions, clicks, product_views, orders_count")
+      .eq("id", campaignId)
+      .maybeSingle(),
+    supabase
+      .from("banner_campaign_events")
+      .select("kind, created_at")
+      .eq("campaign_id", campaignId)
+      .gte("created_at", since)
+      .limit(20000),
+  ]);
+
+  if (campaignRes.error) {
+    throw new HttpError(500, `Statistiques indisponibles : ${campaignRes.error.message}`);
+  }
+
+  const counters = (campaignRes.data ?? {}) as Row;
+  const impressions = num(counters.impressions);
+  const clicks = num(counters.clicks);
+
+  const byDay = new Map<string, { impressions: number; clicks: number }>();
+  for (const event of (eventsRes.data ?? []) as Row[]) {
+    const date = str(event.created_at).slice(0, 10);
+    if (!byDay.has(date)) byDay.set(date, { impressions: 0, clicks: 0 });
+    const bucket = byDay.get(date)!;
+    if (str(event.kind) === "impression") bucket.impressions += 1;
+    if (str(event.kind) === "click") bucket.clicks += 1;
+  }
+
+  return {
+    impressions,
+    clicks,
+    productViews: num(counters.product_views),
+    orders: num(counters.orders_count),
+    ctr: impressions > 0 ? Math.round((clicks / impressions) * 10000) / 100 : 0,
+    daily: [...byDay.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([date, bucket]) => ({ date, ...bucket })),
+  };
+}
+
+/**
+ * Enregistre un événement de diffusion (impression, clic).
+ * Les erreurs sont avalées : un compteur ne doit jamais casser l'affichage.
+ */
+export async function trackEvent(
+  supabase: ServiceClient,
+  {
+    campaignId,
+    kind,
+    placementCode = null,
+    page = null,
+    sessionHash = null,
+    userId = null,
+  }: {
+    campaignId: string;
+    kind: string;
+    placementCode?: string | null;
+    page?: string | null;
+    sessionHash?: string | null;
+    userId?: string | null;
+  },
+): Promise<void> {
+  const { error } = await supabase.rpc("banner_campaign_track", {
+    p_campaign_id: campaignId,
+    p_kind: kind,
+    p_placement: placementCode,
+    p_page: page,
+    p_session: sessionHash,
+    p_user: userId,
+  });
+
+  if (error) console.warn("[banners] événement non enregistré :", error.message);
+}
+
+/* ─────────────────────────── 8. Diffusion (vitrine) ─────────────────────── */
+
+export interface ServingBanner {
+  id: string;
+  campaignId: string | null;
+  placement: string;
+  placementCode: string | null;
+  kind: string;
+  title: string | null;
+  subtitle: string | null;
+  imageUrl: string;
+  linkUrl: string | null;
+  ctaLabel: string | null;
+  badge: string | null;
+  width: number | null;
+  height: number | null;
+  priority: number;
+  sellerName: string | null;
+}
+
+/**
+ * Bannières réellement diffusables pour un emplacement donné.
+ *
+ * On lit `marketplace_banners` (la table que la vitrine connaît déjà) : le
+ * « battement » y a publié les campagnes actives. Aucune donnée n'est inventée :
+ * seules sortent les lignes actives et dans leur fenêtre.
+ */
+export async function loadServingBanners(
+  supabase: ServiceClient,
+  placementCode: string,
+): Promise<ServingBanner[]> {
+  const { data, error } = await supabase
+    .from("marketplace_banners")
+    .select("*")
+    .eq("placement_code", placementCode)
+    .eq("is_active", true)
+    .order("priority", { ascending: false });
+
+  if (error) {
+    console.warn("[banners] diffusion indisponible :", error.message);
+    return [];
+  }
+
+  const now = Date.now();
+  const rows = ((data ?? []) as Row[]).filter((row) => {
+    const starts = row.starts_at ? new Date(str(row.starts_at)).getTime() : null;
+    const ends = row.ends_at ? new Date(str(row.ends_at)).getTime() : null;
+    if (starts !== null && !Number.isNaN(starts) && starts > now) return false;
+    if (ends !== null && !Number.isNaN(ends) && ends <= now) return false;
+    return Boolean(str(row.image_url));
+  });
+
+  const sellerIds = [...new Set(rows.map((row) => row.seller_id).filter(Boolean).map(String))];
+  const names = new Map<string, string>();
+  if (sellerIds.length > 0) {
+    const { data: sellers } = await supabase.from("seller_profiles").select("id, shop_name").in("id", sellerIds);
+    for (const seller of (sellers ?? []) as Row[]) {
+      names.set(String(seller.id), str(seller.shop_name, "Boutique IBXpress"));
+    }
+  }
+
+  return rows.map((row) => ({
+    id: str(row.id),
+    campaignId: optStr(row.banner_campaign_id),
+    placement: str(row.placement, "top"),
+    placementCode: optStr(row.placement_code),
+    kind: str(row.kind, "admin_ad"),
+    title: optStr(row.title),
+    subtitle: optStr(row.subtitle),
+    imageUrl: str(row.image_url),
+    linkUrl: optStr(row.link_url),
+    ctaLabel: optStr(row.cta_label),
+    badge: optStr(row.badge),
+    width: row.width === null || row.width === undefined ? null : int(row.width),
+    height: row.height === null || row.height === undefined ? null : int(row.height),
+    priority: int(row.priority, 1),
+    sellerName: row.seller_id ? names.get(String(row.seller_id)) ?? null : null,
+  }));
+}

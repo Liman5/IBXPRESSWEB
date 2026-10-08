@@ -7,6 +7,7 @@ import { supabase } from "../lib/supabaseClient";
 import AdminDriversPanel from "../components/delivery/AdminDriversPanel";
 import AdminPayoutsPanel from "../components/delivery/AdminPayoutsPanel";
 import AdminBannersPanel from "../components/admin/AdminBannersPanel";
+import AdminPromotionPanel from "../components/admin/AdminPromotionPanel";
 import AdminOrdersPanel from "../components/admin/AdminOrdersPanel";
 import AdminCurrencyPanel from "../components/admin/AdminCurrencyPanel";
 import AdminWalletPanel from "../components/admin/AdminWalletPanel";
@@ -327,7 +328,20 @@ export default function AdminPage() {
             {section === "cases" && <AdminCasesPanel />}
 
             {/* BANNIÈRES & PUBLICITÉ DU MARKETPLACE – migration 42 */}
-            {section === "promotion" && <AdminBannersPanel />}
+            {section === "promotion" && (
+          <div className="grid grid-cols-1 gap-8">
+            {/* Régie complète : campagnes payées, emplacements, réglages, file
+                d'attente, rotation et statistiques réelles. */}
+            <AdminPromotionPanel />
+
+            {/* Les bannières « simples » (migration 42) restent disponibles :
+                elles couvrent les emplacements historiques du marketplace. */}
+            <div>
+              <h2 className="text-lg font-extrabold text-gray-900 mb-3">Bannières historiques</h2>
+              <AdminBannersPanel />
+            </div>
+          </div>
+        )}
 
             {/* ADMINISTRATEURS – §30 */}
             {section === "team" && <AdminTeamPanel />}

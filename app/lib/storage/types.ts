@@ -21,6 +21,12 @@ export const STORAGE_SCOPES = {
   DISPUTE_FILE: "dispute_file",
   ADMIN_FILE: "admin_file",
   /**
+   * Visuel d'une campagne publicitaire (régie IBXpress). Bucket PUBLIC : l'image
+   * s'affiche dans la vitrine. Déposée par le vendeur (ou l'administration) dans
+   * son propre dossier, AVANT le paiement de la campagne.
+   */
+  BANNER_IMAGE: "banner_image",
+  /**
    * Photo envoyée dans une conversation (acheteur ↔ vendeur).
    * Bucket PRIVÉ : seuls les participants du fil peuvent la lire, via une URL
    * signée demandée au serveur — jamais un lien public devinable.
