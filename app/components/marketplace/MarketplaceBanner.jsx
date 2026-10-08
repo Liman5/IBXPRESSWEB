@@ -16,6 +16,20 @@ import { useEffect, useMemo, useRef } from "react";
 
 import { BANNER_CTA_LABELS } from "../../lib/banners/constants";
 
+/**
+ * Hauteur d'affichage MAXIMALE d'une bannière (en pixels), sur grand écran.
+ *
+ * La bannière est toujours dessinée dans le rapport EXACT de son emplacement :
+ * aucune déformation, aucun recadrage — le vendeur retrouve son visuel tel qu'il
+ * l'a validé dans le Studio. On plafonne seulement sa HAUTEUR pour qu'elle reste
+ * un bandeau et non une image plein écran ; la largeur s'ajuste d'elle-même
+ * (rapport conservé) et la bannière est centrée.
+ *
+ * C'est le seul réglage d'échelle : l'augmenter agrandit toutes les bannières,
+ * le diminuer les réduit.
+ */
+const BANNER_MAX_HEIGHT_PX = 200;
+
 export default function MarketplaceBanner({ banners }) {
   const list = useMemo(
     () => (banners ?? []).filter((banner) => banner && banner.imageUrl),
@@ -81,7 +95,16 @@ export default function MarketplaceBanner({ banners }) {
         const height = Number(banner.height);
         const format =
           Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
-            ? { aspectRatio: `${width} / ${height}` }
+            ? {
+                aspectRatio: `${width} / ${height}`,
+                /*
+                 * Largeur = le plus petit entre « toute la place disponible » et
+                 * « ce qu'il faut pour ne pas dépasser BANNER_MAX_HEIGHT_PX ».
+                 * La hauteur qui en découle reste donc bornée sur grand écran,
+                 * sans jamais toucher au rapport de l'image.
+                 */
+                maxWidth: `min(100%, calc(${BANNER_MAX_HEIGHT_PX}px * ${width} / ${height}))`,
+              }
             : null;
 
         const content = (
@@ -127,12 +150,23 @@ export default function MarketplaceBanner({ banners }) {
 
         /*
          * Format connu → la hauteur DÉCOULE du rapport : le visuel est affiché
-         * exactement tel qu'il a été validé. Bannière héritée sans dimensions →
-         * ancien gabarit (128 px), comportement inchangé.
+         * exactement tel qu'il a été validé, simplement borné par
+         * BANNER_MAX_HEIGHT_PX. Bannière héritée sans dimensions → ancien
+         * gabarit (128 px), comportement inchangé.
+         *
+         * Bandeau SEUL : toute la largeur disponible, hauteur bornée, centré.
+         * Plusieurs bannières : défilement côte à côte, chacune à largeur fixe
+         * (le rapport de l'emplacement fixe alors sa hauteur).
          */
+        const sizeClass = multiple
+          ? format
+            ? "flex-shrink-0 w-80 sm:w-96"
+            : "flex-shrink-0 w-72"
+          : "w-full mx-auto";
+
         const className = `group relative block overflow-hidden rounded-2xl bg-gray-100 ${
           format ? "" : "h-32"
-        } ${multiple ? "flex-shrink-0 w-72" : "w-full"}`;
+        } ${sizeClass}`;
 
         return banner.linkUrl ? (
           <a
