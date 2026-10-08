@@ -6,13 +6,66 @@
  * Les bannières proviennent de l'API : annonces placées par l'administration ou
  * campagnes de vendeurs **validées**. La provenance est toujours affichée
  * (« Publicité » ou « Sponsorisé · nom du vendeur ») par transparence.
+ *
+ * STATISTIQUES : chaque bannière issue de la régie publicitaire (migration 82)
+ * enregistre une IMPRESSION à son affichage et un CLIC au clic. C'est la seule
+ * source des chiffres montrés au vendeur — rien n'est estimé.
  */
 
+import { useEffect, useMemo, useRef } from "react";
+
+import { BANNER_CTA_LABELS } from "../../lib/banners/constants";
+
 export default function MarketplaceBanner({ banners }) {
-  const list = (banners ?? []).filter((banner) => banner && banner.imageUrl);
+  const list = useMemo(
+    () => (banners ?? []).filter((banner) => banner && banner.imageUrl),
+    [banners],
+  );
+
+  /** Campagnes déjà comptées : une impression par affichage, jamais par rendu. */
+  const tracked = useRef(new Set());
+
+  useEffect(() => {
+    for (const banner of list) {
+      if (!banner.bannerCampaignId || tracked.current.has(banner.bannerCampaignId)) continue;
+      tracked.current.add(banner.bannerCampaignId);
+
+      void fetch("/api/banners/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          campaignId: banner.bannerCampaignId,
+          kind: "impression",
+          placementCode: banner.placementCode ?? null,
+          page: typeof window !== "undefined" ? window.location.pathname : null,
+        }),
+      }).catch(() => {});
+    }
+  }, [list]);
+
   if (list.length === 0) return null;
 
   const multiple = list.length > 1;
+
+  /** CLIC : enregistré AVANT la navigation (`keepalive`), sinon la requête meurt. */
+  function trackClick(banner) {
+    if (!banner?.bannerCampaignId) return;
+    try {
+      void fetch("/api/banners/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        keepalive: true,
+        body: JSON.stringify({
+          campaignId: banner.bannerCampaignId,
+          kind: "click",
+          placementCode: banner.placementCode ?? null,
+          page: typeof window !== "undefined" ? window.location.pathname : null,
+        }),
+      });
+    } catch {
+      // Un compteur ne doit jamais empêcher l'ouverture du lien.
+    }
+  }
 
   return (
     <section className={multiple ? "flex gap-3 overflow-x-auto pb-1 scrollbar-none" : ""}>
@@ -30,6 +83,11 @@ export default function MarketplaceBanner({ banners }) {
                 ? `Sponsorisé${banner.sellerName ? ` · ${banner.sellerName}` : ""}`
                 : "Publicité"}
             </span>
+            {banner.badge && (
+              <span className="absolute top-2 right-2 bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
+                {banner.badge}
+              </span>
+            )}
             {(banner.title || banner.subtitle) && (
               <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-gray-900/80 to-transparent px-4 py-3">
                 {banner.title && (
@@ -40,7 +98,7 @@ export default function MarketplaceBanner({ banners }) {
                 )}
                 {banner.linkUrl && (
                   <span className="inline-flex items-center gap-0.5 text-orange-300 text-[11px] font-bold mt-1">
-                    Découvrir
+                    {BANNER_CTA_LABELS[banner.ctaLabel] || "Découvrir"}
                     <span aria-hidden="true" className="material-icons text-sm">chevron_right</span>
                   </span>
                 )}
@@ -54,7 +112,12 @@ export default function MarketplaceBanner({ banners }) {
         }`;
 
         return banner.linkUrl ? (
-          <a key={banner.id} href={banner.linkUrl} className={className}>
+          <a
+            key={banner.id}
+            href={banner.linkUrl}
+            className={className}
+            onClick={() => trackClick(banner)}
+          >
             {content}
           </a>
         ) : (

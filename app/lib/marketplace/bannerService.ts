@@ -38,6 +38,14 @@ export interface BannerView {
   sellerId: string | null;
   sellerName: string | null;
   position: number;
+  /** Régie publicitaire (migration 82) : identifie la campagne à créditer. */
+  bannerCampaignId: string | null;
+  placementCode: string | null;
+  ctaLabel: string | null;
+  badge: string | null;
+  width: number | null;
+  height: number | null;
+  priority: number;
 }
 
 export interface CampaignView {
@@ -82,6 +90,14 @@ export function mapBannerRow(row: Row, sellerName: string | null = null): Banner
     sellerId: row.seller_id ? String(row.seller_id) : null,
     sellerName,
     position: num(row.position),
+    // Champs de la régie : absents tant que la migration 82 n'est pas exécutée.
+    bannerCampaignId: row.banner_campaign_id ? String(row.banner_campaign_id) : null,
+    placementCode: str(row.placement_code, 60),
+    ctaLabel: str(row.cta_label, 40),
+    badge: str(row.badge, 20),
+    width: row.width === null || row.width === undefined ? null : Math.trunc(num(row.width)),
+    height: row.height === null || row.height === undefined ? null : Math.trunc(num(row.height)),
+    priority: Math.trunc(num(row.priority) || 1),
   };
 }
 
