@@ -24,6 +24,7 @@ import {
   validateFileForScope,
   validateProductVideo,
   MAX_VIDEO_DURATION_SECONDS,
+  SCOPE_POLICIES,
   type R2Settings,
 } from "../../app/lib/storage";
 
@@ -279,5 +280,58 @@ test("§7 – le nettoyage d'un produit ne touche jamais les fichiers d'un autre
     expectedPrefix({ scope: STORAGE_SCOPES.PRODUCT_IMAGE, resourceId: PRODUCT_ID }),
     expectedPrefix({ scope: STORAGE_SCOPES.PRODUCT_IMAGE, resourceId: otherProduct }),
   );
+});
+
+test("§18 – le visuel d'une campagne publicitaire reste dans le dossier de son auteur", () => {
+  const authorId = "77777777-1111-4222-8333-444444444444";
+  const otherId = "55555555-1111-4222-8333-444444444444";
+
+  const key = buildObjectKey(
+    { scope: STORAGE_SCOPES.BANNER_IMAGE, resourceId: authorId },
+    FILE_ID,
+    "image/webp",
+  );
+
+  assert.equal(key, `banners/${authorId}/${FILE_ID}.webp`);
+
+  // Le dossier est bien celui de l'auteur, et d'aucun autre.
+  assert.equal(
+    objectKeyBelongsTo(key, { scope: STORAGE_SCOPES.BANNER_IMAGE, resourceId: authorId }),
+    true,
+  );
+  assert.equal(
+    objectKeyBelongsTo(key, { scope: STORAGE_SCOPES.BANNER_IMAGE, resourceId: otherId }),
+    false,
+  );
+
+  // Bucket PUBLIC : la bannière doit s'afficher dans la vitrine.
+  assert.equal(bucketForScope(STORAGE_SCOPES.BANNER_IMAGE), STORAGE_BUCKETS.PUBLIC);
+});
+
+test("§18 – TOUT scope déclaré possède un chemin et un préfixe (garde-fou)", () => {
+  /*
+   * Régression vécue : `BANNER_IMAGE` avait été déclaré (types + politique)
+   * SANS son cas dans `buildObjectKey`. Le `switch` tombait alors dans le
+   * `default`, qui lève une erreur brute transformée en HTTP 500 opaque
+   * (« Une erreur interne est survenue. ») au moment d'envoyer le visuel.
+   * Ce test échoue désormais dès qu'un scope est oublié, avec son nom.
+   */
+  const userId = "77777777-1111-4222-8333-444444444444";
+
+  for (const scope of Object.values(STORAGE_SCOPES)) {
+    assert.ok(SCOPE_POLICIES[scope], `politique de stockage manquante pour « ${scope} »`);
+
+    const key = buildObjectKey({ scope, resourceId: userId, slug: "categorie" }, FILE_ID, "image/jpeg");
+    assert.ok(key.length > 0, `chemin manquant pour « ${scope} »`);
+    assert.ok(isSafeObjectKey(key), `chemin dangereux pour « ${scope} » : ${key}`);
+
+    const prefix = expectedPrefix({ scope, resourceId: userId, slug: "categorie" });
+    assert.ok(prefix && prefix.length > 0, `préfixe de dossier manquant pour « ${scope} »`);
+    assert.equal(
+      objectKeyBelongsTo(key, { scope, resourceId: userId, slug: "categorie" }),
+      true,
+      `la clé produite pour « ${scope} » n'appartient pas à sa propre ressource`,
+    );
+  }
 });
 

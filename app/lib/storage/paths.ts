@@ -14,11 +14,13 @@
  *   shops/{sellerId}/banners/{fileId}.{ext}
  *   shops/{sellerId}/logos/{fileId}.{ext}
  *   shops/{sellerId}/gallery/{fileId}.{ext}
+ *   banners/{userId}/{fileId}.{ext}
  *
  * Bucket PRIVÉ (`IBXpress Private`) :
  *   sellers/{sellerId}/documents/{fileId}.{ext}
  *   drivers/{driverId}/documents/{fileId}.{ext}
  *   orders/{orderId}/proofs/{fileId}.{ext}
+ *   chat/{conversationId}/{fileId}.{ext}
  *   disputes/{caseId}/{fileId}.{ext}
  *   admin/{fileId}.{ext}
  */
@@ -117,6 +119,13 @@ export function buildObjectKey(parts: PathParts, fileId: string, mimeType: strin
       return `chat/${requireUuid(id, "conversation")}/${fileId}.${ext}`;
     case STORAGE_SCOPES.DISPUTE_FILE:
       return `disputes/${requireUuid(id, "dossier")}/${fileId}.${ext}`;
+    case STORAGE_SCOPES.BANNER_IMAGE:
+      /*
+       * Visuel de campagne publicitaire : un dossier par AUTEUR (identifiant de
+       * l'utilisateur connecté), donc aucun mélange entre comptes et aucune
+       * écriture possible dans le dossier d'un autre.
+       */
+      return `banners/${requireUuid(id, "utilisateur")}/${fileId}.${ext}`;
     case STORAGE_SCOPES.ADMIN_FILE:
       return `admin/${fileId}.${ext}`;
     default:
@@ -160,6 +169,8 @@ export function expectedPrefix(parts: {
       return `chat/${id}/`;
     case STORAGE_SCOPES.DISPUTE_FILE:
       return `disputes/${id}/`;
+    case STORAGE_SCOPES.BANNER_IMAGE:
+      return `banners/${id}/`;
     case STORAGE_SCOPES.ADMIN_FILE:
       return "admin/";
     default:
