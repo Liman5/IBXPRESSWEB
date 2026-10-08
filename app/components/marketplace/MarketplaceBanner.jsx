@@ -19,14 +19,14 @@ import { BANNER_CTA_LABELS } from "../../lib/banners/constants";
 /**
  * Hauteur d'affichage MAXIMALE d'une bannière (en pixels), sur grand écran.
  *
- * La bannière est toujours dessinée dans le rapport EXACT de son emplacement :
- * aucune déformation, aucun recadrage — le vendeur retrouve son visuel tel qu'il
- * l'a validé dans le Studio. On plafonne seulement sa HAUTEUR pour qu'elle reste
- * un bandeau et non une image plein écran ; la largeur s'ajuste d'elle-même
- * (rapport conservé) et la bannière est centrée.
+ * Le bandeau occupe toujours TOUTE la largeur disponible. Sa hauteur, elle,
+ * découle du rapport de l'emplacement et ne dépasse jamais cette valeur :
+ * le visuel apparaît donc à l'identique sur mobile (où la hauteur déduite du
+ * rapport reste sous cette borne), et sous forme de bandeau compact pleine
+ * largeur sur grand écran.
  *
  * C'est le seul réglage d'échelle : l'augmenter agrandit toutes les bannières,
- * le diminuer les réduit.
+ * le diminuer les rend plus compactes.
  */
 const BANNER_MAX_HEIGHT_PX = 200;
 
@@ -85,11 +85,19 @@ export default function MarketplaceBanner({ banners }) {
     <section className={multiple ? "flex items-start gap-3 overflow-x-auto pb-1 scrollbar-none" : ""}>
       {list.map((banner) => {
         /*
-         * FORMAT IMPOSÉ : dans le Studio, la bannière a été composée puis
-         * exportée au format EXACT de son emplacement (1200 × 400, 1000 × 250…).
-         * On impose donc le même rapport ici. Avec une hauteur fixe,
-         * `object-cover` recadrait le visuel : le vendeur ne retrouvait pas ce
-         * qu'il avait validé dans l'aperçu bureau.
+         * FORMAT DE L'EMPLACEMENT : le Studio exporte la bannière au rapport
+         * EXACT de son emplacement (1200 × 400, 1000 × 250…). On impose ce même
+         * rapport ici, mais le bandeau reste PLEINE LARGEUR :
+         *
+         *   * tant que la hauteur déduite du rapport tient sous la borne (mobile,
+         *     tablette) : le visuel apparaît exactement tel qu'il a été composé ;
+         *   * sur grand écran : la hauteur est bornée, donc la PHOTO est
+         *     légèrement recadrée en son centre. Le titre, la pastille et le
+         *     bouton restent entiers : ils sont dessinés par le site PAR-DESSUS
+         *     l'image, jamais fondus dedans.
+         *
+         * La largeur est explicitement fixée à 100 % : le navigateur ne peut donc
+         * pas la réduire, il ne peut que borner la hauteur.
          */
         const width = Number(banner.width);
         const height = Number(banner.height);
@@ -97,23 +105,31 @@ export default function MarketplaceBanner({ banners }) {
           Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
             ? {
                 aspectRatio: `${width} / ${height}`,
-                /*
-                 * Largeur = le plus petit entre « toute la place disponible » et
-                 * « ce qu'il faut pour ne pas dépasser BANNER_MAX_HEIGHT_PX ».
-                 * La hauteur qui en découle reste donc bornée sur grand écran,
-                 * sans jamais toucher au rapport de l'image.
-                 */
-                maxWidth: `min(100%, calc(${BANNER_MAX_HEIGHT_PX}px * ${width} / ${height}))`,
+                maxHeight: `${BANNER_MAX_HEIGHT_PX}px`,
               }
             : null;
 
         const content = (
           <>
+            {/*
+             * FOND : la MÊME photo, agrandie et floutée, comble les côtés quand
+             * le rapport de l'image ne remplit pas tout le bandeau. Elle n'est
+             * donc jamais rognée : la photo nette est visible EN ENTIER, centrée.
+             */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={banner.imageUrl}
+              alt=""
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full object-cover scale-110 blur-xl opacity-70"
+            />
+
+            {/* PHOTO NETTE, ENTIÈRE : `object-contain` = aucun recadrage. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={banner.imageUrl}
               alt={banner.title ?? "Bannière IBXpress"}
-              className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+              className="relative w-full h-full object-contain transition-transform duration-500 group-hover:scale-105"
             />
             <span className="absolute top-2 left-2 bg-gray-900/70 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
               {banner.kind === "seller_campaign"
@@ -149,20 +165,17 @@ export default function MarketplaceBanner({ banners }) {
         );
 
         /*
-         * Format connu → la hauteur DÉCOULE du rapport : le visuel est affiché
-         * exactement tel qu'il a été validé, simplement borné par
-         * BANNER_MAX_HEIGHT_PX. Bannière héritée sans dimensions → ancien
-         * gabarit (128 px), comportement inchangé.
-         *
-         * Bandeau SEUL : toute la largeur disponible, hauteur bornée, centré.
-         * Plusieurs bannières : défilement côte à côte, chacune à largeur fixe
-         * (le rapport de l'emplacement fixe alors sa hauteur).
+         * Bandeau SEUL : PLEINE LARGEUR — toute la longueur de l'écran — la
+         * hauteur étant bornée par BANNER_MAX_HEIGHT_PX. Plusieurs bannières :
+         * défilement côte à côte, chacune à largeur fixe (le rapport de
+         * l'emplacement fixe alors sa hauteur). Bannière héritée sans dimensions
+         * → ancien gabarit (128 px), comportement inchangé.
          */
         const sizeClass = multiple
           ? format
             ? "flex-shrink-0 w-80 sm:w-96"
             : "flex-shrink-0 w-72"
-          : "w-full mx-auto";
+          : "w-full";
 
         const className = `group relative block overflow-hidden rounded-2xl bg-gray-100 ${
           format ? "" : "h-32"
