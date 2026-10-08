@@ -68,8 +68,22 @@ export default function MarketplaceBanner({ banners }) {
   }
 
   return (
-    <section className={multiple ? "flex gap-3 overflow-x-auto pb-1 scrollbar-none" : ""}>
+    <section className={multiple ? "flex items-start gap-3 overflow-x-auto pb-1 scrollbar-none" : ""}>
       {list.map((banner) => {
+        /*
+         * FORMAT IMPOSÉ : dans le Studio, la bannière a été composée puis
+         * exportée au format EXACT de son emplacement (1200 × 400, 1000 × 250…).
+         * On impose donc le même rapport ici. Avec une hauteur fixe,
+         * `object-cover` recadrait le visuel : le vendeur ne retrouvait pas ce
+         * qu'il avait validé dans l'aperçu bureau.
+         */
+        const width = Number(banner.width);
+        const height = Number(banner.height);
+        const format =
+          Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
+            ? { aspectRatio: `${width} / ${height}` }
+            : null;
+
         const content = (
           <>
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -89,15 +103,19 @@ export default function MarketplaceBanner({ banners }) {
               </span>
             )}
             {(banner.title || banner.subtitle) && (
-              <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-gray-900/80 to-transparent px-4 py-3">
+              <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-gray-900/80 to-transparent px-4 sm:px-6 py-3 sm:py-4">
                 {banner.title && (
-                  <span className="block text-white font-bold text-sm truncate">{banner.title}</span>
+                  <span className="block text-white font-bold text-sm sm:text-lg truncate">
+                    {banner.title}
+                  </span>
                 )}
                 {banner.subtitle && (
-                  <span className="block text-white/85 text-xs truncate">{banner.subtitle}</span>
+                  <span className="block text-white/85 text-xs sm:text-sm truncate">
+                    {banner.subtitle}
+                  </span>
                 )}
                 {banner.linkUrl && (
-                  <span className="inline-flex items-center gap-0.5 text-orange-300 text-[11px] font-bold mt-1">
+                  <span className="inline-flex items-center gap-0.5 text-orange-300 text-[11px] sm:text-xs font-bold mt-1">
                     {BANNER_CTA_LABELS[banner.ctaLabel] || "Découvrir"}
                     <span aria-hidden="true" className="material-icons text-sm">chevron_right</span>
                   </span>
@@ -107,21 +125,27 @@ export default function MarketplaceBanner({ banners }) {
           </>
         );
 
-        const className = `group relative block overflow-hidden rounded-2xl bg-gray-100 h-32 ${
-          multiple ? "flex-shrink-0 w-72" : "w-full"
-        }`;
+        /*
+         * Format connu → la hauteur DÉCOULE du rapport : le visuel est affiché
+         * exactement tel qu'il a été validé. Bannière héritée sans dimensions →
+         * ancien gabarit (128 px), comportement inchangé.
+         */
+        const className = `group relative block overflow-hidden rounded-2xl bg-gray-100 ${
+          format ? "" : "h-32"
+        } ${multiple ? "flex-shrink-0 w-72" : "w-full"}`;
 
         return banner.linkUrl ? (
           <a
             key={banner.id}
             href={banner.linkUrl}
             className={className}
+            style={format ?? undefined}
             onClick={() => trackClick(banner)}
           >
             {content}
           </a>
         ) : (
-          <div key={banner.id} className={className}>
+          <div key={banner.id} className={className} style={format ?? undefined}>
             {content}
           </div>
         );
