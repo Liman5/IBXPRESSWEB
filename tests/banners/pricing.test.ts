@@ -13,6 +13,7 @@ import {
   buildPricingGrid,
   explicitPricesFromSettings,
   roundMoney,
+  selectPaymentWallet,
   walletImpactPreview,
 } from "../../app/lib/banners/pricing";
 
@@ -86,4 +87,48 @@ test("les tarifs explicites sont lus depuis les réglages, quelle que soit la ca
     explicitPricesFromSettings({ price1d: 450 }),
     { 1: 450, 2: null, 3: null, 4: null, 5: null, 7: null },
   );
+});
+
+/* ───────────── Quel portefeuille paie la campagne (migration 83) ─────────── */
+
+test("le portefeuille CLIENT paie en priorité : c'est le solde que la personne voit", () => {
+  const choice = selectPaymentWallet({ customerAvailable: 2000, sellerAvailable: 0, price: 1500 });
+
+  assert.equal(choice.walletType, "customer");
+  assert.equal(choice.available, 2000, "le montant annoncé est celui du portefeuille débité");
+  assert.equal(choice.sufficient, true);
+  assert.equal(choice.shortfall, 0);
+  assert.equal(choice.totalAvailable, 2000);
+});
+
+test("les gains VENDEUR prennent le relais quand le solde client ne suffit pas", () => {
+  const choice = selectPaymentWallet({ customerAvailable: 100, sellerAvailable: 5000, price: 1500 });
+
+  assert.equal(choice.walletType, "seller");
+  assert.equal(choice.available, 5000);
+  assert.equal(choice.sufficient, true);
+});
+
+test("aucun portefeuille ne suffit : on annonce le plus garni et le manque réel", () => {
+  const choice = selectPaymentWallet({ customerAvailable: 1200, sellerAvailable: 300, price: 1500 });
+
+  assert.equal(choice.walletType, "customer");
+  assert.equal(choice.available, 1200);
+  assert.equal(choice.sufficient, false);
+  assert.equal(choice.shortfall, 300, "il manque 300 FCFA");
+  assert.equal(choice.totalAvailable, 1500, "la somme est informative, jamais utilisée pour payer");
+});
+
+test("sans aucun portefeuille, on ne prétend pas que la campagne est payable", () => {
+  const choice = selectPaymentWallet({ customerAvailable: 0, sellerAvailable: 0, price: 500 });
+
+  assert.equal(choice.sufficient, false);
+  assert.equal(choice.available, 0);
+  assert.equal(choice.shortfall, 500);
+});
+
+test("une campagne offerte (0 F) est toujours payable", () => {
+  const choice = selectPaymentWallet({ customerAvailable: 0, sellerAvailable: 0, price: 0 });
+  assert.equal(choice.sufficient, true);
+  assert.equal(choice.shortfall, 0);
 });

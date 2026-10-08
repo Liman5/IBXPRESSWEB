@@ -135,10 +135,63 @@ export function buildPricingGrid({
     });
 }
 
+export interface PaymentWalletChoice {
+  /** Portefeuille qui sera réellement débité. */
+  walletType: "customer" | "seller";
+  /** Solde de CE portefeuille : c'est le montant à afficher au vendeur. */
+  available: number;
+  sufficient: boolean;
+  shortfall: number;
+  customerAvailable: number;
+  sellerAvailable: number;
+  /** Somme des deux portefeuilles : information, JAMAIS utilisée pour payer. */
+  totalAvailable: number;
+}
+
 /**
- * Ce que devient le solde après paiement — affiché AVANT confirmation, pour que
- * le vendeur ne valide jamais à l'aveugle.
+ * Quel portefeuille paie la campagne ?
+ *
+ * Règle IDENTIQUE à celle de la base (`wallet_charge_banner_campaign`, migration
+ * 83) — c'est essentiel : l'écran doit annoncer le solde que la base va débiter,
+ * sinon le vendeur voit « 500 FCFA » et se fait refuser pour « 0 FCFA ».
+ *
+ *   1. le portefeuille CLIENT s'il suffit (le solde que la personne voit et
+ *      recharge, celui qui règle aussi ses commandes) ;
+ *   2. sinon le portefeuille VENDEUR s'il suffit (ses gains de vente) ;
+ *   3. sinon le plus garni des deux, pour que le manque annoncé soit le vrai.
  */
+export function selectPaymentWallet({
+  customerAvailable = 0,
+  sellerAvailable = 0,
+  price = 0,
+}: {
+  customerAvailable?: number | null;
+  sellerAvailable?: number | null;
+  price?: number | null;
+} = {}): PaymentWalletChoice {
+  const customer = roundMoney(customerAvailable ?? 0);
+  const seller = roundMoney(sellerAvailable ?? 0);
+  const total = roundMoney(price ?? 0);
+
+  let walletType: "customer" | "seller";
+
+  if (customer >= total) walletType = "customer";
+  else if (seller >= total) walletType = "seller";
+  else walletType = customer >= seller ? "customer" : "seller";
+
+  const available = walletType === "customer" ? customer : seller;
+
+  return {
+    walletType,
+    available,
+    sufficient: available >= total,
+    shortfall: roundMoney(Math.max(0, total - available)),
+    customerAvailable: customer,
+    sellerAvailable: seller,
+    totalAvailable: roundMoney(customer + seller),
+  };
+}
+
 export function walletImpactPreview(available: number | null | undefined, price: number | null | undefined): WalletImpact {
   const balance = roundMoney(available ?? 0);
   const total = roundMoney(price ?? 0);

@@ -19,6 +19,7 @@ import {
   loadPlacements,
   loadSettings,
   payCampaign,
+  payerWalletBalances,
   placementOccupancy,
   runTick,
 } from "../../../lib/banners/bannerService";
@@ -34,9 +35,13 @@ export async function GET(request: Request): Promise<Response> {
     await runTick(supabase);
 
     const sellerId = await loadSellerIdForUser(supabase, user.id);
-    const campaigns = await listCampaignsForUser(supabase, user.id, sellerId);
 
-    return jsonOk({ campaigns, sellerId });
+    const [campaigns, wallets] = await Promise.all([
+      listCampaignsForUser(supabase, user.id, sellerId),
+      payerWalletBalances(supabase, user.id),
+    ]);
+
+    return jsonOk({ campaigns, sellerId, wallets });
   } catch (error) {
     return handleApiError(error);
   }
@@ -102,6 +107,9 @@ export async function POST(request: Request): Promise<Response> {
         campaign: result.campaign,
         paid: result.paid,
         message: result.message,
+        walletType: result.walletType,
+        availableBefore: result.availableBefore,
+        availableAfter: result.availableAfter,
         notice: result.paid
           ? "Votre campagne est enregistrée. IBXpress gère la programmation, la file d'attente et la rotation."
           : "Votre campagne est enregistrée mais reste à régler : rechargez votre solde IBX puis reprenez le paiement.",

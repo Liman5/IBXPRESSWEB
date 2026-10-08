@@ -9,6 +9,7 @@
 
 import { HttpError } from "../http";
 import { BANNER_CURRENCY, BANNER_DEFAULTS } from "./constants";
+import { roundMoney, selectPaymentWallet } from "./pricing";
 
 export interface ServiceClient {
   from: (table: string) => any;
@@ -459,6 +460,55 @@ export async function getCampaign(supabase: ServiceClient, campaignId: string): 
 
 /* ─────────────────────────── 4. Prix, création, paiement ─────────────────── */
 
+export interface PayerWallets {
+  customer: number;
+  seller: number;
+}
+
+/**
+ * Soldes des portefeuilles d'une personne (client et vendeur).
+ *
+ * On lit les portefeuilles EXISTANTS : aucun n'est ouvert au passage, et un
+ * portefeuille absent vaut 0 (ce qui est exact). L'écran peut ainsi annoncer le
+ * montant que la base va réellement débiter.
+ */
+export async function payerWalletBalances(
+  supabase: ServiceClient,
+  userId: string,
+): Promise<PayerWallets> {
+  const { data, error } = await supabase
+    .from("wallets")
+    .select("id, wallet_type")
+    .eq("owner_id", userId);
+
+  if (error) {
+    console.warn("[banners] portefeuilles illisibles :", error.message);
+    return { customer: 0, seller: 0 };
+  }
+
+  const rows = (data ?? []) as Row[];
+  const walletId = (type: string) => {
+    const row = rows.find((item) => str(item.wallet_type) === type);
+    return row ? str(row.id) : null;
+  };
+
+  const readBalance = async (type: "customer" | "seller"): Promise<number> => {
+    const id = walletId(type);
+    if (!id) return 0;
+
+    const { data: summary, error: summaryError } = await supabase.rpc("wallet_summary", {
+      p_wallet_id: id,
+    });
+    if (summaryError) return 0;
+
+    const row = (Array.isArray(summary) ? summary[0] : summary) as Row | null;
+    return num(row?.available);
+  };
+
+  const [customer, seller] = await Promise.all([readBalance("customer"), readBalance("seller")]);
+  return { customer, seller };
+}
+
 /** Le prix qui FAIT FOI : celui calculé par la base, jamais par l'interface. */
 export async function priceForCampaign(
   supabase: ServiceClient,
@@ -546,6 +596,12 @@ export interface PayResult {
   campaign: CampaignView;
   paid: boolean;
   message: string;
+  /** Portefeuille réellement débité (le client par défaut, ses gains sinon). */
+  walletType: "customer" | "seller";
+  /** Solde de ce portefeuille AVANT le paiement. */
+  availableBefore: number;
+  /** Ce qu'il restera après le paiement (0 si le solde était insuffisant). */
+  availableAfter: number;
 }
 
 /**
@@ -573,11 +629,28 @@ export async function payCampaign(
   if (str(campaignRow.payer_id) !== payerId) {
     throw new HttpError(403, "Cette campagne ne vous appartient pas.");
   }
+
+  /**
+   * LE BON PORTEFEUILLE. L'argent qu'une personne recharge et voit sur son
+   * portefeuille est CELUI DU CLIENT ; les gains de vente vivent dans le
+   * portefeuille VENDEUR. On choisit exactement comme la base (migration 83),
+   * sinon l'écran annoncerait un solde que le registre refuserait.
+   */
+  const wallets = await payerWalletBalances(supabase, payerId);
+  const choice = selectPaymentWallet({
+    customerAvailable: wallets.customer,
+    sellerAvailable: wallets.seller,
+    price: num(campaignRow.price),
+  });
+
   if (campaignRow.status !== "pending_payment") {
     return {
       campaign: (await getCampaign(supabase, campaignId)) as CampaignView,
       paid: campaignRow.status !== "cancelled" && campaignRow.status !== "rejected",
       message: "Cette campagne est déjà réglée.",
+      walletType: choice.walletType,
+      availableBefore: choice.available,
+      availableAfter: choice.available,
     };
   }
 
@@ -587,11 +660,13 @@ export async function payCampaign(
   const autoApprove = placement?.autoApprove ?? settings.autoApprove;
 
   const idempotencyKey = str(campaignRow.idempotency_key) || `BANNER-${campaignId}`;
+  const price = num(campaignRow.price);
 
   const { error: payError } = await supabase.rpc("wallet_charge_banner_campaign", {
     p_campaign_id: campaignId,
     p_payer_id: payerId,
     p_idempotency_key: idempotencyKey,
+    p_wallet_type: choice.walletType,
   });
 
   if (payError) {
@@ -600,6 +675,9 @@ export async function payCampaign(
         campaign: (await getCampaign(supabase, campaignId)) as CampaignView,
         paid: false,
         message: payError.message,
+        walletType: choice.walletType,
+        availableBefore: choice.available,
+        availableAfter: choice.available,
       };
     }
     throw new HttpError(400, `Règlement impossible : ${payError.message}`);
@@ -622,6 +700,9 @@ export async function payCampaign(
     message: autoApprove
       ? "Campagne réglée et programmée."
       : "Campagne réglée : elle sera diffusée après validation par IBXpress.",
+    walletType: choice.walletType,
+    availableBefore: choice.available,
+    availableAfter: roundMoney(choice.available - price),
   };
 }
 

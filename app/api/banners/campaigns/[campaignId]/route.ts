@@ -63,6 +63,9 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
         campaign: result.campaign,
         paid: result.paid,
         message: result.message,
+        walletType: result.walletType,
+        availableBefore: result.availableBefore,
+        availableAfter: result.availableAfter,
       });
     }
 

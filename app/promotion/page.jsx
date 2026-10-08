@@ -27,6 +27,7 @@ import {
   bannerPriceFor,
   buildPricingGrid,
   explicitPricesFromSettings,
+  selectPaymentWallet,
   walletImpactPreview,
 } from "../lib/banners/pricing";
 import { BANNER_OBJECTIVES, BANNER_OBJECTIVE_LABELS } from "../lib/banners/constants";
@@ -72,7 +73,7 @@ export default function PromotionPage() {
   const [catalog, setCatalog] = useState(null);
   const [campaigns, setCampaigns] = useState([]);
   const [sellerId, setSellerId] = useState(null);
-  const [available, setAvailable] = useState(0);
+  const [wallets, setWallets] = useState({ customer: 0, seller: 0 });
   const [products, setProducts] = useState([]);
   const [tab, setTab] = useState("new");
   const [step, setStep] = useState(1);
@@ -87,10 +88,9 @@ export default function PromotionPage() {
       const token = await getAccessToken();
       const headers = token ? { Authorization: `Bearer ${token}` } : {};
 
-      const [catalogRes, campaignsRes, walletRes, productsRes] = await Promise.all([
+      const [catalogRes, campaignsRes, productsRes] = await Promise.all([
         fetch("/api/banners/catalog", { cache: "no-store" }),
         token ? fetch("/api/banners/campaigns", { headers, cache: "no-store" }) : null,
-        token ? fetch("/api/wallet", { headers, cache: "no-store" }) : null,
         token ? fetch("/api/seller/products", { headers, cache: "no-store" }) : null,
       ]);
 
@@ -101,14 +101,13 @@ export default function PromotionPage() {
         const payload = await campaignsRes.json().catch(() => null);
         setCampaigns(payload?.data?.campaigns ?? []);
         setSellerId(payload?.data?.sellerId ?? null);
-      }
 
-      if (walletRes) {
-        const payload = await walletRes.json().catch(() => null);
-        // Le vendeur paie depuis son portefeuille VENDEUR ; à défaut, le client.
-        const seller = payload?.data?.seller?.summary;
-        const customer = payload?.data?.customer?.summary;
-        setAvailable(Number(seller?.available ?? customer?.available ?? 0));
+        // Les DEUX portefeuilles de la personne, calculés par l'API (jamais
+        // devinés) : c'est ce qui permet d'annoncer le montant réellement débité.
+        setWallets({
+          customer: Number(payload?.data?.wallets?.customer ?? 0),
+          seller: Number(payload?.data?.wallets?.seller ?? 0),
+        });
       }
 
       if (productsRes) {
@@ -158,7 +157,27 @@ export default function PromotionPage() {
     [form.days, selectedPlacement, catalog],
   );
 
-  const impact = useMemo(() => walletImpactPreview(available, price), [available, price]);
+  /**
+   * QUEL portefeuille paiera — et quel sera le solde après.
+   *
+   * La règle est IDENTIQUE à celle de la base (migration 83) : le montant annoncé
+   * ici est exactement celui qui sera débité, sinon le vendeur verrait un solde
+   * que le registre refuserait.
+   */
+  const payment = useMemo(
+    () =>
+      selectPaymentWallet({
+        customerAvailable: wallets.customer,
+        sellerAvailable: wallets.seller,
+        price,
+      }),
+    [wallets, price],
+  );
+
+  const impact = useMemo(
+    () => walletImpactPreview(payment.available, price),
+    [payment.available, price],
+  );
   const window = useMemo(() => formatWindow(form.startsAt, form.days), [form.startsAt, form.days]);
 
   const patch = useCallback((next) => setForm((prev) => ({ ...prev, ...next })), []);
@@ -239,9 +258,19 @@ export default function PromotionPage() {
             </p>
           </div>
 
-          <div className="rounded-2xl border border-gray-100 bg-white px-5 py-4 text-right">
-            <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wide">Solde IBX disponible</p>
-            <p className="text-2xl font-extrabold text-gray-900">{money(available)}</p>
+          <div className="rounded-2xl border border-gray-100 bg-white px-5 py-4 text-right min-w-[260px]">
+            <p className="text-[11px] font-bold text-gray-400 uppercase tracking-wide">
+              {payment.walletType === "seller" ? "Solde IBX (gains vendeur)" : "Solde IBX disponible"}
+            </p>
+            <p className="text-2xl font-extrabold text-gray-900">{money(payment.available)}</p>
+
+            {/* Détail des deux portefeuilles : jamais un montant mélangé, jamais
+                un montant inventé. */}
+            <p className="text-[11px] text-gray-500 mt-1">
+              Portefeuille client : {money(wallets.customer)}
+              {wallets.seller > 0 && <> · gains vendeur : {money(wallets.seller)}</>}
+            </p>
+
             <Link href="/wallet" className="text-xs font-semibold text-orange-500 hover:underline">
               Recharger mon solde →
             </Link>
@@ -564,7 +593,9 @@ export default function PromotionPage() {
                   <div className="h-px bg-gray-200 my-3" />
 
                   <div className="flex items-center justify-between text-sm py-1">
-                    <span className="text-gray-500">Solde IBX disponible</span>
+                    <span className="text-gray-500">
+                      Solde IBX {payment.walletType === "seller" ? "(gains vendeur)" : "(portefeuille client)"}
+                    </span>
                     <span className="font-semibold text-gray-900">{money(impact.available)}</span>
                   </div>
                   <div className="flex items-center justify-between text-sm py-1">
