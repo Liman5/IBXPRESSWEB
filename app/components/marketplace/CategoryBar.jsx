@@ -1,7 +1,46 @@
 "use client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { CATEGORIES } from "../../lib/mockMarketplace";
+import { categoryImage } from "../../lib/marketplace/categoryImages";
+
+/**
+ * Visuel d'une catégorie : IMAGE quand elle est disponible, sinon l'icône.
+ *
+ * Les images sont pour l'instant des visuels de TEST (voir
+ * `lib/marketplace/categoryImages.js`). Si une image ne se charge pas, on
+ * retombe AUTOMATIQUEMENT sur l'icône : aucune vignette cassée à l'écran.
+ */
+function CategoryVisual({ category, isActive }) {
+  const url = categoryImage(category);
+  const [failed, setFailed] = useState(false);
+  const showImage = Boolean(url) && !failed;
+
+  if (!showImage) {
+    return (
+      <span className="material-icons text-base sm:text-lg leading-none" aria-hidden="true">
+        {category.icon}
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className={`relative w-10 h-10 sm:w-14 sm:h-14 rounded-full overflow-hidden bg-gray-100 transition-all ${
+        isActive ? "ring-2 ring-white/80" : "ring-1 ring-gray-200"
+      }`}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={url}
+        alt=""
+        loading="lazy"
+        onError={() => setFailed(true)}
+        className="w-full h-full object-cover"
+      />
+    </span>
+  );
+}
 
 /**
  * Horizontal sticky category navigation bar (Alibaba / Pinduoduo style).
@@ -80,9 +119,7 @@ export default function CategoryBar({
                   : "text-gray-600 hover:bg-orange-50 hover:text-orange-500"
               }`}
             >
-              <span className="material-icons text-base sm:text-lg leading-none" aria-hidden="true">
-                {cat.icon}
-              </span>
+              <CategoryVisual category={cat} isActive={isActive} />
               <span className="leading-tight text-center">{cat.label}</span>
             </span>
           );

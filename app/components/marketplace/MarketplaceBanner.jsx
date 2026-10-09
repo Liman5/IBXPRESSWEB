@@ -44,7 +44,7 @@ const BANNER_ROTATE_MS = 6000;
  */
 const BANNER_MAX_HEIGHT_PX = 200;
 
-export default function MarketplaceBanner({ banners }) {
+export default function MarketplaceBanner({ banners, maxHeight: maxHeightPx = BANNER_MAX_HEIGHT_PX }) {
   const list = useMemo(
     () => (banners ?? []).filter((banner) => banner && banner.imageUrl),
     [banners],
@@ -152,7 +152,7 @@ export default function MarketplaceBanner({ banners }) {
           Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
             ? {
                 aspectRatio: `${width} / ${height}`,
-                maxHeight: `${BANNER_MAX_HEIGHT_PX}px`,
+                maxHeight: `${maxHeightPx}px`,
               }
             : null;
 

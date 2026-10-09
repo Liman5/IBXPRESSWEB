@@ -12,7 +12,9 @@ import FilterPanel from "../components/marketplace/FilterPanel";
 import EmptyState from "../components/marketplace/EmptyState";
 import CategoryBar from "../components/marketplace/CategoryBar";
 import MarketplaceBanner from "../components/marketplace/MarketplaceBanner";
+import HomeSections from "../components/marketplace/HomeSections";
 import { useMarketplaceBanners } from "../lib/products/useMarketplaceBanners";
+import { usePageSections } from "../lib/pages/usePageSections";
 
 /**
  * Filtres par défaut : AUCUN filtre n'est appliqué tant que l'acheteur n'a rien
@@ -147,6 +149,11 @@ function DashboardContent() {
   /* ── Bannières du marketplace (admin + campagnes vendeurs validées) ── */
   const bannerState = useMarketplaceBanners();
 
+  /* ── Composition de la page : ordre, noms et emplacements viennent de la
+        base (`page_sections`). L'administration peut donc réorganiser, renommer,
+        désactiver ou déplacer les bannières SANS modification du code. ── */
+  const { sections } = usePageSections("home");
+
   /* ── Produits SPONSORISÉS (marqués par l'administration) ── */
   const sponsored = useMemo(() => {
     const ids = new Set(bannerState.sponsoredProductIds.map(String));
@@ -243,126 +250,18 @@ function DashboardContent() {
         </section>
       )}
 
-      {/* Bannière placée en tête par l'administration / une campagne validée */}
-      <MarketplaceBanner banners={bannerState.bannersAt("top")} />
-
-      {/* ── Produits SPONSORISÉS ── */}
-      {sponsored.length > 0 && (
-        <section>
-          <div className="flex items-center gap-2 mb-3">
-            <span aria-hidden="true" className="material-icons text-orange-500 text-lg">campaign</span>
-            <h2 className="text-base font-bold text-gray-900">Produits sponsorisés</h2>
-          </div>
-          <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none -mx-1 px-1">
-            {sponsored.map((product) => (
-              <div key={product.id} className="flex-shrink-0 w-44">
-                <ProductCard product={product} onAddToCart={handleAddToCart} />
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      <MarketplaceBanner banners={bannerState.bannersAt("sponsored")} />
-
-      {/* ── Trending products ── */}
-      <section>
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
-            <span aria-hidden="true" className="material-icons text-orange-500 text-lg">local_fire_department</span>
-            Tendances
-          </h2>
-        </div>
-        <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none -mx-1 px-1">
-          {loading
-            ? Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="flex-shrink-0 w-44">
-                  <SkeletonCard />
-                </div>
-              ))
-            : trending.map((p) => (
-                <div key={p.id} className="flex-shrink-0 w-44">
-                  <ProductCard product={p} onAddToCart={handleAddToCart} />
-                </div>
-              ))}
-        </div>
-      </section>
-
-      <MarketplaceBanner banners={bannerState.bannersAt("trending")} />
-
-      {/* ── NOUVEAUTÉS : jusqu'à 20 produits récemment publiés ── */}
-      {newest.length > 0 && (
-        <section>
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
-              <span aria-hidden="true" className="material-icons text-orange-500 text-lg">new_releases</span>
-              Nouveautés ({newest.length})
-            </h2>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-4">
-            {newest.map((product) => (
-              <ProductCard key={product.id} product={product} onAddToCart={handleAddToCart} />
-            ))}
-          </div>
-        </section>
-      )}
-
-      <MarketplaceBanner banners={bannerState.bannersAt("new_products")} />
-
-      {/* ── TOP CATÉGORIES : les catégories les mieux fournies ── */}
-      {topCategories.length > 0 && (
-        <section>
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
-              <span aria-hidden="true" className="material-icons text-orange-500 text-lg">category</span>
-              Top catégories
-            </h2>
-          </div>
-          <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none -mx-1 px-1">
-            {topCategories.map((category) => (
-              <Link
-                key={category.value}
-                href={`/category/${category.slug}`}
-                className="flex-shrink-0 w-36 h-24 bg-white border border-gray-100 rounded-2xl shadow-sm p-3 flex flex-col justify-between hover:border-orange-300 transition-colors"
-              >
-                <span className="text-sm font-extrabold text-gray-900 line-clamp-2">
-                  {category.label}
-                </span>
-                <span className="text-[11px] font-bold text-orange-600">
-                  {category.count} produit(s)
-                </span>
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* ── Rangées de catégories tirées ALÉATOIREMENT à chaque ouverture ── */}
-      {randomRows.map((row) => (
-        <section key={`random-${row.category.value}`}>
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
-              <span aria-hidden="true" className="material-icons text-orange-500 text-lg">auto_awesome</span>
-              {row.category.label}
-            </h2>
-            <Link
-              href={`/category/${row.category.slug}`}
-              className="text-sm text-orange-500 font-semibold hover:underline"
-            >
-              Voir tout
-            </Link>
-          </div>
-          <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none -mx-1 px-1">
-            {row.products.map((product) => (
-              <div key={product.id} className="flex-shrink-0 w-44">
-                <ProductCard product={product} onAddToCart={handleAddToCart} />
-              </div>
-            ))}
-          </div>
-        </section>
-      ))}
-
-      <MarketplaceBanner banners={bannerState.bannersAt("random_category")} />
+      {/* Sections de la page d'accueil : ORDRE, NOMS et EMPLACEMENTS définis par
+          l'administration (table `page_sections`). La page n'impose plus AUCUN
+          ordre : elle rend ce qui est configuré, et rien d'autre. */}
+      <HomeSections
+        sections={sections}
+        bannersAt={bannerState.bannersAt}
+        products={mockProducts}
+        sellers={mockSellers}
+        categories={topCategories}
+        sponsoredIds={bannerState.sponsoredProductIds}
+        onAddToCart={handleAddToCart}
+      />
 
       {/* ── Main grid + filters ── */}
       <section>

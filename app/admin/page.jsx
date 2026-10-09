@@ -8,6 +8,7 @@ import AdminDriversPanel from "../components/delivery/AdminDriversPanel";
 import AdminPayoutsPanel from "../components/delivery/AdminPayoutsPanel";
 import AdminBannersPanel from "../components/admin/AdminBannersPanel";
 import AdminPromotionPanel from "../components/admin/AdminPromotionPanel";
+import AdminPagesPanel from "../components/admin/AdminPagesPanel";
 import AdminOrdersPanel from "../components/admin/AdminOrdersPanel";
 import AdminCurrencyPanel from "../components/admin/AdminCurrencyPanel";
 import AdminWalletPanel from "../components/admin/AdminWalletPanel";
@@ -42,6 +43,7 @@ const ADMIN_SECTIONS = [
   { id: "payouts", icon: "payments", label: "Rémunérations" },
   { id: "cases", icon: "report", label: "Incidents & litiges" },
   { id: "promotion", icon: "campaign", label: "Bannières & pub" },
+  { id: "layout", icon: "view_quilt", label: "Organisation des pages" },
   { id: "partners", icon: "local_shipping", label: "Transporteurs" },
   { id: "relay", icon: "store", label: "Points relais" },
   { id: "team", icon: "admin_panel_settings", label: "Administrateurs" },
@@ -342,6 +344,24 @@ export default function AdminPage() {
             </div>
           </div>
         )}
+
+            {/* ORGANISATION DES PAGES – migration 84.
+                Ordre, noms, activation et emplacement publicitaire de chaque
+                section : ce que l'administration enregistre ici est exactement
+                ce que la page d'accueil affiche. */}
+            {section === "layout" && (
+              <div className="flex flex-col gap-5">
+                <AdminPagesPanel />
+                <div className="bg-white rounded-2xl border border-gray-100 p-6">
+                  <h2 className="font-bold text-gray-900 mb-1">Bannières et campagnes</h2>
+                  <p className="text-xs text-gray-400">
+                    Les bannières payées par les vendeurs et celles créées par l&apos;administration
+                    se placent dans les emplacements choisis dans l&apos;onglet « Bannières &amp; pub » ;
+                    l&apos;organisation ci-dessus décide OÙ chaque emplacement apparaît sur la page.
+                  </p>
+                </div>
+              </div>
+            )}
 
             {/* ADMINISTRATEURS – §30 */}
             {section === "team" && <AdminTeamPanel />}
