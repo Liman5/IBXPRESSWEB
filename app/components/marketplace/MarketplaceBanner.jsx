@@ -10,11 +10,25 @@
  * STATISTIQUES : chaque bannière issue de la régie publicitaire (migration 82)
  * enregistre une IMPRESSION à son affichage et un CLIC au clic. C'est la seule
  * source des chiffres montrés au vendeur — rien n'est estimé.
+ *
+ * ROTATION : quand plusieurs campagnes diffusent sur le même emplacement, elles
+ * défilent SEULES l'une après l'autre (un bandeau tourne toutes les 6 s), avec
+ * des points pour aller directement à celle que l'on veut. C'est la rotation de
+ * la régie rendue visible — même règle et même délai que l'application mobile.
  */
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { BANNER_CTA_LABELS } from "../../lib/banners/constants";
+
+/**
+ * Délai de la ROTATION AUTOMATIQUE des bannières (ms).
+ *
+ * Quand plusieurs campagnes diffusent sur le même emplacement, elles défilent
+ * seules l'une après l'autre : c'est la « rotation » de la régie, cette fois
+ * VISIBLE sur le site comme sur l'application mobile (même délai, mêmes règles).
+ */
+const BANNER_ROTATE_MS = 6000;
 
 /**
  * Hauteur d'affichage MAXIMALE d'une bannière (en pixels), sur grand écran.
@@ -57,9 +71,39 @@ export default function MarketplaceBanner({ banners }) {
     }
   }, [list]);
 
+  /** Bannière affichée par la rotation. */
+  const [active, setActive] = useState(0);
+
+  /** Vrai pendant un survol : la rotation laisse le temps de lire la bannière. */
+  const paused = useRef(false);
+
+  /**
+   * ROTATION AUTOMATIQUE — déclarée AVANT tout retour anticipé.
+   *
+   * C'est exactement le piège rencontré sur mobile : un effet placé après un
+   * `return` conditionnel change le nombre de hooks entre le rendu où les
+   * bannières chargent (liste vide) et le suivant. React cesse alors d'exécuter
+   * l'effet, et la rotation ne démarre JAMAIS. Le minuteur est recréé à chaque
+   * changement de bannière : un choix manuel (point) repart donc sur un cycle
+   * complet au lieu d'être coupé la seconde suivante.
+   */
+  useEffect(() => {
+    if (list.length < 2) return undefined;
+
+    const timer = setInterval(() => {
+      if (paused.current) return;
+      setActive((current) => (current + 1) % list.length);
+    }, BANNER_ROTATE_MS);
+
+    return () => clearInterval(timer);
+  }, [list.length, active]);
+
   if (list.length === 0) return null;
 
   const multiple = list.length > 1;
+
+  /** Bannière réellement affichée (recalée si la liste change de taille). */
+  const safeActive = list.length > 0 ? active % list.length : 0;
 
   /** CLIC : enregistré AVANT la navigation (`keepalive`), sinon la requête meurt. */
   function trackClick(banner) {
@@ -81,9 +125,12 @@ export default function MarketplaceBanner({ banners }) {
     }
   }
 
-  return (
-    <section className={multiple ? "flex items-start gap-3 overflow-x-auto pb-1 scrollbar-none" : ""}>
-      {list.map((banner) => {
+  /**
+   * Carte d'une bannière : format de l'emplacement, photo ENTIÈRE, fond flouté
+   * si nécessaire, pastille, titre et bouton. Le bandeau seul et la rotation
+   * passent par CETTE fonction : le rendu ne peut donc pas diverger entre les deux.
+   */
+  function renderBanner(banner) {
         /*
          * FORMAT DE L'EMPLACEMENT : le Studio exporte la bannière au rapport
          * EXACT de son emplacement (1200 × 400, 1000 × 250…). On impose ce même
@@ -165,25 +212,16 @@ export default function MarketplaceBanner({ banners }) {
         );
 
         /*
-         * Bandeau SEUL : PLEINE LARGEUR — toute la longueur de l'écran — la
-         * hauteur étant bornée par BANNER_MAX_HEIGHT_PX. Plusieurs bannières :
-         * défilement côte à côte, chacune à largeur fixe (le rapport de
-         * l'emplacement fixe alors sa hauteur). Bannière héritée sans dimensions
-         * → ancien gabarit (128 px), comportement inchangé.
+         * Le bandeau occupe TOUJOURS toute la largeur : seule sa hauteur est
+         * bornée (BANNER_MAX_HEIGHT_PX). Bannière héritée sans dimensions →
+         * ancien gabarit (128 px), comportement inchangé.
          */
-        const sizeClass = multiple
-          ? format
-            ? "flex-shrink-0 w-80 sm:w-96"
-            : "flex-shrink-0 w-72"
-          : "w-full";
-
-        const className = `group relative block overflow-hidden rounded-2xl bg-gray-100 ${
+        const className = `group relative block w-full overflow-hidden rounded-2xl bg-gray-100 ${
           format ? "" : "h-32"
-        } ${sizeClass}`;
+        }`;
 
         return banner.linkUrl ? (
           <a
-            key={banner.id}
             href={banner.linkUrl}
             className={className}
             style={format ?? undefined}
@@ -192,11 +230,58 @@ export default function MarketplaceBanner({ banners }) {
             {content}
           </a>
         ) : (
-          <div key={banner.id} className={className} style={format ?? undefined}>
+          <div className={className} style={format ?? undefined}>
             {content}
           </div>
         );
-      })}
+  }
+
+  return (
+    <section
+      onMouseEnter={() => {
+        // Au survol, on laisse la bannière affichée à l'écran.
+        paused.current = true;
+      }}
+      onMouseLeave={() => {
+        paused.current = false;
+      }}
+    >
+      {multiple ? (
+        <>
+          <div className="overflow-hidden rounded-2xl">
+            <div
+              className="flex transition-transform duration-700 ease-out"
+              style={{ transform: `translateX(-${safeActive * 100}%)` }}
+            >
+              {list.map((banner) => (
+                <div key={banner.id} className="w-full shrink-0">
+                  {renderBanner(banner)}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Points de rotation : un appui va directement à la bannière voulue. */}
+          <div className="flex items-center justify-center gap-1.5 mt-2">
+            {list.map((banner, index) => (
+              <button
+                key={banner.id}
+                type="button"
+                onClick={() => setActive(index)}
+                aria-label={`Bannière ${index + 1} sur ${list.length}`}
+                aria-current={index === safeActive ? "true" : undefined}
+                className={`h-1.5 rounded-full transition-all ${
+                  index === safeActive
+                    ? "w-4 bg-orange-500"
+                    : "w-1.5 bg-gray-300 hover:bg-orange-300"
+                }`}
+              />
+            ))}
+          </div>
+        </>
+      ) : (
+        renderBanner(list[0])
+      )}
     </section>
   );
 }
