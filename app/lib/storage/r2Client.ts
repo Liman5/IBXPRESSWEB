@@ -9,6 +9,7 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -179,18 +180,81 @@ export async function headObject(params: {
   }
 }
 
-/** Supprime un objet. Une absence n'est pas une erreur (opération idempotente). */
+/**
+ * Liste un DOSSIER du bucket (préfixe), avec la date de chaque fichier.
+ *
+ * Sert au NETTOYAGE des visuels jamais utilisés : c'est le seul moyen de
+ * découvrir des fichiers que la base ne connaît pas. Volontairement borné (500
+ * par défaut) pour ne jamais transformer une page d'administration en
+ * inventaire complet d'un bucket.
+ */
+export async function listObjects(params: {
+  bucket: StorageBucketId | string;
+  prefix: string;
+  maxKeys?: number;
+}): Promise<{ key: string; lastModified: Date | null; size: number }[]> {
+  const target = requireBucket(params.bucket);
+  // Plafond relevé pour les tâches de maintenance (balayage de plusieurs pages) ;
+  // les appelants ordinaires demandent de petits nombres et ne sont pas affectés.
+  const limit = Math.min(10000, Math.max(1, Number(params.maxKeys) || 500));
+  const found: { key: string; lastModified: Date | null; size: number }[] = [];
+  let token: string | undefined;
+
+  try {
+    do {
+      const page = await client().send(
+        new ListObjectsV2Command({
+          Bucket: target.name,
+          Prefix: params.prefix,
+          MaxKeys: Math.min(1000, limit - found.length),
+          ContinuationToken: token,
+        }),
+      );
+
+      for (const item of page.Contents ?? []) {
+        if (!item.Key) continue;
+        found.push({
+          key: item.Key,
+          lastModified: item.LastModified ?? null,
+          size: Number(item.Size) || 0,
+        });
+        if (found.length >= limit) break;
+      }
+
+      token = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (token && found.length < limit);
+
+    return found;
+  } catch (error) {
+    // Ici on ÉCHOUE vraiment : l'administration doit savoir que le stockage est
+    // illisible plutôt que de croire qu'il n'y a rien à nettoyer.
+    throw new HttpError(
+      503,
+      `Stockage illisible : ${error instanceof Error ? error.message : "erreur inconnue"}`,
+    );
+  }
+}
+
+/**
+ * Supprime un objet. Une absence n'est pas une erreur (opération idempotente).
+ *
+ * Renvoie `true` quand l'objet n'existe plus, `false` quand le stockage a
+ * refusé : l'appelant peut ainsi le DIRE à l'utilisateur au lieu de croire à
+ * une suppression réussie.
+ */
 export async function deleteObjectFile(params: {
   bucket: StorageBucketId | string;
   objectKey: string;
-}): Promise<void> {
+}): Promise<boolean> {
   const target = requireBucket(params.bucket);
   const key = assertKey(params.objectKey);
 
   try {
     await client().send(new DeleteObjectCommand({ Bucket: target.name, Key: key }));
+    return true;
   } catch (error) {
     console.error("[storage] delete:", error instanceof Error ? error.message : error);
+    return false;
   }
 }
 
@@ -221,17 +285,34 @@ export async function presignPut(params: {
   objectKey: string;
   mimeType: string;
   expiresInSeconds?: number;
+  /**
+   * En-têtes de cache de l'objet (ex. `public, max-age=31536000, immutable`).
+   * Signés avec l'URL : le client doit envoyer EXACTEMENT les en-têtes renvoyés.
+   */
+  cacheControl?: string;
 }): Promise<{ uploadUrl: string; expiresInSeconds: number }> {
   const target = requireBucket(params.bucket);
   const key = assertKey(params.objectKey);
   const expiresIn = Math.min(Math.max(params.expiresInSeconds ?? 600, 60), 3600);
 
   try {
-    const uploadUrl = await getSignedUrl(
-      client(),
-      new PutObjectCommand({ Bucket: target.name, Key: key, ContentType: params.mimeType }),
-      { expiresIn },
-    );
+    const cacheControl = params.cacheControl?.trim() || null;
+    const command = new PutObjectCommand({
+      Bucket: target.name,
+      Key: key,
+      ContentType: params.mimeType,
+      ...(cacheControl ? { CacheControl: cacheControl } : {}),
+    });
+
+    const uploadUrl = await getSignedUrl(client(), command, {
+      expiresIn,
+      // `content-type` est toujours signé ; le cache seulement s'il est demandé
+      // (sinon le client devrait envoyer un en-tête que l'URL n'attend pas).
+      signableHeaders: new Set([
+        "content-type",
+        ...(cacheControl ? ["cache-control"] : []),
+      ]),
+    });
     return { uploadUrl, expiresInSeconds: expiresIn };
   } catch (error) {
     console.error("[storage] presign put:", error instanceof Error ? error.message : error);

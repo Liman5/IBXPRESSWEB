@@ -1,0 +1,253 @@
+"use client";
+
+/**
+ * IBXpress – Live shopping : appels HTTP du navigateur.
+ *
+ * Un seul endroit pour les routes du live. Le jeton de session est renouvelle
+ * s'il est sur le point d'expirer (`getFreshAccessToken`) : sans cela, un
+ * vendeur qui ouvre son live apres une veille de telephone recevrait un 401
+ * alors qu'il est bien connecte.
+ *
+ * Aucune cle LiveKit ne transite ici : le serveur renvoie uniquement un jeton
+ * signe de courte duree.
+ */
+
+import { getFreshAccessToken } from "../auth/accessToken";
+import { supabase } from "../supabaseClient";
+
+export interface ApiResult<T> {
+  ok: boolean;
+  data?: T;
+  reason?: string;
+  status: number;
+}
+
+interface RequestOptions {
+  method?: "GET" | "POST" | "DELETE";
+  body?: unknown;
+  /** true = connexion obligatoire (aucune requete sans jeton). */
+  auth?: boolean;
+}
+
+async function headersFor(auth: boolean): Promise<Record<string, string> | null> {
+  const base: Record<string, string> = { "Content-Type": "application/json" };
+
+  if (!supabase) return auth ? null : base;
+  const token = await getFreshAccessToken();
+  if (!token) return auth ? null : base;
+
+  return { ...base, Authorization: `Bearer ${token}` };
+}
+
+export async function liveApi<T>(
+  path: string,
+  options: RequestOptions = {},
+): Promise<ApiResult<T>> {
+  const auth = options.auth === true;
+  const headers = await headersFor(auth);
+  if (!headers) {
+    return {
+      ok: false,
+      status: 401,
+      reason: "Connectez-vous pour continuer.",
+    };
+  }
+
+  try {
+    const response = await fetch(path, {
+      method: options.method ?? "GET",
+      headers,
+      cache: "no-store",
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || !payload?.ok) {
+      return {
+        ok: false,
+        status: response.status,
+        reason: payload?.error || `Erreur ${response.status}`,
+      };
+    }
+
+    return { ok: true, status: response.status, data: (payload.data ?? null) as T };
+  } catch {
+    return {
+      ok: false,
+      status: 0,
+      reason: "Serveur injoignable. Vérifiez votre connexion puis réessayez.",
+    };
+  }
+}
+
+/* ─────────────────────────────── Types ──────────────────────────────────── */
+
+export interface LiveProduct {
+  id: string;
+  name: string;
+  price: number;
+  stock: number;
+  imageUrl: string | null;
+  isActive: boolean;
+}
+
+export interface LiveSession {
+  id: string;
+  title: string;
+  status: "live" | "ended" | "blocked";
+  roomName: string;
+  productId: string | null;
+  featured: LiveProduct | null;
+  startedAt: string;
+  endedAt: string | null;
+  endedReason: string | null;
+  viewerPeak: number;
+  reportedCount: number;
+  seller: { id: string; shopName: string; logoUrl: string | null };
+  viewerCount?: number | null;
+}
+
+export interface LiveChatEntry {
+  id: string;
+  liveId: string;
+  authorId: string;
+  authorName: string;
+  isSeller: boolean;
+  body: string;
+  createdAt: string;
+}
+
+export interface LiveToken {
+  token: string;
+  url: string;
+  role: "publisher" | "viewer";
+  identity: string;
+  displayName: string;
+  expiresIn: number;
+  isOwner: boolean;
+  live: LiveSession;
+}
+
+export interface SellerProductRow {
+  id: string;
+  name: string;
+  price: number;
+  stock: number;
+  is_active?: boolean;
+  image_url?: string | null;
+}
+
+/* ─────────────────────────────── Routes ─────────────────────────────────── */
+
+export function loadLives() {
+  return liveApi<{ lives: LiveSession[] }>("/api/live");
+}
+
+export function loadLive(liveId: string) {
+  return liveApi<{ live: LiveSession; product: LiveProduct | null }>(
+    `/api/live/${encodeURIComponent(liveId)}`,
+  );
+}
+
+export function startLiveSession(title: string) {
+  return liveApi<{ live: LiveSession; resumed: boolean }>("/api/live", {
+    method: "POST",
+    auth: true,
+    body: { title },
+  });
+}
+
+export function requestLiveToken(liveId: string, as: "publisher" | "viewer" = "viewer") {
+  return liveApi<LiveToken>(`/api/live/${encodeURIComponent(liveId)}/token`, {
+    method: "POST",
+    auth: false,
+    body: { as },
+  });
+}
+
+export function endLiveSession(liveId: string, reason?: string) {
+  return liveApi<{ live: LiveSession }>(`/api/live/${encodeURIComponent(liveId)}/end`, {
+    method: "POST",
+    auth: true,
+    body: reason ? { reason } : {},
+  });
+}
+
+export function featureLiveProduct(liveId: string, productId: string | null) {
+  return liveApi<{ product: LiveProduct | null }>(
+    `/api/live/${encodeURIComponent(liveId)}/featured`,
+    { method: "POST", auth: true, body: { productId } },
+  );
+}
+
+export function loadLiveMessages(liveId: string, after?: string) {
+  const query = after ? `?after=${encodeURIComponent(after)}` : "";
+  return liveApi<{ messages: LiveChatEntry[]; pinned: LiveChatEntry | null }>(
+    `/api/live/${encodeURIComponent(liveId)}/messages${query}`,
+  );
+}
+
+/** Épingle un message du chat (`null` retire l'épinglage). Vendeur uniquement. */
+export function pinLiveMessage(liveId: string, messageId: string | null) {
+  return liveApi<{ pinned: LiveChatEntry | null }>(
+    `/api/live/${encodeURIComponent(liveId)}/pin`,
+    { method: "POST", auth: true, body: { messageId } },
+  );
+}
+
+export function sendLiveMessage(liveId: string, body: string) {
+  return liveApi<{ message: LiveChatEntry }>(
+    `/api/live/${encodeURIComponent(liveId)}/messages`,
+    { method: "POST", auth: true, body: { body } },
+  );
+}
+
+export function removeLiveMessage(liveId: string, messageId: string) {
+  return liveApi<{ messageId: string }>(
+    `/api/live/${encodeURIComponent(liveId)}/messages/${encodeURIComponent(messageId)}`,
+    { method: "DELETE", auth: true },
+  );
+}
+
+export function blockLiveViewer(liveId: string, userId: string, reason?: string) {
+  return liveApi<{ banned: boolean }>(`/api/live/${encodeURIComponent(liveId)}/ban`, {
+    method: "POST",
+    auth: true,
+    body: { userId, reason },
+  });
+}
+
+export function reportCurrentLive(
+  liveId: string,
+  reason: "contenu" | "arnaque" | "mineur" | "autre",
+  details?: string,
+) {
+  return liveApi<{ reported: boolean }>(`/api/live/${encodeURIComponent(liveId)}/report`, {
+    method: "POST",
+    body: { reason, details },
+  });
+}
+
+/** Produits de la boutique du vendeur connecte (memes donnees que « Ma boutique »). */
+export function loadSellerProducts() {
+  return liveApi<{ products: SellerProductRow[] }>("/api/seller/products?withMedia=1", {
+    auth: true,
+  });
+}
+
+/* ─────────────────────────── Administration ─────────────────────────────── */
+
+export function loadAdminLives() {
+  return liveApi<{ live: LiveSession[]; recent: LiveSession[] }>("/api/admin/live", {
+    auth: true,
+  });
+}
+
+export function adminStopLive(liveId: string, reason?: string) {
+  return liveApi<{ live: LiveSession }>(
+    `/api/admin/live/${encodeURIComponent(liveId)}/stop`,
+    { method: "POST", auth: true, body: reason ? { reason } : {} },
+  );
+}
+
+

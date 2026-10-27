@@ -11,8 +11,8 @@ import { categoryImage } from "../../lib/marketplace/categoryImages";
  * `lib/marketplace/categoryImages.js`). Si une image ne se charge pas, on
  * retombe AUTOMATIQUEMENT sur l'icône : aucune vignette cassée à l'écran.
  */
-function CategoryVisual({ category, isActive }) {
-  const url = categoryImage(category);
+function CategoryVisual({ category, imageUrl, isActive }) {
+  const url = categoryImage(category, imageUrl);
   const [failed, setFailed] = useState(false);
   const showImage = Boolean(url) && !failed;
 
@@ -59,6 +59,11 @@ export default function CategoryBar({
    * à « Aucun produit trouvé » et donnait l'impression d'un filtre cassé.
    */
   categories = CATEGORIES,
+  /**
+   * Visuels définitifs des catégories (`slug → url`), enregistrés par
+   * l'administration. Absents = les images de maquette restent affichées.
+   */
+  images = {},
 }) {
   const scrollRef = useRef(null);
 
@@ -119,7 +124,7 @@ export default function CategoryBar({
                   : "text-gray-600 hover:bg-orange-50 hover:text-orange-500"
               }`}
             >
-              <CategoryVisual category={cat} isActive={isActive} />
+              <CategoryVisual category={cat} imageUrl={images?.[cat.slug]} isActive={isActive} />
               <span className="leading-tight text-center">{cat.label}</span>
             </span>
           );

@@ -8,6 +8,7 @@
     "build": "next build",
     "preview": "next start",
     "typecheck": "tsc --noEmit",
+    "check:refs": "node scripts/check-undefined-refs.mjs",
     "test": "node --import tsx --test \"tests/**/*.test.ts\"",
     "start:server": "node server/index.js",
     "dev:all": "concurrently \"npm:dev\" \"cross-env PORT=4001 npm --prefix server run start\""
@@ -22,6 +23,8 @@
     "country-flag-icons": "^1.5.21",
     "html2pdf.js": "^0.12.1",
     "i18next": "^25.3.2",
+    "livekit-client": "^2.23.0",
+    "livekit-server-sdk": "^2.19.2",
     "lucide-react": "^0.539.0",
     "next": "^16.3.4",
     "react": "^18.2.0",

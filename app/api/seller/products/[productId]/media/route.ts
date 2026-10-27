@@ -55,6 +55,9 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     const objectKey = typeof payload.objectKey === "string" ? payload.objectKey : "";
     if (!objectKey) return jsonError(400, "Fichier manquant.");
 
+    const thumbnailObjectKey =
+      typeof payload.thumbnailObjectKey === "string" ? payload.thumbnailObjectKey : null;
+
     const mediaType = payload.mediaType === "video" ? "video" : "image";
     const durationSeconds =
       payload.durationSeconds === null || payload.durationSeconds === undefined
@@ -68,6 +71,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       productId,
       sellerId,
       objectKey,
+      thumbnailObjectKey,
       mediaType,
       durationSeconds,
     });

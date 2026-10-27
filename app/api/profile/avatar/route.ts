@@ -166,8 +166,9 @@ export async function POST(request: Request): Promise<Response> {
           resourceId: user.id,
         })
       ) {
-        await removeFile({ bucket: STORAGE_BUCKETS.PUBLIC, objectKey: previousKey });
-        previousDeleted = true;
+        // `removeFile` renvoie false si le stockage refuse : on ne prétend pas
+        // avoir supprimé l'ancien avatar dans ce cas.
+        previousDeleted = await removeFile({ bucket: STORAGE_BUCKETS.PUBLIC, objectKey: previousKey });
       }
     }
 

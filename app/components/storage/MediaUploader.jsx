@@ -13,6 +13,7 @@
 import { useRef, useState } from "react";
 
 import { uploadToStorage } from "../../lib/storage/clientUpload";
+import { uploadProductImage } from "../../lib/storage/productImages";
 
 const MAX_LOCAL_BYTES = {
   product_image: 5 * 1024 * 1024,
@@ -59,14 +60,19 @@ export default function MediaUploader({
     setBusy(true);
     const registerPath = productId ? `/api/seller/products/${productId}/media` : "/api/seller/shop/media";
 
-    const result = await uploadToStorage({
-      file,
-      scope,
-      productId,
-      kind,
-      replaceIndex,
-      registerPath,
-    });
+    const result =
+      scope === "product_image" && productId
+        ? // Photos PRODUIT : compression navigateur (1600 px WebP + miniature
+          // 400 px) puis envoi direct vers R2 via une route dédiée.
+          await uploadProductImage({ file, productId, registerPath })
+        : await uploadToStorage({
+            file,
+            scope,
+            productId,
+            kind,
+            replaceIndex,
+            registerPath,
+          });
 
     setBusy(false);
 
@@ -75,7 +81,11 @@ export default function MediaUploader({
       return;
     }
 
-    setInfo("Fichier téléversé et enregistré.");
+    setInfo(
+      scope === "product_image"
+        ? "Image compressée (WebP 1600 px + miniature 400 px) et enregistrée."
+        : "Fichier téléversé et enregistré.",
+    );
     if (result.publicUrl) setPreview(result.publicUrl);
     if (onUploaded) onUploaded(result);
   }

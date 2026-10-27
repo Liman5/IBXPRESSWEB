@@ -18,6 +18,7 @@ import {
   CAMPAIGN_ACTIONS,
   campaignStats,
   createCampaign,
+  deleteCampaign,
   listAllCampaigns,
   loadPlacements,
   loadSettings,
@@ -45,11 +46,28 @@ export async function GET(request: Request): Promise<Response> {
 
     // Vue d'ensemble : ce qui est réellement en train de tourner, tout de suite.
     const running = campaigns.filter((campaign) => campaign.status === "active");
+
+    /*
+     * REVENUS PUBLICITAIRES = argent RÉELLEMENT ENCAISSÉ.
+     *
+     * On ne compte donc QUE les campagnes réglées :
+     *   * `pending_payment` n'a rien payé ;
+     *   * `cancelled` / `rejected` / `draft` non plus (ou plus) ;
+     *   * une bannière de la MAISON (administration) est offerte : elle est
+     *     exclue, sinon elle gonflerait artificiellement le chiffre.
+     *
+     * C'est ce qui rendait le total instable : il incluait des campagnes jamais
+     * encaissées, et il baissait dès qu'une ligne disparaissait.
+     */
+    const PAID_STATUSES = ["paid", "pending_review", "scheduled", "active", "paused", "expired"];
+
     const totals = campaigns.reduce(
       (acc, campaign) => ({
         impressions: acc.impressions + campaign.impressions,
         clicks: acc.clicks + campaign.clicks,
-        revenue: acc.revenue + (campaign.status === "pending_payment" ? 0 : campaign.price),
+        revenue:
+          acc.revenue +
+          (PAID_STATUSES.includes(campaign.status) && campaign.kind !== "admin" ? campaign.price : 0),
       }),
       { impressions: 0, clicks: 0, revenue: 0 },
     );
@@ -98,6 +116,27 @@ export async function POST(request: Request): Promise<Response> {
   }
 }
 
+export async function DELETE(request: Request): Promise<Response> {
+  try {
+    await requireAdmin(request);
+    const id = new URL(request.url).searchParams.get("id") ?? "";
+    const supabase = createServiceClient();
+
+    const report = await deleteCampaign(supabase, id);
+
+    // Le message dit exactement ce qui s'est passé : la bannière disparaît de
+    // la vitrine, et le visuel est retiré du stockage quand il n'est plus utilisé.
+    return jsonOk({
+      ...report,
+      message: report.imageRemoved
+        ? "Campagne supprimée et visuel retiré du stockage."
+        : `Campagne supprimée. ${report.imageNote ?? ""}`.trim(),
+    });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
+
 export async function PUT(request: Request): Promise<Response> {
   try {
     const admin = await requireAdmin(request);
@@ -119,6 +158,9 @@ export async function PUT(request: Request): Promise<Response> {
       settings: {
         max_days: settings.maxDays,
         allow_future_booking: settings.allowFutureBooking,
+        // Bannière de la MAISON : l'absence d'adresse n'est pas un refus. L'admin
+        // peut annoncer une opération sans lien de destination.
+        allowMissingTarget: true,
       },
     });
 
@@ -126,8 +168,15 @@ export async function PUT(request: Request): Promise<Response> {
       return jsonError(400, "Bannière refusée.", validation.errors);
     }
 
-    const price = payload.price === undefined || payload.price === null ? 0 : Number(payload.price);
-    if (!Number.isFinite(price) || price < 0) return jsonError(400, "Prix invalide.");
+    /*
+     * BANNIÈRE DE LA MAISON : TOUJOURS OFFERTE.
+     *
+     * Une bannière créée par l'administration est une annonce IBXpress : elle ne
+     * se facture pas à elle-même. Le prix est donc FORCÉ à 0 côté serveur, quel
+     * que soit ce que le navigateur envoie — sinon un montant laissé dans le
+     * formulaire débitait le portefeuille de l'administration pour rien.
+     */
+    const price = 0;
 
     const campaign = await createCampaign(supabase, {
       payerId: admin.id,
@@ -153,9 +202,17 @@ export async function PUT(request: Request): Promise<Response> {
     return jsonOk(
       {
         campaign: finalCampaign,
-        message: price > 0
-          ? "Bannière créée et réglée depuis votre solde."
-          : "Bannière créée et diffusée (offerte par IBXpress).",
+        paid: payment.paid,
+        /*
+         * MESSAGE HONNÊTE. Si le règlement n'a pas abouti (solde insuffisant),
+         * on ne peut pas annoncer une bannière « diffusée » : on relaie la raison
+         * exacte renvoyée par le registre.
+         */
+        message: payment.paid
+          ? price > 0
+            ? "Bannière créée et réglée depuis votre solde."
+            : "Bannière créée et diffusée (offerte par IBXpress)."
+          : payment.message || "Bannière créée, mais non réglée (voir le portefeuille IBX).",
       },
       201,
     );

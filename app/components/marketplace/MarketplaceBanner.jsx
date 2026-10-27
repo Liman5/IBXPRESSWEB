@@ -44,7 +44,28 @@ const BANNER_ROTATE_MS = 6000;
  */
 const BANNER_MAX_HEIGHT_PX = 200;
 
-export default function MarketplaceBanner({ banners, maxHeight: maxHeightPx = BANNER_MAX_HEIGHT_PX }) {
+export default function MarketplaceBanner({
+  banners,
+  maxHeight: maxHeightPx = BANNER_MAX_HEIGHT_PX,
+  rotationMs = BANNER_ROTATE_MS,
+  animation = "slide",
+  /**
+   * `fill` : le bandeau REMPLIT la case de son conteneur.
+   *
+   * Utilisé par la COMPOSITION VEDETTE, où c'est la grille qui impose la hauteur
+   * de chaque case. Sans ce mode, la hauteur découle du rapport de l'emplacement
+   * (comportement du bandeau pleine largeur, inchangé).
+   */
+  fill = false,
+  /**
+   * `false` : n'enregistre NI impression NI clic.
+   *
+   * Utilisé par les aperçus de l'administration : sans cela, le simple fait
+   * d'ouvrir l'écran de configuration comptait de vraies impressions auprès des
+   * campagnes vendeurs — les statistiques mentaient alors au vendeur.
+   */
+  track = true,
+}) {
   const list = useMemo(
     () => (banners ?? []).filter((banner) => banner && banner.imageUrl),
     [banners],
@@ -54,6 +75,7 @@ export default function MarketplaceBanner({ banners, maxHeight: maxHeightPx = BA
   const tracked = useRef(new Set());
 
   useEffect(() => {
+    if (!track) return;
     for (const banner of list) {
       if (!banner.bannerCampaignId || tracked.current.has(banner.bannerCampaignId)) continue;
       tracked.current.add(banner.bannerCampaignId);
@@ -89,14 +111,21 @@ export default function MarketplaceBanner({ banners, maxHeight: maxHeightPx = BA
    */
   useEffect(() => {
     if (list.length < 2) return undefined;
+    // Animation « aucune » : pas de rotation automatique du tout (l'acheteur
+    // garde la main avec les points). On n'impose donc jamais un défilement.
+    if (animation === "none") return undefined;
+
+    const delay = Number.isFinite(Number(rotationMs)) && Number(rotationMs) >= 2000
+      ? Number(rotationMs)
+      : BANNER_ROTATE_MS;
 
     const timer = setInterval(() => {
       if (paused.current) return;
       setActive((current) => (current + 1) % list.length);
-    }, BANNER_ROTATE_MS);
+    }, delay);
 
     return () => clearInterval(timer);
-  }, [list.length, active]);
+  }, [list.length, active, animation, rotationMs]);
 
   if (list.length === 0) return null;
 
@@ -107,7 +136,7 @@ export default function MarketplaceBanner({ banners, maxHeight: maxHeightPx = BA
 
   /** CLIC : enregistré AVANT la navigation (`keepalive`), sinon la requête meurt. */
   function trackClick(banner) {
-    if (!banner?.bannerCampaignId) return;
+    if (!track || !banner?.bannerCampaignId) return;
     try {
       void fetch("/api/banners/events", {
         method: "POST",
@@ -148,8 +177,9 @@ export default function MarketplaceBanner({ banners, maxHeight: maxHeightPx = BA
          */
         const width = Number(banner.width);
         const height = Number(banner.height);
-        const format =
-          Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
+        const format = fill
+          ? { height: "100%" }
+          : Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
             ? {
                 aspectRatio: `${width} / ${height}`,
                 maxHeight: `${maxHeightPx}px`,
@@ -217,7 +247,7 @@ export default function MarketplaceBanner({ banners, maxHeight: maxHeightPx = BA
          * ancien gabarit (128 px), comportement inchangé.
          */
         const className = `group relative block w-full overflow-hidden rounded-2xl bg-gray-100 ${
-          format ? "" : "h-32"
+          fill ? "h-full" : format ? "" : "h-32"
         }`;
 
         return banner.linkUrl ? (
@@ -238,6 +268,7 @@ export default function MarketplaceBanner({ banners, maxHeight: maxHeightPx = BA
 
   return (
     <section
+      className={fill ? "h-full" : undefined}
       onMouseEnter={() => {
         // Au survol, on laisse la bannière affichée à l'écran.
         paused.current = true;
@@ -246,19 +277,41 @@ export default function MarketplaceBanner({ banners, maxHeight: maxHeightPx = BA
         paused.current = false;
       }}
     >
-      {multiple ? (
+      {multiple && animation !== "none" ? (
         <>
-          <div className="overflow-hidden rounded-2xl">
-            <div
-              className="flex transition-transform duration-700 ease-out"
-              style={{ transform: `translateX(-${safeActive * 100}%)` }}
-            >
-              {list.map((banner) => (
-                <div key={banner.id} className="w-full shrink-0">
-                  {renderBanner(banner)}
-                </div>
-              ))}
-            </div>
+          <div className={`overflow-hidden rounded-2xl ${fill ? "h-full" : ""}`}>
+            {animation === "fade" ? (
+              /*
+               * FONDU : les bannières sont superposées et seule la bannière
+               * active est visible. Aucune ne bouge : la mise en page reste donc
+               * parfaitement stable sur grand écran comme sur mobile.
+               */
+              <div className={`relative ${fill ? "h-full" : ""}`}>
+                {list.map((banner, index) => (
+                  <div
+                    key={banner.id}
+                    className={`transition-opacity duration-700 ease-out ${
+                      index === safeActive ? `opacity-100 relative ${fill ? "h-full" : ""}` : "opacity-0 absolute inset-0"
+                    }`}
+                    aria-hidden={index === safeActive ? undefined : "true"}
+                  >
+                    {renderBanner(banner)}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              /* GLISSEMENT (par défaut) : la piste se décale d'une bannière. */
+              <div
+                className={`flex transition-transform duration-700 ease-out ${fill ? "h-full" : ""}`}
+                style={{ transform: `translateX(-${safeActive * 100}%)` }}
+              >
+                {list.map((banner) => (
+                  <div key={banner.id} className={`w-full shrink-0 ${fill ? "h-full" : ""}`}>
+                    {renderBanner(banner)}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Points de rotation : un appui va directement à la bannière voulue. */}
@@ -280,7 +333,7 @@ export default function MarketplaceBanner({ banners, maxHeight: maxHeightPx = BA
           </div>
         </>
       ) : (
-        renderBanner(list[0])
+        renderBanner(list[animation === "none" ? safeActive : 0])
       )}
     </section>
   );

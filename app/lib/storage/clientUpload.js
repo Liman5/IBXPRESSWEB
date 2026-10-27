@@ -163,6 +163,35 @@ export async function uploadToStorage(options) {
   }
 }
 
+/**
+ * RETIRE un fichier déjà envoyé au stockage (par la même personne).
+ *
+ * Sert à écarter une photo importée puis abandonnée : sans cette suppression, le
+ * fichier resterait dans R2 sans que personne ne le référence. Le serveur
+ * vérifie que le fichier appartient bien à la personne connectée.
+ */
+export async function deleteFromStorage({ objectKey, scope }) {
+  if (!objectKey) return { ok: false, reason: "Fichier non précisé." };
+
+  const headers = await authHeaders();
+  if (!headers) return { ok: false, reason: "Connectez-vous." };
+
+  try {
+    const response = await fetch("/api/storage/uploads", {
+      method: "DELETE",
+      headers,
+      body: JSON.stringify({ scope, objectKey }),
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || !payload?.ok) {
+      return { ok: false, reason: payload?.error || `HTTP ${response.status}` };
+    }
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, reason: error?.message || "Suppression impossible." };
+  }
+}
+
 /** Suppression d'un média produit (ligne en base + fichier du bucket). */
 /**
  * Liste des médias d'un produit : la route serveur exige le jeton du vendeur,

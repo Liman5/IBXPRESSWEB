@@ -19,6 +19,7 @@ import { useEffect, useRef, useState } from "react";
 
 import ProductMediaManager from "./ProductMediaManager";
 import { uploadToStorage } from "../../lib/storage/clientUpload";
+import { uploadProductImage } from "../../lib/storage/productImages";
 
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const MAX_IMAGES = 6;
@@ -91,9 +92,9 @@ export default function ProductImageField({ product, onPublished, onFallbackUrl 
       const failures = [];
 
       for (const file of pendingImages) {
-        const result = await uploadToStorage({
+        // Compression AVANT l'envoi : 1600 px WebP (≈300 Ko) + miniature 400 px.
+        const result = await uploadProductImage({
           file,
-          scope: "product_image",
           productId: realId,
           registerPath,
         });
@@ -177,7 +178,7 @@ export default function ProductImageField({ product, onPublished, onFallbackUrl 
           <input
             ref={imagesInput}
             type="file"
-            accept="image/jpeg,image/png,image/webp"
+            accept="image/jpeg,image/png,image/webp,image/avif"
             multiple
             className="hidden"
             onChange={(event) => {
@@ -237,7 +238,7 @@ export default function ProductImageField({ product, onPublished, onFallbackUrl 
           <p className="text-[11px] text-orange-800">
             {pendingImages.length > 0 || pendingVideo
               ? "Ces fichiers seront envoyés automatiquement dès l'enregistrement du produit."
-              : `Jusqu'à ${MAX_IMAGES} images (5 Mo chacune) et une vidéo de 30 secondes maximum. Envoyées automatiquement à l'enregistrement.`}
+              : `Jusqu'à ${MAX_IMAGES} images (5 Mo chacune, compressées automatiquement en WebP 1600 px ≈ 300 Ko + miniature 400 px) et une vidéo de 30 secondes maximum. Envoyées automatiquement à l'enregistrement.`}
           </p>
         </div>
       )}

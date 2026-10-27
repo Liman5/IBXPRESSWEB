@@ -4,8 +4,9 @@ import { AuthProvider } from "./lib/AuthContext";
 import { CartProvider } from "./lib/CartContext";
 import { loadCurrencyRates } from "./lib/currency";
 import { DisplayCurrencyProvider } from "./lib/useDisplayCurrency";
+import { LiveFeatureProvider } from "./lib/live/featureFlag";
 
-export default function Providers({ children }) {
+export default function Providers({ children, liveEnabled = false }) {
   /**
    * Taux de conversion réglés par l'administration IBXpress (migration 64).
    *
@@ -26,8 +27,13 @@ export default function Providers({ children }) {
           produit, fiche, panier, commandes, facture du chat, portefeuille) suivent
           la devise choisie par l'utilisateur, et se mettent à jour dès qu'il la
           change dans ses Paramètres — sans rechargement.
+
+          `LiveFeatureProvider` ne transporte qu'un booléen (LIVE_ENABLED) :
+          aucun module LiveKit n'est importé par le reste du site.
         */}
-        <DisplayCurrencyProvider>{children}</DisplayCurrencyProvider>
+        <DisplayCurrencyProvider>
+          <LiveFeatureProvider enabled={liveEnabled}>{children}</LiveFeatureProvider>
+        </DisplayCurrencyProvider>
       </CartProvider>
     </AuthProvider>
   );

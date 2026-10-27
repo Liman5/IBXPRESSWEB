@@ -24,6 +24,7 @@ import { useToast } from "../components/ui/Toast";
 import MediaUploader from "../components/storage/MediaUploader";
 import ProductImageField from "../components/storage/ProductImageField";
 import SellerRealProductMedia from "../components/storage/SellerRealProductMedia";
+import LiveButton from "../components/live/LiveButton";
 
 /* ─── Storage keys ─── */
 const PRODUCTS_KEY  = "ibx_seller_products";
@@ -717,6 +718,8 @@ export default function MyShopPage() {
             </div>
           </div>
           <div className="flex gap-3 flex-wrap">
+            {/* Bouton LIVE : visible seulement si LIVE_ENABLED est actif. */}
+            <LiveButton variant="start" />
             <button onClick={() => setTab("apercu")}
               className="flex items-center gap-2 px-5 py-2.5 bg-white border border-gray-200 text-gray-700 font-semibold rounded-xl hover:bg-gray-50 transition-colors text-sm">
               <span className="material-icons text-base" aria-hidden="true">preview</span>

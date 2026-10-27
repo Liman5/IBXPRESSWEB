@@ -1,0 +1,782 @@
+/**
+ * IBXpress – Live shopping : service metier (cote SERVEUR uniquement).
+ *
+ * SOURCE DE VERITE : `public.live_sessions`, `public.live_messages`,
+ * `public.live_bans`, `public.live_reports` (migration 89).
+ *
+ * REGLES APPLIQUEES ICI (jamais dans le navigateur) :
+ *   - seul un vendeur `is_verified = true` et non banni ouvre un live ;
+ *   - une action sur un live verifie que l'appelant est le PROPRIETAIRE ;
+ *   - le produit en vedette doit appartenir a la boutique du live ;
+ *   - le prix et le stock sont RELUS dans `products` a chaque reponse ;
+ *   - le nom de l'auteur d'un message vient de `profiles`, jamais du client.
+ */
+
+import { randomUUID } from "node:crypto";
+
+import { HttpError } from "../http";
+import type { ServiceClient } from "../delivery/missionService";
+import { assertLiveEnabled } from "./config";
+import {
+  REPORT_REASONS,
+  normalizeLiveTitle,
+  roomNameForLive,
+  sanitizeAuthorName,
+  validateChatBody,
+  type LiveChatMessage,
+  type LiveStatus,
+} from "./policy";
+import {
+  appendChatMessage,
+  getPinnedChatMessage,
+  listChatMessages,
+  pinChatMessage,
+  removeChatMessage,
+} from "./chatStore";
+import {
+  broadcastLiveEvent,
+  closeLiveRoom,
+  countLiveViewers,
+  removeLiveParticipant,
+} from "./livekit";
+
+/* ───────────────────────────── Types exposes ────────────────────────────── */
+
+export interface LiveSellerSummary {
+  id: string;
+  shopName: string;
+  logoUrl: string | null;
+}
+
+/** Instantane du produit : prix et stock lus EN BASE, jamais recus du client. */
+export interface LiveProductSnapshot {
+  id: string;
+  name: string;
+  price: number;
+  stock: number;
+  imageUrl: string | null;
+  isActive: boolean;
+}
+
+export interface LiveSessionView {
+  id: string;
+  title: string;
+  status: LiveStatus;
+  roomName: string;
+  productId: string | null;
+  featured: LiveProductSnapshot | null;
+  startedAt: string;
+  endedAt: string | null;
+  endedReason: string | null;
+  viewerPeak: number;
+  reportedCount: number;
+  seller: LiveSellerSummary;
+}
+
+export interface LiveSellerContext {
+  sellerId: string;
+  shopName: string;
+  logoUrl: string | null;
+  isVerified: boolean;
+  isBanned: boolean;
+}
+
+type Row = Record<string, unknown>;
+
+/* ───────────────────────────── Utilitaires ──────────────────────────────── */
+
+function fail(error: { message?: string } | null | undefined, context: string): never {
+  const message = error?.message ?? "";
+  console.error(`[live] erreur Supabase (${context}):`, message || error);
+
+  // Migration non appliquee : on le dit clairement, sinon l'administrateur
+  // cherche pendant des heures une panne de code qui n'existe pas.
+  if (/does not exist|Could not find the table|schema cache/i.test(message)) {
+    throw new HttpError(
+      503,
+      "Le module live n'est pas encore installé en base : exécutez prisma/sql/89_live_shopping.sql dans Supabase.",
+    );
+  }
+  throw new HttpError(500, `Erreur base de données (${context}).`);
+}
+
+function asString(value: unknown): string {
+  return typeof value === "string"
+    ? value
+    : value === null || value === undefined
+      ? ""
+      : String(value);
+}
+
+function mapProduct(row: Row | null | undefined): LiveProductSnapshot | null {
+  if (!row?.id) return null;
+  return {
+    id: asString(row.id),
+    name: asString(row.name) || "Produit",
+    price: Number(row.price ?? 0),
+    stock: Number(row.stock ?? 0),
+    imageUrl: typeof row.image_url === "string" ? row.image_url : null,
+    isActive: row.is_active !== false,
+  };
+}
+
+/* ─────────────────────────── Contexte vendeur ───────────────────────────── */
+
+/** Profil vendeur de l'utilisateur connecte (ou `null` s'il n'en a pas). */
+export async function loadLiveSeller(
+  supabase: ServiceClient,
+  userId: string,
+): Promise<LiveSellerContext | null> {
+  const { data, error } = await supabase
+    .from("seller_profiles")
+    .select("id, shop_name, logo_url, is_verified, is_banned")
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (error) fail(error, "seller_profiles");
+  if (!data?.id) return null;
+
+  return {
+    sellerId: asString(data.id),
+    shopName: asString(data.shop_name) || "Boutique",
+    logoUrl: typeof data.logo_url === "string" ? data.logo_url : null,
+    isVerified: data.is_verified === true,
+    isBanned: data.is_banned === true,
+  };
+}
+
+/** Refuse tout ce qui n'est pas un vendeur verifie et actif. */
+export function assertCanBroadcast(seller: LiveSellerContext | null): LiveSellerContext {
+  if (!seller) {
+    throw new HttpError(
+      403,
+      "Un compte vendeur est requis pour diffuser. Créez votre boutique depuis « Devenir vendeur ».",
+    );
+  }
+  if (seller.isBanned) {
+    throw new HttpError(403, "Ce compte vendeur est suspendu : le live est indisponible.");
+  }
+  if (!seller.isVerified) {
+    throw new HttpError(
+      403,
+      "Seuls les vendeurs vérifiés peuvent diffuser. Votre candidature doit d'abord être approuvée par IBXpress.",
+    );
+  }
+  return seller;
+}
+
+/* ───────────────────────── Chargement d'un live ─────────────────────────── */
+
+async function loadSellers(
+  supabase: ServiceClient,
+  sellerIds: string[],
+): Promise<Map<string, LiveSellerSummary>> {
+  const map = new Map<string, LiveSellerSummary>();
+  if (sellerIds.length === 0) return map;
+
+  const { data, error } = await supabase
+    .from("seller_profiles")
+    .select("id, shop_name, logo_url")
+    .in("id", sellerIds);
+
+  if (error) fail(error, "seller_profiles");
+  for (const row of (data ?? []) as Row[]) {
+    map.set(asString(row.id), {
+      id: asString(row.id),
+      shopName: asString(row.shop_name) || "Boutique",
+      logoUrl: typeof row.logo_url === "string" ? row.logo_url : null,
+    });
+  }
+  return map;
+}
+
+async function loadProducts(
+  supabase: ServiceClient,
+  productIds: string[],
+): Promise<Map<string, LiveProductSnapshot>> {
+  const map = new Map<string, LiveProductSnapshot>();
+  if (productIds.length === 0) return map;
+
+  const { data, error } = await supabase
+    .from("products")
+    .select("id, name, price, stock, image_url, is_active")
+    .in("id", productIds);
+
+  if (error) fail(error, "products");
+  for (const row of (data ?? []) as Row[]) {
+    const product = mapProduct(row);
+    if (product) map.set(product.id, product);
+  }
+  return map;
+}
+
+async function loadLiveRow(supabase: ServiceClient, liveId: string): Promise<Row> {
+  const { data, error } = await supabase
+    .from("live_sessions")
+    .select("*")
+    .eq("id", liveId)
+    .maybeSingle();
+
+  if (error) fail(error, "live_sessions");
+  if (!data) throw new HttpError(404, "Ce live n'existe pas ou a été supprimé.");
+  return data as Row;
+}
+
+function mapLiveRow(
+  row: Row,
+  seller: LiveSellerSummary,
+  product: LiveProductSnapshot | null,
+): LiveSessionView {
+  const status = asString(row.status);
+  return {
+    id: asString(row.id),
+    title: asString(row.title),
+    status: (["live", "ended", "blocked"].includes(status) ? status : "ended") as LiveStatus,
+    roomName: asString(row.room_name),
+    productId: row.product_id ? asString(row.product_id) : null,
+    featured: product,
+    startedAt: asString(row.started_at),
+    endedAt: row.ended_at ? asString(row.ended_at) : null,
+    endedReason: row.ended_reason ? asString(row.ended_reason) : null,
+    viewerPeak: Number(row.viewer_peak ?? 0),
+    reportedCount: Number(row.reported_count ?? 0),
+    seller,
+  };
+}
+
+/** Detail public d'un live : produit revalide et relu en base. */
+export async function getLiveDetail(
+  supabase: ServiceClient,
+  liveId: string,
+): Promise<{ live: LiveSessionView; product: LiveProductSnapshot | null }> {
+  assertLiveEnabled();
+  const row = await loadLiveRow(supabase, liveId);
+  const sellerId = asString(row.seller_id);
+
+  const sellers = await loadSellers(supabase, [sellerId]);
+  const products = row.product_id
+    ? await loadProducts(supabase, [asString(row.product_id)])
+    : new Map<string, LiveProductSnapshot>();
+
+  const seller =
+    sellers.get(sellerId) ??
+    ({ id: sellerId, shopName: "Boutique", logoUrl: null } as LiveSellerSummary);
+  const product = row.product_id ? products.get(asString(row.product_id)) ?? null : null;
+
+  return { live: mapLiveRow(row, seller, product), product };
+}
+
+export interface ListLivesOptions {
+  status?: LiveStatus | "all";
+  limit?: number;
+}
+
+/** Lives visibles sur la marketplace (par defaut : ceux en cours). */
+export async function listLiveSessions(
+  supabase: ServiceClient,
+  options: ListLivesOptions = {},
+): Promise<LiveSessionView[]> {
+  assertLiveEnabled();
+  const status = options.status ?? "live";
+  const limit = Math.min(Math.max(1, options.limit ?? 30), 100);
+
+  let query = supabase.from("live_sessions").select("*");
+  if (status !== "all") query = query.eq("status", status);
+
+  const { data, error } = await query.order("started_at", { ascending: false }).limit(limit);
+  if (error) fail(error, "live_sessions");
+
+  const rows = (data ?? []) as Row[];
+  if (rows.length === 0) return [];
+
+  const sellerIds = [...new Set(rows.map((row) => asString(row.seller_id)).filter(Boolean))];
+  const productIds = [
+    ...new Set(rows.map((row) => (row.product_id ? asString(row.product_id) : "")).filter(Boolean)),
+  ];
+
+  const [sellers, products] = await Promise.all([
+    loadSellers(supabase, sellerIds),
+    loadProducts(supabase, productIds),
+  ]);
+
+  return rows.map((row) => {
+    const sellerId = asString(row.seller_id);
+    const product = row.product_id ? products.get(asString(row.product_id)) ?? null : null;
+    const seller =
+      sellers.get(sellerId) ??
+      ({ id: sellerId, shopName: "Boutique", logoUrl: null } as LiveSellerSummary);
+    return mapLiveRow(row, seller, product);
+  });
+}
+
+/* ───────────────────────── Demarrer / terminer ──────────────────────────── */
+
+/**
+ * Synchronise les drapeaux historiques (`seller_profiles.is_live`) utilises par
+ * la banniere « vendeurs en direct » du tableau de bord. Un echec ici ne doit
+ * JAMAIS empecher le live : ces colonnes sont un affichage, pas une autorisation.
+ */
+async function syncSellerLiveFlags(
+  supabase: ServiceClient,
+  sellerId: string,
+  isLive: boolean,
+  liveId?: string,
+): Promise<void> {
+  try {
+    await supabase
+      .from("seller_profiles")
+      .update({ is_live: isLive, live_url: isLive && liveId ? `/live/${liveId}` : null })
+      .eq("id", sellerId);
+  } catch {
+    /* colonne absente sur une base plus ancienne : sans consequence */
+  }
+
+  try {
+    await supabase
+      .from("seller_shop_settings")
+      .update({ is_live: isLive })
+      .eq("seller_id", sellerId);
+  } catch {
+    /* table absente (migration 28 non appliquee) : sans consequence */
+  }
+}
+
+export interface StartLiveResult {
+  live: LiveSessionView;
+  /** true = un live etait deja en cours (deux onglets, retour apres coupure). */
+  resumed: boolean;
+}
+
+/** Ouvre un live. Seul un vendeur VERIFIE peut appeler cette fonction. */
+export async function startLive(
+  supabase: ServiceClient,
+  params: { userId: string; title: unknown },
+): Promise<StartLiveResult> {
+  assertLiveEnabled();
+  const seller = assertCanBroadcast(await loadLiveSeller(supabase, params.userId));
+
+  const validation = normalizeLiveTitle(params.title);
+  if (!validation.ok || !validation.value) {
+    throw new HttpError(400, validation.errors[0] ?? "Titre invalide.", validation.errors);
+  }
+
+  // Un seul live a la fois : on REPREND celui qui est deja ouvert au lieu de
+  // creer un doublon (l'utilisateur a peut-etre simplement rafraichi la page).
+  const { data: existing, error: existingError } = await supabase
+    .from("live_sessions")
+    .select("id")
+    .eq("seller_id", seller.sellerId)
+    .eq("status", "live")
+    .maybeSingle();
+  if (existingError) fail(existingError, "live_sessions");
+
+  if (existing?.id) {
+    const detail = await getLiveDetail(supabase, asString(existing.id));
+    return { live: detail.live, resumed: true };
+  }
+
+  const liveId = randomUUID();
+  const { error } = await supabase.from("live_sessions").insert({
+    id: liveId,
+    seller_id: seller.sellerId,
+    room_name: roomNameForLive(liveId),
+    title: validation.value,
+    status: "live",
+  });
+
+  if (error) {
+    // Deux onglets ont clique en meme temps : l'index unique partiel a tranche.
+    if (/duplicate key|unique/i.test(error.message ?? "")) {
+      const { data: current } = await supabase
+        .from("live_sessions")
+        .select("id")
+        .eq("seller_id", seller.sellerId)
+        .eq("status", "live")
+        .maybeSingle();
+      if (current?.id) {
+        const detail = await getLiveDetail(supabase, asString(current.id));
+        return { live: detail.live, resumed: true };
+      }
+    }
+    fail(error, "live_sessions");
+  }
+
+  await syncSellerLiveFlags(supabase, seller.sellerId, true, liveId);
+  const detail = await getLiveDetail(supabase, liveId);
+  return { live: detail.live, resumed: false };
+}
+
+/**
+ * Termine un live. Le vendeur ne peut terminer QUE le sien ; l'administration
+ * peut couper n'importe lequel (`isAdmin`), quel que soit le proprietaire.
+ */
+export async function endLive(
+  supabase: ServiceClient,
+  params: { liveId: string; userId: string; isAdmin?: boolean; reason?: string },
+): Promise<LiveSessionView> {
+  assertLiveEnabled();
+  const row = await loadLiveRow(supabase, params.liveId);
+  const sellerId = asString(row.seller_id);
+
+  if (params.isAdmin !== true) {
+    const seller = await loadLiveSeller(supabase, params.userId);
+    if (!seller || seller.sellerId !== sellerId) {
+      throw new HttpError(403, "Vous ne pouvez pas terminer le live d'un autre vendeur.");
+    }
+  }
+
+  const roomName = asString(row.room_name);
+  const wasLive = asString(row.status) === "live";
+
+  if (wasLive) {
+    // Pic de spectateurs : mesure AVANT la fermeture de la salle.
+    const viewers = await countLiveViewers(roomName);
+    const peak = Math.max(Number(row.viewer_peak ?? 0), viewers ?? 0);
+
+    const { error } = await supabase
+      .from("live_sessions")
+      .update({
+        status: params.isAdmin === true ? "blocked" : "ended",
+        ended_at: new Date().toISOString(),
+        ended_reason:
+          params.reason ??
+          (params.isAdmin === true
+            ? "Live interrompu par l'administration IBXpress."
+            : "Live terminé par le vendeur."),
+        viewer_peak: peak,
+      })
+      .eq("id", params.liveId);
+    if (error) fail(error, "live_sessions");
+
+    // Les navigateurs affichent « Le vendeur a terminé le live » avant d'etre
+    // deconnectes par la fermeture de la salle.
+    await broadcastLiveEvent(roomName, { type: "ended", reason: params.reason });
+  }
+
+  await syncSellerLiveFlags(supabase, sellerId, false);
+  await closeLiveRoom(roomName);
+
+  const detail = await getLiveDetail(supabase, params.liveId);
+  return detail.live;
+}
+
+/* ────────────────────────── Produit en vedette ──────────────────────────── */
+
+/**
+ * Met un produit en avant (ou retire la mise en avant avec `null`).
+ * Le produit est LU EN BASE, filtre par `seller_id` : un vendeur ne peut donc
+ * jamais afficher le produit d'un autre, meme en forgeant l'identifiant.
+ */
+export async function setFeaturedProduct(
+  supabase: ServiceClient,
+  params: { liveId: string; userId: string; productId: unknown },
+): Promise<LiveProductSnapshot | null> {
+  assertLiveEnabled();
+  const row = await loadLiveRow(supabase, params.liveId);
+  const seller = await loadLiveSeller(supabase, params.userId);
+
+  if (!seller || seller.sellerId !== asString(row.seller_id)) {
+    throw new HttpError(403, "Seul le vendeur de ce live peut changer le produit présenté.");
+  }
+  if (asString(row.status) !== "live") {
+    throw new HttpError(409, "Ce live est terminé : le produit ne peut plus être changé.");
+  }
+
+  const rawId = params.productId;
+  const productId =
+    typeof rawId === "string" && rawId.trim().length > 0 ? rawId.trim() : null;
+
+  if (productId === null) {
+    const { error } = await supabase
+      .from("live_sessions")
+      .update({ product_id: null })
+      .eq("id", params.liveId);
+    if (error) fail(error, "live_sessions");
+    await broadcastLiveEvent(asString(row.room_name), { type: "featured", productId: null });
+    return null;
+  }
+
+  if (!/^[0-9a-fA-F-]{36}$/.test(productId)) {
+    throw new HttpError(400, "Identifiant de produit invalide.");
+  }
+
+  const { data: product, error: productError } = await supabase
+    .from("products")
+    .select("id, name, price, stock, image_url, is_active")
+    .eq("id", productId)
+    .eq("seller_id", seller.sellerId)
+    .maybeSingle();
+
+  if (productError) fail(productError, "products");
+  if (!product) {
+    throw new HttpError(404, "Ce produit n'existe pas ou n'appartient pas à votre boutique.");
+  }
+
+  const { error } = await supabase
+    .from("live_sessions")
+    .update({ product_id: productId })
+    .eq("id", params.liveId);
+  if (error) fail(error, "live_sessions");
+
+  await broadcastLiveEvent(asString(row.room_name), { type: "featured", productId });
+
+  return mapProduct(product as Row);
+}
+
+/* ───────────────────────────────── Chat ─────────────────────────────────── */
+
+/**
+ * Messages récents du chat ÉPHÉMÈRE + message épinglé.
+ * Aucune lecture en base : le chat ne survit pas au live (voir `chatStore`).
+ */
+export function listLiveMessages(params: {
+  liveId: string;
+  after?: string | null;
+  limit?: number;
+}): { messages: LiveChatMessage[]; pinned: LiveChatMessage | null } {
+  assertLiveEnabled();
+
+  return {
+    messages: listChatMessages(params.liveId, { after: params.after, limit: params.limit }),
+    pinned: getPinnedChatMessage(params.liveId),
+  };
+}
+
+/** Charge le live + verifie que la personne peut y ecrire. */
+async function requireChatAccess(
+  supabase: ServiceClient,
+  liveId: string,
+  userId: string,
+): Promise<{ row: Row; seller: LiveSellerContext | null; isSeller: boolean }> {
+  const row = await loadLiveRow(supabase, liveId);
+
+  if (asString(row.status) !== "live") {
+    throw new HttpError(409, "Ce live est terminé : le chat est fermé.");
+  }
+
+  const seller = await loadLiveSeller(supabase, userId);
+
+  const { data: ban, error: banError } = await supabase
+    .from("live_bans")
+    .select("user_id")
+    .eq("live_id", liveId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (banError) fail(banError, "live_bans");
+  if (ban?.user_id) {
+    throw new HttpError(403, "Vous ne pouvez plus participer à ce live.");
+  }
+
+  return { row, seller, isSeller: Boolean(seller) && seller?.sellerId === asString(row.seller_id) };
+}
+
+/** Ecrit un message : limite 1/seconde, filtre de mots, auteur verifie en base. */
+export async function postLiveMessage(
+  supabase: ServiceClient,
+  params: { liveId: string; userId: string; body: unknown },
+): Promise<LiveChatMessage> {
+  assertLiveEnabled();
+  const { row, seller, isSeller } = await requireChatAccess(
+    supabase,
+    params.liveId,
+    params.userId,
+  );
+
+  const validation = validateChatBody(params.body);
+  if (!validation.ok || !validation.value) {
+    throw new HttpError(400, validation.errors[0] ?? "Message invalide.", validation.errors);
+  }
+
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .select("full_name")
+    .eq("id", params.userId)
+    .maybeSingle();
+  if (profileError) fail(profileError, "profiles");
+
+  /*
+   * CONFIDENTIALITE : le nom public vient de `full_name` ou de la boutique.
+   * L'e-mail n'est JAMAIS utilise comme nom affiche (meme partiellement) : la
+   * migration 91 interdit d'ailleurs toute valeur contenant « @ ».
+   */
+  const authorName = sanitizeAuthorName(
+    isSeller ? seller?.shopName : profile?.full_name,
+    isSeller ? "Vendeur IBXpress" : "Spectateur",
+  );
+
+  /*
+   * CHAT ÉPHÉMÈRE : aucune écriture en base. Le message vit en mémoire pour la
+   * durée du live, avec la cadence « 1 par seconde » et le plafond de
+   * conservation ; il part aussitôt par le canal de données LiveKit.
+   */
+  const stored = appendChatMessage({
+    liveId: params.liveId,
+    authorId: params.userId,
+    authorName,
+    isSeller,
+    body: validation.value,
+  });
+  if (!stored.ok) throw new HttpError(429, stored.reason);
+
+  await broadcastLiveEvent(asString(row.room_name), { type: "chat", message: stored.message });
+  return stored.message;
+}
+
+/* ──────────────────────────── Moderation ────────────────────────────────── */
+
+/** Verifie que l'appelant est bien le vendeur proprietaire du live. */
+async function requireLiveOwner(
+  supabase: ServiceClient,
+  liveId: string,
+  userId: string,
+): Promise<Row> {
+  const row = await loadLiveRow(supabase, liveId);
+  const seller = await loadLiveSeller(supabase, userId);
+  if (!seller || seller.sellerId !== asString(row.seller_id)) {
+    throw new HttpError(403, "Seul le vendeur de ce live peut effectuer cette action.");
+  }
+  return row;
+}
+
+/** Retrait d'un message par le vendeur (chat éphémère : rien en base). */
+export async function deleteLiveMessage(
+  supabase: ServiceClient,
+  params: { liveId: string; messageId: string; userId: string },
+): Promise<{ messageId: string; authorId: string }> {
+  assertLiveEnabled();
+  const row = await requireLiveOwner(supabase, params.liveId, params.userId);
+
+  const result = removeChatMessage(params.liveId, params.messageId);
+  if (!result.found) throw new HttpError(404, "Message introuvable.");
+
+  await broadcastLiveEvent(asString(row.room_name), {
+    type: "chat-deleted",
+    messageId: params.messageId,
+  });
+
+  return { messageId: params.messageId, authorId: result.authorId };
+}
+
+/**
+ * Épingle un message (ou retire l'épinglage avec `messageId: null`).
+ * Un seul message épinglé par live : il s'affiche au-dessus du chat pour tous
+ * les spectateurs, comme l'annonce d'un vendeur.
+ */
+export async function pinLiveMessage(
+  supabase: ServiceClient,
+  params: { liveId: string; messageId: string | null; userId: string },
+): Promise<{ pinned: LiveChatMessage | null }> {
+  assertLiveEnabled();
+  const row = await requireLiveOwner(supabase, params.liveId, params.userId);
+
+  const result = pinChatMessage(params.liveId, params.messageId);
+  if (!result.found) throw new HttpError(404, "Message introuvable.");
+
+  await broadcastLiveEvent(asString(row.room_name), { type: "pinned", message: result.pinned });
+  return { pinned: result.pinned };
+}
+
+/**
+ * Bloque un spectateur : plus de chat, et retrait de la salle LiveKit.
+ * Le blocage est propre a CE live (pas un bannissement de la marketplace).
+ */
+export async function banLiveViewer(
+  supabase: ServiceClient,
+  params: { liveId: string; targetUserId: string; userId: string; reason?: string },
+): Promise<{ banned: boolean }> {
+  assertLiveEnabled();
+  const row = await requireLiveOwner(supabase, params.liveId, params.userId);
+
+  if (!params.targetUserId || params.targetUserId === params.userId) {
+    throw new HttpError(400, "Identifiant de spectateur invalide.");
+  }
+
+  const { error } = await supabase.from("live_bans").upsert(
+    {
+      live_id: params.liveId,
+      user_id: params.targetUserId,
+      banned_by: params.userId,
+      reason: params.reason ? String(params.reason).slice(0, 200) : null,
+    },
+    { onConflict: "live_id,user_id" },
+  );
+  if (error) fail(error, "live_bans");
+
+  const roomName = asString(row.room_name);
+  await broadcastLiveEvent(roomName, { type: "kicked", userId: params.targetUserId });
+  await removeLiveParticipant(roomName, `user:${params.targetUserId}`);
+
+  return { banned: true };
+}
+
+/* ─────────────────────────── Signalements ───────────────────────────────── */
+
+export async function reportLive(
+  supabase: ServiceClient,
+  params: { liveId: string; reporterId: string | null; reason: unknown; details?: unknown },
+): Promise<{ reported: true }> {
+  assertLiveEnabled();
+  const row = await loadLiveRow(supabase, params.liveId);
+
+  const reason = typeof params.reason === "string" ? params.reason : "";
+  if (!(REPORT_REASONS as readonly string[]).includes(reason)) {
+    throw new HttpError(400, "Motif de signalement invalide.");
+  }
+
+  const details =
+    typeof params.details === "string" && params.details.trim().length > 0
+      ? params.details.trim().slice(0, 500)
+      : null;
+
+  const { error } = await supabase.from("live_reports").insert({
+    live_id: params.liveId,
+    reporter_id: params.reporterId,
+    reason,
+    details,
+  });
+  if (error) fail(error, "live_reports");
+
+  // Compteur d'alerte (l'administration decide de couper ; rien n'est automatique).
+  const { error: counterError } = await supabase
+    .from("live_sessions")
+    .update({ reported_count: Number(row.reported_count ?? 0) + 1 })
+    .eq("id", params.liveId);
+  if (counterError) fail(counterError, "live_sessions");
+
+  return { reported: true };
+}
+
+/* ─────────────────────── Vue d'ensemble administration ──────────────────── */
+
+export interface AdminLiveView extends LiveSessionView {
+  /** Spectateurs reellement connectes (`null` si LiveKit est injoignable). */
+  viewerCount: number | null;
+}
+
+export async function listLivesForAdmin(supabase: ServiceClient): Promise<{
+  live: AdminLiveView[];
+  recent: AdminLiveView[];
+}> {
+  assertLiveEnabled();
+  const [live, recent] = await Promise.all([
+    listLiveSessions(supabase, { status: "live", limit: 100 }),
+    listLiveSessions(supabase, { status: "all", limit: 30 }),
+  ]);
+
+  const liveWithCounts = await Promise.all(
+    live.map(async (item) => ({ ...item, viewerCount: await countLiveViewers(item.roomName) })),
+  );
+
+  return {
+    live: liveWithCounts,
+    recent: recent
+      .filter((item) => item.status !== "live")
+      .map((item) => ({ ...item, viewerCount: null })),
+  };
+}
+
+
+
+
+
+

@@ -51,6 +51,34 @@ function isMissingObject(error: { code?: string; message?: string } | null): boo
   );
 }
 
+/**
+ * Traduit une erreur d'ÉCRITURE sur `page_sections` en message ACTIONNABLE.
+ *
+ * Sans cela, un refus de la base remontait en « 500 — Enregistrement
+ * impossible » : l'administrateur changeait le type d'une section, la requête
+ * échouait, et il concluait que « rien ne marche » sans savoir quoi faire.
+ */
+function sectionWriteError(prefix: string, error: { code?: string; message?: string } | null): HttpError {
+  if (isMissingObject(error)) {
+    return new HttpError(503, "Organisation des pages non activée : exécutez la migration 84.");
+  }
+  const code = String(error?.code ?? "");
+  // 23514 = contrainte CHECK violée. Sur cette table, la seule contrainte
+  // concernée est la LISTE DES TYPES : la base est plus ancienne que
+  // l'application (migration 86 non exécutée).
+  if (code === "23514") {
+    return new HttpError(
+      400,
+      `${prefix} : ce type de section n'est pas autorisé par la base de données. Exécutez la migration 86 (elle met à jour la liste des types), puis réessayez.`,
+    );
+  }
+  // 23505 = clé déjà utilisée sur cette page.
+  if (code === "23505") {
+    return new HttpError(400, `${prefix} : une section portant cette clé existe déjà sur cette page.`);
+  }
+  return new HttpError(500, `${prefix} : ${error?.message ?? "erreur inconnue"}`);
+}
+
 const pageOf = (page: string): string =>
   SECTION_PAGES.includes(String(page)) ? String(page) : "home";
 
@@ -67,6 +95,28 @@ export interface SectionsResult {
   /** false = table « page_sections » absente (migration 84 à exécuter). */
   available: boolean;
   notice: string | null;
+  /** Message BRUT de la base : sert à diagnostiquer (cache de schéma, droits…). */
+  diagnostic: string | null;
+  /** Cause précise : cache de schéma PostgREST, table absente, ou rien. */
+  reason: "schema_cache" | "missing_object" | null;
+}
+
+/**
+ * Cache de schéma PostgREST ? (table créée mais pas encore « vue » par l'API)
+ * C'est le cas le plus fréquent juste après une migration : l'API répond
+ * « Could not find the table in the schema cache » alors que la table EXISTE.
+ */
+function isSchemaCacheError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  const code = String(error.code ?? "");
+  if (code === "PGRST202" || code === "PGRST205") return true;
+  return /schema cache/i.test(String(error.message ?? ""));
+}
+
+/** Message de la base, prêt à être montré à l'administration. */
+function describeError(error: { code?: string; message?: string } | null): string {
+  if (!error) return "";
+  return `${error.code ?? "?"} ${error.message ?? ""}`.trim();
 }
 
 /**
@@ -85,7 +135,13 @@ export async function loadSections(
   // Chemin nominal : la fonction SQL trie déjà par position.
   const rpc = await supabase.rpc("page_sections_for", { p_page: targetPage, p_page_ref: targetRef });
   if (!rpc.error) {
-    return { sections: normalizeSections((rpc.data ?? []) as Row[]), available: true, notice: null };
+    return {
+      sections: normalizeSections((rpc.data ?? []) as Row[]),
+      available: true,
+      notice: null,
+      diagnostic: null,
+      reason: null,
+    };
   }
 
   // Repli : lecture directe (couvre une installation où la fonction manque).
@@ -97,19 +153,45 @@ export async function loadSections(
     .order("position", { ascending: true });
 
   if (!direct.error) {
-    return { sections: normalizeSections((direct.data ?? []) as Row[]), available: true, notice: null };
+    return {
+      sections: normalizeSections((direct.data ?? []) as Row[]),
+      available: true,
+      notice: null,
+      diagnostic: null,
+      reason: null,
+    };
+  }
+
+  if (isSchemaCacheError(direct.error)) {
+    return {
+      sections: defaultSections(targetPage).map(normalizeSection).filter(Boolean),
+      available: false,
+      reason: "schema_cache",
+      notice:
+        "La table « page_sections » EXISTE, mais l'API ne la voit pas encore (cache de schéma). " +
+        "Dans Supabase → SQL Editor, exécutez : NOTIFY pgrst, 'reload schema'; puis rechargez cette page. " +
+        "La composition par défaut est utilisée en attendant.",
+      diagnostic: describeError(direct.error),
+    };
   }
 
   if (isMissingObject(direct.error)) {
     return {
       sections: defaultSections(targetPage).map(normalizeSection).filter(Boolean),
       available: false,
+      reason: "missing_object",
       notice:
-        "L'organisation des pages n'est pas encore activée sur cette installation (migration 84 à exécuter) : la composition par défaut est utilisée.",
+        "L'organisation des pages n'est pas encore activée sur cette installation (migration 84 à exécuter) : " +
+        "la composition par défaut est utilisée.",
+      diagnostic: describeError(direct.error),
     };
   }
 
-  throw new HttpError(500, `Organisation des pages indisponible : ${direct.error.message}`);
+  throw new HttpError(
+    500,
+    `Organisation des pages indisponible : ${direct.error.message}`,
+    describeError(direct.error),
+  );
 }
 
 /* ───────────────────────────── 2. Écriture ────────────────────────────────── */
@@ -167,7 +249,7 @@ export async function saveSection(
     .select("*")
     .single();
 
-  if (updated.error) throw new HttpError(500, `Enregistrement impossible : ${updated.error.message}`);
+  if (updated.error) throw sectionWriteError("Enregistrement impossible", updated.error);
   return normalizeSection(updated.data as Row);
 }
 
@@ -213,15 +295,7 @@ export async function createSection(
     .select("*")
     .single();
 
-  if (created.error) {
-    if (isMissingObject(created.error)) {
-      throw new HttpError(503, "Organisation des pages non activée : exécutez la migration 84.");
-    }
-    if (String(created.error.code) === "23505") {
-      throw new HttpError(400, "Une section portant cette clé existe déjà sur cette page.");
-    }
-    throw new HttpError(500, `Création impossible : ${created.error.message}`);
-  }
+  if (created.error) throw sectionWriteError("Création impossible", created.error);
 
   return normalizeSection(created.data as Row);
 }
@@ -260,4 +334,119 @@ export async function saveOrder(
   }
 
   return Number(rpc.data ?? list.length) || list.length;
+}
+
+/* ──────────────── 4. Visuels de catégories (maquette → définitif) ─────────── */
+
+/**
+ * Visuels DÉFINITIFS des catégories, par slug.
+ * Tant que la table n'existe pas (migration 85 non exécutée), on renvoie un
+ * objet vide : la vitrine garde alors ses images de démonstration.
+ */
+export async function loadCategoryImages(
+  supabase: ServiceClient,
+): Promise<Record<string, string>> {
+  const { data, error } = await supabase.from("category_media").select("slug, image_url");
+
+  if (error) {
+    if (isMissingObject(error)) return {};
+    throw new HttpError(500, `Visuels de catégories indisponibles : ${error.message}`);
+  }
+
+  const map: Record<string, string> = {};
+  for (const row of ((data ?? []) as Row[])) {
+    const slug = String(row.slug ?? "").trim();
+    const url = String(row.image_url ?? "").trim();
+    if (slug && url) map[slug] = url;
+  }
+  return map;
+}
+
+/**
+ * Enregistre (ou retire) le visuel définitif d'une catégorie.
+ * `imageUrl` vide = retour à la maquette de démonstration.
+ */
+export async function saveCategoryImage(
+  supabase: ServiceClient,
+  slug: string,
+  imageUrl: string,
+  label: string | null,
+  adminId: string | null = null,
+): Promise<{ slug: string; imageUrl: string }> {
+  const cleanSlug = typeof slug === "string" ? slug.trim().slice(0, 60) : "";
+  if (!/^[a-z0-9-]{2,60}$/.test(cleanSlug)) {
+    throw new HttpError(400, "Identifiant de catégorie invalide.");
+  }
+
+  const url = typeof imageUrl === "string" ? imageUrl.trim().slice(0, 600) : "";
+  if (url && !/^https?:\/\//i.test(url)) {
+    throw new HttpError(400, "L'adresse de l'image doit commencer par https://");
+  }
+
+  const saved = await supabase
+    .from("category_media")
+    .upsert(
+      {
+        slug: cleanSlug,
+        label: label ? String(label).slice(0, 80) : null,
+        image_url: url || null,
+        updated_by: adminId,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "slug" },
+    )
+    .select("slug, image_url")
+    .single();
+
+  if (saved.error) {
+    if (isMissingObject(saved.error)) {
+      throw new HttpError(503, "Visuels de catégories non activés : exécutez la migration 85.");
+    }
+    throw new HttpError(500, `Enregistrement impossible : ${saved.error.message}`);
+  }
+
+  const row = (saved.data ?? {}) as Row;
+  return { slug: String(row.slug ?? cleanSlug), imageUrl: String(row.image_url ?? "") };
+}
+
+
+/* ─────────────────── 5. Choix manuel des produits (admin) ─────────────────── */
+
+export interface ProductOption {
+  id: string;
+  name: string;
+  imageUrl: string;
+  price: number;
+  category: string;
+}
+
+/**
+ * Produits publiés, pour la SÉLECTION MANUELLE d'une section : l'administration
+ * doit pouvoir désigner les articles exacts qu'elle veut mettre en avant, avec
+ * leur nom et leur photo — sans jamais saisir d'identifiant à l'aveugle.
+ */
+export async function loadProductOptions(
+  supabase: ServiceClient,
+  limit = 80,
+): Promise<ProductOption[]> {
+  const { data, error } = await supabase
+    .from("products")
+    .select("id, name, price, image_url, category")
+    .eq("is_active", true)
+    .order("created_at", { ascending: false })
+    .limit(Math.min(200, Math.max(1, Math.trunc(limit))));
+
+  if (error) throw new HttpError(500, `Produits indisponibles : ${error.message}`);
+
+  return ((data ?? []) as Row[]).map((row) => {
+    const images = row.images;
+    const firstImage = Array.isArray(images) && images.length > 0 ? String(images[0]) : "";
+    return {
+      id: String(row.id ?? ""),
+      name: String(row.name ?? ""),
+      imageUrl: String(row.image_url ?? firstImage ?? ""),
+      price: Number(row.price) || 0,
+      category: String(row.category ?? ""),
+    };
+  });
 }

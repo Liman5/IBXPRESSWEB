@@ -90,6 +90,68 @@ export function pickProducts(section, products = [], context = {}) {
     case "sponsored":
       return list.filter((product) => sponsoredIds.has(String(product.id))).slice(0, limit);
 
+    /*
+     * Sélection AUTOMATIQUE par critères définis par l'administration.
+     * Aucun critère n'est deviné : ce qui n'est pas demandé ne filtre rien.
+     * Le tri reste celui des meilleures ventes, puis de la meilleure note.
+     */
+    case "auto": {
+      const criteria = section?.settings?.criteria ?? {};
+      const minRating = Number(criteria.minRating) || 0;
+      const minDiscount = Number(criteria.minDiscount) || 0;
+      const maxPrice = Number(criteria.maxPrice) || 0;
+      const onlyInStock = criteria.onlyInStock !== false;
+      const wanted = String(section?.settings?.category ?? "").trim().toLowerCase();
+
+      return list
+        .filter((product) => {
+          if (minRating > 0 && (Number(product.rating) || 0) < minRating) return false;
+          if (minDiscount > 0 && discountPercent(product) < minDiscount) return false;
+          if (maxPrice > 0 && (Number(product.price) || 0) > maxPrice) return false;
+          if (onlyInStock && (Number(product.totalStock ?? product.stock) || 0) <= 0) return false;
+          if (wanted && String(product.category ?? "").trim().toLowerCase() !== wanted) return false;
+          return true;
+        })
+        .sort(
+          (a, b) =>
+            (b.sold ?? 0) - (a.sold ?? 0) ||
+            (b.rating ?? 0) - (a.rating ?? 0) ||
+            discountPercent(b) - discountPercent(a),
+        )
+        .slice(0, limit);
+    }
+
+    /*
+     * MÉLANGE DE CATÉGORIES (source « mixed ») : on prend un produit de chaque
+     * catégorie à tour de rôle, puis on repart au début. La variété est donc
+     * réelle — impossible d'obtenir dix articles de la même catégorie — et
+     * l'ordre reste stable d'un rendu à l'autre (aucun tirage aléatoire).
+     */
+    case "mixed": {
+      const buckets = new Map();
+      for (const product of list) {
+        const key = String(product.category ?? "").trim() || "—";
+        if (!buckets.has(key)) buckets.set(key, []);
+        buckets.get(key).push(product);
+      }
+      const groups = [...buckets.values()];
+      const picked = [];
+      for (let round = 0; picked.length < limit; round += 1) {
+        let added = false;
+        for (const group of groups) {
+          if (picked.length >= limit) break;
+          const item = group[round];
+          if (item) {
+            picked.push(item);
+            added = true;
+          }
+        }
+        // Plus aucune catégorie n'a de produit à ce tour : on s'arrête.
+        if (!added) break;
+      }
+      return picked;
+    }
+
     case "category": {
       const wanted = String(section?.settings?.category ?? "").trim().toLowerCase();
       if (!wanted) return [];

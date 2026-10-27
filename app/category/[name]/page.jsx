@@ -6,8 +6,11 @@ import MainLayout from "../../components/layout/MainLayout";
 import CategoryBar from "../../components/marketplace/CategoryBar";
 import ProductCard from "../../components/marketplace/ProductCard";
 import SkeletonCard from "../../components/marketplace/SkeletonCard";
+import HomeSections from "../../components/marketplace/HomeSections";
 import { CATEGORIES } from "../../lib/mockMarketplace";
 import { useMarketplaceCatalog } from "../../lib/products/useMarketplaceCatalog";
+import { useMarketplaceBanners } from "../../lib/products/useMarketplaceBanners";
+import { usePageSections } from "../../lib/pages/usePageSections";
 import { normalizeShopCategory } from "../../lib/products/categories";
 import { useDisplayCurrency } from "../../lib/useDisplayCurrency";
 
@@ -20,6 +23,17 @@ import { useDisplayCurrency } from "../../lib/useDisplayCurrency";
  * l'impression que la page catégorie ne fonctionnait pas.
  */
 const MAX_PRICE = 1000000;
+
+/**
+ * Nombre de produits de la PREMIÈRE grille. Au-delà, les produits basculent
+ * dans une seconde grille — c'est l'espace qui permet d'insérer une bannière
+ * « entre deux grilles » (emplacement `slot: "between"`).
+ */
+const GRID_SPLIT = 8;
+
+/** Bornes de l'espacement : nombre de produits avant une bannière insérée. */
+const GRID_SPLIT_MIN = 2;
+const GRID_SPLIT_MAX = 24;
 
 const DELIVERY_OPTIONS = [
   { label: "Tous", value: 99 },
@@ -62,6 +76,41 @@ function CategoryContent() {
   const catalog = useMarketplaceCatalog();
   const mockProducts = catalog.products;
 
+  /* ── Emplacements publicitaires de la catégorie ──────────────────────────────
+     La régie place ses bannières ici : « avant la grille », « ENTRE deux
+     grilles » ou « après la grille ». Cette page n'impose rien : elle lit la
+     composition enregistrée par l'administration (table `page_sections`).
+     `name` cible une catégorie précise ; s'il n'y en a pas, la composition
+     commune à toutes les catégories s'applique (voir `/api/pages/[page]`). ── */
+  const bannerState = useMarketplaceBanners();
+  const pageSections = usePageSections("category", name ?? "");
+  const sectionsBefore = pageSections.sections.filter((s) => s.settings?.slot === "before");
+  const sectionsBetween = pageSections.sections.filter((s) => s.settings?.slot === "between");
+  const sectionsAfter = pageSections.sections.filter((s) => s.settings?.slot === "after");
+
+  /**
+   * ESPACEMENT : combien de produits avant la première bannière insérée ENTRE
+   * deux grilles. C'est l'administration qui le choisit (`productsBefore`), avec
+   * 8 produits par défaut.
+   */
+  const firstBetween = sectionsBetween[0]?.settings?.productsBefore;
+  const gridSplit = Math.min(
+    GRID_SPLIT_MAX,
+    Math.max(GRID_SPLIT_MIN, Number(firstBetween) || GRID_SPLIT),
+  );
+
+  /** Éléments communs à tous les rendus de sections de cette page. */
+  const sectionProps = {
+    bannersAt: bannerState.bannersAt,
+    products: mockProducts,
+    sellers: catalog.sellers,
+    categories: [],
+    sponsoredIds: bannerState.sponsoredProductIds,
+    onAddToCart: (product) => handleAddToCart(product),
+    isDemo: catalog.isDemo,
+    categoryImages: pageSections.categoryImages,
+  };
+
   const filtered = useMemo(
     () =>
       mockProducts
@@ -100,7 +149,11 @@ function CategoryContent() {
   return (
     <MainLayout>
       {/* Sticky category bar */}
-      <CategoryBar activeCategory={catValue} useLinks />
+      <CategoryBar
+        activeCategory={catValue}
+        useLinks
+        images={pageSections.categoryImages}
+      />
 
       <div className="max-w-7xl mx-auto px-4 py-8">
         {/* Breadcrumb + header */}
@@ -124,6 +177,13 @@ function CategoryContent() {
             </p>
           </div>
         </div>
+
+        {/* ── Emplacements AVANT la grille (bannière de la catégorie) ── */}
+        {sectionsBefore.length > 0 && (
+          <div className="space-y-6 mb-6">
+            <HomeSections sections={sectionsBefore} {...sectionProps} />
+          </div>
+        )}
 
         <div className="flex flex-col lg:flex-row gap-6">
           {/* ── Filters sidebar ── */}
@@ -271,15 +331,43 @@ function CategoryContent() {
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
-                {filtered.map((p) => (
-                  <ProductCard
-                    key={p.id}
-                    product={p}
-                    onAddToCart={handleAddToCart}
-                    addedId={addedId}
-                  />
-                ))}
+              <div className="space-y-6">
+                {/* Première grille : la moitié haute des produits. */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
+                  {filtered.slice(0, gridSplit).map((p) => (
+                    <ProductCard
+                      key={p.id}
+                      product={p}
+                      onAddToCart={handleAddToCart}
+                      addedId={addedId}
+                    />
+                  ))}
+                </div>
+
+                {/* ── Emplacements ENTRE deux grilles : c'est ici que la régie
+                    place une bannière, sans jamais gêner la navigation. ── */}
+                {sectionsBetween.length > 0 && (
+                  <HomeSections sections={sectionsBetween} {...sectionProps} />
+                )}
+
+                {/* Seconde grille : le reste des produits. */}
+                {filtered.length > gridSplit && (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
+                    {filtered.slice(gridSplit).map((p) => (
+                      <ProductCard
+                        key={p.id}
+                        product={p}
+                        onAddToCart={handleAddToCart}
+                        addedId={addedId}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                {/* ── Emplacements APRÈS la grille ── */}
+                {sectionsAfter.length > 0 && (
+                  <HomeSections sections={sectionsAfter} {...sectionProps} />
+                )}
               </div>
             )}
           </div>

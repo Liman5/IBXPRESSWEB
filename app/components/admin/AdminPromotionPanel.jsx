@@ -18,6 +18,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import BannerStudio from "../banners/BannerStudio";
+import { bannerPayloads } from "../../lib/banners/adminBatch";
+import {
+  BannerPreview,
+  DisplayScale,
+  FormatPresets,
+} from "../banners/BannerFormatPicker";
 import { getAccessToken } from "../../lib/delivery/clientApi";
 import {
   BANNER_ROTATION_LABELS,
@@ -26,6 +32,20 @@ import {
   BANNER_STATUS_STYLES,
 } from "../../lib/banners/constants";
 import { buildPricingGrid, explicitPricesFromSettings } from "../../lib/banners/pricing";
+import { ratioLabel } from "../../lib/banners/formats";
+import { BANNER_PLACEMENT_LABELS } from "../../lib/pages/sectionTypes";
+
+/** Pages proposées pour un emplacement de la régie (mêmes valeurs que le SQL). */
+const PAGE_LABELS = {
+  home: "Accueil",
+  category: "Catégories",
+  product: "Fiche produit",
+  shop: "Boutique",
+  global: "Toutes les pages",
+};
+
+/** Vocabulaire commun avec la configuration des pages (« s'affiche »). */
+const SECTION_PLACEMENT_LABELS = BANNER_PLACEMENT_LABELS;
 
 function money(value) {
   return `${(Number(value) || 0).toLocaleString("fr-FR", { maximumFractionDigits: 0 })} FCFA`;
@@ -60,6 +80,12 @@ const EMPTY_BANNER = {
   imageUrl: "",
   imageKey: "",
   imageOriginalUrl: null,
+  /**
+   * Photos importées pour CETTE bannière. L'administration peut en importer
+   * plusieurs : chacune devient sa propre campagne sur le même emplacement,
+   * donc elles tournent l'une après l'autre. Le vendeur n'a qu'une photo.
+   */
+  images: [],
 };
 
 export default function AdminPromotionPanel() {
@@ -71,12 +97,13 @@ export default function AdminPromotionPanel() {
   const [campaigns, setCampaigns] = useState([]);
   const [summary, setSummary] = useState(null);
   const [placements, setPlacements] = useState([]);
+  /** Emplacements désactivés qui portent encore des campagnes payées. */
+  const [shutdownWarnings, setShutdownWarnings] = useState([]);
   const [settings, setSettings] = useState(null);
   const [ready, setReady] = useState(true);
   const [filter, setFilter] = useState("");
 
   const [bannerForm, setBannerForm] = useState(EMPTY_BANNER);
-  const [bannerPrice, setBannerPrice] = useState(0);
   const [placementForm, setPlacementForm] = useState(null);
 
   const authHeaders = useCallback(async () => {
@@ -106,6 +133,7 @@ export default function AdminPromotionPanel() {
 
       const placementsPayload = await placementsRes.json().catch(() => null);
       setPlacements(placementsPayload?.data?.placements ?? []);
+      setShutdownWarnings(placementsPayload?.data?.shutdownWarnings ?? []);
 
       const settingsPayload = await settingsRes.json().catch(() => null);
       setSettings(settingsPayload?.data?.settings ?? null);
@@ -145,6 +173,9 @@ export default function AdminPromotionPanel() {
       const payload = await response.json().catch(() => null);
       if (!response.ok || !payload?.ok) {
         setNotice({ type: "error", text: payload?.error || "Action impossible." });
+        // On RESSYNCHRONISE : l'action a échoué parce que l'état affiché était
+        // périmé (la régie a programmé ou terminé la campagne entre-temps).
+        await load();
         return;
       }
       setNotice({ type: "success", text: payload.data?.message || "Campagne mise à jour." });
@@ -152,6 +183,100 @@ export default function AdminPromotionPanel() {
     } finally {
       setBusy(false);
     }
+  }
+
+  /**
+   * SUPPRIME une campagne — ET son visuel dans le stockage.
+   *
+   * On prévient AVANT : la bannière quitte la vitrine définitivement, son
+   * visuel est retiré du stockage (sauf s'il sert encore à une autre campagne),
+   * et un montant déjà encaissé n'est PAS remboursé automatiquement.
+   */
+  async function removeCampaign(campaign) {
+    const status = BANNER_STATUS_LABELS[campaign.status] ?? campaign.status;
+    const confirmed =
+      typeof window === "undefined" ||
+      window.confirm(
+        `Supprimer définitivement cette bannière ?\n\n` +
+          `Statut : ${status}\n` +
+          `Titre : ${campaign.title}\n\n` +
+          `• Elle disparaît de la vitrine.\n` +
+          `• Son visuel est retiré du stockage (sauf s'il sert à une autre campagne).\n` +
+          `• Un montant déjà encaissé n'est PAS remboursé automatiquement.`,
+      );
+    if (!confirmed) return;
+
+    setBusy(true);
+    try {
+      const headers = await authHeaders();
+      const response = await fetch(
+        `/api/admin/banners/campaigns?id=${encodeURIComponent(campaign.id)}`,
+        { method: "DELETE", headers },
+      );
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.ok) {
+        setNotice({ type: "error", text: payload?.error || "Suppression impossible." });
+        return;
+      }
+      setNotice({ type: "success", text: payload.data?.message || "Campagne supprimée." });
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
+   * NETTOYAGE DU STOCKAGE.
+   *
+   * Un visuel de bannière est envoyé à R2 AVANT que la campagne n'existe. Si la
+   * page est fermée sans valider, le fichier reste sans référence — et facturé.
+   *
+   * On procède en deux temps : on COMPTE (dryRun), on demande confirmation, puis
+   * on supprime. Le serveur ne touche que le dossier `banners/`, jamais un
+   * fichier encore référencé, ni un fichier récent.
+   */
+  async function purgeStorage(dryRun) {
+    setBusy(true);
+    try {
+      const headers = await authHeaders();
+      const response = await fetch("/api/admin/banners/purge", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ dryRun }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.ok) {
+        setNotice({ type: "error", text: payload?.error || "Nettoyage impossible." });
+        return null;
+      }
+      const report = payload.data;
+      setNotice({
+        type: dryRun ? "info" : "success",
+        text: report?.message || "Analyse terminée.",
+      });
+      if (!dryRun) await load();
+      return report;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Compte, demande confirmation (avec un aperçu), puis supprime. */
+  async function confirmPurge() {
+    const preview = await purgeStorage(true);
+    if (!preview || preview.unused === 0) return;
+
+    const previewList = (preview.keys ?? []).slice(0, 5).map((key) => `• ${key}`).join("\n");
+    const confirmed =
+      typeof window === "undefined" ||
+      window.confirm(
+        `Supprimer ${preview.unused} visuel(s) de bannière que plus aucune campagne n'utilise ?\n\n` +
+          `${previewList}${preview.keys?.length > 5 ? "\n• …" : ""}\n\n` +
+          `Les visuels utilisés et les fichiers récents ne sont jamais touchés.`,
+      );
+    if (!confirmed) return;
+
+    await purgeStorage(false);
   }
 
   async function saveSettings(patch) {
@@ -198,43 +323,83 @@ export default function AdminPromotionPanel() {
     }
   }
 
-  /** L'administration crée sa propre bannière (offerte par défaut). */
+  /**
+   * L'administration crée ses bannières (offertes par défaut).
+   *
+   * PLUSIEURS photos = PLUSIEURS bannières : une campagne par photo, sur le
+   * MÊME emplacement. La rotation de la régie les fait ensuite défiler l'une
+   * après l'autre — chacune garde ses propres statistiques. Une seule photo =
+   * une seule campagne (comportement d'origine).
+   */
   async function createBanner() {
+    const payloads = bannerPayloads(bannerForm);
+    if (payloads.length === 0) {
+      setNotice({ type: "error", text: "Importez au moins une photo." });
+      return;
+    }
+
     setBusy(true);
     try {
       const headers = await authHeaders();
-      const response = await fetch("/api/admin/banners/campaigns", {
-        method: "PUT",
-        headers,
-        body: JSON.stringify({
-          placementCode: bannerForm.placementCode,
-          days: bannerForm.days,
-          startsAt: bannerForm.startsAt || null,
-          title: bannerForm.title,
-          subtitle: bannerForm.subtitle,
-          badge: bannerForm.badge,
-          objective: bannerForm.objective,
-          productId: bannerForm.objective === "product" ? bannerForm.productId : null,
-          targetUrl: bannerForm.objective === "url" ? bannerForm.targetUrl : null,
-          ctaType: bannerForm.ctaType,
-          imageUrl: bannerForm.imageUrl,
-          imageKey: bannerForm.imageKey,
-          price: Number(bannerPrice) || 0,
-          activate: true,
-        }),
-      });
-      const payload = await response.json().catch(() => null);
-      if (!response.ok || !payload?.ok) {
-        setNotice({
-          type: "error",
-          text: payload?.error || "Bannière refusée.",
-          details: payload?.details ?? null,
+      let created = 0;
+      let firstError = null;
+      /** Raisons EXACTES renvoyées par le serveur (jamais un refus muet). */
+      let firstDetails = null;
+
+      for (const payload of payloads) {
+        const response = await fetch("/api/admin/banners/campaigns", {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            placementCode: payload.placementCode,
+            days: payload.days,
+            startsAt: payload.startsAt || null,
+            title: payload.title,
+            subtitle: payload.subtitle,
+            badge: payload.badge,
+            // Bannière de la maison : lien libre, et FACULTATIF (le serveur
+            // l'accepte sans adresse pour les créations de l'administration).
+            objective: "url",
+            targetUrl: bannerForm.targetUrl ? bannerForm.targetUrl : null,
+            ctaType: payload.ctaType,
+            imageUrl: payload.imageUrl,
+            imageKey: payload.imageKey,
+            // Une bannière de la maison est OFFERTE : aucun montant facturé (le
+            // serveur le force de toute façon à 0).
+            price: 0,
+            activate: true,
+          }),
         });
+        const body = await response.json().catch(() => null);
+        if (!response.ok || !body?.ok) {
+          // Une photo refusée n'annule pas les autres : on continue, et on garde
+          // la RAISON exacte du premier refus pour l'afficher.
+          firstError = firstError ?? body?.error ?? "Bannière refusée.";
+          firstDetails = firstDetails ?? (Array.isArray(body?.details) ? body.details : null);
+          continue;
+        }
+        created += 1;
+        // Non réglée (solde insuffisant) : on garde la raison pour l'afficher.
+        if (body?.data?.paid === false) {
+          firstError = firstError ?? body?.data?.message ?? "Bannière non réglée.";
+        }
+      }
+
+      if (created === 0) {
+        setNotice({ type: "error", text: firstError, details: firstDetails });
         return;
       }
-      setNotice({ type: "success", text: payload.data?.message || "Bannière créée." });
+
+      setNotice({
+        type: firstError ? "error" : "success",
+        text: firstError
+          ? `${created} bannière(s) créée(s) ; une photo a été refusée : ${firstError}`
+          : payloads.length > 1
+            ? `${created} bannières créées et diffusées : elles tournent sur le même emplacement.`
+            : "Bannière créée et diffusée.",
+        details: firstDetails,
+      });
       setBannerForm({ ...EMPTY_BANNER, placementCode: bannerForm.placementCode });
-      setBannerPrice(0);
       setTab("campaigns");
       await load();
     } finally {
@@ -266,7 +431,9 @@ export default function AdminPromotionPanel() {
           className={`rounded-2xl border p-3 text-sm ${
             notice.type === "error"
               ? "bg-red-50 border-red-200 text-red-700"
-              : "bg-green-50 border-green-200 text-green-700"
+              : notice.type === "info"
+                ? "bg-blue-50 border-blue-200 text-blue-800"
+                : "bg-green-50 border-green-200 text-green-700"
           }`}
         >
           <p className="font-semibold">{notice.text}</p>
@@ -502,6 +669,20 @@ export default function AdminPromotionPanel() {
                       Terminer
                     </button>
                   )}
+
+                  {/* SUPPRESSION DÉFINITIVE (campagne + visuel dans le stockage).
+                      Disponible à tout statut : c'est l'outil de nettoyage de
+                      l'administration. Le statut est rappelé dans la confirmation,
+                      et l'absence de remboursement automatique y est écrite. */}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void removeCampaign(campaign)}
+                    title="Supprimer la campagne et retirer son visuel du stockage"
+                    className="text-xs font-bold text-gray-400 hover:text-red-600 px-2 py-1.5"
+                  >
+                    <span className="material-icons text-sm align-middle">delete</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -512,6 +693,32 @@ export default function AdminPromotionPanel() {
       {/* ── Emplacements ─────────────────────────────────────────────────── */}
       {!loading && tab === "placements" && (
         <div className="grid grid-cols-1 gap-3">
+          {/* RÈGLE EXPLICITE — emplacement désactivé.
+              Un emplacement désactivé n'est plus proposé aux vendeurs, mais les
+              campagnes DÉJÀ PAYÉES continuent jusqu'à leur terme : elles ont été
+              payées. On le dit ici, avec le nombre de campagnes concernées, pour
+              que la décision (laisser courir ou rembourser) soit consciente. */}
+          {(shutdownWarnings ?? []).length > 0 && (
+            <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-2xl px-4 py-3">
+              <p className="text-sm font-bold flex items-center gap-2">
+                <span className="material-icons text-base" aria-hidden="true">warning</span>
+                Emplacement(s) désactivé(s) avec des campagnes déjà payées
+              </p>
+              <ul className="text-xs mt-1 list-disc list-inside">
+                {shutdownWarnings.map((warning) => (
+                  <li key={warning.code}>
+                    <span className="font-semibold">{warning.label}</span> ({warning.code}) :{" "}
+                    {warning.locked} campagne(s) payée(s) non terminée(s)
+                    {warning.running > 0 ? `, dont ${warning.running} en diffusion` : ""} —
+                    elles continuent jusqu&apos;à leur terme. Aucun remboursement n&apos;est
+                    automatique : passez par « Portefeuilles &amp; registre » si vous décidez d&apos;en
+                    accorder un.
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div className="flex items-center justify-between">
             <h3 className="font-bold text-gray-900">Emplacements publicitaires</h3>
             <button
@@ -533,6 +740,10 @@ export default function AdminPromotionPanel() {
                   autoApprove: null,
                   isActive: true,
                   sortOrder: 0,
+                  // Nouveaux champs (migration 87) : où la bannière s'affiche, et
+                  // la taille d'affichage conseillée.
+                  sectionPlacement: "top",
+                  displayHeight: 200,
                 })
               }
               className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-orange-500 text-white text-sm font-bold hover:bg-orange-600"
@@ -555,8 +766,15 @@ export default function AdminPromotionPanel() {
                     )}
                   </p>
                   <p className="text-xs text-gray-500">
-                    <span className="font-mono">{placement.code}</span> · {placement.width} × {placement.height} ·
-                    capacité {placement.capacity} · priorité {placement.priority}
+                    <span className="font-mono">{placement.code}</span> · {placement.width} × {placement.height} (
+                    {ratioLabel(placement.width, placement.height)}) · capacité {placement.capacity} · priorité{" "}
+                    {placement.priority}
+                  </p>
+                  {/* OÙ la bannière achetée s'affichera réellement, et sur quelle page. */}
+                  <p className="text-xs text-gray-500">
+                    Page : <b>{PAGE_LABELS[placement.page] ?? placement.page}</b> · s&apos;affiche :{" "}
+                    <b>{SECTION_PLACEMENT_LABELS[placement.sectionPlacement] ?? "repli automatique"}</b>
+                    {placement.displayHeight ? ` · taille conseillée ${placement.displayHeight} px` : ""}
                   </p>
                   <p className="text-xs text-gray-500">
                     {BANNER_ROTATION_LABELS[placement.rotationMode] ?? placement.rotationMode} ·{" "}
@@ -618,6 +836,7 @@ export default function AdminPromotionPanel() {
                     className={INPUT_CLASS}
                   >
                     <option value="home">Accueil</option>
+                    <option value="category">Catégories</option>
                     <option value="product">Fiche produit</option>
                     <option value="shop">Boutique</option>
                     <option value="global">Toutes les pages</option>
@@ -625,22 +844,45 @@ export default function AdminPromotionPanel() {
                 </Field>
               </div>
 
+              {/* ── FORMAT : on propose des formats NOMMÉS ──────────────────────
+                  Personne ne peut deviner « 1200 × 400 ». L'administration choisit
+                  un format décrit par son usage ; les dimensions personnalisées
+                  restent possibles juste en dessous. */}
+              <div className="mt-4 rounded-xl border border-gray-100 bg-gray-50/60 p-3">
+                <p className="text-xs font-semibold text-gray-600 mb-2">
+                  Format de la bannière — choisissez, ne devinez pas
+                </p>
+                <FormatPresets
+                  width={placementForm.width}
+                  height={placementForm.height}
+                  onChange={({ width, height }) =>
+                    setPlacementForm((prev) => ({ ...prev, width, height }))
+                  }
+                />
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
-                <Field label="Largeur (px)">
-                  <input
-                    type="number"
-                    value={placementForm.width}
-                    onChange={(event) => setPlacementForm((prev) => ({ ...prev, width: event.target.value }))}
+                <Field label="Où la bannière s'affiche sur la page">
+                  <select
+                    value={placementForm.sectionPlacement ?? ""}
+                    onChange={(event) =>
+                      setPlacementForm((prev) => ({
+                        ...prev,
+                        sectionPlacement: event.target.value || null,
+                      }))
+                    }
                     className={INPUT_CLASS}
-                  />
-                </Field>
-                <Field label="Hauteur (px)">
-                  <input
-                    type="number"
-                    value={placementForm.height}
-                    onChange={(event) => setPlacementForm((prev) => ({ ...prev, height: event.target.value }))}
-                    className={INPUT_CLASS}
-                  />
+                  >
+                    <option value="">— Choisir —</option>
+                    <option value="top">Haut de page (bannière principale)</option>
+                    <option value="mid">Milieu de page (bannière intermédiaire)</option>
+                    <option value="sponsored">Produits sponsorisés</option>
+                    <option value="trending">Tendances</option>
+                    <option value="new_products">Nouveautés</option>
+                    <option value="top_categories">Top catégories</option>
+                    <option value="random_category">Rayons par catégorie</option>
+                    <option value="bottom">Bas de page</option>
+                  </select>
                 </Field>
                 <Field label="Prix / 24 h (FCFA)">
                   <input
@@ -656,6 +898,23 @@ export default function AdminPromotionPanel() {
                     placeholder="Vide = prix général"
                   />
                 </Field>
+                <Field label="Taille d'affichage conseillée">
+                  <DisplayScale
+                    maxHeight={placementForm.displayHeight ?? 200}
+                    onChange={(value) =>
+                      setPlacementForm((prev) => ({ ...prev, displayHeight: value }))
+                    }
+                  />
+                </Field>
+              </div>
+
+              {/* Aperçu WEB + MOBILE du format choisi. */}
+              <div className="mt-3">
+                <BannerPreview
+                  width={placementForm.width}
+                  height={placementForm.height}
+                  maxHeight={placementForm.displayHeight ?? 200}
+                />
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
@@ -897,6 +1156,32 @@ export default function AdminPromotionPanel() {
               </button>
             </div>
           </div>
+
+          {/* ── NETTOYAGE DU STOCKAGE ────────────────────────────────────────
+              Un visuel est envoyé au stockage AVANT que la campagne existe. Si
+              la page est fermée sans valider, le fichier reste dans R2 : ce
+              bouton le découvre et le supprime. On compte d'abord, on confirme,
+              puis on supprime. Les visuels utilisés ne sont jamais touchés. */}
+          <div className="rounded-2xl border border-gray-100 bg-white p-5">
+            <h3 className="font-bold text-gray-900 mb-1">Nettoyage du stockage</h3>
+            <p className="text-xs text-gray-500 mb-3">
+              Retire de R2 les visuels de bannière qu&apos;
+              <b>aucune campagne n&apos;utilise</b> (photos importées puis abandonnées). Seuls les
+              fichiers du dossier des bannières, sans référence et vieux de plus de 24 h, sont
+              concernés.
+            </p>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void confirmPurge()}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm font-bold ${
+                busy ? "bg-gray-300 text-white" : "bg-gray-800 text-white hover:bg-gray-900"
+              }`}
+            >
+              <span className="material-icons text-base" aria-hidden="true">cleaning_services</span>
+              {busy ? "Analyse…" : "Rechercher les visuels inutilisés"}
+            </button>
+          </div>
         </div>
       )}
 
@@ -925,43 +1210,30 @@ export default function AdminPromotionPanel() {
                   ))}
                 </select>
               </Field>
-              <Field label="Cible">
-                <select
-                  value={bannerForm.objective}
-                  onChange={(event) => setBannerForm((prev) => ({ ...prev, objective: event.target.value }))}
-                  className={INPUT_CLASS}
-                >
-                  <option value="url">Adresse libre</option>
-                  <option value="shop">Boutique</option>
-                </select>
-              </Field>
-              <Field label="Prix facturé (FCFA)" hint="0 = offerte par IBXpress">
+              {/* Une bannière de la maison n'a pas toujours de lien : l'adresse
+                  est FACULTATIVE (le serveur l'accepte vide pour l'admin).
+                  L'ancien choix « Boutique » ne pouvait pas aboutir — aucun
+                  sélecteur de boutique n'existe : il est retiré. */}
+              <Field label="Adresse à ouvrir" hint="Facultative : laissez vide pour une bannière sans lien">
                 <input
-                  type="number"
-                  value={bannerPrice}
-                  onChange={(event) => setBannerPrice(event.target.value)}
+                  type="url"
+                  value={bannerForm.targetUrl}
+                  onChange={(event) => setBannerForm((prev) => ({ ...prev, targetUrl: event.target.value }))}
                   className={INPUT_CLASS}
+                  placeholder="https://… (ou vide)"
                 />
               </Field>
+              {/* AUCUN PRIX : une bannière créée ici est une annonce IBXpress,
+                  donc OFFERTE. Laisser un champ de prix débitait le portefeuille
+                  de l'administration sans raison — le champ est retiré. */}
             </div>
-
-            {bannerForm.objective === "url" && (
-              <div className="mt-3">
-                <Field label="Adresse à ouvrir">
-                  <input
-                    type="url"
-                    value={bannerForm.targetUrl}
-                    onChange={(event) => setBannerForm((prev) => ({ ...prev, targetUrl: event.target.value }))}
-                    className={INPUT_CLASS}
-                    placeholder="https://…"
-                  />
-                </Field>
-              </div>
-            )}
 
             {bannerGrid.length > 0 && (
               <div className="mt-3">
-                <p className="text-xs font-semibold text-gray-500 mb-2">Durée (le prix affiché est indicatif)</p>
+                <p className="text-xs font-semibold text-gray-500 mb-2">
+                  Durée à programmer (aucun montant n&apos;est débité : une bannière de la maison est
+                  offerte)
+                </p>
                 <div className="flex flex-wrap gap-2">
                   {bannerGrid.map((line) => (
                     <button
@@ -981,24 +1253,38 @@ export default function AdminPromotionPanel() {
           </div>
 
           <div className="rounded-2xl border border-gray-100 bg-white p-5">
+            {/* `multiple` : RÉSERVÉ À L'ADMINISTRATION. Le vendeur (page
+                « Promouvoir ») importe une seule photo ; ici, chaque photo
+                importée devient une bannière qui tourne sur l'emplacement. */}
             <BannerStudio
+              multiple
               placement={placements.find((entry) => entry.code === bannerForm.placementCode) || null}
               value={bannerForm}
               onChange={(next) => setBannerForm((prev) => ({ ...prev, ...next }))}
             />
 
-            <div className="flex justify-end mt-5">
+            <div className="flex items-center justify-end gap-3 mt-5">
+              {bannerForm.images.length > 0 && (
+                <p className="text-xs text-gray-500 mr-auto">
+                  {bannerForm.images.length} bannière(s) seront créées — une par photo, sur le même
+                  emplacement.
+                </p>
+              )}
               <button
                 type="button"
-                disabled={busy || !bannerForm.imageUrl || bannerForm.title.trim().length < 3}
+                disabled={busy || bannerForm.images.length === 0 || bannerForm.title.trim().length < 3}
                 onClick={() => void createBanner()}
                 className={`px-7 py-3 rounded-full text-sm font-bold text-white transition-colors ${
-                  busy || !bannerForm.imageUrl || bannerForm.title.trim().length < 3
+                  busy || bannerForm.images.length === 0 || bannerForm.title.trim().length < 3
                     ? "bg-gray-300 cursor-not-allowed"
                     : "bg-orange-500 hover:bg-orange-600"
                 }`}
               >
-                {busy ? "Création…" : "Créer et diffuser la bannière"}
+                {busy
+                  ? "Création…"
+                  : bannerForm.images.length > 1
+                    ? `Créer et diffuser les ${bannerForm.images.length} bannières`
+                    : "Créer et diffuser la bannière"}
               </button>
             </div>
           </div>

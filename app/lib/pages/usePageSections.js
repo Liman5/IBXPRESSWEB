@@ -13,6 +13,7 @@ import { defaultSections } from "./sectionTypes";
 
 export function usePageSections(page = "home", ref = "") {
   const [sections, setSections] = useState(() => defaultSections(page));
+  const [categoryImages, setCategoryImages] = useState({});
   const [state, setState] = useState({ loading: true, available: true, notice: null });
   const mounted = useRef(true);
 
@@ -43,6 +44,7 @@ export function usePageSections(page = "home", ref = "") {
         available: payload?.data?.available !== false,
         notice: payload?.data?.notice ?? null,
       });
+      setCategoryImages(payload?.data?.categoryImages ?? {});
     } catch {
       if (!mounted.current) return;
       setSections(defaultSections(page));
@@ -54,7 +56,7 @@ export function usePageSections(page = "home", ref = "") {
     load();
   }, [load]);
 
-  return { sections, ...state, reload: load };
+  return { sections, categoryImages, ...state, reload: load };
 }
 
 export default usePageSections;

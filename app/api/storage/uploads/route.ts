@@ -19,9 +19,12 @@ import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../../lib/ht
 import { createServiceClient, requireDriver, requireSeller, requireUser } from "../../../lib/supabaseServer";
 import {
   STORAGE_SCOPES,
+  bucketForScope,
   getStorageStatus,
   isKnownScope,
+  objectKeyBelongsTo,
   prepareUpload,
+  removeFile,
   validateProductVideo,
   type StorageScope,
 } from "../../../lib/storage";
@@ -50,6 +53,46 @@ const DRIVER_SCOPES: StorageScope[] = [
 export async function GET(): Promise<Response> {
   // État du stockage : sert au front pour afficher ce qui manque (sans secret).
   return jsonOk({ storage: getStorageStatus() });
+}
+
+/**
+ * RETIRE un fichier qui vient d'être envoyé (avant tout enregistrement).
+ *
+ * Sert quand une photo importée est finalement écartée : sans cette route, le
+ * fichier resterait dans R2 sans que personne ne le référence — un orphelin
+ * facturé. Aucune ligne n'existe en base à ce stade : c'est donc le seul moyen
+ * de nettoyer.
+ *
+ * SÉCURITÉ : le dossier attendu est déduit de la SESSION (`banners/{userId}/…`).
+ * Chacun ne peut donc retirer que ses propres fichiers : un vendeur ne peut pas
+ * supprimer le visuel d'un autre.
+ */
+export async function DELETE(request: Request): Promise<Response> {
+  try {
+    const payload = await readJsonBody(request);
+    const scope = payload.scope;
+
+    if (!isKnownScope(scope)) return jsonError(400, "Type de fichier non géré.");
+
+    const objectKey = typeof payload.objectKey === "string" ? payload.objectKey.trim() : "";
+    if (!objectKey) return jsonError(400, "Fichier non précisé.");
+
+    const user = await requireUser(request);
+
+    if (!objectKeyBelongsTo(objectKey, { scope, resourceId: user.id })) {
+      throw new HttpError(403, "Ce fichier ne vous appartient pas.");
+    }
+
+    const removed = await removeFile({ bucket: bucketForScope(scope), objectKey });
+    if (removed === false) {
+      // Le stockage a refusé : on le dit, on ne prétend pas avoir supprimé.
+      return jsonError(503, "Le stockage a refusé la suppression. Réessayez.");
+    }
+
+    return jsonOk({ removed: true, message: "Fichier retiré du stockage." });
+  } catch (error) {
+    return handleApiError(error);
+  }
 }
 
 export async function POST(request: Request): Promise<Response> {

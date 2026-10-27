@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS public.page_sections (
   label       TEXT        NOT NULL,
   -- Nature du contenu : banniere, bloc mixte, grille de produits, categories...
   kind        TEXT        NOT NULL
-              CHECK (kind IN ('banner','promo','products','categories','shops','category_rows')),
+              CHECK (kind IN ('banner','promo','deals','products','categories','shops','category_rows')),
   -- Ordre d'affichage (croissant). L'admin le change par fleches ou glisser-deposer.
   position    INTEGER     NOT NULL DEFAULT 0,
   is_enabled  BOOLEAN     NOT NULL DEFAULT TRUE,
@@ -112,6 +112,27 @@ VALUES
 
   ('home','','bottom_banner','Banniere de bas de page','banner',10,
    '{"placement":"bottom","maxHeight":220}'::jsonb)
+ON CONFLICT (page, page_ref, section_key) DO NOTHING;
+
+-- Composition par défaut des pages CATÉGORIE et FICHE PRODUIT.
+-- C'est `settings.slot` qui rend possible « une bannière ENTRE deux grilles de
+-- produits » : 'before' (avant la grille), 'between' (entre les deux moitiés de
+-- la grille), 'after' (après la grille).
+-- `page_ref` vide = composition COMMUNE à toutes les catégories. Pour cibler une
+-- seule catégorie (ex. Électronique), insérez la même ligne avec page_ref='electronics'.
+INSERT INTO public.page_sections (page, page_ref, section_key, label, kind, position, settings)
+VALUES
+  ('category','','category_top_banner','Bannière de la catégorie','banner',1,
+   '{"placement":"top","maxHeight":260,"slot":"before"}'::jsonb),
+
+  ('category','','category_between_banner','Bannière entre les produits','banner',2,
+   '{"placement":"mid","maxHeight":220,"slot":"between"}'::jsonb),
+
+  ('category','','category_sponsored','Produits sponsorisés','products',3,
+   '{"productSource":"sponsored","productLimit":8,"layout":"row","slot":"after"}'::jsonb),
+
+  ('product','','product_banner','Bannière de la fiche produit','banner',1,
+   '{"placement":"sponsored","maxHeight":220,"slot":"after"}'::jsonb)
 ON CONFLICT (page, page_ref, section_key) DO NOTHING;
 
 -- ─── 3. Lire les sections d'une page (ordre pret pour l'affichage) ───────────

@@ -13,3 +13,5 @@ dist/
 # Journal local du serveur de developpement (cree par les scripts de diagnostic)
 web-dev.log
 *.log
+.tmp_*
+*.tmp

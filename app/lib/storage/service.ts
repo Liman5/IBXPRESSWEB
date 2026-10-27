@@ -167,12 +167,17 @@ export async function uploadFile(params: {
   };
 }
 
-/** Suppression d'un fichier (idempotente). */
+/**
+ * Suppression d'un fichier (idempotente).
+ *
+ * Renvoie `true` si l'objet n'existe plus, `false` si le stockage a refusé :
+ * l'appelant peut alors informer l'utilisateur au lieu de supposer le succès.
+ */
 export async function removeFile(file: {
   bucket: StorageBucketId | string;
   objectKey: string;
-}): Promise<void> {
-  await deleteObjectFile({ bucket: file.bucket, objectKey: file.objectKey });
+}): Promise<boolean> {
+  return deleteObjectFile({ bucket: file.bucket, objectKey: file.objectKey });
 }
 
 /** URL signée temporaire pour consulter un fichier privé. */

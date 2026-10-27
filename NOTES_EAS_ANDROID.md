@@ -50,6 +50,6 @@ dans `.env.local`, et sa présence en clair est un risque.
 ## Commandes mobile (pour mémoire)
 
 ```powershell
-cd C:\IBSpressMobile
+cd C:\IBXpressMobile
 npm start
 ```

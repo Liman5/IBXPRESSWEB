@@ -21,8 +21,53 @@ import {
   type StorageScope,
 } from "../storage";
 import { MAX_VIDEO_DURATION_SECONDS } from "../storage/validation";
+import { getObjectBody } from "../storage/r2Client";
+import {
+  detectImageSignature,
+  expectedSignatureForMime,
+} from "../storage/imageSignature";
 
 type Row = Record<string, unknown>;
+
+/**
+ * Vérifie le CONTENU RÉEL d'une image, pas seulement son type déclaré.
+ * Une URL présignée peut recevoir n'importe quels octets : on lit la signature
+ * binaire (WebP/JPEG/PNG/AVIF) avant d'enregistrer quoi que ce soit.
+ */
+async function assertImageContent(params: {
+  objectKey: string;
+  mimeType: string;
+  label: string;
+}): Promise<void> {
+  const bytes = await getObjectBody({ bucket: "public", objectKey: params.objectKey });
+
+  if (!bytes || bytes.length < 12) {
+    throw new HttpError(400, `Le contenu de ${params.label} n'est pas une image valide.`);
+  }
+
+  const expected = expectedSignatureForMime(params.mimeType);
+  if (!expected) {
+    throw new HttpError(
+      400,
+      `Type d'image non pris en charge (${params.mimeType}). Formats acceptés : WebP, JPEG, PNG, AVIF.`,
+    );
+  }
+
+  const actual = detectImageSignature(bytes);
+  if (!actual) {
+    throw new HttpError(
+      400,
+      `Le contenu réel de ${params.label} n'est pas une image reconnue (WebP, JPEG, PNG ou AVIF).`,
+    );
+  }
+
+  if (actual !== expected) {
+    throw new HttpError(
+      400,
+      `Le contenu réel de ${params.label} (${actual}) ne correspond pas au type annoncé (${params.mimeType}).`,
+    );
+  }
+}
 
 export interface ProductMediaView {
   id: string;
@@ -30,6 +75,10 @@ export interface ProductMediaView {
   mediaType: "image" | "video";
   objectKey: string;
   publicUrl: string | null;
+  /** Miniature 400 px (WebP), générée et envoyée par le navigateur du vendeur. */
+  thumbnailUrl: string | null;
+  /** Clé R2 de la miniature (suppression conjointe avec le média). */
+  thumbnailObjectKey: string | null;
   mimeType: string;
   sizeBytes: number;
   durationSeconds: number | null;
@@ -58,6 +107,9 @@ export function mapProductMediaRow(row: Row): ProductMediaView {
     mediaType: row.media_type === "video" ? "video" : "image",
     objectKey: String(row.object_key),
     publicUrl: typeof row.public_url === "string" ? row.public_url : null,
+    thumbnailUrl: typeof row.thumbnail_url === "string" ? row.thumbnail_url : null,
+    thumbnailObjectKey:
+      typeof row.thumbnail_object_key === "string" ? row.thumbnail_object_key : null,
     mimeType: String(row.mime_type),
     sizeBytes: Number(row.size_bytes ?? 0),
     durationSeconds: row.duration_seconds === null || row.duration_seconds === undefined
@@ -167,6 +219,8 @@ export async function registerProductMedia(
     productId: string;
     sellerId: string;
     objectKey: string;
+    /** Clé R2 de la miniature 400 px (facultative : anciens envois). */
+    thumbnailObjectKey?: string | null;
     mediaType: "image" | "video";
     durationSeconds?: number | null;
   },
@@ -197,6 +251,54 @@ export async function registerProductMedia(
     expectedMimeType: null,
   });
 
+  // Le type MIME ne suffit pas : on vérifie les octets d'en-tête du fichier.
+  if (params.mediaType === "image") {
+    await assertImageContent({
+      objectKey: stored.objectKey,
+      mimeType: stored.mimeType,
+      label: "l'image",
+    });
+  }
+
+  /*
+   * MINIATURE (facultative) : elle doit appartenir au MÊME produit et être un
+   * WebP réel. Le serveur relit le fichier dans R2 : il ne croit pas le client.
+   */
+  let thumbnailUrl: string | null = null;
+  let thumbnailObjectKey: string | null = null;
+
+  const requestedThumbnail =
+    typeof params.thumbnailObjectKey === "string" && params.thumbnailObjectKey.trim().length > 0
+      ? params.thumbnailObjectKey.trim()
+      : null;
+
+  if (requestedThumbnail) {
+    if (
+      !objectKeyBelongsTo(requestedThumbnail, {
+        scope: STORAGE_SCOPES.PRODUCT_IMAGE,
+        resourceId: params.productId,
+      })
+    ) {
+      throw new HttpError(400, "La miniature n'appartient pas à ce produit.");
+    }
+
+    const thumbnail = await verifyUploadedFile({
+      bucket: "public",
+      objectKey: requestedThumbnail,
+      expectedMimeType: "image/webp",
+    });
+
+    // Double contrôle : le fichier doit réellement commencer par RIFF....WEBP.
+    await assertImageContent({
+      objectKey: requestedThumbnail,
+      mimeType: "image/webp",
+      label: "la miniature",
+    });
+
+    thumbnailUrl = thumbnail.publicUrl;
+    thumbnailObjectKey = requestedThumbnail;
+  }
+
   const existing = await listProductMedia(supabase, params.productId);
   const sameType = existing.filter((media) => media.mediaType === params.mediaType);
 
@@ -222,6 +324,8 @@ export async function registerProductMedia(
       storage_bucket: stored.bucket,
       object_key: stored.objectKey,
       public_url: stored.publicUrl,
+      thumbnail_url: thumbnailUrl,
+      thumbnail_object_key: thumbnailObjectKey,
       mime_type: stored.mimeType,
       size_bytes: stored.sizeBytes,
       duration_seconds: params.mediaType === "video" ? params.durationSeconds ?? null : null,
@@ -244,10 +348,10 @@ export async function registerProductMedia(
 export async function deleteProductMedia(
   supabase: ServiceClient,
   params: { productId: string; sellerId: string; mediaId: string },
-): Promise<{ deleted: boolean }> {
+): Promise<{ deleted: boolean; fileRemoved: boolean }> {
   const { data, error } = await supabase
     .from("product_media")
-    .select("id, product_id, seller_id, object_key")
+    .select("id, product_id, seller_id, object_key, thumbnail_object_key")
     .eq("id", params.mediaId)
     .maybeSingle();
 
@@ -267,9 +371,17 @@ export async function deleteProductMedia(
 
   if (deleteError) throw new HttpError(500, `Suppression impossible : ${deleteError.message}`);
 
-  await removeFile({ bucket: "public", objectKey: String(data.object_key) });
+  // Le fichier est retiré du stockage ; si le stockage refuse, on l'annonce
+  // (`fileRemoved: false`) au lieu de laisser croire à un nettoyage complet.
+  const fileRemoved = await removeFile({ bucket: "public", objectKey: String(data.object_key) });
+
+  // La miniature est supprimée AUSSI : sinon elle resterait facturée à vie.
+  if (typeof data.thumbnail_object_key === "string" && data.thumbnail_object_key.length > 0) {
+    await removeFile({ bucket: "public", objectKey: data.thumbnail_object_key });
+  }
+
   await syncProductMediaColumns(supabase, params.productId);
-  return { deleted: true };
+  return { deleted: true, fileRemoved };
 }
 
 /**
@@ -296,6 +408,7 @@ export async function deleteProductWithMedia(
   const objectKeys = media
     .filter((item) => item.mediaType === "image" || item.mediaType === "video")
     .map((item) => item.objectKey)
+    .concat(media.map((item) => item.thumbnailObjectKey).filter((key) => Boolean(key)) as string[])
     .filter((key) => objectKeyBelongsTo(key, { scope: STORAGE_SCOPES.PRODUCT_IMAGE, resourceId: params.productId }) ||
       objectKeyBelongsTo(key, { scope: STORAGE_SCOPES.PRODUCT_VIDEO, resourceId: params.productId }));
 
@@ -327,8 +440,10 @@ export async function deleteProductWithMedia(
   let filesFailed = 0;
   for (const objectKey of objectKeys) {
     try {
-      await removeFile({ bucket: "public", objectKey });
-      filesRemoved += 1;
+      // `false` = le stockage a refusé : ce n'est pas un succès.
+      const removed = await removeFile({ bucket: "public", objectKey });
+      if (removed) filesRemoved += 1;
+      else filesFailed += 1;
     } catch (cleanupError) {
       filesFailed += 1;
       console.error(
@@ -614,8 +729,8 @@ export async function deleteAiProposal(
 
   if (belongs) {
     try {
-      await removeFile({ bucket: "public", objectKey: media.objectKey });
-      fileRemoved = true;
+      // On rapporte le RÉSULTAT réel du stockage, pas une intention.
+      fileRemoved = await removeFile({ bucket: "public", objectKey: media.objectKey });
     } catch (cleanupError) {
       console.error("[products] proposition non supprimée du stockage:", cleanupError);
     }

@@ -4,6 +4,7 @@ import "./ai-effects.css";
 // dépendance au CDN Google Fonts à l'exécution (voir le fichier pour le détail).
 import "./material-icons.css";
 import Providers from "./providers";
+import { isLiveEnabled } from "./lib/live/config";
 
 export const metadata = {
   title: "IBXPRESS – Marketplace",
@@ -21,7 +22,10 @@ export default function RootLayout({ children }) {
         <meta name="google" content="notranslate" />
       </head>
       <body>
-        <Providers>{children}</Providers>
+        {/* `LIVE_ENABLED` est lu ICI, côté serveur : le drapeau ne peut pas être
+            activé depuis le navigateur, et aucun code LiveKit n'est chargé
+            lorsque la fonctionnalité est fermée. */}
+        <Providers liveEnabled={isLiveEnabled()}>{children}</Providers>
       </body>
     </html>
   );

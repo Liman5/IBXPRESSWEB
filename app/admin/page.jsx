@@ -17,6 +17,8 @@ import AdminCasesPanel from "../components/delivery/AdminCasesPanel";
 import AdminPartnersPanel from "../components/delivery/AdminPartnersPanel";
 import AdminPickupPointsPanel from "../components/delivery/AdminPickupPointsPanel";
 import AdminTeamPanel from "../components/delivery/AdminTeamPanel";
+import AdminLivesPanel from "../components/admin/AdminLivesPanel";
+import { useLiveEnabled } from "../lib/live/featureFlag";
 
 const ADMIN_EMAILS = ["admin@ibxpress.com"];
 
@@ -50,6 +52,12 @@ const ADMIN_SECTIONS = [
   { id: "logs", icon: "history", label: "Logs d'audit" },
 ];
 
+/**
+ * Section LIVE : ajoutée au menu UNIQUEMENT si `LIVE_ENABLED` est actif.
+ * Elle réutilise le même panneau que la page dédiée `/admin/lives`.
+ */
+const LIVE_SECTION = { id: "lives", icon: "sensors", label: "Lives en direct" };
+
 const MOCK_USERS = [
   { id: "u1", name: "Ahmed Benali", email: "ahmed@example.com", role: "buyer", status: "active", joined: "2025-01-15" },
   { id: "u2", name: "TechHub Store", email: "techhub@example.com", role: "seller", status: "active", joined: "2024-12-01" },
@@ -60,6 +68,19 @@ const MOCK_USERS = [
 export default function AdminPage() {
   const { user } = useAuth() || {};
   const [section, setSection] = useState("overview");
+  /**
+   * Le drapeau vient du serveur (app/layout.jsx) : la section Lives n'est
+   * proposée que si la fonctionnalité est réellement ouverte.
+   */
+  const liveEnabled = useLiveEnabled();
+  const sellerSectionIndex = ADMIN_SECTIONS.findIndex((item) => item.id === "sellers");
+  const sections = liveEnabled
+    ? [
+        ...ADMIN_SECTIONS.slice(0, sellerSectionIndex + 1),
+        LIVE_SECTION,
+        ...ADMIN_SECTIONS.slice(sellerSectionIndex + 1),
+      ]
+    : ADMIN_SECTIONS;
   const [applications, setApplications] = useState([]);
   const [applicationsLoading, setApplicationsLoading] = useState(false);
   const [applicationsError, setApplicationsError] = useState("");
@@ -151,7 +172,7 @@ export default function AdminPage() {
           {/* Sidebar */}
           <aside className="lg:w-56 shrink-0">
             <nav className="bg-white rounded-2xl border border-gray-100 p-2 flex flex-row lg:flex-col gap-1 overflow-x-auto lg:overflow-visible">
-              {ADMIN_SECTIONS.map((s) => (
+              {sections.map((s) => (
                 <button
                   key={s.id}
                   onClick={() => setSection(s.id)}
@@ -326,6 +347,11 @@ export default function AdminPage() {
               </div>
             )}
 
+            {/* LIVES EN DIRECT – surveillance, spectateurs et coupure d'urgence.
+                La section n'apparaît dans le menu que si LIVE_ENABLED est actif ;
+                le panneau est le même que la page dédiée /admin/lives. */}
+            {section === "lives" && <AdminLivesPanel />}
+
             {/* INCIDENTS & LITIGES – §23 à §26 */}
             {section === "cases" && <AdminCasesPanel />}
 
@@ -431,7 +457,7 @@ export default function AdminPage() {
               </div>
             )}
 
-            {!['overview', 'users', 'sellers', 'drivers', 'payouts', 'cases', 'partners', 'relay', 'team', 'promotion', 'orders', 'currency', 'wallet', 'ai'].includes(section) && (
+            {!['overview', 'users', 'sellers', 'drivers', 'payouts', 'cases', 'partners', 'relay', 'team', 'promotion', 'orders', 'currency', 'wallet', 'ai', 'lives'].includes(section) && (
               <div className="flex flex-col items-center justify-center py-24 gap-4 bg-white rounded-2xl border border-gray-100">
                 <span className="material-icons text-5xl text-gray-300" aria-hidden="true">
                   {ADMIN_SECTIONS.find((s) => s.id === section)?.icon || "settings"}

@@ -1,0 +1,490 @@
+"use client";
+
+/**
+ * IBXpress – Live shopping : la SCÈNE d'un live (plein écran, portrait).
+ *
+ * Composant unique réutilisé par :
+ *   - `/live/[id]` : un live ouvert directement ;
+ *   - `/live`      : le fil vertical (on glisse d'un live à l'autre).
+ *
+ * Mise en page « type TikTok » : vidéo qui remplit un cadre PORTRAIT centré,
+ * surimpressions compactes (badges, produit carré + Acheter, chat, commentaire)
+ * pour laisser respirer l'image et voir le vendeur.
+ *
+ * CÔTÉ VENDEUR (propriétaire du live), des commandes apparaissent :
+ *   - « Produit » : recherche dans SA boutique pour mettre en avant un article ;
+ *   - dans le chat : Épingler / Supprimer / Bloquer.
+ *
+ * Aucune décision d'autorisation n'est prise ici : le rôle vient du jeton signé
+ * par le serveur, et le chat est éphémère (rien n'est écrit en base).
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+
+import FeaturedProductBar from "./FeaturedProductBar";
+import LiveChat from "./LiveChat";
+import LiveVideo from "./LiveVideo";
+import ReportLiveButton from "./ReportLiveButton";
+import { useAuth } from "../../lib/AuthContext";
+import { startPolling } from "../../lib/client/polling";
+import {
+  featureLiveProduct,
+  loadLive,
+  loadSellerProducts,
+  requestLiveToken,
+} from "../../lib/live/client";
+import { estimateDataUsageMb } from "../../lib/live/policy";
+import { useLiveRoom } from "../../lib/live/useLiveRoom";
+
+export default function LiveStage({ liveId, backHref = "/live", backLabel = "Retour aux lives" }) {
+  const { user } = useAuth() || {};
+
+  const [live, setLive] = useState(null);
+  const [product, setProduct] = useState(null);
+  const [tokenInfo, setTokenInfo] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [pageError, setPageError] = useState("");
+  const [lowData, setLowData] = useState(false);
+  const [pushedMessage, setPushedMessage] = useState(null);
+  const [deletedMessageId, setDeletedMessageId] = useState(null);
+  const [pushedPinned, setPushedPinned] = useState(null);
+  const [shareStatus, setShareStatus] = useState("");
+  const [tokenAuthRequired, setTokenAuthRequired] = useState(false);
+
+  /* Sélecteur de produit du vendeur. */
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerQuery, setPickerQuery] = useState("");
+  const [pickerBusy, setPickerBusy] = useState(false);
+  const [pickerError, setPickerError] = useState("");
+  const [sellerProducts, setSellerProducts] = useState([]);
+
+  /** Un seul essai de jeton par live : évite de marteler une route en erreur. */
+  const tokenRequestedRef = useRef("");
+
+  const refresh = useCallback(async () => {
+    if (!liveId) return;
+    const result = await loadLive(liveId);
+    if (!result.ok) {
+      setPageError(result.reason || "Ce live est introuvable.");
+      setLoading(false);
+      return;
+    }
+    setLive(result.data.live);
+    setProduct(result.data.product);
+    setPageError("");
+    setLoading(false);
+  }, [liveId]);
+
+  useEffect(() => {
+    setLoading(true);
+    // Chargement initial UNIQUE : le temps réel prend ensuite le relais.
+    void refresh();
+  }, [refresh]);
+
+  // Jeton SPECTATEUR : jamais de publication, même pour le vendeur propriétaire.
+  useEffect(() => {
+    if (!live || live.status !== "live" || tokenInfo) return;
+    if (tokenRequestedRef.current === live.id) return;
+    tokenRequestedRef.current = live.id;
+
+    let cancelled = false;
+
+    (async () => {
+      const result = await requestLiveToken(live.id, "viewer");
+      if (cancelled) return;
+      if (!result.ok) {
+        // 401 = seuil de spectateurs anonymes atteint : on propose de se connecter.
+        if (result.status === 401) {
+          setTokenAuthRequired(true);
+          setPageError("");
+          return;
+        }
+        setPageError(result.reason || "Impossible de rejoindre ce live.");
+        return;
+      }
+      setTokenInfo(result.data);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [live, tokenInfo]);
+
+  const handleEvent = useCallback(
+    (event) => {
+      if (event.type === "featured") void refresh();
+      else if (event.type === "chat") setPushedMessage(event.message);
+      else if (event.type === "chat-deleted") setDeletedMessageId(event.messageId);
+      else if (event.type === "pinned") setPushedPinned(event.message ?? null);
+      else if (event.type === "ended") void refresh();
+    },
+    [refresh],
+  );
+
+  const room = useLiveRoom({
+    liveId: tokenInfo?.live?.id ?? null,
+    token: tokenInfo?.token ?? null,
+    url: tokenInfo?.url ?? null,
+    role: "viewer",
+    identity: tokenInfo?.identity ?? null,
+    onEvent: handleEvent,
+    // La vidéo REMPLIT le cadre (recadrage centré) au lieu d'être en 16/9.
+    videoFit: "cover",
+  });
+
+  /*
+   * REPLI HTTP — SEULEMENT SI LE CANAL DE DONNÉES ÉCHOUE.
+   * Intervalle 8 s (fourchette 5–10 s) ; le reste du temps : zéro appel.
+   */
+  useEffect(() => {
+    if (!room.fallbackPolling) return;
+    const handle = startPolling(refresh, { intervalMs: 8000 });
+    return () => handle.stop();
+  }, [room.fallbackPolling, refresh]);
+
+  // Après une coupure, on resynchronise une fois dès le retour de la connexion.
+  useEffect(() => {
+    if (room.status === "connected") void refresh();
+  }, [room.status, refresh]);
+
+  const share = async () => {
+    const url = typeof window !== "undefined" ? window.location.href : "";
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: live?.title ?? "Live IBXpress", url });
+        setShareStatus("Lien partagé.");
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      setShareStatus("Lien copié.");
+    } catch {
+      setShareStatus("Copiez le lien de la page pour partager.");
+    }
+  };
+
+  /** Ouvre la liste des produits DU VENDEUR (chargée une seule fois). */
+  const openPicker = async () => {
+    setPickerOpen(true);
+    setPickerError("");
+    if (sellerProducts.length > 0) return;
+
+    setPickerBusy(true);
+    const result = await loadSellerProducts();
+    setPickerBusy(false);
+    if (!result.ok) {
+      setPickerError(result.reason || "Impossible de charger vos produits.");
+      return;
+    }
+    setSellerProducts(result.data?.products ?? []);
+  };
+
+  /** Met en avant un produit (ou le retire avec `null`). */
+  const pickProduct = async (productId) => {
+    setPickerBusy(true);
+    setPickerError("");
+    const result = await featureLiveProduct(liveId, productId);
+    setPickerBusy(false);
+    if (!result.ok) {
+      setPickerError(result.reason || "Produit non publié.");
+      return;
+    }
+    setProduct(result.data?.product ?? null);
+    setPickerOpen(false);
+  };
+
+  const filteredProducts = useMemo(() => {
+    const query = pickerQuery.trim().toLowerCase();
+    const list = sellerProducts ?? [];
+    if (!query) return list.slice(0, 60);
+    return list.filter((item) => String(item.name ?? "").toLowerCase().includes(query)).slice(0, 60);
+  }, [sellerProducts, pickerQuery]);
+
+  const ended = live ? live.status !== "live" : false;
+  const disconnected = room.status === "disconnected";
+  const isOwner = Boolean(tokenInfo?.isOwner) && !ended;
+  const initial = (live?.seller?.shopName ?? "IB").trim().charAt(0).toUpperCase() || "I";
+
+  if (loading && !live) {
+    return (
+      <div className="flex h-full w-full items-center justify-center bg-black">
+        <span className="h-9 w-9 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+      </div>
+    );
+  }
+
+  if (!live) {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-black px-6 text-center text-white">
+        <span className="material-icons text-4xl text-zinc-600">live_off</span>
+        <p className="text-sm font-bold">Live indisponible</p>
+        <p className="text-xs text-white/60">{pageError}</p>
+        <Link href="/live" className="mt-1 rounded-xl bg-orange-500 px-3 py-2 text-xs font-bold">
+          Voir les lives
+        </Link>
+      </div>
+    );
+  }
+
+  if (tokenAuthRequired) {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-black px-6 text-center text-white">
+        <span className="material-icons text-3xl text-orange-400">lock</span>
+        <p className="text-sm font-extrabold">Ce live est très suivi</p>
+        <p className="max-w-xs text-xs text-white/65">
+          Connectez-vous pour continuer à le regarder et participer au chat.
+        </p>
+        <Link href="/login" className="mt-1 rounded-xl bg-orange-500 px-3 py-2 text-xs font-bold">
+          Se connecter
+        </Link>
+      </div>
+    );
+  }
+
+  const videoStatus =
+    live.status !== "live" ? "ended" : room.status === "idle" ? "connecting" : room.status;
+  const videoError = room.error || (!tokenInfo && live.status === "live" ? pageError : null);
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-black text-white">
+      {/* Cadre PORTRAIT centré : sur ordinateur, colonnes noires de chaque côté. */}
+      <div className="relative mx-auto h-full w-full max-w-[420px] overflow-hidden bg-black">
+        <LiveVideo
+          variant="fullscreen"
+          showChrome={false}
+          title={live.title}
+          status={videoStatus}
+          error={videoError}
+          isPublisher={false}
+          remoteContainerRef={room.remoteContainerRef}
+          viewerCount={room.viewerCount}
+          audioBlocked={room.audioBlocked}
+          onResumeAudio={room.resumeAudio}
+          lowData={lowData}
+          productPhoto={product?.imageUrl ?? null}
+          onRetry={() => window.location.reload()}
+        />
+
+        {/* ── Barre haute compacte ─────────────────────────────────────── */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-1.5 bg-gradient-to-b from-black/80 to-transparent p-2">
+          <div className="pointer-events-auto flex min-w-0 items-center gap-1.5">
+            <Link
+              href={backHref}
+              aria-label={backLabel}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-black/45 backdrop-blur"
+            >
+              <span className="material-icons text-lg text-white">arrow_back</span>
+            </Link>
+
+            <span
+              className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-extrabold ${
+                ended || disconnected ? "bg-zinc-600/90" : "bg-red-600"
+              }`}
+            >
+              <span className="h-1 w-1 animate-pulse rounded-full bg-white" />
+              {ended ? "TERMINÉ" : disconnected ? "HORS LIGNE" : "EN DIRECT"}
+            </span>
+
+            <span className="flex shrink-0 items-center gap-0.5 rounded-full bg-black/45 px-2 py-0.5 text-[9px] font-semibold backdrop-blur">
+              <span className="material-icons text-[12px]">visibility</span>
+              {room.viewerCount}
+            </span>
+          </div>
+
+          <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setLowData((value) => !value)}
+              aria-pressed={lowData}
+              aria-label="Économiser ma data"
+              title={`Vidéo 360p ≈ ${estimateDataUsageMb(
+                10,
+                400,
+              )} Mo / 10 min · audio seul ≈ ${estimateDataUsageMb(10, 24)} Mo`}
+              className={`flex h-8 w-8 items-center justify-center rounded-full backdrop-blur ${
+                lowData ? "bg-orange-500 text-white" : "bg-black/45 text-white"
+              }`}
+            >
+              <span className="material-icons text-base">data_saver_on</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={share}
+              aria-label="Partager ce live"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur"
+            >
+              <span className="material-icons text-base">share</span>
+            </button>
+
+            {!ended && <ReportLiveButton liveId={live.id} variant="icon" />}
+          </div>
+        </div>
+
+        {/* Messages d'état (lien partagé, erreur). */}
+        {pageError || shareStatus ? (
+          <div className="absolute inset-x-2 top-[46px] z-30 flex flex-col gap-1">
+            {shareStatus ? (
+              <p className="rounded-lg bg-black/65 px-2 py-1 text-[10px] font-semibold text-white backdrop-blur">
+                {shareStatus}
+              </p>
+            ) : null}
+            {pageError ? (
+              <p className="rounded-lg bg-amber-500/90 px-2 py-1 text-[10px] font-semibold text-white">
+                {pageError}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* ── Bloc bas : vendeur, chat, produit carré ──────────────────── */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1.5 bg-gradient-to-t from-black/88 to-transparent px-2 pb-2 pt-10">
+          <div className="pointer-events-auto flex items-center gap-1.5">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-orange-500 text-[11px] font-extrabold">
+              {initial}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[12px] font-extrabold">{live.seller.shopName}</p>
+              <p className="line-clamp-1 text-[10px] text-white/70">{live.title}</p>
+            </div>
+
+            {isOwner ? (
+              <>
+                <button
+                  type="button"
+                  onClick={openPicker}
+                  className="flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2 py-1 text-[10px] font-bold backdrop-blur"
+                >
+                  <span className="material-icons text-[13px]">inventory_2</span>
+                  Produit
+                </button>
+                <Link
+                  href="/live/start"
+                  className="shrink-0 rounded-full bg-white/15 px-2 py-1 text-[10px] font-bold backdrop-blur"
+                >
+                  Régie
+                </Link>
+              </>
+            ) : null}
+          </div>
+
+          {ended ? (
+            <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-lg bg-white/10 px-2 py-1.5 text-[10px] font-semibold backdrop-blur">
+              <span>{live.endedReason || "Ce live est terminé."}</span>
+              <Link href="/live" className="underline">
+                Autres lives
+              </Link>
+            </div>
+          ) : null}
+
+          <div className="pointer-events-auto flex items-end gap-1.5">
+            <div className="min-w-0 flex-1">
+              <LiveChat
+                variant="overlay"
+                liveId={live.id}
+                isSeller={isOwner}
+                isAuthenticated={Boolean(user)}
+                liveStatus={live.status}
+                pushedMessage={pushedMessage}
+                deletedMessageId={deletedMessageId}
+                pushedPinned={pushedPinned}
+                fallbackPolling={room.fallbackPolling}
+              />
+            </div>
+
+            {product ? (
+              <FeaturedProductBar
+                product={product}
+                onClear={isOwner ? () => pickProduct(null) : undefined}
+              />
+            ) : null}
+          </div>
+        </div>
+
+        {/* ── Sélecteur de produit (vendeur propriétaire) ──────────────── */}
+        {pickerOpen ? (
+          <div className="absolute inset-0 z-50 flex flex-col justify-end bg-black/70 p-2">
+            <div className="max-h-[78%] overflow-hidden rounded-2xl bg-white text-zinc-900">
+              <div className="flex items-center justify-between border-b border-zinc-100 px-3 py-2">
+                <p className="text-xs font-extrabold">Présenter un produit</p>
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(false)}
+                  aria-label="Fermer"
+                  className="text-zinc-400"
+                >
+                  <span className="material-icons text-lg">close</span>
+                </button>
+              </div>
+
+              <div className="p-2">
+                <input
+                  value={pickerQuery}
+                  onChange={(event) => setPickerQuery(event.target.value)}
+                  placeholder="Rechercher dans ma boutique…"
+                  className="w-full rounded-xl border border-zinc-200 px-3 py-1.5 text-xs outline-none focus:border-orange-400"
+                />
+              </div>
+
+              {pickerError ? (
+                <p className="px-3 pb-2 text-[11px] font-semibold text-red-600">{pickerError}</p>
+              ) : null}
+
+              <ul className="max-h-[46vh] overflow-y-auto px-2 pb-2">
+                {pickerBusy && filteredProducts.length === 0 ? (
+                  <li className="py-6 text-center text-xs text-zinc-400">Chargement…</li>
+                ) : null}
+                {!pickerBusy && filteredProducts.length === 0 ? (
+                  <li className="py-6 text-center text-xs text-zinc-400">Aucun produit trouvé.</li>
+                ) : null}
+
+                {filteredProducts.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => pickProduct(item.id)}
+                      className="flex w-full items-center gap-2 rounded-xl px-1 py-1.5 text-left hover:bg-zinc-50"
+                    >
+                      <span className="h-9 w-9 shrink-0 overflow-hidden rounded-lg bg-zinc-100">
+                        {item.image_url ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={item.image_url} alt="" className="h-full w-full object-cover" />
+                        ) : null}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[11px] font-bold text-zinc-900">
+                          {item.name}
+                        </span>
+                        <span className="block text-[10px] text-zinc-500">
+                          {Number(item.price ?? 0).toLocaleString("fr-FR")} FCFA ·{" "}
+                          {item.stock ?? 0} en stock
+                        </span>
+                      </span>
+                      {product?.id === item.id ? (
+                        <span className="material-icons text-sm text-orange-500">
+                          check_circle
+                        </span>
+                      ) : null}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+
+              {product ? (
+                <div className="border-t border-zinc-100 p-2">
+                  <button
+                    type="button"
+                    onClick={() => pickProduct(null)}
+                    className="w-full rounded-xl border border-zinc-200 py-2 text-[11px] font-bold text-zinc-600"
+                  >
+                    Retirer le produit présenté
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}

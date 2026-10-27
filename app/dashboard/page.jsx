@@ -15,6 +15,7 @@ import MarketplaceBanner from "../components/marketplace/MarketplaceBanner";
 import HomeSections from "../components/marketplace/HomeSections";
 import { useMarketplaceBanners } from "../lib/products/useMarketplaceBanners";
 import { usePageSections } from "../lib/pages/usePageSections";
+import { useLiveEnabled } from "../lib/live/featureFlag";
 
 /**
  * Filtres par défaut : AUCUN filtre n'est appliqué tant que l'acheteur n'a rien
@@ -143,8 +144,10 @@ function DashboardContent() {
     .map((id) => mockProducts.find((p) => p.id === id))
     .filter(Boolean);
 
-  // Live sellers banner
-  const liveSellers = mockSellers.filter((s) => s.isLive);
+  // Live sellers banner — masquee entierement quand LIVE_ENABLED est faux :
+  // aucun lien ne doit mener vers un ecran de live ferme.
+  const liveEnabled = useLiveEnabled();
+  const liveSellers = liveEnabled ? mockSellers.filter((s) => s.isLive) : [];
 
   /* ── Bannières du marketplace (admin + campagnes vendeurs validées) ── */
   const bannerState = useMarketplaceBanners();
@@ -152,7 +155,8 @@ function DashboardContent() {
   /* ── Composition de la page : ordre, noms et emplacements viennent de la
         base (`page_sections`). L'administration peut donc réorganiser, renommer,
         désactiver ou déplacer les bannières SANS modification du code. ── */
-  const { sections } = usePageSections("home");
+  const pageSections = usePageSections("home");
+  const { sections } = pageSections;
 
   /* ── Produits SPONSORISÉS (marqués par l'administration) ── */
   const sponsored = useMemo(() => {
@@ -200,14 +204,20 @@ function DashboardContent() {
     <div className="space-y-8">
 
       {/* Bandeau discret : indique la provenance des données (jamais de faux réel) */}
-      {catalog.isDemo && (
+      {catalog.hasDemo && (
         <div className="flex flex-wrap items-center gap-2 bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-xl px-3 py-2">
           <span className="material-icons text-base" aria-hidden="true">info</span>
           <span className="font-semibold">Vitrine de démonstration</span>
           <span className="text-amber-700">
-            {catalog.error
-              ? `Catalogue réel indisponible (${catalog.error}).`
-              : "Aucun produit publié pour le moment : les articles affichés ne sont pas commandables."}
+            {catalog.isDemo
+              ? catalog.error
+                ? `Catalogue réel indisponible (${catalog.error}).`
+                : "Aucun produit publié pour le moment : les articles affichés ne sont pas commandables."
+              : `${catalog.demoCount} article(s) de démonstration complètent votre catalogue : ils portent le badge « Démo » et ne sont pas commandables.`}
+          </span>
+          <span className="text-amber-600">
+            Photos et notes réelles (fakeStoreApi) · prix convertis et remises indicatives ·
+            ils disparaissent dès que la base contient assez de produits réels.
           </span>
         </div>
       )}
@@ -215,7 +225,11 @@ function DashboardContent() {
       {/* Boutique = TOUS les produits. La barre affiche TOUTES les catégories, et
           chaque appui mène à la page de la catégorie (`/category/<slug>`), où le
           même bandeau s'ouvre avec la catégorie choisie centrée. */}
-      <CategoryBar activeCategory="All" useLinks />
+      <CategoryBar
+        activeCategory="All"
+        useLinks
+        images={pageSections.categoryImages}
+      />
       {liveSellers.length > 0 && (
         <section>
           <div className="flex items-center gap-2 mb-3">
@@ -261,6 +275,8 @@ function DashboardContent() {
         categories={topCategories}
         sponsoredIds={bannerState.sponsoredProductIds}
         onAddToCart={handleAddToCart}
+        isDemo={catalog.isDemo}
+        categoryImages={pageSections.categoryImages}
       />
 
       {/* ── Main grid + filters ── */}

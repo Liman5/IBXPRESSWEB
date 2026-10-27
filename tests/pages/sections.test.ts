@@ -17,7 +17,9 @@ import {
   defaultSections,
   moveSection,
   normalizeSections,
+  regieCodesForSection,
   sanitizeSettings,
+  sectionForPlacementCode,
   sectionHasContent,
   toggleSection,
   updateSection,
@@ -35,6 +37,7 @@ import {
 /** Forme minimale d'une section, côté test (les modules testés sont en JS). */
 type SectionRow = {
   id: string;
+  key?: string;
   label?: string;
   isEnabled?: boolean;
   position?: number;
@@ -52,6 +55,7 @@ const product = (over: Record<string, unknown>) => ({
   discount: 0,
   rating: 0,
   sold: 0,
+  stock: 10,
   category: "Electronics",
   createdAt: "2026-01-01T00:00:00.000Z",
   ...over,
@@ -157,13 +161,79 @@ test("un emplacement inconnu retombe sur l'emplacement principal", () => {
   assert.equal(sanitizeSettings("banner", { placement: "mid" }).placement, "mid");
 });
 
+test("animations et délais : bornés, avec des valeurs sûres", () => {
+  const defaults = sanitizeSettings("banner", {});
+  assert.equal(defaults.animation, "slide");
+  assert.equal(defaults.rotationMs, 6000);
+
+  assert.equal(sanitizeSettings("banner", { animation: "fade" }).animation, "fade");
+  assert.equal(sanitizeSettings("banner", { animation: "explosion" }).animation, "slide");
+  // 500 ms serait illisible : on ramène au minimum de 2 s.
+  assert.equal(sanitizeSettings("banner", { rotationMs: 500 }).rotationMs, 2000);
+  assert.equal(sanitizeSettings("banner", { rotationMs: 99999 }).rotationMs, 30000);
+});
+
+test("espacement : nombre de produits avant une section, borné", () => {
+  assert.equal(sanitizeSettings("banner", {}).productsBefore, 8);
+  assert.equal(sanitizeSettings("banner", { productsBefore: 1 }).productsBefore, 2);
+  assert.equal(sanitizeSettings("banner", { productsBefore: 100 }).productsBefore, 24);
+  assert.equal(sanitizeSettings("banner", { productsBefore: 12 }).productsBefore, 12);
+});
+
+test("LE LIEN régie → page : miroir du CASE de banner_campaigns_tick", () => {
+  // Si ce test tombe, le SQL et l'écran d'administration ne disent plus la même
+  // chose : une bannière payée pourrait être publiée dans un emplacement que
+  // la page n'affiche pas (c'était le cas avant la migration 84).
+  assert.equal(sectionForPlacementCode("HOME_HERO"), "top");
+  assert.equal(sectionForPlacementCode("HOME_SECONDARY"), "mid");
+  assert.equal(sectionForPlacementCode("PRODUCT_BANNER"), "sponsored");
+  assert.equal(sectionForPlacementCode("SHOP_BANNER"), "top");
+  // Tout emplacement inconnu finit en bas de page (règle SQL `ELSE 'bottom'`).
+  assert.equal(sectionForPlacementCode("AUTRE"), "bottom");
+
+  assert.deepEqual(regieCodesForSection("top"), ["HOME_HERO", "SHOP_BANNER", "MOBILE_HERO", "CATEGORY_BANNER"]);
+  assert.deepEqual(regieCodesForSection("mid"), ["HOME_SECONDARY", "CATEGORY_INLINE"]);
+  assert.deepEqual(regieCodesForSection("sponsored"), ["PRODUCT_BANNER"]);
+  // Les catégories ont enfin un emplacement (migration 87).
+  assert.equal(sectionForPlacementCode("CATEGORY_BANNER"), "top");
+  assert.equal(sectionForPlacementCode("CATEGORY_INLINE"), "mid");
+  assert.deepEqual(regieCodesForSection("bottom"), []);
+});
+
 test("defaultSections('home') : identifiants stables et configuration nettoyée", () => {
   const sections = defaultSections("home") as SectionRow[];
   assert.equal(sections.length, DEFAULT_HOME_SECTIONS.length);
   assert.equal(sections[0].id, "default-main_banner");
   assert.equal(sections[0].settings?.placement, "top");
-  // Aucune section par défaut sur une page qui n'en a pas encore.
-  assert.deepEqual(defaultSections("category"), []);
+});
+
+test("pages catégorie et fiche produit : composition par défaut et points d'insertion", () => {
+  const category = defaultSections("category") as SectionRow[];
+  assert.deepEqual(
+    category.map((section) => section.key),
+    ["category_top_banner", "category_between_banner", "category_sponsored"],
+  );
+  // Deux bannières et un rayon : avant la grille, ENTRE deux grilles, après.
+  assert.equal(category[0].settings?.slot, "before");
+  assert.equal(category[1].settings?.slot, "between");
+  assert.equal(category[2].settings?.slot, "after");
+
+  const product = defaultSections("product") as SectionRow[];
+  assert.equal(product.length, 1);
+  assert.equal(product[0].key, "product_banner");
+
+  // Boutique vendeur : une bannière au-dessus des produits, une promotion après.
+  const shop = defaultSections("shop") as SectionRow[];
+  assert.deepEqual(
+    shop.map((section) => section.key),
+    ["shop_top_banner", "shop_deals"],
+  );
+  assert.equal(shop[0].settings?.slot, "before");
+  assert.equal(shop[1].settings?.slot, "after");
+  assert.equal(shop[1].kind, "deals");
+
+  // Une page encore non prévue ne reçoit aucune section (jamais de contenu inventé).
+  assert.deepEqual(defaultSections("vendors"), []);
 });
 
 /* ──────────────────────────── Remises réelles ────────────────────────────── */
@@ -245,6 +315,35 @@ test("source « manual » : l'ordre choisi est respecté, un identifiant inconnu
   assert.deepEqual(
     items.map((item) => item.id),
     ["c", "a"],
+  );
+});
+
+test("source « auto » : chaque critère filtre réellement", () => {
+  const ids = (settings: Record<string, unknown>) =>
+    (pickProducts(sectionOf(settings), catalog) as IdRow[]).map((item) => item.id);
+
+  // Aucun critère : aucune restriction (les 3 produits restent éligibles).
+  assert.equal(ids({ productSource: "auto" }).length, 3);
+
+  // Note minimale : seul « b » (5) et « c » (4) passent avec 4.
+  assert.deepEqual(ids({ productSource: "auto", criteria: { minRating: 4 } }), ["b", "c"]);
+
+  // Remise minimale : les deux produits à remise passent, du plus vendu au moins vendu.
+  assert.deepEqual(ids({ productSource: "auto", criteria: { minDiscount: 10 } }), ["b", "c"]);
+
+  // Prix plafond : seul « c » (500) passe sous 600.
+  assert.deepEqual(ids({ productSource: "auto", criteria: { maxPrice: 600 } }), ["c"]);
+});
+
+test("source « auto » : un produit hors stock est écarté, sauf si on le demande", () => {
+  const outOfStock = [product({ id: "x", stock: 0, sold: 1 })];
+  assert.deepEqual(pickProducts(sectionOf({ productSource: "auto" }), outOfStock), []);
+  assert.deepEqual(
+    (pickProducts(
+      sectionOf({ productSource: "auto", criteria: { onlyInStock: false } }),
+      outOfStock,
+    ) as IdRow[]).map((item) => item.id),
+    ["x"],
   );
 });
 

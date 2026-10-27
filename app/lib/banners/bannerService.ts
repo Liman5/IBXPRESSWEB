@@ -8,8 +8,10 @@
  */
 
 import { HttpError } from "../http";
-import { BANNER_CURRENCY, BANNER_DEFAULTS } from "./constants";
+import { bucketForScope, removeFile } from "../storage/service";
+import { BANNER_CURRENCY, BANNER_DEFAULTS, BANNER_STATUS_LABELS } from "./constants";
 import { roundMoney, selectPaymentWallet } from "./pricing";
+import { productDiscountPercent, resolveCampaignBadge } from "./validation";
 
 export interface ServiceClient {
   from: (table: string) => any;
@@ -34,6 +36,10 @@ const optStr = (value: unknown): string | null => {
 };
 
 const str = (value: unknown, fallback = ""): string => optStr(value) ?? fallback;
+
+/** Identifiant UUID valide ? (une requête mal formée ne doit pas partir en base.) */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const uuid = (value: unknown): boolean => typeof value === "string" && UUID_RE.test(value);
 
 const bool = (value: unknown, fallback = false): boolean => {
   if (typeof value === "boolean") return value;
@@ -198,6 +204,10 @@ export interface PlacementView {
   autoApprove: boolean | null;
   isActive: boolean;
   sortOrder: number;
+  /** Emplacement de PAGE où les campagnes achetées s'affichent (migration 87). */
+  sectionPlacement: string | null;
+  /** Hauteur d'affichage conseillée (px), utilisée par défaut par les pages. */
+  displayHeight: number | null;
 }
 
 export function mapPlacementRow(row: Row): PlacementView {
@@ -217,6 +227,12 @@ export function mapPlacementRow(row: Row): PlacementView {
     autoApprove: row.auto_approve === null || row.auto_approve === undefined ? null : bool(row.auto_approve),
     isActive: bool(row.is_active, true),
     sortOrder: int(row.sort_order, 0),
+    /** Emplacement de PAGE où les campagnes achetées s'affichent (migration 87). */
+    sectionPlacement: optStr(row.section_placement),
+    /** Hauteur d'affichage conseillée (px), utilisée par défaut par les pages. */
+    displayHeight: row.display_height === null || row.display_height === undefined
+      ? null
+      : int(row.display_height, 200),
   };
 }
 
@@ -282,7 +298,10 @@ export async function savePlacement(
     code,
     label: label.slice(0, 120),
     description: optStr(input.description),
-    page: ["home", "product", "shop", "global"].includes(str(input.page)) ? str(input.page) : "home",
+    // Le type de section accepte aussi la page « category » (migration 87).
+    page: ["home", "category", "product", "shop", "global"].includes(str(input.page))
+      ? str(input.page)
+      : "home",
     width,
     height,
     price_24h: optNum(input.price24h),
@@ -296,6 +315,21 @@ export async function savePlacement(
     auto_approve: typeof input.autoApprove === "boolean" ? input.autoApprove : null,
     is_active: input.isActive !== false,
     sort_order: int(input.sortOrder, 0),
+    /*
+     * OÙ les campagnes achetées sur cet emplacement s'affichent (top, mid,
+     * sponsored, bottom…). Sans cette colonne, le lien était figé dans le code
+     * SQL : une bannière de catégorie ne pouvait pas être publiée ailleurs.
+     */
+    section_placement: ["top", "sponsored", "trending", "new_products", "top_categories", "mid", "random_category", "bottom"].includes(
+      str(input.sectionPlacement),
+    )
+      ? str(input.sectionPlacement)
+      : null,
+    /** Hauteur d'affichage conseillée (px) : sert de valeur par défaut aux pages. */
+    display_height:
+      input.displayHeight === null || input.displayHeight === undefined || input.displayHeight === ""
+        ? null
+        : Math.min(520, Math.max(120, int(input.displayHeight, 200))),
   };
 
   const { data, error } = await supabase
@@ -538,6 +572,30 @@ export interface CreateCampaignParams {
   forcedPrice?: number | null;
 }
 
+/**
+ * Remise réelle du produit visé par une campagne (0 si la campagne ne vise pas un
+ * produit, ou si ce produit n'a pas de prix barré supérieur à son prix).
+ */
+async function productDiscountFor(
+  supabase: ServiceClient,
+  objective: unknown,
+  productId: unknown,
+): Promise<number> {
+  if (String(objective ?? "") !== "product") return 0;
+  const id = typeof productId === "string" ? productId : "";
+  if (!id) return 0;
+
+  const { data } = await supabase
+    .from("products")
+    .select("price, old_price")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (!data) return 0;
+  const row = data as Row;
+  return productDiscountPercent(row.price, row.old_price);
+}
+
 /** Crée la campagne en attente de paiement. Aucun argent ne bouge ici. */
 export async function createCampaign(
   supabase: ServiceClient,
@@ -551,6 +609,17 @@ export async function createCampaign(
     : await priceForCampaign(supabase, String(value.placementCode), int(value.days, 1));
 
   const idempotencyKey = `BANNER-${crypto.randomUUID()}`;
+
+  /*
+   * PROMOTION DYNAMIQUE (autorité serveur) : quand la campagne vise un PRODUIT,
+   * la pastille affichée est celle de la REMISE RÉELLE de ce produit, calculée
+   * sur ses deux prix. Un vendeur ne peut donc pas annoncer « -30 % » sur un
+   * article vendu plein tarif, et la bannière suit automatiquement le prix.
+   */
+  const badge = resolveCampaignBadge(
+    value.badge,
+    await productDiscountFor(supabase, value.objective, value.productId),
+  );
 
   const { data, error } = await supabase
     .from("banner_campaigns")
@@ -567,7 +636,7 @@ export async function createCampaign(
       cta_type: value.ctaType,
       title: value.title,
       subtitle: value.subtitle,
-      badge: value.badge,
+      badge,
       image_url: value.imageUrl,
       image_original_url: value.imageOriginalUrl,
       image_key: value.imageKey,
@@ -783,9 +852,27 @@ export async function applyCampaignAction(
     }
   }
 
+  const target = ACTION_TARGET[action];
+
+  /*
+   * ACTION DÉJÀ SATISFAITE.
+   *
+   * La liste affichée peut dater de quelques secondes, et l'horloge de la régie
+   * a pu programmer ou terminer la campagne entre-temps. Renvoyer une erreur
+   * pour un état DÉJÀ atteint était déroutant : on confirme simplement l'état.
+   */
+  if (status === target) {
+    const already = await getCampaign(supabase, campaignId);
+    if (already) return already;
+  }
+
   const allowedFrom = ACTION_ALLOWED_FROM[action] ?? [];
   if (!allowedFrom.includes(status)) {
-    throw new HttpError(400, "Cette action n'est pas possible dans l'état actuel de la campagne.");
+    // Le message dit l'ÉTAT RÉEL : l'administrateur comprend au lieu de subir.
+    throw new HttpError(
+      400,
+      `Action impossible : la campagne est « ${BANNER_STATUS_LABELS[status] ?? status} ». Rechargez la liste — son état a changé depuis l'affichage.`,
+    );
   }
 
   const patch: Row = { status: ACTION_TARGET[action] };
@@ -806,7 +893,111 @@ export async function applyCampaignAction(
   return campaign;
 }
 
-/* ─────────────────────────── 7. Statistiques & suivi ─────────────────────── */
+/* ───────────────── 7. Suppression d'une campagne (avec son visuel) ─────────── */
+
+/** Dossier des visuels de bannière : seuls ces fichiers nous appartiennent. */
+const BANNER_KEY_PREFIX = "banners/";
+
+export interface DeleteCampaignResult {
+  status: string;
+  imageKey: string | null;
+  /** Le visuel a-t-il réellement été retiré du stockage ? */
+  imageRemoved: boolean;
+  /** Pourquoi le visuel n'a PAS été retiré (partagé, hors dossier, panne R2). */
+  imageNote: string | null;
+}
+
+/**
+ * SUPPRIME une campagne — ET son visuel dans le stockage R2.
+ *
+ * POURQUOI CE N'EST PAS UNE SIMPLE LIGNE SUPPRIMÉE
+ *   Le visuel vit dans le stockage, pas dans la base : supprimer la campagne
+ *   sans supprimer le fichier laissait un orphelin facturé au gigaoctet. On
+ *   retire donc AUSSI l'objet — mais SEULEMENT si :
+ *     * la clé appartient au dossier `banners/` (jamais un fichier de produit,
+ *       de boutique ou de conversation) ;
+ *     * aucune AUTRE campagne n'utilise le même visuel (un lot importé partage
+ *       la même clé : on ne casse pas les autres bannières).
+ *
+ * La base fait le reste :
+ *   * `marketplace_banners` et `banner_campaign_events` suivent la campagne
+ *     (ON DELETE CASCADE) ;
+ *   * `ledger_transactions` CONSERVE sa trace (ON DELETE SET NULL) : l'argent
+ *     qui a réellement circulé reste comptabilisé.
+ *
+ * Une panne du stockage ne fait PAS échouer la suppression : la campagne est
+ * bien retirée, et le rapport dit précisément ce qui reste éventuellement à
+ * nettoyer.
+ */
+export async function deleteCampaign(
+  supabase: ServiceClient,
+  campaignId: string,
+  /**
+   * Injectable pour les tests : par défaut, le stockage R2 réel.
+   * `false` = le stockage a refusé (on ne prétend pas que c'est supprimé).
+   */
+  removeObject: (file: { bucket: string; objectKey: string }) => Promise<boolean | void> = removeFile,
+): Promise<DeleteCampaignResult> {
+  if (!uuid(campaignId)) throw new HttpError(400, "Campagne non précisée.");
+
+  const { data, error } = await supabase
+    .from("banner_campaigns")
+    .select("id, status, image_key")
+    .eq("id", campaignId)
+    .maybeSingle();
+
+  if (error) throw new HttpError(500, `Campagne illisible : ${error.message}`);
+  if (!data) throw new HttpError(404, "Campagne introuvable.");
+
+  const row = data as Row;
+  const status = str(row.status, "unknown");
+  const imageKey = optStr(row.image_key);
+
+  const removed = await supabase.from("banner_campaigns").delete().eq("id", campaignId);
+  if (removed.error) throw new HttpError(500, `Suppression impossible : ${removed.error.message}`);
+
+  let imageRemoved = false;
+  let imageNote: string | null = null;
+
+  if (!imageKey) {
+    imageNote = "Aucun visuel enregistré pour cette campagne.";
+  } else if (!imageKey.startsWith(BANNER_KEY_PREFIX)) {
+    // Sécurité : on ne supprime JAMAIS un fichier hors du dossier des bannières.
+    imageNote = "Visuel hors du dossier « banners/ » : conservé par précaution.";
+  } else {
+    const { count, error: countError } = await supabase
+      .from("banner_campaigns")
+      .select("id", { count: "exact", head: true })
+      .eq("image_key", imageKey);
+
+    if (countError) {
+      imageNote = `Visuel non vérifié (${countError.message}) : conservé.`;
+    } else if (Number(count) > 0) {
+      imageNote = "Visuel partagé avec une autre campagne : conservé.";
+    } else {
+      try {
+        const outcome = await removeObject({
+          bucket: bucketForScope("banner_image"),
+          objectKey: imageKey,
+        });
+        // `false` = le stockage a refusé : on ne prétend pas que c'est supprimé.
+        if (outcome === false) {
+          imageNote = "Visuel non supprimé : le stockage a refusé l'opération.";
+        } else {
+          imageRemoved = true;
+        }
+      } catch (storageError) {
+        imageNote = `Visuel non supprimé du stockage : ${
+          (storageError as { message?: string })?.message ?? "erreur inconnue"
+        }`;
+      }
+    }
+  }
+
+  return { status, imageKey: imageKey ?? null, imageRemoved, imageNote };
+}
+
+/* ─────────────────────────── 8. Statistiques & suivi ─────────────────────── */
 
 export interface CampaignStats {
   impressions: number;
@@ -980,3 +1171,70 @@ export async function loadServingBanners(
     sellerName: row.seller_id ? names.get(String(row.seller_id)) ?? null : null,
   }));
 }
+
+/* ─────────────── 10. Emplacement désactivé : RÈGLE EXPLICITE ──────────────── */
+
+/**
+ * RÈGLE MÉTIER — que se passe-t-il quand l'administration désactive un
+ * emplacement publicitaire ?
+ *
+ *   1. Il n'est PLUS PROPOSÉ aux nouvelles campagnes : la vitrine vendeur lit les
+ *      emplacements avec `onlyActive: true` (`/api/banners/catalog`). Un vendeur
+ *      ne peut donc pas acheter un emplacement retiré.
+ *   2. Les campagnes DÉJÀ PAYÉES ne sont ni supprimées ni remboursées
+ *      silencieusement : elles ont été payées, elles continuent donc d'être
+ *      diffusées jusqu'à leur terme (`banner_campaigns_tick` ne regarde pas
+ *      `is_active`).
+ *   3. L'administration est PRÉVENUE du nombre de campagnes concernées : c'est
+ *      cette fonction qui le lui dit. Libre à elle de rembourser (ajustement de
+ *      portefeuille, menu « Portefeuilles & registre ») ou de laisser courir.
+ *
+ * Aucune décision financière n'est prise ici : on informe, on n'agit pas.
+ */
+export const PAID_STATUSES = ["paid", "pending_review", "scheduled", "active", "paused"] as const;
+
+export interface ShutdownWarning {
+  code: string;
+  label: string;
+  /** Campagnes payées non terminées sur cet emplacement désactivé. */
+  locked: number;
+  /** Dont celles actuellement en diffusion. */
+  running: number;
+}
+
+/** Emplacements désactivés qui portent encore des campagnes payées. */
+export async function placementShutdownReport(
+  supabase: ServiceClient,
+): Promise<ShutdownWarning[]> {
+  const [placementsRes, campaignsRes] = await Promise.all([
+    supabase.from("banner_placements").select("code, label, is_active").eq("is_active", false),
+    supabase.from("banner_campaigns").select("placement_code, status").in("status", PAID_STATUSES),
+  ]);
+
+  // Migration 82 absente : il n'y a rien à signaler (et rien à casser).
+  if (placementsRes.error || campaignsRes.error) return [];
+
+  const counts = new Map<string, { locked: number; running: number }>();
+  for (const row of (campaignsRes.data ?? []) as Row[]) {
+    const code = String(row.placement_code ?? "");
+    if (!code) continue;
+    const entry = counts.get(code) ?? { locked: 0, running: 0 };
+    entry.locked += 1;
+    if (String(row.status ?? "") === "active") entry.running += 1;
+    counts.set(code, entry);
+  }
+
+  return ((placementsRes.data ?? []) as Row[])
+    .map((row) => {
+      const code = String(row.code ?? "");
+      const entry = counts.get(code);
+      return {
+        code,
+        label: str(row.label, code),
+        locked: entry?.locked ?? 0,
+        running: entry?.running ?? 0,
+      };
+    })
+    .filter((warning) => warning.locked > 0);
+}
+

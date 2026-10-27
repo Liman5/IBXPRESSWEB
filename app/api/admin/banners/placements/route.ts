@@ -15,6 +15,7 @@ import {
   loadPlacements,
   loadSettings,
   placementOccupancy,
+  placementShutdownReport,
   runTick,
   savePlacement,
 } from "../../../../lib/banners/bannerService";
@@ -53,7 +54,11 @@ export async function GET(request: Request): Promise<Response> {
       }),
     );
 
-    return jsonOk({ placements: enriched, currency: settings.currency });
+    // Règle explicite : les campagnes DÉJÀ PAYÉES sur un emplacement désactivé
+    // continuent jusqu'à leur terme ; l'administration en est prévenue ici.
+    const shutdownWarnings = await placementShutdownReport(supabase);
+
+    return jsonOk({ placements: enriched, currency: settings.currency, shutdownWarnings });
   } catch (error) {
     return handleApiError(error);
   }

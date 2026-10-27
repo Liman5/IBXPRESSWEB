@@ -52,16 +52,25 @@ export const CATEGORY_IMAGES = {
 
 /**
  * Image d'une catégorie.
+ * Priorité : image ENREGISTRÉE par l'administration (base de données) → image
+ * présente sur l'objet catégorie → maquette de test → aucune image (l'icône
+ * `material-icons` reste alors affichée).
+ *
  * @param {{slug?: string, imageUrl?: string|null}} category
+ * @param {string|null} providedUrl visuel définitif transmis par l'API
  * @returns {string|null} null quand aucune image n'est disponible.
  */
-export function categoryImage(category) {
+export function categoryImage(category, providedUrl = null) {
+  // 1. Le visuel définitif (table `category_media`) gagne toujours.
+  if (typeof providedUrl === "string" && providedUrl.trim()) {
+    return providedUrl.trim();
+  }
   if (!category) return null;
-  // 1. Une image réellement enregistrée (base de données) gagne toujours.
+  // 2. Une image portée par l'objet catégorie lui-même.
   if (typeof category.imageUrl === "string" && category.imageUrl.trim()) {
     return category.imageUrl.trim();
   }
-  // 2. Sinon, la maquette de test.
+  // 3. Sinon, la maquette de test.
   const slug = typeof category.slug === "string" ? category.slug : "";
   return CATEGORY_IMAGES[slug] ?? null;
 }

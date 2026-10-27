@@ -20,6 +20,14 @@ function mediaUrl(item) {
   return item?.public_url ?? item?.publicUrl ?? null;
 }
 
+/**
+ * Les grilles affichent la MINIATURE 400 px quand elle existe (migration 92) :
+ * économie de données pour les acheteurs en 3G, et aperçu plus rapide.
+ */
+function thumbUrl(item) {
+  return item?.thumbnail_url ?? item?.thumbnailUrl ?? mediaUrl(item);
+}
+
 export default function ProductMediaManager({ product, refreshKey = 0 }) {
   const productId = product?.id ?? null;
   const [media, setMedia] = useState([]);
@@ -97,7 +105,7 @@ export default function ProductMediaManager({ product, refreshKey = 0 }) {
             <div key={item.id} className="relative group">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={mediaUrl(item) || ""}
+                src={thumbUrl(item) || ""}
                 alt="image produit"
                 className="h-20 w-full rounded-xl object-cover border border-gray-100 bg-white"
               />
@@ -152,7 +160,7 @@ export default function ProductMediaManager({ product, refreshKey = 0 }) {
           accept="image/*"
           compact
           label={images.length === 0 ? "Ajouter une image" : "Ajouter une autre image"}
-          hint="JPEG, PNG, WEBP ou GIF — 5 Mo maximum, 8 images par produit."
+          hint="JPEG, PNG, WEBP ou AVIF — 5 Mo maximum. Compression automatique en WebP 1600 px (≈300 Ko) + miniature 400 px. 8 images par produit."
           onUploaded={(result) => setMedia(result.mediaList ?? media)}
         />
         <MediaUploader

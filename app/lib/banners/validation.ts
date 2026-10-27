@@ -24,11 +24,58 @@ export interface PlacementOption {
   height?: number;
 }
 
+/**
+ * Remise RÉELLE d'un produit, en pourcentage entier (0 = aucune remise).
+ *
+ * Un seul endroit décide de ce qui s'affiche sur une bannière : les DEUX prix
+ * enregistrés. Un prix barré absent ou inférieur au prix ne produit donc jamais
+ * de « remise » — aucune promotion publicitaire inventée.
+ */
+export function productDiscountPercent(price: unknown, originalPrice: unknown): number {
+  const current = Number(price);
+  const original = Number(originalPrice);
+  if (!Number.isFinite(current) || !Number.isFinite(original)) return 0;
+  if (original <= 0 || original <= current) return 0;
+  return Math.round((1 - current / original) * 100);
+}
+
+/** Un texte contient-il un pourcentage (donc une remise affichée) ? */
+export function mentionsPercent(value: string | null | undefined): boolean {
+  return typeof value === "string" && /\d\s*%/.test(value);
+}
+
+/**
+ * Pastille de la bannière : AUTORITÉ AU SERVEUR.
+ *
+ *   * une remise réelle existe → la pastille devient « -X % », calculée sur les
+ *     prix du produit. Le vendeur ne peut pas annoncer une remise plus forte ;
+ *   * aucune remise réelle → la pastille du vendeur est conservée SEULEMENT si
+ *     elle n'annonce aucun pourcentage. Un « -20 % » sans prix barré réel est
+ *     refusé : c'est exactement ce qui rend une promotion mensongère.
+ */
+export function resolveCampaignBadge(
+  badge: unknown,
+  discountPercent: number,
+): string | null {
+  const requested = text(badge, 20);
+
+  if (discountPercent > 0) return `-${discountPercent} %`;
+  if (requested && mentionsPercent(requested)) return null;
+  return requested;
+}
+
+
 export interface ValidationSettings {
   max_days?: number;
   maxDays?: number;
   allow_future_booking?: boolean;
   allowFutureBooking?: boolean;
+  /**
+   * Une bannière de la MAISON (créée par IBXpress) n'a pas toujours de lien :
+   * elle peut annoncer une opération sans adresse de destination. Dans ce cas
+   * une cible manquante n'est pas une erreur.
+   */
+  allowMissingTarget?: boolean;
 }
 
 export interface CampaignInputValue {
@@ -123,13 +170,17 @@ export function validateBannerCampaignInput(
   const shopId = text(body.shopId, 40);
   const targetUrl = text(body.targetUrl, 500);
 
-  if (objective === "product" && !UUID_RE.test(productId ?? "")) {
+  // Une bannière de la maison peut n'avoir AUCUNE cible : on n'exige donc pas
+  // d'adresse (ni de produit, ni de boutique) quand `allowMissingTarget` est vrai.
+  const allowMissingTarget = settings?.allowMissingTarget === true;
+
+  if (!allowMissingTarget && objective === "product" && !UUID_RE.test(productId ?? "")) {
     errors.push("Sélectionnez le produit à promouvoir.");
   }
-  if (objective === "shop" && !UUID_RE.test(shopId ?? "")) {
+  if (!allowMissingTarget && objective === "shop" && !UUID_RE.test(shopId ?? "")) {
     errors.push("Sélectionnez la boutique à promouvoir.");
   }
-  if (objective === "url" && !HTTP_RE.test(targetUrl ?? "")) {
+  if (!allowMissingTarget && objective === "url" && !HTTP_RE.test(targetUrl ?? "")) {
     errors.push("Indiquez une adresse complète commençant par http:// ou https://.");
   }
 

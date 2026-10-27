@@ -6,6 +6,7 @@ import Link from "next/link";
 import StarRating from "../../../components/marketplace/StarRating";
 import ProductHighlight from "../../../components/marketplace/ProductHighlight";
 import ProductCard from "../../../components/marketplace/ProductCard";
+import HomeSections from "../../../components/marketplace/HomeSections";
 import EmptyState from "../../../components/marketplace/EmptyState";
 import ChatModal from "../../../components/marketplace/ChatModal";
 import ProductReviews from "../../../components/marketplace/ProductReviews";
@@ -15,6 +16,8 @@ import PaymentBadges from "../../../components/marketplace/PaymentBadges";
 import DynamicBadges from "../../../components/marketplace/DynamicBadges";
 import { useAuth } from "../../../lib/AuthContext";
 import { useMarketplaceCatalog } from "../../../lib/products/useMarketplaceCatalog";
+import { useMarketplaceBanners } from "../../../lib/products/useMarketplaceBanners";
+import { usePageSections } from "../../../lib/pages/usePageSections";
 import { useDisplayCurrency } from "../../../lib/useDisplayCurrency";
 import { countryName } from "../../../lib/countryNames";
 import { formatNumber } from "../../../lib/formatNumber";
@@ -51,6 +54,14 @@ export default function ProductDetailPage() {
     [catalog.products, id]
   );
   const seller = product ? catalog.sellerOf(product.sellerId) : null;
+
+  /* ── Emplacement publicitaire de la FICHE PRODUIT ────────────────────────────
+     Volontairement discret et placé APRÈS toutes les informations d'achat : une
+     fiche produit ne doit jamais gêner l'achat. La composition vient de
+     l'administration (`page_sections`, page « product »), avec un ciblage
+     possible sur ce produit précis (`id`). ── */
+  const bannerState = useMarketplaceBanners();
+  const pageSections = usePageSections("product", id ?? "");
   const similar = useMemo(
     () =>
       product
@@ -729,6 +740,20 @@ export default function ProductDetailPage() {
       )}
 
       {/* ── PRODUITS RECOMMANDÉS : placés APRÈS toutes les autres informations ── */}
+      {/* ── Emplacement publicitaire de la fiche produit (après l'achat) ── */}
+      {pageSections.sections.length > 0 && (
+        <HomeSections
+          sections={pageSections.sections}
+          bannersAt={bannerState.bannersAt}
+          products={catalog.products}
+          sellers={catalog.sellers}
+          categories={[]}
+          sponsoredIds={bannerState.sponsoredProductIds}
+          isDemo={catalog.isDemo}
+          categoryImages={pageSections.categoryImages}
+        />
+      )}
+
       {similar.length > 0 && (
         <section>
           <div className="flex items-center gap-2 mb-4">

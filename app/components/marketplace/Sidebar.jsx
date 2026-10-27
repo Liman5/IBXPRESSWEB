@@ -3,6 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "../../lib/AuthContext";
 import { useChatUnread } from "../../lib/chat/useChat";
+import { useLiveEnabled } from "../../lib/live/featureFlag";
 
 /**
  * IBXpress — navigation latérale UNIQUE du site, et du tiroir mobile.
@@ -37,6 +38,7 @@ const NO_SIDEBAR_PREFIX = [
 
 const MAIN_ITEMS = [
   { href: "/dashboard", icon: "storefront", label: "Boutique" },
+  { href: "/live", icon: "live_tv", label: "Lives" },
   { href: "/category/all", icon: "category", label: "Catégories" },
   { href: "/cart", icon: "shopping_cart", label: "Mon panier" },
   { href: "/my-orders", icon: "receipt_long", label: "Mes commandes" },
@@ -89,6 +91,15 @@ function Item({ item, pathname, unread, onNavigate }) {
       <Link
         href={item.href}
         onClick={onNavigate}
+        /*
+         * PAS de préchargement : la colonne se re-rend en continu (l'idée de
+         * recherche de la barre du haut change toutes les 2,6 s) et Next.js
+         * relançait alors le préchargement de CHAQUE lien à chaque rendu — des
+         * centaines de rendus de page inutiles côté serveur (journal de
+         * développement : `/addresses` redemandé en boucle). Le clic reste
+         * instantané : la page est déjà en cache après une première visite.
+         */
+        prefetch={false}
         aria-current={active ? "page" : undefined}
         className={`group flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
           active
@@ -124,6 +135,15 @@ export default function Sidebar({ variant = "fixed", topPx = 64, onNavigate }) {
   const pathname = usePathname() || "";
   const { user, logout } = useAuth() || {};
   const unread = useChatUnread(Boolean(user));
+  /**
+   * LIVE_ENABLED=false : l'entree « Lives » disparait totalement du menu.
+   * Le drapeau vient du serveur (voir app/layout.jsx) : il ne peut pas etre
+   * active depuis la console du navigateur.
+   */
+  const liveEnabled = useLiveEnabled();
+  const mainItems = liveEnabled
+    ? MAIN_ITEMS
+    : MAIN_ITEMS.filter((item) => item.href !== "/live");
 
   // Les hooks sont appelés AVANT ce retour : la colonne disparaît sur les pages
   // publiques, mais l'ordre des hooks reste le même d'un rendu à l'autre.
@@ -138,7 +158,7 @@ export default function Sidebar({ variant = "fixed", topPx = 64, onNavigate }) {
       <nav className="flex-1 min-h-0 overflow-y-auto px-3 pt-1 pb-2">
         <SectionTitle>Navigation</SectionTitle>
         <ul className="space-y-0.5">
-          {MAIN_ITEMS.map((item) => (
+          {mainItems.map((item) => (
             <Item key={item.href} item={item} pathname={pathname} unread={unread} onNavigate={onNavigate} />
           ))}
         </ul>

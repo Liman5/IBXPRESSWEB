@@ -18,6 +18,7 @@ import { useDisplayCurrency } from "../lib/useDisplayCurrency";
 import { useSellerProducts } from "../lib/products/useSellerProducts";
 import SellerCampaignPanel from "../components/seller/SellerCampaignPanel";
 import ChatWorkspace from "../components/chat/ChatWorkspace";
+import LiveButton from "../components/live/LiveButton";
 import { useToast } from "../components/ui/Toast";
 import { getAccessToken } from "../lib/delivery/clientApi";
 import { openConversation } from "../lib/chat/client";
@@ -1068,6 +1069,8 @@ export default function SellerDashboardPage() {
             <p className="text-gray-500 text-sm">Bienvenue, {user?.displayName || user?.email?.split("@")[0] || "Visiteur"}</p>
           </div>
           <div className="flex gap-3 flex-wrap">
+            {/* Bouton LIVE : n'apparaît que si LIVE_ENABLED est actif. */}
+            <LiveButton variant="start" />
             <Link href="/wallet"
               className="flex items-center gap-2 px-5 py-2.5 bg-white border border-gray-200 text-gray-700 font-semibold rounded-xl hover:bg-gray-50 transition-colors text-sm">
               <span className="material-icons text-base" aria-hidden="true">account_balance_wallet</span>

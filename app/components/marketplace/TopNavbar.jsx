@@ -9,6 +9,7 @@ import { AiStatusDot, useAiStatus } from "../ai/AiStatusPill";
 import AiPhotoSearchButton from "../ai/AiPhotoSearchDialog";
 import AiSearchOverlay from "../ai/AiSearchOverlay";
 import Sidebar from "./Sidebar";
+import LiveButton from "../live/LiveButton";
 import {
   useRotatingSearchIdea,
   useCompactScreen,
@@ -24,11 +25,27 @@ const BOTTOM_NAV = [
 ];
 
 /**
- * Les listes du tiroir mobile (`DRAWER_NAV`, `PROFILE_LINKS`) ont été
- * supprimées : le tiroir affiche `Sidebar` en variante « drawer », c'est-à-dire
- * exactement la même navigation que la colonne de gauche du bureau. Deux listes
- * séparées finissaient toujours par diverger.
+ * La liste du TIROIR mobile (`DRAWER_NAV`) a été supprimée : le tiroir affiche
+ * `Sidebar` en variante « drawer », c'est-à-dire exactement la même navigation
+ * que la colonne de gauche du bureau. Deux listes séparées finissaient toujours
+ * par diverger.
+ *
+ * `PROFILE_LINKS` reste en revanche nécessaire : c'est le menu du COMPTE (bouton
+ * rond en haut à droite), qui est un raccourci court et non la navigation
+ * complète. Les libellés et les icônes sont ceux de `Sidebar` pour que les deux
+ * restent cohérents.
  */
+const PROFILE_LINKS = [
+  { href: "/profile", icon: "manage_accounts", label: "Mon profil" },
+  { href: "/my-orders", icon: "receipt_long", label: "Mes commandes" },
+  // Seul lien portant la pastille de messages non lus (voir plus bas).
+  { href: "/messages", icon: "forum", label: "Messages", unread: true },
+  { href: "/wallet", icon: "account_balance_wallet", label: "Mon portefeuille" },
+  { href: "/addresses", icon: "location_on", label: "Mes adresses" },
+  // Réservés aux comptes vendeurs : filtrés à l'affichage.
+  { href: "/my-shop", icon: "storefront", label: "Ma boutique", seller: true },
+  { href: "/promotion", icon: "campaign", label: "Promouvoir", seller: true },
+];
 
 export default function TopNavbar() {
   const router = useRouter();
@@ -54,6 +71,10 @@ export default function TopNavbar() {
   const [profileOpen, setProfileOpen] = useState(false);
 
   const profileRef = useRef(null);
+
+  /* ── Menu du compte (bouton rond) : court, et vendeur uniquement si vendeur ── */
+  const isSeller = user?.role === "seller";
+  const profileLinks = PROFILE_LINKS.filter((link) => !link.seller || isSeller);
 
   /* ── Initiales avatar ── */
   const displayName = user?.displayName || user?.full_name || "";
@@ -151,6 +172,12 @@ export default function TopNavbar() {
             {/* Actions droite */}
             <div className="flex items-center gap-0.5 flex-shrink-0 ml-auto">
 
+              {/*
+                Bouton LIVE : visible seulement si LIVE_ENABLED est actif.
+                Vendeur → démarre un live ; acheteur → ouvre la liste des lives.
+              */}
+              <LiveButton variant={isSeller ? "start" : "watch"} compact />
+
               {/* Panier */}
               <Link href="/cart" className="relative p-2 rounded-xl hover:bg-gray-100 transition-colors group" aria-label={`Panier, ${cartCount} articles`}>
                 <span className="material-icons text-2xl text-gray-600 group-hover:text-orange-500 transition-colors">shopping_cart</span>
@@ -206,16 +233,23 @@ export default function TopNavbar() {
                       </div>
                       {/* Liens */}
                       <div className="py-2">
-                        {PROFILE_LINKS.map((l) => (
+                        {profileLinks.map((l) => (
                           <Link
                             key={l.href}
                             href={l.href}
                             onClick={() => setProfileOpen(false)}
+                            /*
+                             * Sans préchargement : le menu est re-rendu à chaque
+                             * changement de l'idée de recherche, et chaque rendu
+                             * relançait un préchargement (le journal du serveur
+                             * affichait des centaines de rendus de page).
+                             */
+                            prefetch={false}
                             className="flex items-center gap-3 px-4 py-2.5 text-sm text-gray-700 hover:bg-orange-50 hover:text-orange-600 transition-colors"
                           >
                             <span className="material-icons text-[18px] text-gray-400">{l.icon}</span>
                             {l.label}
-                            {l.href === "/messages" && unreadMessages > 0 && (
+                            {l.unread && unreadMessages > 0 && (
                               <span className="ml-auto min-w-5 h-5 px-1.5 bg-orange-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center">
                                 {unreadMessages > 9 ? "9+" : unreadMessages}
                               </span>
@@ -341,6 +375,9 @@ export default function TopNavbar() {
               <Link
                 key={item.href}
                 href={item.href}
+                /* Pas de préchargement : la barre se re-rend en continu (idée de
+                   recherche), ce qui relançait des rendus de page inutiles. */
+                prefetch={false}
                 className={`flex-1 flex flex-col items-center justify-center py-2.5 gap-0.5 relative transition-colors ${active ? "text-orange-500" : "text-gray-500"}`}
               >
                 {active && <span className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-0.5 bg-orange-500 rounded-b-full" />}

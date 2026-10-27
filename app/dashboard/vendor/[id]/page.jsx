@@ -10,6 +10,9 @@ import EmptyState from "../../../components/marketplace/EmptyState";
 import SellerActions from "../../../components/marketplace/SellerActions";
 import PaymentBadges from "../../../components/marketplace/PaymentBadges";
 import ShopGallery from "../../../components/marketplace/ShopGallery";
+import HomeSections from "../../../components/marketplace/HomeSections";
+import { useMarketplaceBanners } from "../../../lib/products/useMarketplaceBanners";
+import { usePageSections } from "../../../lib/pages/usePageSections";
 
 /** Thème choisi par le vendeur dans « Ma boutique » → dégradé du bandeau. */
 const THEME_GRADIENTS = {
@@ -49,6 +52,16 @@ export default function VendorProfilePage() {
   const { products: catalogProducts, sellerOf, loading: catalogLoading } = useMarketplaceCatalog();
   const seller = sellerOf(id) ?? null;
   const products = (catalogProducts ?? []).filter((p) => p.sellerId === id);
+
+  /* ── Emplacements publicitaires de la BOUTIQUE ───────────────────────────────
+     L'administration peut placer une bannière au-dessus des produits de cette
+     boutique, ou une promotion de ses articles. Composition lue en base
+     (`page_sections`, page « shop »), avec ciblage possible sur ce vendeur
+     précis (`id`) et repli automatique sur la composition commune. ── */
+  const bannerState = useMarketplaceBanners();
+  const pageSections = usePageSections("shop", id ?? "");
+  const shopSectionsBefore = pageSections.sections.filter((s) => s.settings?.slot !== "after");
+  const shopSectionsAfter = pageSections.sections.filter((s) => s.settings?.slot === "after");
 
   // Catalogue en cours de lecture : on patiente au lieu d'annoncer une boutique
   // introuvable alors que la vitrine arrive juste après.
@@ -318,6 +331,19 @@ export default function VendorProfilePage() {
 
       {/* ── Produits réellement publiés ── */}
       <section>
+        {shopSectionsBefore.length > 0 && (
+          <HomeSections
+            sections={shopSectionsBefore}
+            bannersAt={bannerState.bannersAt}
+            products={products}
+            sellers={[seller].filter(Boolean)}
+            categories={[]}
+            sponsoredIds={bannerState.sponsoredProductIds}
+            isDemo={false}
+            categoryImages={pageSections.categoryImages}
+          />
+        )}
+
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
             <span aria-hidden="true" className="material-icons text-orange-500">inventory_2</span>
@@ -349,6 +375,20 @@ export default function VendorProfilePage() {
           </div>
         )}
       </section>
+
+      {/* ── Emplacements publicitaires placés APRÈS les produits ── */}
+      {shopSectionsAfter.length > 0 && (
+        <HomeSections
+          sections={shopSectionsAfter}
+          bannersAt={bannerState.bannersAt}
+          products={products}
+          sellers={[seller].filter(Boolean)}
+          categories={[]}
+          sponsoredIds={bannerState.sponsoredProductIds}
+          isDemo={false}
+          categoryImages={pageSections.categoryImages}
+        />
+      )}
     </div>
   );
 }
