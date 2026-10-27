@@ -28,7 +28,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 const root = process.cwd();
-const configPath = path.join(root, "tsconfig.checkjs.json");
+const configPath = path.join(root, "scripts", "tsconfig.checkjs.json");
 
 /** Codes d'erreur qui font réellement planter l'application. */
 const FATAL_CODES = ["TS2304", "TS2552", "TS2305", "TS2307", "TS2724"];
