@@ -338,7 +338,7 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
         ) : null}
 
         {/* ── Bloc bas : vendeur, chat, produit carré ──────────────────── */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1.5 bg-gradient-to-t from-black/88 to-transparent px-2 pb-2 pt-10">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1 bg-gradient-to-t from-black/90 to-transparent px-2 pb-2 pt-6">
           <div className="pointer-events-auto flex items-center gap-1.5">
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-orange-500 text-[11px] font-extrabold">
               {initial}
@@ -378,7 +378,12 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
           ) : null}
 
           <div className="pointer-events-auto flex items-end gap-1.5">
-            <div className="min-w-0 flex-1">
+            {/*
+              Le chat a une hauteur FIXE (≈1/3 de l'écran, plafonnée) : il
+              s'arrête à une ligne nette au-dessus de la zone de commentaire et
+              défile au-delà, au lieu de grimper sur la vidéo.
+            */}
+            <div className="flex h-[min(28vh,190px)] min-w-0 flex-1 flex-col">
               <LiveChat
                 variant="overlay"
                 liveId={live.id}

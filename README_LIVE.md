@@ -179,7 +179,30 @@ que la personne filmée reste bien visible.
 - le rendu vidéo (`contain` / `cover`) est un réglage de `useLiveRoom` lu par
   référence : le changer ne reconnecte jamais la salle.
 
-### Commandes du vendeur pendant SON live
+### Régie du vendeur : plein écran lui aussi
+
+`/live/start` n'est plus un formulaire à côté d'un aperçu 16/9 : la caméra
+**remplit tout l'écran** (cadre portrait 440 px) et les commandes sont posées
+par-dessus, comme sur TikTok.
+
+| Zone | Contenu |
+| --- | --- |
+| Haut | retour, badge « APERÇU »/« EN DIRECT », spectateurs, **Terminer** |
+| Droite | micro, caméra, face avant/arrière (boutons ronds) |
+| Gauche | qualité **360p / 720p** |
+| Bas | produit présenté (carte carrée), chat borné et défilant, bandeau data |
+| Bouton **Produit** | feuille avec **recherche dans la boutique** du vendeur |
+
+Avant le direct, le même cadre affiche l'aperçu caméra et un panneau de
+démarrage (titre + « Démarrer le live »).
+
+### Chat : hauteur bornée
+
+Le chat a une **hauteur fixe** (`min(28vh, 190px)` côté spectateur,
+`min(30vh, 190px)` en régie) : il s'arrête à une ligne nette au-dessus de la
+zone de commentaire et **défile** au-delà, au lieu de grimper sur la vidéo.
+Les textes y sont réduits (auteur 10 px, message 11 px, heure 9 px).
+
 
 Quand le propriétaire ouvre son propre live (`isOwner` renvoyé par le jeton),
 des commandes apparaissent **sur la vidéo** :

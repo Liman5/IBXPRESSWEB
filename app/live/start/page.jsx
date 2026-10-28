@@ -15,7 +15,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 import MainLayout from "../../components/layout/MainLayout";
-import FeaturedProductCard from "../../components/live/FeaturedProductCard";
+import FeaturedProductBar from "../../components/live/FeaturedProductBar";
 import LiveChat from "../../components/live/LiveChat";
 import LiveVideo from "../../components/live/LiveVideo";
 import { useAuth } from "../../lib/AuthContext";
@@ -54,6 +54,9 @@ export default function LiveStudioPage() {
   const [featured, setFeatured] = useState(null);
   const [pushedMessage, setPushedMessage] = useState(null);
   const [deletedMessageId, setDeletedMessageId] = useState(null);
+  /** Feuille de sélection du produit (recherche dans la boutique). */
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerQuery, setPickerQuery] = useState("");
 
   const previewRef = useRef(null);
   const previewStreamRef = useRef(null);
@@ -285,56 +288,83 @@ export default function LiveStudioPage() {
   }
 
   return (
-    <MainLayout>
-      <div className="mx-auto max-w-6xl px-3 py-5 sm:px-5">
-        <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h1 className="flex items-center gap-2 text-xl font-extrabold text-zinc-900 sm:text-2xl">
-              <span className="material-icons text-orange-500">videocam</span>
-              {isLive ? "Vous êtes en direct" : "Démarrer mon live"}
-            </h1>
-            <p className="text-sm text-zinc-500">
-              {isLive
-                ? "Présentez vos produits : les spectateurs voient le produit changer en direct."
-                : "Vérifiez votre cadrage, donnez un titre, puis lancez la vente en direct."}
-            </p>
+    <div className="fixed inset-0 z-40 overflow-hidden bg-black text-white">
+      {/*
+        RÉGIE PLEIN ÉCRAN : la caméra remplit tout l'écran (cadre portrait,
+        comme pour le spectateur) et les commandes sont POSÉES par-dessus :
+        micro, caméra, face avant/arrière, qualité, produit, chat, terminer.
+      */}
+      <div className="relative mx-auto flex h-full w-full max-w-[440px] flex-col overflow-hidden bg-black">
+        {/* Barre haute */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-2 bg-gradient-to-b from-black/80 to-transparent p-2">
+          <div className="pointer-events-auto flex min-w-0 items-center gap-1.5">
+            <Link
+              href={isLive ? "/dashboard" : "/live"}
+              aria-label="Quitter la régie"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-black/45 backdrop-blur"
+            >
+              <span className="material-icons text-lg text-white">arrow_back</span>
+            </Link>
+
+            <span
+              className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-extrabold ${
+                isLive ? "bg-red-600" : "bg-zinc-600/90"
+              }`}
+            >
+              <span className="h-1 w-1 animate-pulse rounded-full bg-white" />
+              {isLive ? "EN DIRECT" : "APERÇU"}
+            </span>
+
+            {isLive ? (
+              <span className="flex shrink-0 items-center gap-0.5 rounded-full bg-black/45 px-2 py-0.5 text-[9px] font-semibold backdrop-blur">
+                <span className="material-icons text-[12px]">visibility</span>
+                {room.viewerCount}
+              </span>
+            ) : null}
           </div>
 
-          {isLive && (
-            <Link
-              href={`/live/${live.id}`}
-              className="rounded-xl border border-zinc-200 px-3 py-2 text-xs font-semibold text-zinc-600 hover:bg-zinc-50"
+          {isLive ? (
+            <button
+              type="button"
+              onClick={handleEnd}
+              disabled={ending}
+              className="pointer-events-auto shrink-0 rounded-full bg-red-600 px-3 py-1.5 text-[10px] font-extrabold text-white disabled:bg-zinc-500"
             >
-              Voir ma page spectateur
-            </Link>
-          )}
-        </header>
+              {ending ? "Clôture…" : "Terminer"}
+            </button>
+          ) : null}
+        </div>
 
-        {error ? (
-          <p className="mb-3 rounded-xl bg-red-50 px-3 py-2 text-sm font-semibold text-red-600">
-            {error}
-          </p>
-        ) : null}
-        {notice ? (
-          <p className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-700">
-            {notice}
-          </p>
-        ) : null}
-        {productsError ? (
-          <p className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-700">
-            {productsError}
-          </p>
+        {/* Messages d'état, posés sous la barre haute */}
+        {error || notice || productsError ? (
+          <div className="absolute inset-x-2 top-[46px] z-30 flex flex-col gap-1">
+            {error ? (
+              <p className="rounded-lg bg-red-600/85 px-2 py-1 text-[10px] font-semibold text-white">
+                {error}
+              </p>
+            ) : null}
+            {notice ? (
+              <p className="rounded-lg bg-amber-500/90 px-2 py-1 text-[10px] font-semibold text-white">
+                {notice}
+              </p>
+            ) : null}
+            {productsError ? (
+              <p className="rounded-lg bg-amber-500/90 px-2 py-1 text-[10px] font-semibold text-white">
+                {productsError}
+              </p>
+            ) : null}
+          </div>
         ) : null}
 
         {!sellerChecked ? (
-          <div className="rounded-2xl border border-zinc-200 bg-white p-6 text-center">
+          <div className="mx-4 mt-24 rounded-2xl border border-zinc-200 bg-white p-6 text-center">
             <span className="mx-auto block h-8 w-8 animate-spin rounded-full border-2 border-orange-200 border-t-orange-500" />
             <p className="mt-3 text-sm font-semibold text-zinc-600">
               Vérification de votre compte vendeur…
             </p>
           </div>
         ) : sellerBlockedReason ? (
-          <div className="mx-auto max-w-xl rounded-2xl border border-amber-200 bg-amber-50 p-6 text-center">
+          <div className="mx-4 mt-24 rounded-2xl border border-amber-200 bg-amber-50 p-6 text-center">
             <span className="material-icons text-4xl text-amber-500">verified_user</span>
             <p className="mt-2 text-sm font-bold text-amber-900">{sellerBlockedReason}</p>
             <Link
@@ -345,19 +375,22 @@ export default function LiveStudioPage() {
             </Link>
           </div>
         ) : !isLive ? (
-          <div className="grid gap-4 lg:grid-cols-2">
-            <div className="overflow-hidden rounded-2xl bg-black">
-              <video
-                ref={previewRef}
-                autoPlay
-                muted
-                playsInline
-                className="aspect-video w-full object-contain"
-              />
-            </div>
+          <>
+            {/* Aperçu caméra PLEIN ÉCRAN (portrait) */}
+            <video
+              ref={previewRef}
+              autoPlay
+              muted
+              playsInline
+              className="absolute inset-0 h-full w-full object-cover"
+            />
 
-            <div className="rounded-2xl border border-zinc-200 bg-white p-4">
-              <label className="block text-sm font-bold text-zinc-900" htmlFor="live-title">
+            {/* Panneau de démarrage, posé en bas de l'écran */}
+            <div className="absolute inset-x-0 bottom-0 z-20 flex flex-col gap-2 bg-gradient-to-t from-black via-black/90 to-transparent px-3 pb-4 pt-10">
+              <label
+                className="text-[10px] font-extrabold uppercase tracking-wide text-white/70"
+                htmlFor="live-title"
+              >
                 Titre du live
               </label>
               <input
@@ -366,26 +399,21 @@ export default function LiveStudioPage() {
                 onChange={(event) => setTitle(event.target.value)}
                 maxLength={120}
                 placeholder="Ex : Nouveaux arrivages — robes et sacs"
-                className="mt-1 w-full rounded-xl border border-zinc-200 px-3 py-2.5 text-sm outline-none focus:border-orange-400"
+                className="w-full rounded-xl border border-white/25 bg-white/95 px-3 py-2.5 text-sm text-zinc-900 outline-none placeholder:text-zinc-400 focus:border-orange-400"
               />
 
-              <ul className="mt-4 space-y-1.5 text-xs text-zinc-600">
-                <li className="flex gap-2">
-                  <span className="material-icons text-base text-emerald-500">check_circle</span>
+              <ul className="space-y-1 text-[10px] text-white/70">
+                <li className="flex items-center gap-1.5">
+                  <span className="material-icons text-[13px] text-emerald-400">check_circle</span>
                   Seuls les vendeurs vérifiés peuvent diffuser.
                 </li>
-                <li className="flex gap-2">
-                  <span className="material-icons text-base text-emerald-500">check_circle</span>
-                  Vous pourrez choisir le produit présenté à tout moment.
+                <li className="flex items-center gap-1.5">
+                  <span className="material-icons text-[13px] text-emerald-400">check_circle</span>
+                  Vous choisirez le produit présenté pendant le direct.
                 </li>
-                <li className="flex gap-2">
-                  <span className="material-icons text-base text-emerald-500">check_circle</span>
-                  Qualité 360p par défaut : environ {estimateDataUsageMb(10, 400)} Mo diffusés
-                  pour 10 min.
-                </li>
-                <li className="flex gap-2">
-                  <span className="material-icons text-base text-emerald-500">check_circle</span>
-                  Autorisez la caméra et le micro quand le navigateur le demande.
+                <li className="flex items-center gap-1.5">
+                  <span className="material-icons text-[13px] text-emerald-400">check_circle</span>
+                  Qualité 360p par défaut : ≈ {estimateDataUsageMb(10, 400)} Mo pour 10 min.
                 </li>
               </ul>
 
@@ -393,131 +421,193 @@ export default function LiveStudioPage() {
                 type="button"
                 onClick={handleStart}
                 disabled={starting || title.trim().length < 3}
-                className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-3 text-sm font-bold text-white hover:bg-red-700 disabled:bg-zinc-300"
+                className="mt-1 flex w-full items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-3 text-sm font-extrabold text-white disabled:bg-zinc-500"
               >
                 <span className="material-icons text-base">sensors</span>
                 {starting ? "Démarrage…" : "Démarrer le live"}
               </button>
 
-              <p className="mt-2 text-center text-[11px] text-zinc-400">
+              <p className="text-center text-[10px] text-white/45">
                 En diffusant, vous acceptez les conditions d&apos;utilisation d&apos;IBXpress.
               </p>
             </div>
-          </div>
+          </>
         ) : (
-          <div className="grid gap-3 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
-            <div className="flex flex-col gap-3">
-              <LiveVideo
-                title={live.title}
-                status={room.status === "idle" ? "connecting" : room.status}
-                error={room.error}
-                isPublisher
-                localVideoRef={room.localVideoRef}
-                viewerCount={room.viewerCount}
-              />
+          <>
+            {/* Vidéo du vendeur : elle remplit tout l'écran */}
+            <LiveVideo
+              variant="fullscreen"
+              showChrome={false}
+              title={live.title}
+              status={room.status === "idle" ? "connecting" : room.status}
+              error={room.error}
+              isPublisher
+              localVideoRef={room.localVideoRef}
+              viewerCount={room.viewerCount}
+            />
 
-              <div className="flex flex-wrap items-center gap-2">
+            {/* Commandes flottantes : micro, caméra, face avant/arrière */}
+            <div className="absolute right-2 top-14 z-20 flex flex-col gap-1.5">
+              <button
+                type="button"
+                onClick={room.toggleMic}
+                aria-label={room.micEnabled ? "Couper le micro" : "Activer le micro"}
+                className={`flex h-9 w-9 items-center justify-center rounded-full backdrop-blur ${
+                  room.micEnabled ? "bg-black/45 text-white" : "bg-red-600 text-white"
+                }`}
+              >
+                <span className="material-icons text-lg">
+                  {room.micEnabled ? "mic" : "mic_off"}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={room.toggleCamera}
+                aria-label={room.cameraEnabled ? "Couper la caméra" : "Activer la caméra"}
+                className={`flex h-9 w-9 items-center justify-center rounded-full backdrop-blur ${
+                  room.cameraEnabled ? "bg-black/45 text-white" : "bg-red-600 text-white"
+                }`}
+              >
+                <span className="material-icons text-lg">
+                  {room.cameraEnabled ? "videocam" : "videocam_off"}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={room.switchCamera}
+                aria-label="Changer de caméra"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur"
+              >
+                <span className="material-icons text-lg">flip_camera_ios</span>
+              </button>
+            </div>
+
+            {/* Qualité de diffusion */}
+            <div className="absolute left-2 top-14 z-20 flex items-center overflow-hidden rounded-full bg-black/45 p-0.5 backdrop-blur">
+              {["360p", "720p"].map((value) => (
                 <button
+                  key={value}
                   type="button"
-                  onClick={room.toggleMic}
-                  className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold ${
-                    room.micEnabled
-                      ? "bg-zinc-900 text-white"
-                      : "bg-red-50 text-red-600 ring-1 ring-red-200"
+                  onClick={() => room.setVideoQuality(value)}
+                  className={`rounded-full px-2 py-1 text-[9px] font-extrabold ${
+                    room.quality === value ? "bg-orange-500 text-white" : "text-white/70"
                   }`}
                 >
-                  <span className="material-icons text-base">
-                    {room.micEnabled ? "mic" : "mic_off"}
-                  </span>
-                  {room.micEnabled ? "Micro activé" : "Micro coupé"}
+                  {value}
                 </button>
+              ))}
+            </div>
 
-                <button
-                  type="button"
-                  onClick={room.toggleCamera}
-                  className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold ${
-                    room.cameraEnabled
-                      ? "bg-zinc-900 text-white"
-                      : "bg-red-50 text-red-600 ring-1 ring-red-200"
-                  }`}
-                >
-                  <span className="material-icons text-base">
-                    {room.cameraEnabled ? "videocam" : "videocam_off"}
-                  </span>
-                  {room.cameraEnabled ? "Caméra activée" : "Caméra coupée"}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={room.switchCamera}
-                  className="flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-600 hover:bg-zinc-50"
-                >
-                  <span className="material-icons text-base">flip_camera_ios</span>
-                  {room.facing === "user" ? "Caméra arrière" : "Caméra avant"}
-                </button>
-
-                <div className="flex items-center overflow-hidden rounded-xl border border-zinc-200">
-                  {["360p", "720p"].map((value) => (
-                    <button
-                      key={value}
-                      type="button"
-                      onClick={() => room.setVideoQuality(value)}
-                      className={`px-3 py-2 text-xs font-bold ${
-                        room.quality === value
-                          ? "bg-orange-500 text-white"
-                          : "bg-white text-zinc-600 hover:bg-zinc-50"
-                      }`}
-                    >
-                      {value}
-                    </button>
-                  ))}
+            {/* Bloc bas : vendeur, chat, produit */}
+            <div className="absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1 bg-gradient-to-t from-black/90 to-transparent px-2 pb-2 pt-6">
+              <div className="flex items-center gap-1.5">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-orange-500 text-[11px] font-extrabold">
+                  {(live.seller?.shopName ?? "V").trim().charAt(0).toUpperCase()}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[11px] font-extrabold">Vous êtes en direct</p>
+                  <p className="line-clamp-1 text-[9px] text-white/60">{live.title}</p>
                 </div>
-
                 <button
                   type="button"
-                  onClick={handleEnd}
-                  disabled={ending}
-                  className="ml-auto rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:bg-zinc-300"
+                  onClick={() => {
+                    setPickerQuery("");
+                    setPickerOpen(true);
+                  }}
+                  className="flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2 py-1 text-[10px] font-bold backdrop-blur"
                 >
-                  {ending ? "Clôture…" : "Terminer le live"}
+                  <span className="material-icons text-[13px]">inventory_2</span>
+                  Produit
                 </button>
               </div>
 
-              <p className="text-[11px] text-zinc-500">
+              <div className="flex items-end gap-1.5">
+                {/* Chat borné : hauteur fixe, défile au-delà */}
+                <div className="flex h-[min(30vh,190px)] min-w-0 flex-1 flex-col">
+                  <LiveChat
+                    variant="overlay"
+                    liveId={live.id}
+                    isSeller
+                    isAuthenticated
+                    liveStatus={live.status}
+                    pushedMessage={pushedMessage}
+                    deletedMessageId={deletedMessageId}
+                    fallbackPolling={room.fallbackPolling}
+                  />
+                </div>
+
+                {featured ? (
+                  <FeaturedProductBar product={featured} onClear={() => handleFeature(null)} />
+                ) : null}
+              </div>
+
+              <p className="text-center text-[9px] text-white/45">
                 {room.viewerCount} spectateur{room.viewerCount > 1 ? "s" : ""} · diffusion{" "}
-                {room.quality} · environ{" "}
-                {estimateDataUsageMb(10, room.quality === "720p" ? 1200 : 400)} Mo pour 10 min
+                {room.quality} · ≈ {estimateDataUsageMb(10, room.quality === "720p" ? 1200 : 400)} Mo
+                pour 10 min
               </p>
             </div>
 
-            <div className="flex flex-col gap-3">
-              <FeaturedProductCard
-                product={featured}
-                onClear={() => handleFeature(null)}
-                showBuy={false}
-              />
+            {/* Feuille de sélection du produit (recherche dans la boutique) */}
+            {pickerOpen ? (
+              <div className="absolute inset-0 z-50 flex flex-col justify-end bg-black/70 p-2">
+                <div className="max-h-[78%] overflow-hidden rounded-2xl bg-white text-zinc-900">
+                  <div className="flex items-center justify-between border-b border-zinc-100 px-3 py-2">
+                    <p className="text-xs font-extrabold">Présenter un produit</p>
+                    <button
+                      type="button"
+                      onClick={() => setPickerOpen(false)}
+                      aria-label="Fermer"
+                    >
+                      <span className="material-icons text-lg text-zinc-400">close</span>
+                    </button>
+                  </div>
 
-              <ProductPicker
-                products={products}
-                selectedId={featured?.id ?? null}
-                onSelect={handleFeature}
-              />
+                  <div className="p-2">
+                    <input
+                      value={pickerQuery}
+                      onChange={(event) => setPickerQuery(event.target.value)}
+                      placeholder="Rechercher dans ma boutique…"
+                      className="w-full rounded-xl border border-zinc-200 px-3 py-1.5 text-xs outline-none focus:border-orange-400"
+                    />
+                  </div>
 
-              <LiveChat
-                liveId={live.id}
-                isSeller
-                isAuthenticated
-                liveStatus={live.status}
-                pushedMessage={pushedMessage}
-                deletedMessageId={deletedMessageId}
-                fallbackPolling={room.fallbackPolling}
-                className="max-h-[360px]"
-              />
-            </div>
-          </div>
+                  <div className="max-h-[46vh] overflow-y-auto px-2 pb-2">
+                    <ProductPicker
+                      products={products.filter((item) =>
+                        item.name.toLowerCase().includes(pickerQuery.trim().toLowerCase()),
+                      )}
+                      selectedId={featured?.id ?? null}
+                      onSelect={(productId) => {
+                        void handleFeature(productId);
+                        setPickerOpen(false);
+                      }}
+                    />
+                  </div>
+
+                  {featured ? (
+                    <div className="border-t border-zinc-100 p-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void handleFeature(null);
+                          setPickerOpen(false);
+                        }}
+                        className="w-full rounded-xl border border-zinc-200 py-2 text-[11px] font-bold text-zinc-600"
+                      >
+                        Retirer le produit présenté
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+          </>
         )}
       </div>
-    </MainLayout>
+    </div>
   );
 }
 

@@ -180,7 +180,7 @@ export default function LiveChat({
     <section
       className={
         overlay
-          ? `flex min-h-0 flex-col ${className}`
+          ? `flex h-full min-h-0 flex-col ${className}`
           : `flex min-h-[320px] flex-col rounded-2xl border border-zinc-200 bg-white ${className}`
       }
     >
@@ -201,21 +201,21 @@ export default function LiveChat({
         <div
           className={
             overlay
-              ? "mb-1 flex items-start gap-1.5 rounded-xl bg-orange-500/85 px-2 py-1.5"
+              ? "mb-1 flex items-start gap-1 rounded-lg bg-orange-500/85 px-1.5 py-1"
               : "border-b border-orange-100 bg-orange-50 px-3 py-2"
           }
         >
-          <span className={`material-icons text-sm ${overlay ? "text-white" : "text-orange-500"}`}>
+          <span className={`material-icons ${overlay ? "text-[13px] text-white" : "text-sm text-orange-500"}`}>
             push_pin
           </span>
           <div className="min-w-0 flex-1">
             <p
-              className={`text-[10px] font-bold ${overlay ? "text-white/90" : "text-orange-700"}`}
+              className={`font-bold ${overlay ? "text-[9px] text-white/90" : "text-[10px] text-orange-700"}`}
             >
               {pinned.authorName} · épinglé
             </p>
             <p
-              className={`break-words text-[12px] ${overlay ? "text-white" : "text-zinc-800"}`}
+              className={`break-words ${overlay ? "text-[11px] text-white" : "text-[12px] text-zinc-800"}`}
             >
               {pinned.body}
             </p>
@@ -240,7 +240,7 @@ export default function LiveChat({
         ref={listRef}
         className={
           overlay
-            ? "flex max-h-[38vh] min-h-0 flex-col justify-end gap-1.5 overflow-y-auto px-1 py-1"
+            ? "flex min-h-0 flex-1 flex-col justify-end gap-1 overflow-y-auto px-1 py-1"
             : "flex-1 space-y-2 overflow-y-auto px-3 py-3"
         }
       >
@@ -261,7 +261,7 @@ export default function LiveChat({
             key={message.id}
             className={
               overlay
-                ? `rounded-xl px-2 py-1.5 ${
+                ? `rounded-lg px-1.5 py-1 ${
                     message.isSeller ? "bg-orange-500/30" : "bg-black/40"
                   }`
                 : `rounded-xl px-2.5 py-2 text-sm ${
@@ -271,7 +271,9 @@ export default function LiveChat({
           >
             <div className="flex items-center gap-1.5">
               <span
-                className={`text-[11px] font-bold ${
+                className={`font-bold ${
+                  overlay ? "text-[10px]" : "text-[11px]"
+                } ${
                   message.isSeller
                     ? overlay
                       ? "text-orange-200"
@@ -289,14 +291,14 @@ export default function LiveChat({
                 </span>
               )}
               <span
-                className={`ml-auto text-[10px] ${overlay ? "text-white/50" : "text-zinc-400"}`}
+                className={`ml-auto ${overlay ? "text-[9px] text-white/50" : "text-[10px] text-zinc-400"}`}
               >
                 {timeLabel(message.createdAt)}
               </span>
             </div>
             <p
-              className={`mt-0.5 break-words text-[13px] ${
-                overlay ? "text-white" : "text-zinc-800"
+              className={`mt-0.5 break-words ${
+                overlay ? "text-[11px] leading-snug text-white" : "text-[13px] text-zinc-800"
               }`}
             >
               {message.body}
@@ -385,7 +387,7 @@ export default function LiveChat({
               }
               className={
                 overlay
-                  ? "min-w-0 flex-1 rounded-full border border-white/25 bg-white/15 px-3.5 py-2 text-sm text-white outline-none placeholder:text-white/60 focus:border-orange-300"
+                  ? "min-w-0 flex-1 rounded-full border border-white/25 bg-white/15 px-3 py-1.5 text-[12px] text-white outline-none placeholder:text-white/60 focus:border-orange-300"
                   : "min-w-0 flex-1 rounded-xl border border-zinc-200 px-3 py-2 text-sm outline-none focus:border-orange-400"
               }
               aria-label="Message"
@@ -393,9 +395,9 @@ export default function LiveChat({
             <button
               type="submit"
               disabled={sending || input.trim().length === 0}
-              className={`rounded-xl px-3 py-2 text-white disabled:bg-zinc-300 ${
-                overlay ? "bg-orange-500/90" : "bg-orange-500"
-              }`}
+              className={`rounded-xl text-white disabled:bg-zinc-300 ${
+                overlay ? "px-2 py-1.5" : "px-3 py-2"
+              } ${overlay ? "bg-orange-500/90" : "bg-orange-500"}`}
               aria-label="Envoyer"
             >
               <span className="material-icons text-lg">send</span>
