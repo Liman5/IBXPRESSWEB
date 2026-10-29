@@ -44,6 +44,8 @@ export default function LiveStudioPage() {
   const [live, setLive] = useState(null);
   const [tokenInfo, setTokenInfo] = useState(null);
   const [starting, setStarting] = useState(false);
+  /** Acceptation explicite des conditions du live avant de diffuser. */
+  const [accepted, setAccepted] = useState(false);
   const [ending, setEnding] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -194,6 +196,10 @@ export default function LiveStudioPage() {
 
   const handleStart = async () => {
     if (starting) return;
+    if (!accepted) {
+      setError("Acceptez les conditions du live pour démarrer.");
+      return;
+    }
     setStarting(true);
     setError("");
     setNotice("");
@@ -417,10 +423,27 @@ export default function LiveStudioPage() {
                 </li>
               </ul>
 
+              <label className="flex items-center gap-2 text-[11px] font-semibold text-white/85">
+                <input
+                  type="checkbox"
+                  checked={accepted}
+                  onChange={(event) => setAccepted(event.target.checked)}
+                  className="h-4 w-4 accent-orange-500"
+                />
+                J&apos;accepte les conditions du live
+              </label>
+
+              <Link
+                href="/live/conditions"
+                className="w-fit text-[11px] font-bold text-orange-300 underline"
+              >
+                Lire les conditions
+              </Link>
+
               <button
                 type="button"
                 onClick={handleStart}
-                disabled={starting || title.trim().length < 3}
+                disabled={starting || title.trim().length < 3 || !accepted}
                 className="mt-1 flex w-full items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-3 text-sm font-extrabold text-white disabled:bg-zinc-500"
               >
                 <span className="material-icons text-base">sensors</span>

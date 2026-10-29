@@ -261,9 +261,7 @@ export default function LiveChat({
             key={message.id}
             className={
               overlay
-                ? `rounded-lg px-1.5 py-1 ${
-                    message.isSeller ? "bg-orange-500/30" : "bg-black/40"
-                  }`
+                ? "bg-transparent px-0 py-0.5"
                 : `rounded-xl px-2.5 py-2 text-sm ${
                     message.isSeller ? "bg-orange-50" : "bg-zinc-50"
                   }`
@@ -298,7 +296,9 @@ export default function LiveChat({
             </div>
             <p
               className={`mt-0.5 break-words ${
-                overlay ? "text-[11px] leading-snug text-white" : "text-[13px] text-zinc-800"
+                overlay
+                  ? "text-[11px] leading-snug text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]"
+                  : "text-[13px] text-zinc-800"
               }`}
             >
               {message.body}
