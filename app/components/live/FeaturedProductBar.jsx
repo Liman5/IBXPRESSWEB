@@ -18,7 +18,7 @@ function formatPrice(value) {
   return `${amount.toLocaleString("fr-FR")} FCFA`;
 }
 
-export default function FeaturedProductBar({ product, onClear }) {
+export default function FeaturedProductBar({ product, onClear, onOpenImage }) {
   if (!product) return null;
 
   const outOfStock = Number(product.stock) <= 0;
@@ -26,7 +26,13 @@ export default function FeaturedProductBar({ product, onClear }) {
 
   return (
     <div className="w-[96px] shrink-0 overflow-hidden rounded-xl bg-white/95 shadow-lg shadow-black/40 backdrop-blur">
-      <div className="relative aspect-square w-full bg-zinc-100">
+      <button
+        type="button"
+        onClick={onOpenImage}
+        disabled={typeof onOpenImage !== "function"}
+        aria-label={typeof onOpenImage === "function" ? "Agrandir la photo du produit" : undefined}
+        className="relative block aspect-square w-full bg-zinc-100 text-left disabled:cursor-default"
+      >
         {product.imageUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" />
@@ -41,7 +47,13 @@ export default function FeaturedProductBar({ product, onClear }) {
             RUPTURE
           </span>
         ) : null}
-      </div>
+
+        {typeof onOpenImage === "function" ? (
+          <span className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-black/50 text-white">
+            <span className="material-icons text-[10px]">zoom_out_map</span>
+          </span>
+        ) : null}
+      </button>
 
       <div className="flex flex-col gap-0.5 px-1.5 py-1">
         <p className="line-clamp-1 text-[9px] font-bold text-zinc-900">{product.name}</p>

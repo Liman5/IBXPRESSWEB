@@ -25,7 +25,9 @@ import {
   liveApi,
   loadLive,
   loadSellerProducts,
+  pinLiveMessage,
   requestLiveToken,
+  sendLiveMessage,
   startLiveSession,
 } from "../../lib/live/client";
 import { friendlyMediaError, useLiveRoom } from "../../lib/live/useLiveRoom";
@@ -56,9 +58,16 @@ export default function LiveStudioPage() {
   const [featured, setFeatured] = useState(null);
   const [pushedMessage, setPushedMessage] = useState(null);
   const [deletedMessageId, setDeletedMessageId] = useState(null);
+  /** Message épinglé (annonce) poussé par le serveur ou posé par le vendeur. */
+  const [pushedPinned, setPushedPinned] = useState(null);
   /** Feuille de sélection du produit (recherche dans la boutique). */
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerQuery, setPickerQuery] = useState("");
+  /** Annonce épinglée : texte court visible par tous les spectateurs. */
+  const [announceOpen, setAnnounceOpen] = useState(false);
+  const [announceText, setAnnounceText] = useState("");
+  const [announceBusy, setAnnounceBusy] = useState(false);
+  const [announceError, setAnnounceError] = useState("");
 
   const previewRef = useRef(null);
   const previewStreamRef = useRef(null);
@@ -182,6 +191,8 @@ export default function LiveStudioPage() {
         setPushedMessage(event.message);
       } else if (event.type === "chat-deleted") {
         setDeletedMessageId(event.messageId);
+      } else if (event.type === "pinned") {
+        setPushedPinned(event.message ?? null);
       } else if (event.type === "ended" && live) {
         setLive({ ...live, status: "ended" });
       }
@@ -267,6 +278,42 @@ export default function LiveStudioPage() {
     setFeatured(result.data.product);
   };
 
+  /**
+   * ANNONCE ÉPINGLÉE.
+   *
+   * Le message est envoyé dans le chat normal (mêmes contrôles serveur : 1 msg/s,
+   * 300 caractères, filtre de mots), puis ÉPINGLÉ. Il s'affiche donc en haut du
+   * fil pour tous les spectateurs, sans nouvelle table ni nouveau canal.
+   */
+  const publishAnnouncement = async () => {
+    if (!live || announceBusy) return;
+    const text = announceText.trim();
+    if (text.length < 3) {
+      setAnnounceError("Écrivez au moins quelques mots (3 caractères).");
+      return;
+    }
+
+    setAnnounceBusy(true);
+    setAnnounceError("");
+    const sent = await sendLiveMessage(live.id, text);
+    if (!sent.ok) {
+      setAnnounceBusy(false);
+      setAnnounceError(sent.reason || "Annonce non publiée.");
+      return;
+    }
+
+    const pinned = await pinLiveMessage(live.id, sent.data?.message?.id ?? null);
+    setAnnounceBusy(false);
+    if (!pinned.ok) {
+      setAnnounceError(pinned.reason || "Annonce écrite, mais non épinglée.");
+      return;
+    }
+
+    setPushedPinned(pinned.data?.pinned ?? sent.data?.message ?? null);
+    setAnnounceText("");
+    setAnnounceOpen(false);
+  };
+
   /* ─────────────────────────── Rendu ───────────────────────────────── */
 
   if (authLoading) {
@@ -306,7 +353,7 @@ export default function LiveStudioPage() {
         comme pour le spectateur) et les commandes sont POSÉES par-dessus :
         micro, caméra, face avant/arrière, qualité, produit, chat, terminer.
       */}
-      <div className="relative mx-auto flex h-full w-full max-w-[440px] flex-col overflow-hidden bg-black">
+      <div className="relative mx-auto flex h-full w-full flex-col overflow-hidden bg-black">
         {/* Barre haute */}
         <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-2 bg-gradient-to-b from-black/80 to-transparent p-2">
           <div className="pointer-events-auto flex min-w-0 items-center gap-1.5">
@@ -542,6 +589,17 @@ export default function LiveStudioPage() {
                 <button
                   type="button"
                   onClick={() => {
+                    setAnnounceError("");
+                    setAnnounceOpen(true);
+                  }}
+                  className="flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2 py-1 text-[10px] font-bold backdrop-blur"
+                >
+                  <span className="material-icons text-[13px]">campaign</span>
+                  Annonce
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     setPickerQuery("");
                     setPickerOpen(true);
                   }}
@@ -554,7 +612,7 @@ export default function LiveStudioPage() {
 
               <div className="flex items-end gap-1.5">
                 {/* Chat borné : hauteur fixe, défile au-delà */}
-                <div className="flex h-[min(30vh,190px)] min-w-0 flex-1 flex-col">
+                <div className="flex h-[min(30vh,190px)] min-w-0 max-w-[460px] flex-1 flex-col">
                   <LiveChat
                     variant="overlay"
                     liveId={live.id}
@@ -563,6 +621,7 @@ export default function LiveStudioPage() {
                     liveStatus={live.status}
                     pushedMessage={pushedMessage}
                     deletedMessageId={deletedMessageId}
+                    pushedPinned={pushedPinned}
                     fallbackPolling={room.fallbackPolling}
                   />
                 </div>
@@ -572,6 +631,56 @@ export default function LiveStudioPage() {
                 ) : null}
               </div>
             </div>
+
+            {/* Annonce épinglée : texte court visible par tous les spectateurs */}
+            {announceOpen ? (
+              <div className="absolute inset-0 z-50 flex flex-col justify-end bg-black/70 p-2">
+                <div className="overflow-hidden rounded-2xl bg-white text-zinc-900">
+                  <div className="flex items-center justify-between border-b border-zinc-100 px-3 py-2">
+                    <p className="text-xs font-extrabold">Publier une annonce</p>
+                    <button
+                      type="button"
+                      onClick={() => setAnnounceOpen(false)}
+                      aria-label="Fermer"
+                    >
+                      <span className="material-icons text-lg text-zinc-400">close</span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col gap-2 p-3">
+                    <p className="text-[11px] leading-relaxed text-zinc-500">
+                      Elle s&apos;affiche en haut du chat pour tous les spectateurs : prix, promo,
+                      consigne, taille disponible…
+                    </p>
+                    <textarea
+                      value={announceText}
+                      onChange={(event) => setAnnounceText(event.target.value)}
+                      rows={3}
+                      maxLength={300}
+                      placeholder="Ex. : Promo -20 % sur ce modèle pendant 10 minutes…"
+                      className="w-full resize-none rounded-xl border border-zinc-200 px-3 py-2 text-xs outline-none focus:border-orange-400"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] text-zinc-400">{announceText.length}/300</span>
+                      {announceError ? (
+                        <span className="text-[10px] font-semibold text-red-600">{announceError}</span>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div className="border-t border-zinc-100 p-3">
+                    <button
+                      type="button"
+                      onClick={() => void publishAnnouncement()}
+                      disabled={announceBusy}
+                      className="w-full rounded-xl bg-orange-500 py-2.5 text-xs font-extrabold text-white disabled:bg-zinc-300"
+                    >
+                      {announceBusy ? "Publication…" : "Épingler l'annonce"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : null}
 
             {/* Feuille de sélection du produit (recherche dans la boutique) */}
             {pickerOpen ? (

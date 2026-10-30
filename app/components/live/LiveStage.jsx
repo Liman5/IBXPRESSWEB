@@ -59,6 +59,8 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
   const [deletedMessageId, setDeletedMessageId] = useState(null);
   const [pushedPinned, setPushedPinned] = useState(null);
   const [shareStatus, setShareStatus] = useState("");
+  /** Photo du produit présenté, affichée en grand. */
+  const [imageOpen, setImageOpen] = useState(false);
   const [tokenAuthRequired, setTokenAuthRequired] = useState(false);
 
   /* Sélecteur de produit du vendeur. */
@@ -256,8 +258,9 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-black text-white">
-      {/* Cadre PORTRAIT centré : sur ordinateur, colonnes noires de chaque côté. */}
-      <div className="relative mx-auto h-full w-full max-w-[420px] overflow-hidden bg-black">
+      {/* Cadre PLEIN ÉCRAN : la vidéo remplit toute la page (recadrage centré),
+          comme sur un live de vente ; les surimpressions se posent dessus. */}
+      <div className="relative mx-auto h-full w-full overflow-hidden bg-black">
         <LiveVideo
           variant="fullscreen"
           showChrome={false}
@@ -356,9 +359,10 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
           </div>
         ) : null}
 
-        {/* ── Bloc bas : vendeur, chat, produit carré ──────────────────── */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1 bg-gradient-to-t from-black/90 to-transparent px-2 pb-2 pt-6">
-          <div className="pointer-events-auto flex items-center gap-1.5">
+        {/* ── Bloc bas : vendeur + commentaires (gauche), produit (droite) ── */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-between gap-3 bg-gradient-to-t from-black/90 via-black/40 to-transparent px-3 pb-3 pt-12">
+          <div className="pointer-events-auto flex min-w-0 max-w-[460px] flex-1 flex-col gap-1">
+            <div className="flex items-center gap-1.5">
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-orange-500 text-[11px] font-extrabold">
               {initial}
             </span>
@@ -401,13 +405,12 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
             </div>
           ) : null}
 
-          <div className="pointer-events-auto flex items-end gap-1.5">
             {/*
               Le chat a une hauteur FIXE (≈1/3 de l'écran, plafonnée) : il
               s'arrête à une ligne nette au-dessus de la zone de commentaire et
               défile au-delà, au lieu de grimper sur la vidéo.
             */}
-            <div className="flex h-[min(28vh,190px)] min-w-0 flex-1 flex-col">
+            <div className="flex h-[min(30vh,210px)] min-w-0 flex-col">
               <LiveChat
                 variant="overlay"
                 liveId={live.id}
@@ -420,15 +423,63 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
                 fallbackPolling={room.fallbackPolling}
               />
             </div>
+          </div>
 
-            {product ? (
+          {product ? (
+            <div className="pointer-events-auto shrink-0">
               <FeaturedProductBar
                 product={product}
                 onClear={isOwner ? () => pickProduct(null) : undefined}
+                onOpenImage={() => setImageOpen(true)}
               />
-            ) : null}
-          </div>
+            </div>
+          ) : null}
         </div>
+
+        {/* ── Produit en grand : la photo présentée, sur fond noir ─────── */}
+        {imageOpen && product ? (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={product.name}
+            className="absolute inset-0 z-[60] flex flex-col items-center justify-center gap-3 bg-black/95 px-6 text-center"
+            onClick={() => setImageOpen(false)}
+          >
+            {product.imageUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={product.imageUrl}
+                alt={product.name}
+                className="max-h-[66vh] max-w-full object-contain"
+              />
+            ) : (
+              <span className="material-icons text-5xl text-zinc-600">image</span>
+            )}
+            <p className="text-base font-extrabold">{product.name}</p>
+            <p className="text-lg font-black text-orange-400">
+              {Number(product.price ?? 0).toLocaleString("fr-FR")} FCFA
+            </p>
+            <div
+              className="flex items-center gap-2"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <Link
+                href={`/marketplace/product/${product.id}`}
+                className="rounded-xl bg-orange-500 px-4 py-2 text-sm font-bold"
+              >
+                Acheter
+              </Link>
+              <button
+                type="button"
+                onClick={() => setImageOpen(false)}
+                className="rounded-xl bg-white/15 px-4 py-2 text-sm font-bold"
+              >
+                Fermer
+              </button>
+            </div>
+            <p className="text-[10px] text-white/50">Touchez le fond pour fermer</p>
+          </div>
+        ) : null}
 
         {/* ── Sélecteur de produit (vendeur propriétaire) ──────────────── */}
         {pickerOpen ? (

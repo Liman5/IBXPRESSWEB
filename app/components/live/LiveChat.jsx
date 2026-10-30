@@ -268,7 +268,7 @@ export default function LiveChat({
             key={message.id}
             className={
               overlay
-                ? "bg-transparent px-0 py-0.5"
+                ? "max-w-full self-start rounded-xl bg-black/40 px-2.5 py-1.5 backdrop-blur-sm"
                 : `rounded-xl px-2.5 py-2 text-sm ${
                     message.isSeller ? "bg-orange-50" : "bg-zinc-50"
                   }`
@@ -306,7 +306,7 @@ export default function LiveChat({
             <p
               className={`mt-0.5 break-words ${
                 overlay
-                  ? "text-[11px] leading-snug text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.9)]"
+                  ? "text-[12px] leading-snug text-white"
                   : "text-[13px] text-zinc-800"
               }`}
             >
@@ -397,7 +397,7 @@ export default function LiveChat({
               }
               className={
                 overlay
-                  ? "min-w-0 flex-1 rounded-full border border-white/25 bg-white/15 px-3 py-1.5 text-[12px] text-white outline-none placeholder:text-white/60 focus:border-orange-300"
+                  ? "min-w-0 flex-1 rounded-full border border-white/25 bg-black/40 px-3 py-2 text-[12px] text-white outline-none placeholder:text-white/60 focus:border-orange-300"
                   : "min-w-0 flex-1 rounded-xl border border-zinc-200 px-3 py-2 text-sm outline-none focus:border-orange-400"
               }
               aria-label="Message"
