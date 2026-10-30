@@ -271,11 +271,47 @@ export interface LiveChatMessage {
 }
 
 /** Evenements envoyes par le SERVEUR aux navigateurs (jamais par un spectateur). */
+/** Annonce mobile du vendeur : texte + position RELATIVE (0..1) sur la vidéo. */
+export interface LiveOverlay {
+  text: string;
+  x: number;
+  y: number;
+  visible: boolean;
+}
+
+export const LIVE_OVERLAY_MAX_TEXT = 120;
+
+/**
+ * Nettoie une annonce reçue du client : jamais de HTML, jamais de position hors
+ * écran, jamais un texte vide. `null` = aucune annonce.
+ */
+export function sanitizeLiveOverlay(input: unknown): LiveOverlay | null {
+  if (!input || typeof input !== "object") return null;
+  const value = input as Record<string, unknown>;
+
+  const rawText = typeof value.text === "string" ? value.text : "";
+  const text = rawText.replace(/\s+/g, " ").trim().slice(0, LIVE_OVERLAY_MAX_TEXT);
+  if (text.length === 0) return null;
+
+  const clamp = (amount: unknown, fallback: number) => {
+    const number = typeof amount === "number" && Number.isFinite(amount) ? amount : fallback;
+    return Math.min(1, Math.max(0, Number(number.toFixed(4))));
+  };
+
+  return {
+    text,
+    x: clamp(value.x, 0.5),
+    y: clamp(value.y, 0.22),
+    visible: value.visible !== false,
+  };
+}
+
 export type LiveEvent =
   | { type: "featured"; productId: string | null }
   | { type: "chat"; message: LiveChatMessage }
   | { type: "chat-deleted"; messageId: string }
   | { type: "pinned"; message: LiveChatMessage | null }
+  | { type: "overlay"; overlay: LiveOverlay | null }
   | { type: "ended"; reason?: string }
   | { type: "kicked"; userId: string };
 
@@ -330,6 +366,13 @@ export function parseLiveEvent(raw: unknown): LiveEvent | null {
         return { type: "pinned", message: null };
       }
       return { type: "pinned", message: parseChatMessage(value.message) };
+    }
+    case "overlay": {
+      // `null` (ou un contenu invalide) = l'annonce mobile est retirée.
+      return {
+        type: "overlay",
+        overlay: value.overlay ? sanitizeLiveOverlay(value.overlay) : null,
+      };
     }
     case "chat-deleted":
       return typeof value.messageId === "string"

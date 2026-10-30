@@ -51,6 +51,8 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
 
   const [live, setLive] = useState(null);
   const [product, setProduct] = useState(null);
+  /** Annonce mobile du vendeur (texte déplaçable sur la vidéo). */
+  const [overlay, setOverlay] = useState(null);
   const [tokenInfo, setTokenInfo] = useState(null);
   const [loading, setLoading] = useState(true);
   const [pageError, setPageError] = useState("");
@@ -83,6 +85,7 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
     }
     setLive(result.data.live);
     setProduct(result.data.product);
+    setOverlay(result.data.live.overlay ?? null);
     setPageError("");
     setLoading(false);
   }, [liveId]);
@@ -128,6 +131,7 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
       else if (event.type === "chat") setPushedMessage(event.message);
       else if (event.type === "chat-deleted") setDeletedMessageId(event.messageId);
       else if (event.type === "pinned") setPushedPinned(event.message ?? null);
+      else if (event.type === "overlay") setOverlay(event.overlay ?? null);
       else if (event.type === "ended") void refresh();
     },
     [refresh],
@@ -276,6 +280,18 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
           productPhoto={product?.imageUrl ?? null}
           onRetry={() => window.location.reload()}
         />
+
+        {/* Annonce mobile du vendeur : texte posé où il l'a placé. */}
+        {overlay && overlay.visible && !ended ? (
+          <div className="pointer-events-none absolute inset-0 z-10">
+            <div
+              style={{ left: `${overlay.x * 100}%`, top: `${overlay.y * 100}%` }}
+              className="absolute max-w-[78%] rounded-xl bg-black/55 px-3 py-2 text-center text-[13px] font-extrabold leading-snug text-white shadow-lg backdrop-blur-sm [text-shadow:0_1px_2px_rgba(0,0,0,0.8)]"
+            >
+              {overlay.text}
+            </div>
+          </div>
+        ) : null}
 
         {/* ── Barre haute compacte ─────────────────────────────────────── */}
         <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-1.5 bg-gradient-to-b from-black/80 to-transparent p-2">

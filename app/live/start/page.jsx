@@ -25,9 +25,8 @@ import {
   liveApi,
   loadLive,
   loadSellerProducts,
-  pinLiveMessage,
   requestLiveToken,
-  sendLiveMessage,
+  setLiveOverlay,
   startLiveSession,
 } from "../../lib/live/client";
 import { friendlyMediaError, useLiveRoom } from "../../lib/live/useLiveRoom";
@@ -68,6 +67,11 @@ export default function LiveStudioPage() {
   const [announceText, setAnnounceText] = useState("");
   const [announceBusy, setAnnounceBusy] = useState(false);
   const [announceError, setAnnounceError] = useState("");
+  /** Annonce mobile affichée sur la vidéo (position relative 0..1). */
+  const [overlay, setOverlay] = useState(null);
+  /** Zone vidéo : sert à convertir un glissement en position relative. */
+  const stageRef = useRef(null);
+  const draggingRef = useRef(false);
 
   const previewRef = useRef(null);
   const previewStreamRef = useRef(null);
@@ -193,6 +197,8 @@ export default function LiveStudioPage() {
         setDeletedMessageId(event.messageId);
       } else if (event.type === "pinned") {
         setPushedPinned(event.message ?? null);
+      } else if (event.type === "overlay") {
+        setOverlay(event.overlay ?? null);
       } else if (event.type === "ended" && live) {
         setLive({ ...live, status: "ended" });
       }
@@ -231,6 +237,7 @@ export default function LiveStudioPage() {
     const created = started.data.live;
     setLive(created);
     setFeatured(created.featured ?? null);
+    setOverlay(created.overlay ?? null);
     if (started.data.resumed) {
       setNotice("Un live était déjà en cours sur votre boutique : nous l'avons repris.");
     }
@@ -265,6 +272,7 @@ export default function LiveStudioPage() {
     await room.disconnect();
     setLive(result.data.live);
     setTokenInfo(null);
+    setOverlay(null);
   };
 
   const handleFeature = async (productId) => {
@@ -279,13 +287,25 @@ export default function LiveStudioPage() {
   };
 
   /**
-   * ANNONCE ÉPINGLÉE.
+   * ANNONCE MOBILE (texte sur la vidéo, déplaçable).
    *
-   * Le message est envoyé dans le chat normal (mêmes contrôles serveur : 1 msg/s,
-   * 300 caractères, filtre de mots), puis ÉPINGLÉ. Il s'affiche donc en haut du
-   * fil pour tous les spectateurs, sans nouvelle table ni nouveau canal.
+   * Le texte et sa position RELATIVE (0..1) partent au serveur, qui vérifie que
+   * l'appelant est bien le vendeur du live, borne la position et diffuse
+   * l'annonce à tous les spectateurs. `null` retire l'annonce.
    */
-  const publishAnnouncement = async () => {
+  const publishOverlay = async (next) => {
+    if (!live) return false;
+    const result = await setLiveOverlay(live.id, next);
+    if (!result.ok) {
+      setAnnounceError(result.reason || "Annonce non publiée.");
+      return false;
+    }
+    setOverlay(result.data?.overlay ?? null);
+    return true;
+  };
+
+  /** Valide le texte saisi puis affiche l'annonce au centre de la vidéo. */
+  const showAnnouncement = async () => {
     if (!live || announceBusy) return;
     const text = announceText.trim();
     if (text.length < 3) {
@@ -295,23 +315,41 @@ export default function LiveStudioPage() {
 
     setAnnounceBusy(true);
     setAnnounceError("");
-    const sent = await sendLiveMessage(live.id, text);
-    if (!sent.ok) {
-      setAnnounceBusy(false);
-      setAnnounceError(sent.reason || "Annonce non publiée.");
-      return;
-    }
-
-    const pinned = await pinLiveMessage(live.id, sent.data?.message?.id ?? null);
+    const saved = await publishOverlay({
+      text,
+      x: overlay?.x ?? 0.5,
+      y: overlay?.y ?? 0.25,
+      visible: true,
+    });
     setAnnounceBusy(false);
-    if (!pinned.ok) {
-      setAnnounceError(pinned.reason || "Annonce écrite, mais non épinglée.");
-      return;
-    }
 
-    setPushedPinned(pinned.data?.pinned ?? sent.data?.message ?? null);
-    setAnnounceText("");
-    setAnnounceOpen(false);
+    if (saved) {
+      setAnnounceText("");
+      setAnnounceOpen(false);
+    }
+  };
+
+  /** Glissement de l'annonce sur la vidéo (souris ou doigt). */
+  const startOverlayDrag = (event) => {
+    if (!isLive || !overlay) return;
+    draggingRef.current = true;
+    event.preventDefault();
+  };
+
+  const moveOverlay = (event) => {
+    if (!draggingRef.current || !stageRef.current) return;
+    const rect = stageRef.current.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+
+    const x = Math.min(0.9, Math.max(0.1, (event.clientX - rect.left) / rect.width));
+    const y = Math.min(0.88, Math.max(0.06, (event.clientY - rect.top) / rect.height));
+    setOverlay((current) => (current ? { ...current, x, y } : current));
+  };
+
+  const endOverlayDrag = () => {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    if (overlay) void publishOverlay({ ...overlay, visible: true });
   };
 
   /* ─────────────────────────── Rendu ───────────────────────────────── */
@@ -353,7 +391,13 @@ export default function LiveStudioPage() {
         comme pour le spectateur) et les commandes sont POSÉES par-dessus :
         micro, caméra, face avant/arrière, qualité, produit, chat, terminer.
       */}
-      <div className="relative mx-auto flex h-full w-full flex-col overflow-hidden bg-black">
+      <div
+        ref={stageRef}
+        onPointerMove={moveOverlay}
+        onPointerUp={endOverlayDrag}
+        onPointerLeave={endOverlayDrag}
+        className="relative mx-auto flex h-full w-full flex-col overflow-hidden bg-black"
+      >
         {/* Barre haute */}
         <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-2 bg-gradient-to-b from-black/80 to-transparent p-2">
           <div className="pointer-events-auto flex min-w-0 items-center gap-1.5">
@@ -522,6 +566,21 @@ export default function LiveStudioPage() {
               viewerCount={room.viewerCount}
             />
 
+            {/* Annonce sur la vidéo : le vendeur la DÉPLACE au doigt / à la souris. */}
+            {isLive && overlay && overlay.visible ? (
+              <div
+                onPointerDown={startOverlayDrag}
+                style={{ left: `${overlay.x * 100}%`, top: `${overlay.y * 100}%`, maxWidth: `${Math.max(30, (1 - overlay.x) * 100 - 2)}%` }}
+                title="Faites glisser pour déplacer l'annonce"
+                className="absolute z-10 cursor-move touch-none select-none rounded-xl border border-dashed border-white/70 bg-black/55 px-3 py-2 text-center text-[13px] font-extrabold leading-snug text-white shadow-lg backdrop-blur-sm"
+              >
+                {overlay.text}
+                <span className="material-icons ml-1 align-middle text-[12px] text-white/70">
+                  open_with
+                </span>
+              </div>
+            ) : null}
+
             {/* Commandes flottantes : micro, caméra, face avant/arrière */}
             <div className="absolute right-2 top-14 z-20 flex flex-col gap-1.5">
               <button
@@ -590,6 +649,7 @@ export default function LiveStudioPage() {
                   type="button"
                   onClick={() => {
                     setAnnounceError("");
+                    setAnnounceText(overlay?.text ?? "");
                     setAnnounceOpen(true);
                   }}
                   className="flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2 py-1 text-[10px] font-bold backdrop-blur"
@@ -637,7 +697,7 @@ export default function LiveStudioPage() {
               <div className="absolute inset-0 z-50 flex flex-col justify-end bg-black/70 p-2">
                 <div className="overflow-hidden rounded-2xl bg-white text-zinc-900">
                   <div className="flex items-center justify-between border-b border-zinc-100 px-3 py-2">
-                    <p className="text-xs font-extrabold">Publier une annonce</p>
+                    <p className="text-xs font-extrabold">Annonce sur la vidéo</p>
                     <button
                       type="button"
                       onClick={() => setAnnounceOpen(false)}
@@ -649,34 +709,46 @@ export default function LiveStudioPage() {
 
                   <div className="flex flex-col gap-2 p-3">
                     <p className="text-[11px] leading-relaxed text-zinc-500">
-                      Elle s&apos;affiche en haut du chat pour tous les spectateurs : prix, promo,
-                      consigne, taille disponible…
+                      Elle s&apos;affiche SUR la vidéo, pas dans les commentaires. Après validation,
+                      faites-la glisser à l&apos;endroit que vous voulez.
                     </p>
                     <textarea
                       value={announceText}
                       onChange={(event) => setAnnounceText(event.target.value)}
                       rows={3}
-                      maxLength={300}
-                      placeholder="Ex. : Promo -20 % sur ce modèle pendant 10 minutes…"
+                      maxLength={120}
+                      placeholder="Ex. : Promo -20 % pendant 10 minutes…"
                       className="w-full resize-none rounded-xl border border-zinc-200 px-3 py-2 text-xs outline-none focus:border-orange-400"
                     />
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] text-zinc-400">{announceText.length}/300</span>
+                      <span className="text-[10px] text-zinc-400">{announceText.length}/120</span>
                       {announceError ? (
                         <span className="text-[10px] font-semibold text-red-600">{announceError}</span>
                       ) : null}
                     </div>
                   </div>
 
-                  <div className="border-t border-zinc-100 p-3">
+                  <div className="flex gap-2 border-t border-zinc-100 p-3">
                     <button
                       type="button"
-                      onClick={() => void publishAnnouncement()}
+                      onClick={() => void showAnnouncement()}
                       disabled={announceBusy}
-                      className="w-full rounded-xl bg-orange-500 py-2.5 text-xs font-extrabold text-white disabled:bg-zinc-300"
+                      className="flex-1 rounded-xl bg-orange-500 py-2.5 text-xs font-extrabold text-white disabled:bg-zinc-300"
                     >
-                      {announceBusy ? "Publication…" : "Épingler l'annonce"}
+                      {announceBusy ? "Publication…" : "Afficher sur la vidéo"}
                     </button>
+                    {overlay ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void publishOverlay(null);
+                          setAnnounceOpen(false);
+                        }}
+                        className="rounded-xl border border-zinc-200 px-3 py-2.5 text-xs font-bold text-zinc-600"
+                      >
+                        Retirer
+                      </button>
+                    ) : null}
                   </div>
                 </div>
               </div>

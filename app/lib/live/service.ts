@@ -22,8 +22,10 @@ import {
   normalizeLiveTitle,
   roomNameForLive,
   sanitizeAuthorName,
+  sanitizeLiveOverlay,
   validateChatBody,
   type LiveChatMessage,
+  type LiveOverlay,
   type LiveStatus,
 } from "./policy";
 import {
@@ -71,6 +73,8 @@ export interface LiveSessionView {
   viewerPeak: number;
   reportedCount: number;
   seller: LiveSellerSummary;
+  /** Annonce mobile (texte déplaçable) publiée par le vendeur. */
+  overlay: LiveOverlay | null;
 }
 
 export interface LiveSellerContext {
@@ -241,6 +245,7 @@ function mapLiveRow(
     viewerPeak: Number(row.viewer_peak ?? 0),
     reportedCount: Number(row.reported_count ?? 0),
     seller,
+    overlay: sanitizeLiveOverlay(row.overlay),
   };
 }
 
@@ -521,6 +526,53 @@ export async function setFeaturedProduct(
   await broadcastLiveEvent(asString(row.room_name), { type: "featured", productId });
 
   return mapProduct(product as Row);
+}
+
+/**
+ * ANNONCE MOBILE DU VENDEUR.
+ *
+ * Le texte et sa position (coordonnées RELATIVES 0..1) sont enregistrés dans
+ * `live_sessions.overlay`, puis diffusés à la salle : un spectateur qui arrive
+ * après coup reçoit la même annonce au même endroit. `null` la retire.
+ *
+ * Si la colonne n'existe pas encore (migration `93_live_overlay.sql` non jouée),
+ * l'annonce est quand même DIFFUSÉE en direct : le vendeur n'est pas bloqué, et
+ * l'erreur est signalée dans les journaux du serveur.
+ */
+export async function setLiveOverlay(
+  supabase: ServiceClient,
+  params: { liveId: string; userId: string; overlay: unknown },
+): Promise<LiveOverlay | null> {
+  const row = await loadLiveRow(supabase, params.liveId);
+  const seller = await loadLiveSeller(supabase, params.userId);
+
+  if (!seller || asString(row.seller_id) !== seller.sellerId) {
+    throw new HttpError(403, "Seul le vendeur de ce live peut publier une annonce.");
+  }
+  if (asString(row.status) !== "live") {
+    throw new HttpError(409, "Ce live est terminé : l'annonce ne peut plus être publiée.");
+  }
+
+  const overlay = sanitizeLiveOverlay(params.overlay);
+
+  const { error } = await supabase
+    .from("live_sessions")
+    .update({ overlay })
+    .eq("id", params.liveId);
+
+  if (error) {
+    if (/overlay|column|schema cache/i.test(error.message)) {
+      console.warn(
+        "[live] colonne `overlay` absente : exécutez prisma/sql/93_live_overlay.sql. " +
+          "L'annonce est diffusée mais ne sera pas conservée pour les nouveaux arrivants.",
+      );
+    } else {
+      fail(error, "live_sessions");
+    }
+  }
+
+  await broadcastLiveEvent(asString(row.room_name), { type: "overlay", overlay });
+  return overlay;
 }
 
 /* ───────────────────────────────── Chat ─────────────────────────────────── */

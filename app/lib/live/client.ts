@@ -105,6 +105,16 @@ export interface LiveSession {
   reportedCount: number;
   seller: { id: string; shopName: string; logoUrl: string | null };
   viewerCount?: number | null;
+  /** Annonce mobile du vendeur (texte + position relative 0..1). */
+  overlay?: LiveOverlay | null;
+}
+
+/** Annonce mobile du vendeur : texte déplaçable sur la vidéo. */
+export interface LiveOverlay {
+  text: string;
+  x: number;
+  y: number;
+  visible: boolean;
 }
 
 export interface LiveChatEntry {
@@ -199,6 +209,17 @@ export function sendLiveMessage(liveId: string, body: string) {
   return liveApi<{ message: LiveChatEntry }>(
     `/api/live/${encodeURIComponent(liveId)}/messages`,
     { method: "POST", auth: true, body: { body } },
+  );
+}
+
+/**
+ * Publie / déplace l'annonce mobile du vendeur, ou la retire (`null`).
+ * Réservé au propriétaire du live (vérifié côté serveur).
+ */
+export function setLiveOverlay(liveId: string, overlay: LiveOverlay | null) {
+  return liveApi<{ overlay: LiveOverlay | null }>(
+    `/api/live/${encodeURIComponent(liveId)}/overlay`,
+    { method: "POST", auth: true, body: overlay === null ? { overlay: null } : overlay },
   );
 }
 
