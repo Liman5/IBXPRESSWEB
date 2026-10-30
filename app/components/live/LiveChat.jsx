@@ -201,7 +201,7 @@ export default function LiveChat({
         <div
           className={
             overlay
-              ? "mb-1 flex items-start gap-1 rounded-lg bg-orange-500/85 px-1.5 py-1"
+              ? "mb-1 flex items-start gap-1 rounded-lg bg-black/45 px-1.5 py-1"
               : "border-b border-orange-100 bg-orange-50 px-3 py-2"
           }
         >
