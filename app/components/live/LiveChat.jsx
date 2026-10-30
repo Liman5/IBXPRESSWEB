@@ -234,16 +234,23 @@ export default function LiveChat({
         </div>
       ) : null}
 
-      {/* En surimpression, la liste est ancrée en bas et plafonnée à 38 % de la
-          hauteur : la vidéo reste visible, comme sur TikTok. */}
+      {/*
+        DÉFILEMENT DU CHAT (surimpression).
+        `justify-end` posé SUR la zone qui défile empêchait de remonter le fil :
+        le navigateur collait le contenu débordant au-dessus de la zone visible,
+        hors d'atteinte — le chat paraissait figé. On laisse donc la zone de
+        défilement neutre, et c'est un enfant de hauteur minimale pleine qui est
+        ancré en bas : court, le fil reste collé au bas ; long, il défile vraiment.
+      */}
       <div
         ref={listRef}
         className={
           overlay
-            ? "flex min-h-0 flex-1 flex-col justify-end gap-1 overflow-y-auto px-1 py-1"
-            : "flex-1 space-y-2 overflow-y-auto px-3 py-3"
+            ? "min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 py-1"
+            : "flex-1 overflow-y-auto px-3 py-3"
         }
       >
+        <div className={overlay ? "flex min-h-full flex-col justify-end gap-1" : "space-y-2"}>
         {loading && messages.length === 0 && (
           <p className={overlay ? "text-xs text-white/70" : "text-xs text-zinc-400"}>
             Chargement des messages…
@@ -288,11 +295,13 @@ export default function LiveChat({
                   VENDEUR
                 </span>
               )}
-              <span
-                className={`ml-auto ${overlay ? "text-[9px] text-white/50" : "text-[10px] text-zinc-400"}`}
-              >
-                {timeLabel(message.createdAt)}
-              </span>
+              {/* Pas d'heure sur la vidéo : elle alourdit le fil sans rien
+                  apporter pendant un direct (elle reste dans le studio). */}
+              {!overlay && (
+                <span className="ml-auto text-[10px] text-zinc-400">
+                  {timeLabel(message.createdAt)}
+                </span>
+              )}
             </div>
             <p
               className={`mt-0.5 break-words ${
@@ -341,6 +350,7 @@ export default function LiveChat({
             )}
           </article>
         ))}
+        </div>
       </div>
 
       <div className={overlay ? "pt-1.5" : "border-t border-zinc-100 p-2"}>

@@ -24,6 +24,7 @@ import Link from "next/link";
 
 import FeaturedProductBar from "./FeaturedProductBar";
 import LiveChat from "./LiveChat";
+import LiveFollowButton from "./LiveFollowButton";
 import LiveVideo from "./LiveVideo";
 import ReportLiveButton from "./ReportLiveButton";
 import { useAuth } from "../../lib/AuthContext";
@@ -34,11 +35,19 @@ import {
   loadSellerProducts,
   requestLiveToken,
 } from "../../lib/live/client";
-import { estimateDataUsageMb } from "../../lib/live/policy";
 import { useLiveRoom } from "../../lib/live/useLiveRoom";
+import { useScreenWakeLock } from "../../lib/live/useScreenWakeLock";
 
 export default function LiveStage({ liveId, backHref = "/live", backLabel = "Retour aux lives" }) {
   const { user } = useAuth() || {};
+
+  /*
+   * L'ÉCRAN RESTE ALLUMÉ pendant le direct : un live se regarde sans toucher
+   * l'écran, et sans verrou le téléphone s'éteint au bout de quelques secondes.
+   * Le verrou est posé ici (haut du composant) pour rester valable malgré les
+   * rendus et n'être relâché qu'en quittant le live.
+   */
+  useScreenWakeLock(Boolean(liveId));
 
   const [live, setLive] = useState(null);
   const [product, setProduct] = useState(null);
@@ -289,6 +298,19 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
               <span className="material-icons text-[12px]">visibility</span>
               {room.viewerCount}
             </span>
+
+            {/*
+              Repère pour qui découvre le direct : ce n'est ni une story ni une
+              réunion, c'est une VENTE en direct. Le détail complet est dans
+              l'infobulle, sans encombrer l'image.
+            */}
+            <span
+              title="Live shopping : le vendeur présente un produit en direct. Touchez « Acheter » sur la carte du produit pour le commander pendant la diffusion."
+              className="flex shrink-0 items-center gap-0.5 rounded-full bg-black/45 px-2 py-0.5 text-[9px] font-semibold backdrop-blur"
+            >
+              <span className="material-icons text-[12px]">info</span>
+              Live shopping
+            </span>
           </div>
 
           <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
@@ -296,11 +318,8 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
               type="button"
               onClick={() => setLowData((value) => !value)}
               aria-pressed={lowData}
-              aria-label="Économiser ma data"
-              title={`Vidéo 360p ≈ ${estimateDataUsageMb(
-                10,
-                400,
-              )} Mo / 10 min · audio seul ≈ ${estimateDataUsageMb(10, 24)} Mo`}
+              aria-label="Économiser ma data : le son continue, la vidéo est remplacée par la photo du produit"
+              title="Économiser ma data : le son continue, la vidéo est remplacée par la photo du produit"
               className={`flex h-8 w-8 items-center justify-center rounded-full backdrop-blur ${
                 lowData ? "bg-orange-500 text-white" : "bg-black/45 text-white"
               }`}
@@ -347,6 +366,11 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
               <p className="truncate text-[12px] font-extrabold">{live.seller.shopName}</p>
               <p className="line-clamp-1 text-[10px] text-white/70">{live.title}</p>
             </div>
+
+            {/* S'abonner au vendeur : réservé aux spectateurs (un vendeur ne
+                s'abonne pas à lui-même). Un visiteur non connecté est d'abord
+                envoyé vers la connexion. */}
+            <LiveFollowButton sellerId={live.seller.id} isOwner={isOwner} className="pointer-events-auto" />
 
             {isOwner ? (
               <>

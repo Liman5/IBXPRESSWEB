@@ -19,7 +19,7 @@ import { friendlyMediaError, parseLiveEvent, shouldFallbackToPolling, type LiveE
 
 export { friendlyMediaError };
 
-export type LiveQuality = "360p" | "720p";
+export type LiveQuality = "360p" | "720p" | "1080p";
 export type LiveConnectionStatus =
   | "idle"
   | "connecting"
@@ -263,9 +263,11 @@ export function useLiveRoom(options: UseLiveRoomOptions) {
     (nextQuality: LiveQuality, mode: "user" | "environment") => ({
       facingMode: mode,
       resolution:
-        nextQuality === "720p"
-          ? { width: 1280, height: 720, frameRate: 30 }
-          : { width: 640, height: 360, frameRate: 24 },
+        nextQuality === "1080p"
+          ? { width: 1920, height: 1080, frameRate: 30 }
+          : nextQuality === "720p"
+            ? { width: 1280, height: 720, frameRate: 30 }
+            : { width: 640, height: 360, frameRate: 24 },
     }),
     [],
   );
@@ -299,7 +301,10 @@ export function useLiveRoom(options: UseLiveRoomOptions) {
     }
   }, [facing, quality, cameraOptions, attachLocalPreview]);
 
-  /** Change la qualite envoyee (360p economise la data, 720p montre les details). */
+  /**
+   * Change la qualite envoyee : 360p et 720p economisent la data, 1080p montre
+   * les details (texture d'un tissu, etiquette d'un produit).
+   */
   const setVideoQuality = useCallback(
     async (next: LiveQuality) => {
       const room = roomRef.current;

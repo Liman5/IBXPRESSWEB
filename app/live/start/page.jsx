@@ -6,7 +6,7 @@
  * 1. apercu camera AVANT de diffuser (permission demandee une seule fois) ;
  * 2. au demarrage : le serveur verifie que le compte est un VENDEUR VERIFIE et
  *    cree la session ; le jeton diffuseur est demande ensuite ;
- * 3. pendant le live : micro on/off, camera on/off, avant/arriere, 360p/720p,
+ * 3. pendant le live : micro on/off, camera on/off, avant/arriere, 360p/720p/1080p,
  *    choix du produit presente (les spectateurs le voient instantanement) ;
  * 4. « Terminer » ferme la salle : plus personne ne recoit la video.
  */
@@ -28,8 +28,8 @@ import {
   requestLiveToken,
   startLiveSession,
 } from "../../lib/live/client";
-import { estimateDataUsageMb } from "../../lib/live/policy";
 import { friendlyMediaError, useLiveRoom } from "../../lib/live/useLiveRoom";
+import { useScreenWakeLock } from "../../lib/live/useScreenWakeLock";
 
 /** Prix d'un produit dans la liste de sélection (même affichage que le catalogue). */
 function priceLabel(value) {
@@ -64,6 +64,12 @@ export default function LiveStudioPage() {
   const previewStreamRef = useRef(null);
 
   const isLive = live?.status === "live";
+
+  /*
+   * L'ÉCRAN RESTE ALLUMÉ pendant la diffusion : sans ce verrou, la mise en veille
+   * couperait la caméra et le live s'arrêterait tout seul.
+   */
+  useScreenWakeLock(isLive);
 
   /* ─────────────── Statut vendeur (vérifié ? suspendu ?) ─────────────── */
 
@@ -419,7 +425,7 @@ export default function LiveStudioPage() {
                 </li>
                 <li className="flex items-center gap-1.5">
                   <span className="material-icons text-[13px] text-emerald-400">check_circle</span>
-                  Qualité 360p par défaut : ≈ {estimateDataUsageMb(10, 400)} Mo pour 10 min.
+                  Vous choisissez la qualité d&apos;image (360p à 1080p) selon votre réseau.
                 </li>
               </ul>
 
@@ -509,7 +515,7 @@ export default function LiveStudioPage() {
 
             {/* Qualité de diffusion */}
             <div className="absolute left-2 top-14 z-20 flex items-center overflow-hidden rounded-full bg-black/45 p-0.5 backdrop-blur">
-              {["360p", "720p"].map((value) => (
+              {["360p", "720p", "1080p"].map((value) => (
                 <button
                   key={value}
                   type="button"
@@ -565,12 +571,6 @@ export default function LiveStudioPage() {
                   <FeaturedProductBar product={featured} onClear={() => handleFeature(null)} />
                 ) : null}
               </div>
-
-              <p className="text-center text-[9px] text-white/45">
-                {room.viewerCount} spectateur{room.viewerCount > 1 ? "s" : ""} · diffusion{" "}
-                {room.quality} · ≈ {estimateDataUsageMb(10, room.quality === "720p" ? 1200 : 400)} Mo
-                pour 10 min
-              </p>
             </div>
 
             {/* Feuille de sélection du produit (recherche dans la boutique) */}
