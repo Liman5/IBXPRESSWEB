@@ -164,6 +164,87 @@ export interface LiveProductMedia {
   videoUrl: string | null;
 }
 
+export interface LiveCoupon {
+  id: string;
+  code: string;
+  discount: number;
+  minOrder: number;
+  maxUses: number | null;
+  maxUsesPerBuyer: number;
+  usedCount: number;
+  remaining: number | null;
+  isActive: boolean;
+  endsAt: string | null;
+}
+
+export interface LiveOrderItem {
+  productId: string | null;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  totalPrice: number;
+}
+
+export interface LiveOrder {
+  id: string;
+  createdAt: string;
+  status: string;
+  totalAmount: number;
+  discountAmount: number;
+  currency: string;
+  promoCode: string | null;
+  buyerName: string;
+  items: LiveOrderItem[];
+}
+
+export interface LiveOrderSummary {
+  orderCount: number;
+  itemCount: number;
+  revenue: number;
+  discountTotal: number;
+  currency: string;
+}
+
+/** Coupon visible par les spectateurs (null si aucun coupon actif). */
+export function loadLiveCoupon(liveId: string) {
+  return liveApi<{ coupon: LiveCoupon | null }>(
+    `/api/live/${encodeURIComponent(liveId)}/coupons`,
+  );
+}
+
+/** Coupons du live avec compteurs (vendeur propriétaire). */
+export function loadMyLiveCoupons(liveId: string) {
+  return liveApi<{ coupons: LiveCoupon[] }>(
+    `/api/live/${encodeURIComponent(liveId)}/coupons/mine`,
+    { auth: true },
+  );
+}
+
+export function createLiveCoupon(
+  liveId: string,
+  input: { code: string; discount: number; maxUses?: number | null; minOrder?: number },
+) {
+  return liveApi<{ coupon: LiveCoupon }>(
+    `/api/live/${encodeURIComponent(liveId)}/coupons`,
+    { method: "POST", auth: true, body: input },
+  );
+}
+
+export function disableLiveCoupon(liveId: string, couponId: string) {
+  return liveApi<{ disabled: boolean }>(
+    `/api/live/${encodeURIComponent(liveId)}/coupons/${encodeURIComponent(couponId)}`,
+    { method: "DELETE", auth: true },
+  );
+}
+
+/** Commandes passées pendant le live (vendeur propriétaire). */
+export function loadLiveOrders(liveId: string) {
+  return liveApi<{ orders: LiveOrder[]; summary: LiveOrderSummary }>(
+    `/api/live/${encodeURIComponent(liveId)}/orders`,
+    { auth: true },
+  );
+}
+
 export function loadLive(liveId: string) {
   return liveApi<{ live: LiveSession; product: LiveProduct | null; media?: LiveProductMedia }>(
     `/api/live/${encodeURIComponent(liveId)}`,

@@ -33,6 +33,7 @@ import {
   blockLiveViewer,
   featureLiveProduct,
   loadLive,
+  loadLiveCoupon,
   loadSellerProducts,
   requestLiveToken,
 } from "../../lib/live/client";
@@ -71,6 +72,9 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
   /** Galerie du produit présenté (images + clip) et état du clip. */
   const [media, setMedia] = useState({ images: [], videoUrl: null });
   const [clipClosed, setClipClosed] = useState(false);
+  /** Coupon du live : code et remise, copiables par le spectateur (Phase 4). */
+  const [coupon, setCoupon] = useState(null);
+  const [couponCopied, setCouponCopied] = useState(false);
   const [tokenAuthRequired, setTokenAuthRequired] = useState(false);
 
   /* Sélecteur de produit du vendeur. */
@@ -104,6 +108,42 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
     // Chargement initial UNIQUE : le temps réel prend ensuite le relais.
     void refresh();
   }, [refresh]);
+
+  /*
+   * COUPON DU LIVE (Phase 4) : code + remise, relus côté serveur (jamais calculés
+   * ici). Rafraîchi toutes les 30 s : le vendeur peut en créer un en direct, et
+   * le compteur d'utilisations restantes doit rester juste.
+   */
+  useEffect(() => {
+    if (!liveId) return;
+
+    let cancelled = false;
+
+    const load = async () => {
+      const result = await loadLiveCoupon(liveId);
+      if (cancelled) return;
+      setCoupon(result.ok ? result.data.coupon : null);
+    };
+
+    void load();
+    const timer = setInterval(() => void load(), 30000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [liveId]);
+
+  const copyCoupon = useCallback(async () => {
+    if (!coupon?.code) return;
+    try {
+      await navigator.clipboard.writeText(coupon.code);
+      setCouponCopied(true);
+      setTimeout(() => setCouponCopied(false), 2000);
+    } catch {
+      setCouponCopied(false);
+    }
+  }, [coupon]);
 
   // Jeton SPECTATEUR : jamais de publication, même pour le vendeur propriétaire.
   useEffect(() => {
@@ -563,6 +603,30 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
               />
             </div>
           </div>
+
+          {/* Coupon du live : code copiable, remise appliquée au paiement. */}
+          {coupon && isLive ? (
+            <div className="pointer-events-auto mb-1 flex w-full items-center">
+              <button
+                type="button"
+                onClick={() => void copyCoupon()}
+                title="Copiez ce code et saisissez-le au moment du paiement."
+                className="flex items-center gap-1.5 rounded-full bg-black/55 px-3 py-1.5 text-[11px] font-bold text-white backdrop-blur"
+              >
+                <span className="material-icons text-sm text-orange-400">local_offer</span>
+                <span>Code {coupon.code}</span>
+                <span className="text-orange-300">-{coupon.discount}%</span>
+                {coupon.remaining !== null ? (
+                  <span className="font-medium text-white/60">
+                    · {coupon.remaining} restant{coupon.remaining > 1 ? "s" : ""}
+                  </span>
+                ) : null}
+                <span className="material-icons text-sm text-white/70">
+                  {couponCopied ? "check" : "content_copy"}
+                </span>
+              </button>
+            </div>
+          ) : null}
 
           {product ? (
             <div className="pointer-events-auto shrink-0">

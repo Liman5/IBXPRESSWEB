@@ -20,10 +20,14 @@ import LiveChat from "../../components/live/LiveChat";
 import LiveVideo from "../../components/live/LiveVideo";
 import { useAuth } from "../../lib/AuthContext";
 import {
+  createLiveCoupon,
+  disableLiveCoupon,
   endLiveSession,
   featureLiveProduct,
   liveApi,
   loadLive,
+  loadLiveOrders,
+  loadMyLiveCoupons,
   loadSellerProducts,
   requestLiveToken,
   setLiveOverlay,
@@ -76,6 +80,20 @@ export default function LiveStudioPage() {
   const draggingRef = useRef(false);
   /** Fiche produit du live : tailles + étiquettes. */
   const [presentOpen, setPresentOpen] = useState(false);
+  /** Coupons du live : création + liste avec compteurs (Phase 4). */
+  const [couponOpen, setCouponOpen] = useState(false);
+  const [coupons, setCoupons] = useState([]);
+  const [couponCode, setCouponCode] = useState("");
+  const [couponDiscount, setCouponDiscount] = useState("10");
+  const [couponMaxUses, setCouponMaxUses] = useState("20");
+  const [couponMinOrder, setCouponMinOrder] = useState("0");
+  const [couponBusy, setCouponBusy] = useState(false);
+  const [couponError, setCouponError] = useState("");
+  /** Commandes passées pendant ce live (Phase 5). */
+  const [ordersOpen, setOrdersOpen] = useState(false);
+  const [liveOrders, setLiveOrders] = useState({ orders: [], summary: null });
+  const [ordersBusy, setOrdersBusy] = useState(false);
+  const [ordersError, setOrdersError] = useState("");
   const [sizeGuideText, setSizeGuideText] = useState("");
   const [selectedLabels, setSelectedLabels] = useState([]);
   const [presentBusy, setPresentBusy] = useState(false);
@@ -332,6 +350,86 @@ export default function LiveStudioPage() {
   };
 
   /** Valide le texte saisi puis affiche l'annonce au centre de la vidéo. */
+  /* ── Coupons du live (Phase 4) ─────────────────────────────────────────── */
+
+  const openCoupons = async () => {
+    setCouponError("");
+    setCouponOpen(true);
+    if (!live) return;
+
+    setCouponBusy(true);
+    const result = await loadMyLiveCoupons(live.id);
+    setCouponBusy(false);
+
+    if (result.ok) setCoupons(result.data.coupons ?? []);
+    else setCouponError(result.reason || "Impossible de charger les coupons.");
+  };
+
+  const submitCoupon = async () => {
+    if (!live) return;
+
+    setCouponBusy(true);
+    setCouponError("");
+
+    const result = await createLiveCoupon(live.id, {
+      code: couponCode,
+      discount: Number(couponDiscount),
+      maxUses: couponMaxUses.trim() === "" ? null : Number(couponMaxUses),
+      minOrder: Number(couponMinOrder) || 0,
+    });
+
+    setCouponBusy(false);
+
+    if (!result.ok) {
+      setCouponError(result.reason || "Coupon non créé.");
+      return;
+    }
+
+    setCoupons((current) => [result.data.coupon, ...current]);
+    setCouponCode("");
+  };
+
+  const removeCoupon = async (couponId) => {
+    if (!live) return;
+    const result = await disableLiveCoupon(live.id, couponId);
+    if (!result.ok) {
+      setCouponError(result.reason || "Désactivation impossible.");
+      return;
+    }
+    setCoupons((current) =>
+      current.map((item) => (item.id === couponId ? { ...item, isActive: false } : item)),
+    );
+  };
+
+  /* ── Commandes du live (Phase 5) ───────────────────────────────────────── */
+
+  const refreshOrders = useCallback(async () => {
+    if (!live) return;
+    const result = await loadLiveOrders(live.id);
+    if (result.ok) {
+      setLiveOrders({
+        orders: result.data.orders ?? [],
+        summary: result.data.summary ?? null,
+      });
+      setOrdersError("");
+    } else {
+      setOrdersError(result.reason || "Impossible de charger les commandes.");
+    }
+  }, [live]);
+
+  const openOrders = async () => {
+    setOrdersOpen(true);
+    setOrdersBusy(true);
+    await refreshOrders();
+    setOrdersBusy(false);
+  };
+
+  useEffect(() => {
+    if (!ordersOpen) return;
+    const timer = setInterval(() => void refreshOrders(), 15000);
+    return () => clearInterval(timer);
+  }, [ordersOpen, refreshOrders]);
+
   const showAnnouncement = async () => {
     if (!live || announceBusy) return;
     const text = announceText.trim();
@@ -760,6 +858,22 @@ export default function LiveStudioPage() {
                   <span className="material-icons text-[13px]">inventory_2</span>
                   Produit
                 </button>
+                <button
+                  type="button"
+                  onClick={() => void openCoupons()}
+                  className="flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2 py-1 text-[10px] font-bold backdrop-blur"
+                >
+                  <span className="material-icons text-[13px]">local_offer</span>
+                  Coupon
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void openOrders()}
+                  className="flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2 py-1 text-[10px] font-bold backdrop-blur"
+                >
+                  <span className="material-icons text-[13px]">receipt_long</span>
+                  Ventes
+                </button>
               </div>
 
               <div className="flex items-end gap-1.5">
@@ -787,6 +901,205 @@ export default function LiveStudioPage() {
                 ) : null}
               </div>
             </div>
+
+            {/* Ventes du live : commandes réellement passées (Phase 5) */}
+            {ordersOpen ? (
+              <div className="absolute inset-0 z-50 flex flex-col justify-end bg-black/70 p-2">
+                <div className="flex max-h-[82%] flex-col overflow-hidden rounded-2xl bg-white text-zinc-900">
+                  <div className="flex items-center justify-between border-b border-zinc-100 px-3 py-2">
+                    <p className="text-xs font-extrabold">Ventes du live</p>
+                    <button type="button" onClick={() => setOrdersOpen(false)} aria-label="Fermer">
+                      <span className="material-icons text-lg text-zinc-400">close</span>
+                    </button>
+                  </div>
+
+                  {liveOrders.summary ? (
+                    <div className="grid grid-cols-3 gap-1 border-b border-zinc-100 px-3 py-2 text-center">
+                      <div>
+                        <p className="text-[10px] font-semibold text-zinc-500">Commandes</p>
+                        <p className="text-sm font-black">{liveOrders.summary.orderCount}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] font-semibold text-zinc-500">Articles</p>
+                        <p className="text-sm font-black">{liveOrders.summary.itemCount}</p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] font-semibold text-zinc-500">Encaissé</p>
+                        <p className="text-sm font-black text-orange-600">
+                          {Number(liveOrders.summary.revenue ?? 0).toLocaleString("fr-FR")}
+                        </p>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-3 py-2">
+                    {ordersError ? (
+                      <p className="text-[10px] font-semibold text-red-600">{ordersError}</p>
+                    ) : null}
+
+                    {ordersBusy && liveOrders.orders.length === 0 ? (
+                      <p className="text-[11px] text-zinc-500">Chargement…</p>
+                    ) : null}
+
+                    {liveOrders.orders.length === 0 && !ordersBusy ? (
+                      <p className="text-[11px] text-zinc-500">
+                        Aucune vente pour l&apos;instant. Les commandes payées avec un coupon du
+                        live apparaissent ici automatiquement.
+                      </p>
+                    ) : (
+                      liveOrders.orders.map((order) => (
+                        <div
+                          key={order.id}
+                          className="rounded-xl border border-zinc-100 px-2.5 py-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="truncate text-[11px] font-extrabold">{order.buyerName}</p>
+                            <p className="shrink-0 text-[11px] font-black">
+                              {Number(order.totalAmount ?? 0).toLocaleString("fr-FR")}{" "}
+                              {order.currency}
+                            </p>
+                          </div>
+                          <p className="text-[10px] text-zinc-500">
+                            {order.items
+                              .map((item) => `${item.quantity}× ${item.name}`)
+                              .join(" · ") || "Articles indisponibles"}
+                          </p>
+                          <p className="mt-0.5 text-[10px] text-zinc-400">
+                            {order.status}
+                            {order.promoCode ? ` · coupon ${order.promoCode}` : ""}
+                            {order.discountAmount > 0
+                              ? ` · -${Number(order.discountAmount).toLocaleString("fr-FR")}`
+                              : ""}
+                          </p>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  <div className="border-t border-zinc-100 p-2">
+                    <button
+                      type="button"
+                      onClick={() => void refreshOrders()}
+                      className="w-full rounded-xl border border-zinc-200 py-2 text-[11px] font-bold text-zinc-600"
+                    >
+                      Actualiser
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {/* Coupons du live : création + suivi des utilisations (Phase 4) */}
+            {couponOpen ? (
+              <div className="absolute inset-0 z-50 flex flex-col justify-end bg-black/70 p-2">
+                <div className="max-h-full overflow-y-auto rounded-2xl bg-white text-zinc-900">
+                  <div className="flex items-center justify-between border-b border-zinc-100 px-3 py-2">
+                    <p className="text-xs font-extrabold">Coupons du live</p>
+                    <button type="button" onClick={() => setCouponOpen(false)} aria-label="Fermer">
+                      <span className="material-icons text-lg text-zinc-400">close</span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col gap-2 p-3">
+                    <p className="text-[11px] leading-relaxed text-zinc-500">
+                      Les spectateurs voient le code sur le live et le saisissent au paiement. La
+                      remise est calculée et appliquée par le serveur, jamais par le client.
+                    </p>
+
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        value={couponCode}
+                        onChange={(event) => setCouponCode(event.target.value.toUpperCase())}
+                        placeholder="LIVE10"
+                        maxLength={16}
+                        className="min-w-0 flex-1 rounded-xl border border-zinc-200 px-3 py-2 text-xs font-bold uppercase tracking-wide outline-none focus:border-orange-400"
+                      />
+                      <div className="flex items-center gap-1 rounded-xl border border-zinc-200 px-2 py-2">
+                        <input
+                          value={couponDiscount}
+                          onChange={(event) => setCouponDiscount(event.target.value)}
+                          inputMode="numeric"
+                          maxLength={2}
+                          className="w-9 text-center text-xs font-bold outline-none"
+                        />
+                        <span className="text-[11px] font-bold text-zinc-500">%</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <label className="flex-1 text-[10px] font-semibold text-zinc-500">
+                        Utilisations max (vide = illimité)
+                        <input
+                          value={couponMaxUses}
+                          onChange={(event) => setCouponMaxUses(event.target.value)}
+                          inputMode="numeric"
+                          maxLength={5}
+                          className="mt-0.5 w-full rounded-xl border border-zinc-200 px-3 py-2 text-xs outline-none focus:border-orange-400"
+                        />
+                      </label>
+                      <label className="flex-1 text-[10px] font-semibold text-zinc-500">
+                        Panier minimum (FCFA)
+                        <input
+                          value={couponMinOrder}
+                          onChange={(event) => setCouponMinOrder(event.target.value)}
+                          inputMode="numeric"
+                          maxLength={7}
+                          className="mt-0.5 w-full rounded-xl border border-zinc-200 px-3 py-2 text-xs outline-none focus:border-orange-400"
+                        />
+                      </label>
+                    </div>
+
+                    {couponError ? (
+                      <p className="text-[10px] font-semibold text-red-600">{couponError}</p>
+                    ) : null}
+
+                    <button
+                      type="button"
+                      onClick={() => void submitCoupon()}
+                      disabled={couponBusy}
+                      className="rounded-xl bg-orange-500 py-2.5 text-xs font-extrabold text-white disabled:bg-zinc-300"
+                    >
+                      {couponBusy ? "Création…" : "Créer le coupon"}
+                    </button>
+
+                    <p className="mt-1 text-[10px] font-extrabold uppercase tracking-wide text-zinc-400">
+                      Coupons de ce live
+                    </p>
+
+                    {coupons.length === 0 ? (
+                      <p className="text-[11px] text-zinc-500">Aucun coupon pour l&apos;instant.</p>
+                    ) : (
+                      coupons.map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between rounded-xl border border-zinc-100 px-2.5 py-1.5"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-[11px] font-extrabold">
+                              {item.code} · -{item.discount}%
+                            </p>
+                            <p className="text-[10px] text-zinc-500">
+                              {item.usedCount} utilisé{item.usedCount > 1 ? "s" : ""}
+                              {item.maxUses !== null ? ` / ${item.maxUses}` : ""}
+                              {item.isActive ? "" : " · désactivé"}
+                            </p>
+                          </div>
+                          {item.isActive ? (
+                            <button
+                              type="button"
+                              onClick={() => void removeCoupon(item.id)}
+                              className="shrink-0 text-[10px] font-bold text-red-600"
+                            >
+                              Désactiver
+                            </button>
+                          ) : null}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : null}
 
             {/* Fiche produit du live : tableau de tailles + étiquettes */}
             {presentOpen ? (
