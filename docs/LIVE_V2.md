@@ -83,3 +83,51 @@ Phase 0 (ce document + baseline) → 1 (mise en page) → 2 (spectateurs) →
 
 Chaque phase se termine par : fichiers modifiés, migrations à exécuter, variables
 ajoutées, tests, ce qui doit être vérifié sur téléphone, limites connues.
+
+---
+
+## 7. État réel des phases (mis à jour)
+
+| Phase | État | Détail |
+|---|---|---|
+| 0 — Préparation | ✅ | ce document + baseline de tests |
+| 1 — Mise en page | ✅ | vidéo plein écran, fondu du chat, carte produit repliable, alerte micro/caméra |
+| 2 — Spectateurs | ✅ | migration **94**, avatars, arrivées groupées, tiroir vendeur, confidentialité |
+| 3 — Produit | ✅ | migration **95**, tailles, étiquettes, photo du direct, clip (validation serveur) |
+| 4 — Coupons | ✅ | migration **96**, plafonds atomiques dans `create_order`, `live_coupon_redemptions` |
+| 5 — Commandes | ✅ | `orders.live_id/source`, panneau Ventes (récap + liste, 15 s) |
+| 6 — Qualité | ✅ | `LIVE_MAX_VIDEO_HEIGHT`, `/api/live/config`, choix spectateur (web), avis 2K/4K |
+| 8 — Mini-fenêtre | ◑ | vidéo réduite dans un coin (spectateur mobile) ; persistance entre écrans = build |
+| 7 — Fond virtuel | ⏳ | module natif LiveKit → **build** |
+| 9 — APK / permissions | ⏳ | **à faire en dernier** (build unique) |
+| 10 — Audit | ✅ | tests, `tsc`, `eslint`, `next build`, revue sécurité, coûts |
+
+### Ce que le build final doit regrouper (7 + 9)
+
+1. `npx expo install @livekit/react-native-track-processors` (+ web
+   `npm i @livekit/track-processors`) pour le flou / fond virtuel.
+2. Permissions et services : caméra en arrière-plan, PiP Android (décision à
+   valider — politique Play Store).
+3. Mini-fenêtre persistante entre écrans : déplacer la connexion LiveKit dans un
+   provider racine (mobile) — refonte, pas une retouche.
+4. `runtimeVersion` incrémenté (ex. `1.2.0`) puis `eas build --profile preview`.
+
+### Checklist manuelle avant production
+
+- [ ] migrations 93, 94, 95, 96 exécutées (sauvegarde faite) ;
+- [ ] `LIVE_ENABLED=1` uniquement après validation finale ;
+- [ ] `LIVE_MAX_VIDEO_HEIGHT` choisi (1080 par défaut) ;
+- [ ] deux téléphones : chat, coupon, achat, notifications, blocage, signalement ;
+- [ ] clavier : commentaire, titre, recherche produit, annonce, fiche, coupons ;
+- [ ] écran qui reste allumé (spectateur + vendeur) ;
+- [ ] coûts LiveKit / R2 / Vercel vérifiés pour 10 / 50 / 100 spectateurs.
+
+### Coûts (ordre de grandeur, à confirmer)
+
+- **LiveKit** : facturation à la minute de participant. 50 spectateurs × 30 min
+  ≈ 1 500 minutes par live → c'est le premier poste à surveiller.
+- **R2** : clips et images (sortie gratuite), surtout du stockage ;
+- **Vercel** : fonctions `/api/live/*` (jetons, chat, coupons) — négligeable ;
+- **Data mobile** : 720p ≈ 1,2 Go/h, 1080p ≈ 2,5 Go/h → d'où le plafond 1080 et
+  le mode « économiser ma data ».
+
