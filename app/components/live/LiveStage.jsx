@@ -288,6 +288,14 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
   const visibleAudience = room.audience.filter((viewer) => viewer.visible);
   const recentViewers = visibleAudience.slice(-3);
 
+  /** Choix de qualité du SPECTATEUR (auto par défaut, borné par le serveur). */
+  const viewerQualityOptions = [
+    { value: "auto", label: "Auto" },
+    { value: "360p", label: "360" },
+    { value: "720p", label: "720" },
+    { value: "1080p", label: "1080" },
+  ];
+
   /** Bloque un spectateur (vendeur propriétaire uniquement, vérifié serveur). */
   const blockViewer = async (userId) => {
     if (!live) return;
@@ -603,6 +611,27 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
               />
             </div>
           </div>
+
+          {/* Choix du spectateur : allège sa data (Jamais affiché au vendeur). */}
+          {!isOwner && isLive ? (
+            <div className="pointer-events-auto mb-1 flex w-fit items-center gap-0.5 rounded-full bg-black/45 p-0.5 text-[9px] font-extrabold backdrop-blur">
+              {viewerQualityOptions.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => void room.setViewerQuality(option.value)}
+                  title={`Qualité vidéo : ${option.label}`}
+                  className={`rounded-full px-2 py-1 ${
+                    room.viewerQuality === option.value
+                      ? "bg-orange-500 text-white"
+                      : "text-white/70"
+                  }`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
 
           {/* Coupon du live : code copiable, remise appliquée au paiement. */}
           {coupon && isLive ? (

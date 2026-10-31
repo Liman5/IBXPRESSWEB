@@ -19,6 +19,7 @@ import FeaturedProductBar from "../../components/live/FeaturedProductBar";
 import LiveChat from "../../components/live/LiveChat";
 import LiveVideo from "../../components/live/LiveVideo";
 import { useAuth } from "../../lib/AuthContext";
+import { qualityAdvisory, availableQualities, DEFAULT_MAX_VIDEO_HEIGHT } from "../../lib/live/quality";
 import {
   createLiveCoupon,
   disableLiveCoupon,
@@ -94,6 +95,13 @@ export default function LiveStudioPage() {
   const [liveOrders, setLiveOrders] = useState({ orders: [], summary: null });
   const [ordersBusy, setOrdersBusy] = useState(false);
   const [ordersError, setOrdersError] = useState("");
+  /**
+   * Qualités proposées : décidées par le SERVEUR (`LIVE_MAX_VIDEO_HEIGHT`).
+   * Par défaut 360/720/1080 ; 2K/4K seulement si l'infrastructure l'autorise.
+   */
+  const [qualityOptions, setQualityOptions] = useState(() =>
+    availableQualities(DEFAULT_MAX_VIDEO_HEIGHT),
+  );
   const [sizeGuideText, setSizeGuideText] = useState("");
   const [selectedLabels, setSelectedLabels] = useState([]);
   const [presentBusy, setPresentBusy] = useState(false);
@@ -477,6 +485,22 @@ export default function LiveStudioPage() {
     if (overlay) void publishOverlay({ ...overlay, visible: true });
   };
 
+  /** Capacités serveur : plafond vidéo et qualités réellement proposables. */
+  useEffect(() => {
+    let cancelled = false;
+
+    (async () => {
+      const result = await liveApi("/api/live/config");
+      if (cancelled || !result.ok) return;
+      const max = Number(result.data.maxVideoHeight) || DEFAULT_MAX_VIDEO_HEIGHT;
+      setQualityOptions(availableQualities(max));
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   /** Ouvre la fiche produit du live (tailles + étiquettes). */
   const openPresentation = () => {
     setSizeGuideText(live?.sizeGuide ?? "");
@@ -803,7 +827,7 @@ export default function LiveStudioPage() {
 
             {/* Qualité de diffusion */}
             <div className="absolute left-2 top-14 z-20 flex items-center overflow-hidden rounded-full bg-black/45 p-0.5 backdrop-blur">
-              {["360p", "720p", "1080p"].map((value) => (
+              {qualityOptions.map((value) => (
                 <button
                   key={value}
                   type="button"
@@ -816,6 +840,13 @@ export default function LiveStudioPage() {
                 </button>
               ))}
             </div>
+
+            {/* 2K/4K : avertissement data/batterie (jamais affiché en 360/720/1080). */}
+            {qualityAdvisory(room.quality) ? (
+              <p className="absolute left-2 top-[76px] z-20 max-w-[200px] rounded-lg bg-amber-400/95 px-2 py-1 text-[9px] font-semibold leading-tight text-black">
+                {qualityAdvisory(room.quality)}
+              </p>
+            ) : null}
 
             {/* Bloc bas : vendeur, chat, produit */}
             <div className="absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1 bg-gradient-to-t from-black/90 to-transparent px-2 pb-2 pt-6">

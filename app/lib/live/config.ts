@@ -13,6 +13,7 @@
  */
 
 import { HttpError } from "../http";
+import { DEFAULT_MAX_VIDEO_HEIGHT } from "./quality";
 
 export interface LiveKitConfig {
   /** URL de signalisation : wss://xxx.livekit.cloud ou wss://live.mondomaine.com */
@@ -28,6 +29,11 @@ export interface LiveKitConfig {
    * 0 = aucun seuil (les invites peuvent toujours regarder).
    */
   anonymousViewerLimit: number;
+  /**
+   * Hauteur vidéo maximale autorisée (360..2160). Défaut 1080 : au-delà, le
+   * vendeur doit explicitement l'activer et voit un avertissement data/batterie.
+   */
+  maxVideoHeight: number;
 }
 
 /** Duree de vie par defaut d'un jeton d'acces a un live. */
@@ -76,6 +82,7 @@ export function readLiveKitConfig(): LiveKitConfig | null {
       0,
       100000,
     ),
+    maxVideoHeight: readInt("LIVE_MAX_VIDEO_HEIGHT", DEFAULT_MAX_VIDEO_HEIGHT, 360, 2160),
   };
 }
 

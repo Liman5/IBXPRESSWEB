@@ -16,10 +16,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Room } from "livekit-client";
 
 import { friendlyMediaError, parseLiveEvent, shouldFallbackToPolling, groupJoinNotice, sanitizeAvatarUrl, type LiveEvent } from "./policy";
+import { qualityResolution } from "./quality";
 
 export { friendlyMediaError };
 
-export type LiveQuality = "360p" | "720p" | "1080p";
+export type LiveQuality = "360p" | "720p" | "1080p" | "1440p" | "2160p";
 export type LiveConnectionStatus =
   | "idle"
   | "connecting"
@@ -56,6 +57,40 @@ export interface LiveAudienceMember {
   visible: boolean;
 }
 
+/**
+ * Applique la qualité choisie par le SPECTATEUR aux vidéos distantes.
+ * "auto" = HIGH : le moteur (adaptiveStream + simulcast) ajuste ensuite selon
+ * le réseau et la taille d'affichage. Sinon on force la couche demandée.
+ */
+function applyRemoteQuality(
+  room: Room,
+  label: "auto" | "360p" | "720p" | "1080p",
+  LK: typeof import("livekit-client"),
+): void {
+  const desired =
+    label === "360p"
+      ? LK.VideoQuality.LOW
+      : label === "720p"
+        ? LK.VideoQuality.MEDIUM
+        : LK.VideoQuality.HIGH;
+
+  for (const participant of room.remoteParticipants.values()) {
+    for (const publication of participant.trackPublications.values()) {
+      const candidate = publication as unknown as {
+        kind?: string;
+        setVideoQuality?: (quality: number) => void;
+      };
+      if (candidate.kind !== LK.Track.Kind.Video) continue;
+      if (typeof candidate.setVideoQuality !== "function") continue;
+      try {
+        candidate.setVideoQuality(desired);
+      } catch {
+        /* publication déjà fermée : rien à faire */
+      }
+    }
+  }
+}
+
 export function useLiveRoom(options: UseLiveRoomOptions) {
   const { liveId, token, url, role, identity, onEvent, videoFit = "contain" } = options;
 
@@ -69,6 +104,13 @@ export function useLiveRoom(options: UseLiveRoomOptions) {
   const [cameraEnabled, setCameraEnabled] = useState(false);
   const [facing, setFacing] = useState<"user" | "environment">("user");
   const [quality, setQuality] = useState<LiveQuality>("360p");
+  /**
+   * Qualité CHOISIE PAR LE SPECTATEUR (Phase 6) : "auto" laisse le moteur
+   * s'adapter (adaptiveStream + simulcast) ; 360/720/1080 forcent une couche.
+   */
+  const [viewerQuality, setViewerQualityState] = useState<"auto" | "360p" | "720p" | "1080p">(
+    "auto",
+  );
   const [viewerCount, setViewerCount] = useState(0);
   /** Spectateurs connectés (nom/photo déjà filtrés par la préférence). */
   const [audience, setAudience] = useState<LiveAudienceMember[]>([]);
@@ -94,6 +136,7 @@ export function useLiveRoom(options: UseLiveRoomOptions) {
    * sinon changer un simple reglage visuel deconnecterait la salle.
    */
   const videoFitRef = useRef(videoFit);
+  const viewerQualityRef = useRef<"auto" | "360p" | "720p" | "1080p">("auto");
   useEffect(() => {
     videoFitRef.current = videoFit;
   }, [videoFit]);
@@ -226,6 +269,7 @@ export function useLiveRoom(options: UseLiveRoomOptions) {
             element.style.display = "none";
           }
           container.appendChild(element);
+          applyRemoteQuality(room as Room, viewerQualityRef.current, LK);
         });
 
         room.on(LK.RoomEvent.TrackUnsubscribed, (track) => {
@@ -351,12 +395,7 @@ export function useLiveRoom(options: UseLiveRoomOptions) {
   const cameraOptions = useCallback(
     (nextQuality: LiveQuality, mode: "user" | "environment") => ({
       facingMode: mode,
-      resolution:
-        nextQuality === "1080p"
-          ? { width: 1920, height: 1080, frameRate: 30 }
-          : nextQuality === "720p"
-            ? { width: 1280, height: 720, frameRate: 30 }
-            : { width: 640, height: 360, frameRate: 24 },
+      resolution: qualityResolution(nextQuality),
     }),
     [],
   );
@@ -442,6 +481,19 @@ export function useLiveRoom(options: UseLiveRoomOptions) {
    * Dans tous les autres cas, AUCUN sondage périodique n'est lancé : le temps
    * réel suffit, et la data de l'acheteur est préservée.
    */
+  /** Choix du spectateur : "auto" ou une couche forcée (360/720/1080). */
+  const setViewerQuality = useCallback(
+    async (next: "auto" | "360p" | "720p" | "1080p") => {
+      setViewerQualityState(next);
+      viewerQualityRef.current = next;
+      const room = roomRef.current;
+      if (!room) return;
+      const LK = await import("livekit-client");
+      applyRemoteQuality(room, next, LK);
+    },
+    [],
+  );
+
   const fallbackPolling = shouldFallbackToPolling(status, connectionQuality);
 
   return {
@@ -455,6 +507,8 @@ export function useLiveRoom(options: UseLiveRoomOptions) {
     cameraEnabled,
     facing,
     quality,
+    /** Qualité choisie par le spectateur (auto par défaut). */
+    viewerQuality,
     viewerCount,
     /** Spectateurs connectés (nom/photo filtrés par la préférence). */
     audience,
@@ -469,6 +523,7 @@ export function useLiveRoom(options: UseLiveRoomOptions) {
     toggleCamera,
     switchCamera,
     setVideoQuality,
+    setViewerQuality,
     resumeAudio,
     disconnect,
     setError,
