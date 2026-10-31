@@ -11,6 +11,7 @@
  */
 
 import Link from "next/link";
+import { useState } from "react";
 
 function formatPrice(value) {
   const amount = Number(value);
@@ -19,13 +20,18 @@ function formatPrice(value) {
 }
 
 export default function FeaturedProductBar({ product, onClear, onOpenImage }) {
+  const [collapsed, setCollapsed] = useState(false);
   if (!product) return null;
 
   const outOfStock = Number(product.stock) <= 0;
   const unavailable = outOfStock || product.isActive === false;
 
   return (
-    <div className="w-[96px] shrink-0 overflow-hidden rounded-xl bg-white/95 shadow-lg shadow-black/40 backdrop-blur">
+    <div
+      className={`shrink-0 overflow-hidden rounded-xl bg-white/95 shadow-lg shadow-black/40 backdrop-blur transition-all ${
+        collapsed ? "w-[64px]" : "w-[96px]"
+      }`}
+    >
       <button
         type="button"
         onClick={onOpenImage}
@@ -55,33 +61,53 @@ export default function FeaturedProductBar({ product, onClear, onOpenImage }) {
         ) : null}
       </button>
 
-      <div className="flex flex-col gap-0.5 px-1.5 py-1">
-        <p className="line-clamp-1 text-[9px] font-bold text-zinc-900">{product.name}</p>
-        <p className="text-[10px] font-extrabold text-orange-600">{formatPrice(product.price)}</p>
-        <p className="text-[8px] font-semibold text-zinc-500">
-          {outOfStock ? "0 en stock" : `${product.stock} en stock`}
-        </p>
-
-        <Link
-          href={`/marketplace/product/${product.id}`}
-          aria-disabled={unavailable}
-          className={`mt-0.5 rounded-md py-1 text-center text-[9px] font-extrabold text-white ${
-            unavailable ? "pointer-events-none bg-zinc-300" : "bg-orange-500 hover:bg-orange-600"
-          }`}
+      {collapsed ? (
+        <button
+          type="button"
+          onClick={() => setCollapsed(false)}
+          aria-label="Agrandir la carte produit"
+          className="flex w-full items-center justify-center py-1 text-zinc-600"
         >
-          {unavailable ? "Indispo." : "Acheter"}
-        </Link>
+          <span className="material-icons text-[13px]">open_in_full</span>
+        </button>
+      ) : (
+        <div className="flex flex-col gap-0.5 px-1.5 py-1">
+          <p className="line-clamp-1 text-[9px] font-bold text-zinc-900">{product.name}</p>
+          <p className="text-[10px] font-extrabold text-orange-600">{formatPrice(product.price)}</p>
+          <p className="text-[8px] font-semibold text-zinc-500">
+            {outOfStock ? "0 en stock" : `${product.stock} en stock`}
+          </p>
 
-        {typeof onClear === "function" && (
-          <button
-            type="button"
-            onClick={onClear}
-            className="mt-0.5 text-[8px] font-semibold text-zinc-500 hover:text-zinc-700"
+          <Link
+            href={`/marketplace/product/${product.id}`}
+            aria-disabled={unavailable}
+            className={`mt-0.5 rounded-md py-1 text-center text-[9px] font-extrabold text-white ${
+              unavailable ? "pointer-events-none bg-zinc-300" : "bg-orange-500 hover:bg-orange-600"
+            }`}
           >
-            Retirer
-          </button>
-        )}
-      </div>
+            {unavailable ? "Indispo." : "Acheter"}
+          </Link>
+
+          <div className="mt-0.5 flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => setCollapsed(true)}
+              className="text-[8px] font-semibold text-zinc-400 hover:text-zinc-600"
+            >
+              Réduire
+            </button>
+            {typeof onClear === "function" && (
+              <button
+                type="button"
+                onClick={onClear}
+                className="text-[8px] font-semibold text-zinc-500 hover:text-zinc-700"
+              >
+                Retirer
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

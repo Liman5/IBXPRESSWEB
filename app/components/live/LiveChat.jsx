@@ -263,9 +263,14 @@ export default function LiveChat({
           </p>
         )}
 
-        {messages.map((message) => (
+        {messages.map((message, index) => (
           <article
             key={message.id}
+            style={
+              overlay
+                ? { opacity: Math.min(1, 0.45 + (index / Math.max(1, messages.length - 1)) * 0.55) }
+                : undefined
+            }
             className={
               overlay
                 ? "max-w-full self-start px-0 py-0.5"

@@ -566,6 +566,17 @@ export default function LiveStudioPage() {
               viewerCount={room.viewerCount}
             />
 
+            {/* Alerte vendeur : couper la caméra ou le micro casse la vente. */}
+            {isLive && (!room.micEnabled || !room.cameraEnabled) ? (
+              <div className="pointer-events-none absolute inset-x-2 top-14 z-30 rounded-lg bg-red-600/90 px-3 py-2 text-center text-[11px] font-bold text-white backdrop-blur">
+                {!room.cameraEnabled && !room.micEnabled
+                  ? "Caméra et micro coupés : les spectateurs ne voient rien et ne vous entendent pas."
+                  : !room.cameraEnabled
+                    ? "Caméra coupée : les spectateurs ne voient plus la vidéo."
+                    : "Micro coupé : les spectateurs ne vous entendent pas."}
+              </div>
+            ) : null}
+
             {/* Annonce sur la vidéo : le vendeur la DÉPLACE au doigt / à la souris. */}
             {isLive && overlay && overlay.visible ? (
               <div
