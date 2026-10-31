@@ -30,6 +30,7 @@ import ReportLiveButton from "./ReportLiveButton";
 import { useAuth } from "../../lib/AuthContext";
 import { startPolling } from "../../lib/client/polling";
 import {
+  blockLiveViewer,
   featureLiveProduct,
   loadLive,
   loadSellerProducts,
@@ -63,6 +64,8 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
   const [shareStatus, setShareStatus] = useState("");
   /** Photo du produit présenté, affichée en grand. */
   const [imageOpen, setImageOpen] = useState(false);
+  /** Tiroir « spectateurs » du vendeur (liste + blocage). */
+  const [audienceOpen, setAudienceOpen] = useState(false);
   const [tokenAuthRequired, setTokenAuthRequired] = useState(false);
 
   /* Sélecteur de produit du vendeur. */
@@ -219,6 +222,16 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
   const disconnected = room.status === "disconnected";
   const isOwner = Boolean(tokenInfo?.isOwner) && !ended;
   const initial = (live?.seller?.shopName ?? "IB").trim().charAt(0).toUpperCase() || "I";
+  /** Spectateurs affichables (ceux qui ont accepté d'apparaître). */
+  const visibleAudience = room.audience.filter((viewer) => viewer.visible);
+  const recentViewers = visibleAudience.slice(-3);
+
+  /** Bloque un spectateur (vendeur propriétaire uniquement, vérifié serveur). */
+  const blockViewer = async (userId) => {
+    if (!live) return;
+    const result = await blockLiveViewer(live.id, userId, "Comportement contraire aux règles");
+    if (!result.ok) setPageError(result.reason || "Blocage impossible.");
+  };
 
   if (loading && !live) {
     return (
@@ -318,6 +331,26 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
               {room.viewerCount}
             </span>
 
+            {/* 3 derniers spectateurs visibles (photo ou initiale). */}
+            {recentViewers.length > 0 ? (
+              <span className="flex shrink-0 items-center -space-x-1.5" aria-label="Spectateurs récents">
+                {recentViewers.map((viewer) => (
+                  <span
+                    key={viewer.identity}
+                    title={viewer.name}
+                    className="flex h-5 w-5 items-center justify-center overflow-hidden rounded-full border border-white/60 bg-white/20 text-[8px] font-bold text-white"
+                  >
+                    {viewer.avatarUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={viewer.avatarUrl} alt="" className="h-full w-full object-cover" />
+                    ) : (
+                      viewer.name.charAt(0).toUpperCase()
+                    )}
+                  </span>
+                ))}
+              </span>
+            ) : null}
+
             {/*
               Repère pour qui découvre le direct : ce n'est ni une story ni une
               réunion, c'est une VENTE en direct. Le détail complet est dans
@@ -333,6 +366,18 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
           </div>
 
           <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
+            {isOwner ? (
+              <button
+                type="button"
+                onClick={() => setAudienceOpen(true)}
+                aria-label="Voir les spectateurs connectés"
+                title="Spectateurs connectés"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur"
+              >
+                <span className="material-icons text-base">groups</span>
+              </button>
+            ) : null}
+
             <button
               type="button"
               onClick={() => setLowData((value) => !value)}
@@ -421,6 +466,12 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
             </div>
           ) : null}
 
+            {room.joinNotice ? (
+              <p className="w-fit rounded-md bg-black/45 px-2 py-1 text-[10px] font-semibold text-white/90 backdrop-blur">
+                {room.joinNotice}
+              </p>
+            ) : null}
+
             {/*
               Le chat a une hauteur FIXE (≈1/3 de l'écran, plafonnée) : il
               s'arrête à une ligne nette au-dessus de la zone de commentaire et
@@ -494,6 +545,65 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
               </button>
             </div>
             <p className="text-[10px] text-white/50">Touchez le fond pour fermer</p>
+          </div>
+        ) : null}
+
+        {/* ── Tiroir spectateurs (vendeur) : liste + blocage ───────────── */}
+        {audienceOpen ? (
+          <div
+            className="absolute inset-0 z-[55] flex flex-col justify-end bg-black/60 p-2"
+            onClick={() => setAudienceOpen(false)}
+          >
+            <div
+              className="max-h-[70%] overflow-hidden rounded-2xl bg-white text-zinc-900"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-zinc-100 px-3 py-2">
+                <p className="text-xs font-extrabold">
+                  Spectateurs connectés ({room.viewerCount})
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setAudienceOpen(false)}
+                  aria-label="Fermer"
+                >
+                  <span className="material-icons text-lg text-zinc-400">close</span>
+                </button>
+              </div>
+
+              <div className="max-h-[50vh] overflow-y-auto p-2">
+                {visibleAudience.length === 0 ? (
+                  <p className="px-2 py-4 text-center text-[11px] text-zinc-500">
+                    Aucun spectateur affichable pour le moment.
+                  </p>
+                ) : (
+                  visibleAudience.map((viewer) => (
+                    <div key={viewer.identity} className="flex items-center gap-2 rounded-xl px-2 py-1.5">
+                      <span className="flex h-7 w-7 items-center justify-center overflow-hidden rounded-full bg-orange-100 text-[10px] font-bold text-orange-700">
+                        {viewer.avatarUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={viewer.avatarUrl} alt="" className="h-full w-full object-cover" />
+                        ) : (
+                          viewer.name.charAt(0).toUpperCase()
+                        )}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-[12px] font-semibold">
+                        {viewer.name}
+                      </span>
+                      {viewer.userId && viewer.userId !== user?.id ? (
+                        <button
+                          type="button"
+                          onClick={() => void blockViewer(viewer.userId)}
+                          className="rounded-lg border border-zinc-200 px-2 py-1 text-[10px] font-bold text-zinc-600"
+                        >
+                          Bloquer
+                        </button>
+                      ) : null}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
           </div>
         ) : null}
 

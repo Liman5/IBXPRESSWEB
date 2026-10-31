@@ -5,6 +5,7 @@ import { useAuth } from "../lib/AuthContext";
 import MainLayout from "../components/layout/MainLayout";
 import AvatarUploader from "../components/storage/AvatarUploader";
 import { fetchMyAvatar } from "../lib/storage/clientProfile";
+import { getAccessToken } from "../lib/delivery/clientApi";
 import { supabase } from "../lib/supabaseClient";
 import { accountTypeLabel } from "../lib/accountType";
 import SearchSelect from "../components/delivery/SearchSelect";
@@ -27,6 +28,10 @@ export default function ProfilePage() {
   const [promoEmails, setPromoEmails] = useState(false);
   /** Photo de profil enregistrée dans `profiles.avatar_url` (bucket R2 public). */
   const [avatarUrl, setAvatarUrl] = useState("");
+  /** Préférence : apparaître (nom + photo) dans les avatars/arrivées du live. */
+  const [showInLive, setShowInLive] = useState(true);
+  const [liveVisibilityBusy, setLiveVisibilityBusy] = useState(false);
+  const [liveVisibilityError, setLiveVisibilityError] = useState("");
   /**
    * Devise d'AFFICHAGE. Elle vit dans le contexte global (`DisplayCurrencyProvider`) :
    * `profiles.preferred_currency` fait foi, le navigateur en garde une copie, et
@@ -167,6 +172,60 @@ export default function ProfilePage() {
     }
   };
 
+  /* Lecture de la préférence existante (migration 94). */
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const token = await getAccessToken();
+        if (!token) return;
+        const response = await fetch("/api/profile/live-visibility", {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+        });
+        const payload = await response.json().catch(() => null);
+        if (!cancelled && payload?.ok) setShowInLive(payload.data?.show !== false);
+      } catch {
+        /* silencieux : la valeur par défaut (visible) reste affichée */
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  /**
+   * Visibilité dans le live : le nom et la photo ne sont envoyés aux autres
+   * participants que si cette préférence est active. Le compteur reste exact.
+   */
+  const toggleShowInLive = async (next) => {
+    setLiveVisibilityError("");
+    setShowInLive(next);
+    setLiveVisibilityBusy(true);
+    try {
+      const token = await getAccessToken();
+      if (!token) throw new Error("Connectez-vous pour modifier ce réglage.");
+
+      const response = await fetch("/api/profile/live-visibility", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ show: next }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.ok) {
+        throw new Error(payload?.error || "Réglage non enregistré.");
+      }
+    } catch (err) {
+      setShowInLive(!next);
+      setLiveVisibilityError(err.message || "Réglage non enregistré.");
+    } finally {
+      setLiveVisibilityBusy(false);
+    }
+  };
+
   const handleSaveProfile = async () => {
     if (!user || !saveProfile) return;
     setSaving(true);
@@ -252,6 +311,32 @@ export default function ProfilePage() {
             </button>
           )}
         </div>
+
+        {user ? (
+          <div className="mb-6 flex items-start gap-3 rounded-2xl border border-gray-100 bg-white p-4">
+            <span className="material-icons text-orange-500" aria-hidden="true">
+              visibility
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold text-gray-900">Apparaître dans les lives</p>
+              <p className="text-xs text-gray-500">
+                Votre nom et votre photo peuvent s&apos;afficher dans les avatars récents et les
+                messages d&apos;arrivée. Le compteur de spectateurs reste exact.
+              </p>
+              {liveVisibilityError ? (
+                <p className="mt-1 text-xs font-semibold text-red-600">{liveVisibilityError}</p>
+              ) : null}
+            </div>
+            <input
+              type="checkbox"
+              checked={showInLive}
+              disabled={liveVisibilityBusy}
+              onChange={(event) => void toggleShowInLive(event.target.checked)}
+              aria-label="Apparaître dans les avatars et messages d'arrivée du live"
+              className="mt-1 h-5 w-5 shrink-0 accent-orange-500"
+            />
+          </div>
+        ) : null}
 
         <div className="flex gap-1 bg-gray-100 rounded-2xl p-1 mb-6">
           {TABS.map((t) => (

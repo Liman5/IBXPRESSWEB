@@ -18,6 +18,7 @@ import { LIVE_NOT_CONFIGURED_MESSAGE, assertLiveEnabled, readLiveKitConfig } fro
 import {
   countLiveAnonymousViewers,
   countLiveParticipants,
+  countLiveViewers,
   createLiveToken,
   ensureLiveRoom,
 } from "./livekit";
@@ -26,6 +27,7 @@ import {
   identityForUser,
   resolveLiveAccess,
   sanitizeAuthorName,
+  sanitizeAvatarUrl,
   type LiveRole,
 } from "./policy";
 import { getLiveDetail, loadLiveSeller, type LiveSessionView } from "./service";
@@ -137,26 +139,73 @@ export async function issueLiveToken(
     }
   }
 
+  /*
+   * PIC DE SPECTATEURS (statistique).
+   *
+   * Best-effort : on relève le nombre de spectateurs au moment où une personne
+   * entre, et on ne met à jour que si le pic augmente. Un échec ici ne doit
+   * jamais empêcher quelqu'un d'entrer dans le live.
+   */
+  try {
+    const viewers = await countLiveViewers(live.roomName);
+    if (viewers !== null) {
+      const projected = viewers + (access === "viewer" ? 1 : 0);
+      if (projected > live.viewerPeak) {
+        await supabase
+          .from("live_sessions")
+          .update({ viewer_peak: projected })
+          .eq("id", live.id);
+      }
+    }
+  } catch {
+    /* statistique uniquement : aucune conséquence sur l'accès */
+  }
+
   let displayName: string;
   let identity: string;
+  /** Nom et photo ne partent QUE si la personne accepte d'apparaître. */
+  let avatarUrl: string | null = null;
+  let showInLive = false;
 
   if (user) {
     identity = identityForUser(user.id);
 
     if (access === "publisher") {
       displayName = sanitizeAuthorName(seller?.shopName, "Vendeur IBXpress");
+      avatarUrl = sanitizeAvatarUrl(seller?.logoUrl);
+      showInLive = true;
     } else {
-      const { data: profile } = await supabase
+      /*
+       * `show_in_live` arrive avec la migration 94 : si elle n'est pas encore
+       * jouée, on retombe proprement sur le nom seul (jamais d'erreur visible).
+       */
+      const first = await supabase
         .from("profiles")
-        .select("full_name")
+        .select("full_name, avatar_url, show_in_live")
         .eq("id", user.id)
         .maybeSingle();
+
+      const profile = (
+        first.error
+          ? (
+              await supabase
+                .from("profiles")
+                .select("full_name")
+                .eq("id", user.id)
+                .maybeSingle()
+            ).data
+          : first.data
+      ) as { full_name?: unknown; avatar_url?: unknown; show_in_live?: unknown } | null;
+
       // Jamais l'e-mail (même tronqué) comme nom public du participant.
       displayName = sanitizeAuthorName(profile?.full_name, "Spectateur");
+      showInLive = first.error ? true : profile?.show_in_live !== false;
+      avatarUrl = showInLive ? sanitizeAvatarUrl(profile?.avatar_url) : null;
     }
   } else {
     identity = identityForGuest(randomUUID().replace(/-/g, ""));
     displayName = `Invité ${Math.floor(1000 + Math.random() * 9000)}`;
+    showInLive = false;
   }
 
   const signed = await createLiveToken({
@@ -164,7 +213,14 @@ export async function issueLiveToken(
     displayName,
     roomName: live.roomName,
     canPublish: access === "publisher",
-    metadata: { liveId, role: access },
+    metadata: {
+      liveId,
+      role: access,
+      // `null` = la personne ne souhaite pas apparaître (compteur seulement).
+      displayName: showInLive ? displayName : null,
+      avatarUrl,
+      showInLive,
+    },
   });
 
   return {

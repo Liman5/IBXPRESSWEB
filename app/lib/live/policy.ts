@@ -271,6 +271,35 @@ export interface LiveChatMessage {
 }
 
 /** Evenements envoyes par le SERVEUR aux navigateurs (jamais par un spectateur). */
+/** Longueur maximale d'une URL d'avatar acceptée dans les métadonnées LiveKit. */
+export const AVATAR_URL_MAX_LENGTH = 500;
+
+/**
+ * URL d'avatar SÛRE : uniquement HTTPS, jamais de `data:` ni de `javascript:`.
+ * Une valeur invalide devient `null` (aucun avatar affiché).
+ */
+export function sanitizeAvatarUrl(input: unknown): string | null {
+  if (typeof input !== "string") return null;
+  const value = input.trim();
+  if (value.length === 0 || value.length > AVATAR_URL_MAX_LENGTH) return null;
+  if (!/^https:\/\//i.test(value)) return null;
+  return value;
+}
+
+/**
+ * Message d'arrivée GROUPÉ : une personne → « X a rejoint », plusieurs → « N
+ * personnes ont rejoint ». Aucun nom n'est inventé si la liste est vide.
+ */
+export function groupJoinNotice(names: unknown): string | null {
+  if (!Array.isArray(names)) return null;
+  const valid = names
+    .map((name) => sanitizeAuthorName(name, ""))
+    .filter((name) => name.length > 0);
+  if (valid.length === 0) return null;
+  if (valid.length === 1) return `${valid[0]} a rejoint le live`;
+  return `${valid.length} personnes ont rejoint le live`;
+}
+
 /** Annonce mobile du vendeur : texte + position RELATIVE (0..1) sur la vidéo. */
 export interface LiveOverlay {
   text: string;

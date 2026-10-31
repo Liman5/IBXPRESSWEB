@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Room } from "livekit-client";
 
-import { friendlyMediaError, parseLiveEvent, shouldFallbackToPolling, type LiveEvent } from "./policy";
+import { friendlyMediaError, parseLiveEvent, shouldFallbackToPolling, groupJoinNotice, sanitizeAvatarUrl, type LiveEvent } from "./policy";
 
 export { friendlyMediaError };
 
@@ -46,6 +46,16 @@ export interface UseLiveRoomOptions {
   videoFit?: "contain" | "cover";
 }
 
+export interface LiveAudienceMember {
+  identity: string;
+  /** Identifiant de compte (null pour un invité : impossible à bloquer par id). */
+  userId: string | null;
+  name: string;
+  avatarUrl: string | null;
+  /** false = la personne a choisi de ne pas apparaître (compteur seulement). */
+  visible: boolean;
+}
+
 export function useLiveRoom(options: UseLiveRoomOptions) {
   const { liveId, token, url, role, identity, onEvent, videoFit = "contain" } = options;
 
@@ -60,6 +70,10 @@ export function useLiveRoom(options: UseLiveRoomOptions) {
   const [facing, setFacing] = useState<"user" | "environment">("user");
   const [quality, setQuality] = useState<LiveQuality>("360p");
   const [viewerCount, setViewerCount] = useState(0);
+  /** Spectateurs connectés (nom/photo déjà filtrés par la préférence). */
+  const [audience, setAudience] = useState<LiveAudienceMember[]>([]);
+  /** Message d'arrivée groupé, effacé automatiquement. */
+  const [joinNotice, setJoinNotice] = useState("");
   const [audioBlocked, setAudioBlocked] = useState(false);
   /** Qualité réseau LiveKit (excellent / good / poor / lost) du participant local. */
   const [connectionQuality, setConnectionQuality] = useState("unknown");
@@ -69,6 +83,10 @@ export function useLiveRoom(options: UseLiveRoomOptions) {
   useEffect(() => {
     onEventRef.current = onEvent;
   }, [onEvent]);
+
+  /* Minuteurs des messages d'arrivée : nettoyés à la déconnexion. */
+  const joinWindowRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const joinClearRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   /*
    * Le mode de rendu de la video (« cover » plein ecran) est aussi lu par
@@ -103,17 +121,68 @@ export function useLiveRoom(options: UseLiveRoomOptions) {
     let cancelled = false;
     let room: Room | null = null;
 
-    const updateViewerCount = (LK: typeof import("livekit-client"), instance: Room) => {
+    /**
+     * Recalcule le public : compteur EXACT + membres affichables.
+     *
+     * Le compteur inclut les personnes qui ont choisi de ne pas apparaître ; le
+     * nom et la photo, eux, ne sont lus que si `showInLive === true`. Aucune
+     * métadonnée inattendue ne doit faire planter la salle.
+     */
+    const refreshAudience = (instance: Room): LiveAudienceMember[] => {
+      const members: LiveAudienceMember[] = [];
       let count = role === "viewer" ? 1 : 0;
+
       instance.remoteParticipants.forEach((participant) => {
+        let metadata: Record<string, unknown> = {};
         try {
-          const metadata = JSON.parse(participant.metadata || "{}") as { role?: string };
-          if (metadata.role === "viewer") count += 1;
+          metadata = JSON.parse(participant.metadata || "{}") as Record<string, unknown>;
         } catch {
-          /* metadonnees inattendues : ignore */
+          /* métadonnées inattendues : ce participant n'est pas affichable */
+          return;
         }
+        if (metadata.role !== "viewer") return;
+
+        count += 1;
+        const name =
+          typeof metadata.displayName === "string" ? metadata.displayName.trim().slice(0, 40) : "";
+        const visible = metadata.showInLive === true && name.length > 0;
+
+        members.push({
+          identity: participant.identity,
+          userId: participant.identity.startsWith("user:")
+            ? participant.identity.slice(5)
+            : null,
+          name: visible ? name : "",
+          avatarUrl: visible ? sanitizeAvatarUrl(metadata.avatarUrl) : null,
+          visible,
+        });
       });
+
       setViewerCount(count);
+      setAudience(members);
+      return members;
+    };
+
+    /* Arrivées : buffer de 2 s pour grouper, puis effacement après 3,5 s. */
+    let joinNames: string[] = [];
+
+    const queueJoin = (name: string) => {
+      if (!name) return;
+      joinNames.push(name);
+      if (joinWindowRef.current) return;
+
+      joinWindowRef.current = setTimeout(() => {
+        const names = joinNames;
+        joinNames = [];
+        joinWindowRef.current = null;
+
+        const notice = groupJoinNotice(names);
+        if (!notice) return;
+
+        setJoinNotice(notice);
+        if (joinClearRef.current) clearTimeout(joinClearRef.current);
+        joinClearRef.current = setTimeout(() => setJoinNotice(""), 3500);
+      }, 2000);
     };
 
     (async () => {
@@ -163,8 +232,22 @@ export function useLiveRoom(options: UseLiveRoomOptions) {
           for (const element of track.detach()) element.remove();
         });
 
-        room.on(LK.RoomEvent.ParticipantConnected, () => updateViewerCount(LK, room as Room));
-        room.on(LK.RoomEvent.ParticipantDisconnected, () => updateViewerCount(LK, room as Room));
+        room.on(LK.RoomEvent.ParticipantConnected, (participant) => {
+          try {
+            const metadata = JSON.parse(participant.metadata || "{}") as Record<string, unknown>;
+            if (
+              metadata.role === "viewer" &&
+              metadata.showInLive === true &&
+              typeof metadata.displayName === "string"
+            ) {
+              queueJoin(metadata.displayName);
+            }
+          } catch {
+            /* métadonnées inattendues : aucune annonce */
+          }
+          refreshAudience(room as Room);
+        });
+        room.on(LK.RoomEvent.ParticipantDisconnected, () => refreshAudience(room as Room));
 
         /*
          * SANTÉ DU CANAL DE DONNÉES
@@ -213,7 +296,7 @@ export function useLiveRoom(options: UseLiveRoomOptions) {
 
         setStatus("connected");
         setAudioBlocked(!room.canPlaybackAudio);
-        updateViewerCount(LK, room);
+        refreshAudience(room);
 
         if (role === "publisher") {
           await room.localParticipant.setCameraEnabled(true, {
@@ -233,6 +316,12 @@ export function useLiveRoom(options: UseLiveRoomOptions) {
 
     return () => {
       cancelled = true;
+      if (joinWindowRef.current) clearTimeout(joinWindowRef.current);
+      if (joinClearRef.current) clearTimeout(joinClearRef.current);
+      joinWindowRef.current = null;
+      joinClearRef.current = null;
+      setJoinNotice("");
+      setAudience([]);
       const current = roomRef.current;
       roomRef.current = null;
       if (current) void current.disconnect();
@@ -367,6 +456,10 @@ export function useLiveRoom(options: UseLiveRoomOptions) {
     facing,
     quality,
     viewerCount,
+    /** Spectateurs connectés (nom/photo filtrés par la préférence). */
+    audience,
+    /** Message d'arrivée groupé, à afficher au-dessus du chat. */
+    joinNotice,
     audioBlocked,
     connectionQuality,
     /** true = le repli HTTP (8 s) doit tourner. */
