@@ -19,7 +19,7 @@ function formatPrice(value) {
   return `${amount.toLocaleString("fr-FR")} FCFA`;
 }
 
-export default function FeaturedProductBar({ product, onClear, onOpenImage }) {
+export default function FeaturedProductBar({ product, onClear, onOpenImage, labels = [] }) {
   const [collapsed, setCollapsed] = useState(false);
   if (!product) return null;
 
@@ -72,6 +72,18 @@ export default function FeaturedProductBar({ product, onClear, onOpenImage }) {
         </button>
       ) : (
         <div className="flex flex-col gap-0.5 px-1.5 py-1">
+          {labels.length > 0 ? (
+            <div className="flex flex-wrap gap-0.5">
+              {labels.map((label) => (
+                <span
+                  key={label}
+                  className="rounded bg-orange-100 px-1 py-0.5 text-[7px] font-bold text-orange-700"
+                >
+                  {label}
+                </span>
+              ))}
+            </div>
+          ) : null}
           <p className="line-clamp-1 text-[9px] font-bold text-zinc-900">{product.name}</p>
           <p className="text-[10px] font-extrabold text-orange-600">{formatPrice(product.price)}</p>
           <p className="text-[8px] font-semibold text-zinc-500">

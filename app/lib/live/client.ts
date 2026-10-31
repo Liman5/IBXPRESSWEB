@@ -107,6 +107,9 @@ export interface LiveSession {
   viewerCount?: number | null;
   /** Annonce mobile du vendeur (texte + position relative 0..1). */
   overlay?: LiveOverlay | null;
+  /** Tableau de tailles du live (texte) et étiquettes fixes. */
+  sizeGuide?: string;
+  labels?: string[];
 }
 
 /** Annonce mobile du vendeur : texte déplaçable sur la vidéo. */
@@ -220,6 +223,17 @@ export function setLiveOverlay(liveId: string, overlay: LiveOverlay | null) {
   return liveApi<{ overlay: LiveOverlay | null }>(
     `/api/live/${encodeURIComponent(liveId)}/overlay`,
     { method: "POST", auth: true, body: overlay === null ? { overlay: null } : overlay },
+  );
+}
+
+/** Fiche produit du live : tailles + étiquettes (vendeur propriétaire). */
+export function setLivePresentation(
+  liveId: string,
+  presentation: { sizeGuide: string; labels: string[] },
+) {
+  return liveApi<{ sizeGuide: string; labels: string[] }>(
+    `/api/live/${encodeURIComponent(liveId)}/presentation`,
+    { method: "POST", auth: true, body: presentation },
   );
 }
 

@@ -22,7 +22,9 @@ import {
   normalizeLiveTitle,
   roomNameForLive,
   sanitizeAuthorName,
+  sanitizeLiveLabels,
   sanitizeLiveOverlay,
+  sanitizeSizeGuideText,
   validateChatBody,
   type LiveChatMessage,
   type LiveOverlay,
@@ -75,6 +77,10 @@ export interface LiveSessionView {
   seller: LiveSellerSummary;
   /** Annonce mobile (texte déplaçable) publiée par le vendeur. */
   overlay: LiveOverlay | null;
+  /** Tableau de tailles du live (texte, 1 ligne par taille). */
+  sizeGuide: string;
+  /** Étiquettes fixes affichées sur la carte produit. */
+  labels: string[];
 }
 
 export interface LiveSellerContext {
@@ -246,6 +252,8 @@ function mapLiveRow(
     reportedCount: Number(row.reported_count ?? 0),
     seller,
     overlay: sanitizeLiveOverlay(row.overlay),
+    sizeGuide: sanitizeSizeGuideText(row.size_guide),
+    labels: sanitizeLiveLabels(row.labels),
   };
 }
 
@@ -573,6 +581,49 @@ export async function setLiveOverlay(
 
   await broadcastLiveEvent(asString(row.room_name), { type: "overlay", overlay });
   return overlay;
+}
+
+/**
+ * FICHE PRODUIT DU LIVE (tailles + étiquettes).
+ *
+ * Réservé au vendeur propriétaire, live en cours. Le texte est nettoyé et borné,
+ * les étiquettes sont limitées à la liste fermée. Le tout est diffusé à la salle
+ * et relu en base à chaque affichage.
+ */
+export async function setLivePresentation(
+  supabase: ServiceClient,
+  params: { liveId: string; userId: string; sizeGuide: unknown; labels: unknown },
+): Promise<{ sizeGuide: string; labels: string[] }> {
+  const row = await loadLiveRow(supabase, params.liveId);
+  const seller = await loadLiveSeller(supabase, params.userId);
+
+  if (!seller || asString(row.seller_id) !== seller.sellerId) {
+    throw new HttpError(403, "Seul le vendeur de ce live peut modifier la fiche produit.");
+  }
+  if (asString(row.status) !== "live") {
+    throw new HttpError(409, "Ce live est terminé : la fiche produit ne peut plus être modifiée.");
+  }
+
+  const sizeGuide = sanitizeSizeGuideText(params.sizeGuide);
+  const labels = sanitizeLiveLabels(params.labels);
+
+  const { error } = await supabase
+    .from("live_sessions")
+    .update({ size_guide: sizeGuide.length > 0 ? sizeGuide : null, labels })
+    .eq("id", params.liveId);
+
+  if (error) {
+    if (/size_guide|labels|column|schema cache/i.test(error.message)) {
+      throw new HttpError(
+        503,
+        "La fiche produit du live nécessite la migration 95 (size_guide, labels).",
+      );
+    }
+    fail(error, "live_sessions");
+  }
+
+  await broadcastLiveEvent(asString(row.room_name), { type: "presentation", sizeGuide, labels });
+  return { sizeGuide, labels };
 }
 
 /* ───────────────────────────────── Chat ─────────────────────────────────── */

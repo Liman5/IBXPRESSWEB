@@ -300,6 +300,42 @@ export function groupJoinNotice(names: unknown): string | null {
   return `${valid.length} personnes ont rejoint le live`;
 }
 
+/** Étiquettes AUTORISÉES sur la carte produit (aucun texte libre). */
+export const LIVE_LABELS = [
+  "Livraison offerte",
+  "Stock limité",
+  "Nouveau",
+  "Prix du live",
+] as const;
+
+export type LiveLabel = (typeof LIVE_LABELS)[number];
+
+/** Tableau de tailles : texte borné, une ligne par taille. */
+export function sanitizeSizeGuideText(input: unknown): string {
+  if (typeof input !== "string") return "";
+  const cleaned = input
+    .replace(/\r/g, "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .slice(0, 15)
+    .join("\n");
+  return cleaned.slice(0, 400);
+}
+
+/** Garde uniquement les étiquettes de la liste fermée, sans doublon. */
+export function sanitizeLiveLabels(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  const allowed = LIVE_LABELS as readonly string[];
+  return [
+    ...new Set(
+      input.filter(
+        (value): value is string => typeof value === "string" && allowed.includes(value),
+      ),
+    ),
+  ];
+}
+
 /** Annonce mobile du vendeur : texte + position RELATIVE (0..1) sur la vidéo. */
 export interface LiveOverlay {
   text: string;
@@ -341,6 +377,7 @@ export type LiveEvent =
   | { type: "chat-deleted"; messageId: string }
   | { type: "pinned"; message: LiveChatMessage | null }
   | { type: "overlay"; overlay: LiveOverlay | null }
+  | { type: "presentation"; sizeGuide: string; labels: string[] }
   | { type: "ended"; reason?: string }
   | { type: "kicked"; userId: string };
 
@@ -403,6 +440,12 @@ export function parseLiveEvent(raw: unknown): LiveEvent | null {
         overlay: value.overlay ? sanitizeLiveOverlay(value.overlay) : null,
       };
     }
+    case "presentation":
+      return {
+        type: "presentation",
+        sizeGuide: sanitizeSizeGuideText(value.sizeGuide),
+        labels: sanitizeLiveLabels(value.labels),
+      };
     case "chat-deleted":
       return typeof value.messageId === "string"
         ? { type: "chat-deleted", messageId: value.messageId }

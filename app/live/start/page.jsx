@@ -27,10 +27,12 @@ import {
   loadSellerProducts,
   requestLiveToken,
   setLiveOverlay,
+  setLivePresentation,
   startLiveSession,
 } from "../../lib/live/client";
 import { friendlyMediaError, useLiveRoom } from "../../lib/live/useLiveRoom";
 import { useScreenWakeLock } from "../../lib/live/useScreenWakeLock";
+import { LIVE_LABELS } from "../../lib/live/policy";
 
 /** Prix d'un produit dans la liste de sélection (même affichage que le catalogue). */
 function priceLabel(value) {
@@ -72,6 +74,12 @@ export default function LiveStudioPage() {
   /** Zone vidéo : sert à convertir un glissement en position relative. */
   const stageRef = useRef(null);
   const draggingRef = useRef(false);
+  /** Fiche produit du live : tailles + étiquettes. */
+  const [presentOpen, setPresentOpen] = useState(false);
+  const [sizeGuideText, setSizeGuideText] = useState("");
+  const [selectedLabels, setSelectedLabels] = useState([]);
+  const [presentBusy, setPresentBusy] = useState(false);
+  const [presentError, setPresentError] = useState("");
 
   const previewRef = useRef(null);
   const previewStreamRef = useRef(null);
@@ -199,6 +207,10 @@ export default function LiveStudioPage() {
         setPushedPinned(event.message ?? null);
       } else if (event.type === "overlay") {
         setOverlay(event.overlay ?? null);
+      } else if (event.type === "presentation") {
+        setLive((current) =>
+          current ? { ...current, sizeGuide: event.sizeGuide, labels: event.labels } : current,
+        );
       } else if (event.type === "ended" && live) {
         setLive({ ...live, status: "ended" });
       }
@@ -350,6 +362,48 @@ export default function LiveStudioPage() {
     if (!draggingRef.current) return;
     draggingRef.current = false;
     if (overlay) void publishOverlay({ ...overlay, visible: true });
+  };
+
+  /** Ouvre la fiche produit du live (tailles + étiquettes). */
+  const openPresentation = () => {
+    setSizeGuideText(live?.sizeGuide ?? "");
+    setSelectedLabels(live?.labels ?? []);
+    setPresentError("");
+    setPresentOpen(true);
+  };
+
+  const toggleLabel = (label) => {
+    setSelectedLabels((current) =>
+      current.includes(label) ? current.filter((value) => value !== label) : [...current, label],
+    );
+  };
+
+  const savePresentation = async () => {
+    if (!live) return;
+    setPresentBusy(true);
+    setPresentError("");
+
+    const result = await setLivePresentation(live.id, {
+      sizeGuide: sizeGuideText,
+      labels: selectedLabels,
+    });
+    setPresentBusy(false);
+
+    if (!result.ok) {
+      setPresentError(result.reason || "Enregistrement impossible.");
+      return;
+    }
+
+    setLive((current) =>
+      current
+        ? {
+            ...current,
+            sizeGuide: result.data?.sizeGuide ?? "",
+            labels: result.data?.labels ?? [],
+          }
+        : current,
+    );
+    setPresentOpen(false);
   };
 
   /* ─────────────────────────── Rendu ───────────────────────────────── */
@@ -670,6 +724,14 @@ export default function LiveStudioPage() {
                 </button>
                 <button
                   type="button"
+                  onClick={openPresentation}
+                  className="flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2 py-1 text-[10px] font-bold backdrop-blur"
+                >
+                  <span className="material-icons text-[13px]">straighten</span>
+                  Fiche
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     setPickerQuery("");
                     setPickerOpen(true);
@@ -698,10 +760,83 @@ export default function LiveStudioPage() {
                 </div>
 
                 {featured ? (
-                  <FeaturedProductBar product={featured} onClear={() => handleFeature(null)} />
+                  <FeaturedProductBar
+                    product={featured}
+                    labels={live.labels ?? []}
+                    onClear={() => handleFeature(null)}
+                  />
                 ) : null}
               </div>
             </div>
+
+            {/* Fiche produit du live : tableau de tailles + étiquettes */}
+            {presentOpen ? (
+              <div className="absolute inset-0 z-50 flex flex-col justify-end bg-black/70 p-2">
+                <div className="overflow-hidden rounded-2xl bg-white text-zinc-900">
+                  <div className="flex items-center justify-between border-b border-zinc-100 px-3 py-2">
+                    <p className="text-xs font-extrabold">Fiche produit du live</p>
+                    <button
+                      type="button"
+                      onClick={() => setPresentOpen(false)}
+                      aria-label="Fermer"
+                    >
+                      <span className="material-icons text-lg text-zinc-400">close</span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col gap-2 p-3">
+                    <p className="text-[11px] leading-relaxed text-zinc-500">
+                      Tableau de tailles : une ligne par taille (ex. « M | 160-165 cm »). Il
+                      s&apos;affiche dans une carte repliable chez les spectateurs.
+                    </p>
+                    <textarea
+                      value={sizeGuideText}
+                      onChange={(event) => setSizeGuideText(event.target.value)}
+                      rows={4}
+                      maxLength={400}
+                      placeholder={"M | 160-165 cm\nL | 165-170 cm"}
+                      className="w-full resize-none rounded-xl border border-zinc-200 px-3 py-2 text-xs outline-none focus:border-orange-400"
+                    />
+
+                    <p className="text-[11px] font-semibold text-zinc-500">Étiquettes</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {LIVE_LABELS.map((label) => {
+                        const active = selectedLabels.includes(label);
+                        return (
+                          <button
+                            key={label}
+                            type="button"
+                            onClick={() => toggleLabel(label)}
+                            className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${
+                              active
+                                ? "bg-orange-500 text-white"
+                                : "border border-zinc-200 text-zinc-600"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {presentError ? (
+                      <p className="text-[10px] font-semibold text-red-600">{presentError}</p>
+                    ) : null}
+                  </div>
+
+                  <div className="border-t border-zinc-100 p-3">
+                    <button
+                      type="button"
+                      onClick={() => void savePresentation()}
+                      disabled={presentBusy}
+                      className="w-full rounded-xl bg-orange-500 py-2.5 text-xs font-extrabold text-white disabled:bg-zinc-300"
+                    >
+                      {presentBusy ? "Enregistrement…" : "Enregistrer la fiche"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : null}
 
             {/* Annonce épinglée : texte court visible par tous les spectateurs */}
             {announceOpen ? (

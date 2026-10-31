@@ -66,6 +66,8 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
   const [imageOpen, setImageOpen] = useState(false);
   /** Tiroir « spectateurs » du vendeur (liste + blocage). */
   const [audienceOpen, setAudienceOpen] = useState(false);
+  /** Tableau de tailles ouvert/fermé. */
+  const [sizeOpen, setSizeOpen] = useState(false);
   const [tokenAuthRequired, setTokenAuthRequired] = useState(false);
 
   /* Sélecteur de produit du vendeur. */
@@ -135,6 +137,10 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
       else if (event.type === "chat-deleted") setDeletedMessageId(event.messageId);
       else if (event.type === "pinned") setPushedPinned(event.message ?? null);
       else if (event.type === "overlay") setOverlay(event.overlay ?? null);
+      else if (event.type === "presentation")
+        setLive((current) =>
+          current ? { ...current, sizeGuide: event.sizeGuide, labels: event.labels } : current,
+        );
       else if (event.type === "ended") void refresh();
     },
     [refresh],
@@ -404,6 +410,34 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
           </div>
         </div>
 
+        {/* Tableau de tailles (si le vendeur en a renseigné un). */}
+        {live.sizeGuide ? (
+          <div className="absolute left-2 top-24 z-20 max-w-[240px]">
+            <button
+              type="button"
+              onClick={() => setSizeOpen((value) => !value)}
+              aria-expanded={sizeOpen}
+              className="flex items-center gap-1 rounded-full bg-black/45 px-2 py-1 text-[10px] font-bold text-white backdrop-blur"
+            >
+              <span className="material-icons text-[13px]">straighten</span>
+              Tailles
+              <span className="material-icons text-[13px]">
+                {sizeOpen ? "expand_less" : "expand_more"}
+              </span>
+            </button>
+
+            {sizeOpen ? (
+              <div className="mt-1 max-h-64 w-[220px] overflow-y-auto rounded-xl bg-white/95 p-2 text-[11px] leading-relaxed text-zinc-800 shadow-lg">
+                {live.sizeGuide.split("\n").map((line, index) => (
+                  <p key={`${line}-${index}`} className="whitespace-pre-wrap">
+                    {line}
+                  </p>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
         {/* Messages d'état (lien partagé, erreur). */}
         {pageError || shareStatus ? (
           <div className="absolute inset-x-2 top-[46px] z-30 flex flex-col gap-1">
@@ -496,6 +530,7 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
             <div className="pointer-events-auto shrink-0">
               <FeaturedProductBar
                 product={product}
+                labels={live.labels ?? []}
                 onClear={isOwner ? () => pickProduct(null) : undefined}
                 onOpenImage={() => setImageOpen(true)}
               />
