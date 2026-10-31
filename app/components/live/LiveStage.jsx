@@ -68,6 +68,9 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
   const [audienceOpen, setAudienceOpen] = useState(false);
   /** Tableau de tailles ouvert/fermé. */
   const [sizeOpen, setSizeOpen] = useState(false);
+  /** Galerie du produit présenté (images + clip) et état du clip. */
+  const [media, setMedia] = useState({ images: [], videoUrl: null });
+  const [clipClosed, setClipClosed] = useState(false);
   const [tokenAuthRequired, setTokenAuthRequired] = useState(false);
 
   /* Sélecteur de produit du vendeur. */
@@ -91,6 +94,7 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
     setLive(result.data.live);
     setProduct(result.data.product);
     setOverlay(result.data.live.overlay ?? null);
+    setMedia(result.data.media ?? { images: [], videoUrl: null });
     setPageError("");
     setLoading(false);
   }, [liveId]);
@@ -139,7 +143,15 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
       else if (event.type === "overlay") setOverlay(event.overlay ?? null);
       else if (event.type === "presentation")
         setLive((current) =>
-          current ? { ...current, sizeGuide: event.sizeGuide, labels: event.labels } : current,
+          current
+            ? {
+                ...current,
+                sizeGuide: event.sizeGuide,
+                labels: event.labels,
+                productImageUrl: event.productImageUrl,
+                clipUrl: event.clipUrl,
+              }
+            : current,
         );
       else if (event.type === "ended") void refresh();
     },
@@ -223,6 +235,10 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
     if (!query) return list.slice(0, 60);
     return list.filter((item) => String(item.name ?? "").toLowerCase().includes(query)).slice(0, 60);
   }, [sellerProducts, pickerQuery]);
+
+  useEffect(() => {
+    setClipClosed(false);
+  }, [live?.clipUrl]);
 
   const ended = live ? live.status !== "live" : false;
   const disconnected = room.status === "disconnected";
@@ -410,6 +426,28 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
           </div>
         </div>
 
+        {/* Clip court du produit : lancé par le vendeur, arrêtable. */}
+        {live.clipUrl && isLive && !clipClosed ? (
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/75">
+            <video
+              key={live.clipUrl}
+              src={live.clipUrl}
+              controls
+              playsInline
+              autoPlay={!lowData}
+              className="max-h-[70%] max-w-full"
+            />
+            <button
+              type="button"
+              onClick={() => setClipClosed(true)}
+              aria-label="Fermer le clip"
+              className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white"
+            >
+              <span className="material-icons text-base">close</span>
+            </button>
+          </div>
+        ) : null}
+
         {/* Tableau de tailles (si le vendeur en a renseigné un). */}
         {live.sizeGuide ? (
           <div className="absolute left-2 top-24 z-20 max-w-[240px]">
@@ -531,6 +569,7 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
               <FeaturedProductBar
                 product={product}
                 labels={live.labels ?? []}
+                imageUrl={live.productImageUrl || undefined}
                 onClear={isOwner ? () => pickProduct(null) : undefined}
                 onOpenImage={() => setImageOpen(true)}
               />
@@ -550,7 +589,7 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
             {product.imageUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={product.imageUrl}
+                src={live.productImageUrl || product.imageUrl}
                 alt={product.name}
                 className="max-h-[66vh] max-w-full object-contain"
               />

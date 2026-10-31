@@ -19,9 +19,11 @@ function formatPrice(value) {
   return `${amount.toLocaleString("fr-FR")} FCFA`;
 }
 
-export default function FeaturedProductBar({ product, onClear, onOpenImage, labels = [] }) {
+export default function FeaturedProductBar({ product, onClear, onOpenImage, labels = [], imageUrl }) {
   const [collapsed, setCollapsed] = useState(false);
   if (!product) return null;
+
+  const picture = imageUrl || product.imageUrl;
 
   const outOfStock = Number(product.stock) <= 0;
   const unavailable = outOfStock || product.isActive === false;
@@ -39,9 +41,9 @@ export default function FeaturedProductBar({ product, onClear, onOpenImage, labe
         aria-label={typeof onOpenImage === "function" ? "Agrandir la photo du produit" : undefined}
         className="relative block aspect-square w-full bg-zinc-100 text-left disabled:cursor-default"
       >
-        {product.imageUrl ? (
+        {picture ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={product.imageUrl} alt={product.name} className="h-full w-full object-cover" />
+          <img src={picture} alt={product.name} className="h-full w-full object-cover" />
         ) : (
           <span className="flex h-full w-full items-center justify-center text-zinc-400">
             <span className="material-icons text-lg">image</span>

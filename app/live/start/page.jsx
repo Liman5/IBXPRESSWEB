@@ -80,6 +80,10 @@ export default function LiveStudioPage() {
   const [selectedLabels, setSelectedLabels] = useState([]);
   const [presentBusy, setPresentBusy] = useState(false);
   const [presentError, setPresentError] = useState("");
+  /** Galerie du produit présenté + choix du vendeur. */
+  const [media, setMedia] = useState({ images: [], videoUrl: null });
+  const [selectedImage, setSelectedImage] = useState(null);
+  const [clipOn, setClipOn] = useState(false);
 
   const previewRef = useRef(null);
   const previewStreamRef = useRef(null);
@@ -254,6 +258,12 @@ export default function LiveStudioPage() {
       setNotice("Un live était déjà en cours sur votre boutique : nous l'avons repris.");
     }
 
+    const kept = await loadLive(created.id);
+    if (kept.ok) {
+      setLive(kept.data.live);
+      setMedia(kept.data.media ?? { images: [], videoUrl: null });
+    }
+
     const token = await requestLiveToken(created.id, "publisher");
     setStarting(false);
 
@@ -296,6 +306,11 @@ export default function LiveStudioPage() {
       return;
     }
     setFeatured(result.data.product);
+    const refreshed = await loadLive(live.id);
+    if (refreshed.ok) {
+      setLive(refreshed.data.live);
+      setMedia(refreshed.data.media ?? { images: [], videoUrl: null });
+    }
   };
 
   /**
@@ -368,6 +383,8 @@ export default function LiveStudioPage() {
   const openPresentation = () => {
     setSizeGuideText(live?.sizeGuide ?? "");
     setSelectedLabels(live?.labels ?? []);
+    setSelectedImage(live?.productImageUrl ?? null);
+    setClipOn(Boolean(live?.clipUrl));
     setPresentError("");
     setPresentOpen(true);
   };
@@ -386,6 +403,8 @@ export default function LiveStudioPage() {
     const result = await setLivePresentation(live.id, {
       sizeGuide: sizeGuideText,
       labels: selectedLabels,
+      productImageUrl: selectedImage,
+      clipUrl: clipOn ? media.videoUrl : null,
     });
     setPresentBusy(false);
 
@@ -818,6 +837,51 @@ export default function LiveStudioPage() {
                         );
                       })}
                     </div>
+
+                    {media.images.length > 0 ? (
+                      <>
+                        <p className="text-[11px] font-semibold text-zinc-500">
+                          Photo affichée aux spectateurs
+                        </p>
+                        <div className="flex gap-1.5 overflow-x-auto">
+                          {media.images.map((url) => {
+                            const active = selectedImage === url;
+                            return (
+                              <button
+                                key={url}
+                                type="button"
+                                onClick={() => setSelectedImage(active ? null : url)}
+                                className={`h-14 w-14 shrink-0 overflow-hidden rounded-lg border-2 ${
+                                  active ? "border-orange-500" : "border-zinc-200"
+                                }`}
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img src={url} alt="" className="h-full w-full object-cover" />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </>
+                    ) : null}
+
+                    {media.videoUrl ? (
+                      <button
+                        type="button"
+                        onClick={() => setClipOn((value) => !value)}
+                        className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-[11px] font-bold ${
+                          clipOn
+                            ? "border-orange-500 bg-orange-50 text-orange-700"
+                            : "border-zinc-200 text-zinc-600"
+                        }`}
+                      >
+                        <span className="material-icons text-base">
+                          {clipOn ? "stop_circle" : "play_circle"}
+                        </span>
+                        {clipOn
+                          ? "Clip affiché sur la vidéo (toucher pour arrêter)"
+                          : "Afficher le clip du produit sur la vidéo"}
+                      </button>
+                    ) : null}
 
                     {presentError ? (
                       <p className="text-[10px] font-semibold text-red-600">{presentError}</p>

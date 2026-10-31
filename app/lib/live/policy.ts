@@ -377,7 +377,7 @@ export type LiveEvent =
   | { type: "chat-deleted"; messageId: string }
   | { type: "pinned"; message: LiveChatMessage | null }
   | { type: "overlay"; overlay: LiveOverlay | null }
-  | { type: "presentation"; sizeGuide: string; labels: string[] }
+  | { type: "presentation"; sizeGuide: string; labels: string[]; productImageUrl: string | null; clipUrl: string | null }
   | { type: "ended"; reason?: string }
   | { type: "kicked"; userId: string };
 
@@ -445,6 +445,8 @@ export function parseLiveEvent(raw: unknown): LiveEvent | null {
         type: "presentation",
         sizeGuide: sanitizeSizeGuideText(value.sizeGuide),
         labels: sanitizeLiveLabels(value.labels),
+        productImageUrl: sanitizeAvatarUrl(value.productImageUrl),
+        clipUrl: sanitizeAvatarUrl(value.clipUrl),
       };
     case "chat-deleted":
       return typeof value.messageId === "string"

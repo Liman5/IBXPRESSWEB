@@ -110,6 +110,9 @@ export interface LiveSession {
   /** Tableau de tailles du live (texte) et étiquettes fixes. */
   sizeGuide?: string;
   labels?: string[];
+  /** Photo et clip choisis pour le direct (médias du produit présenté). */
+  productImageUrl?: string | null;
+  clipUrl?: string | null;
 }
 
 /** Annonce mobile du vendeur : texte déplaçable sur la vidéo. */
@@ -156,8 +159,13 @@ export function loadLives() {
   return liveApi<{ lives: LiveSession[] }>("/api/live");
 }
 
+export interface LiveProductMedia {
+  images: string[];
+  videoUrl: string | null;
+}
+
 export function loadLive(liveId: string) {
-  return liveApi<{ live: LiveSession; product: LiveProduct | null }>(
+  return liveApi<{ live: LiveSession; product: LiveProduct | null; media?: LiveProductMedia }>(
     `/api/live/${encodeURIComponent(liveId)}`,
   );
 }
@@ -229,12 +237,23 @@ export function setLiveOverlay(liveId: string, overlay: LiveOverlay | null) {
 /** Fiche produit du live : tailles + étiquettes (vendeur propriétaire). */
 export function setLivePresentation(
   liveId: string,
-  presentation: { sizeGuide: string; labels: string[] },
+  presentation: {
+    sizeGuide: string;
+    labels: string[];
+    productImageUrl?: string | null;
+    clipUrl?: string | null;
+  },
 ) {
-  return liveApi<{ sizeGuide: string; labels: string[] }>(
-    `/api/live/${encodeURIComponent(liveId)}/presentation`,
-    { method: "POST", auth: true, body: presentation },
-  );
+  return liveApi<{
+    sizeGuide: string;
+    labels: string[];
+    productImageUrl: string | null;
+    clipUrl: string | null;
+  }>(`/api/live/${encodeURIComponent(liveId)}/presentation`, {
+    method: "POST",
+    auth: true,
+    body: presentation,
+  });
 }
 
 export function removeLiveMessage(liveId: string, messageId: string) {

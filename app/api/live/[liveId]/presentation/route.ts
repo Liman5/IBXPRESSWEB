@@ -34,6 +34,8 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       userId: user.id,
       sizeGuide: payload.sizeGuide,
       labels: payload.labels,
+      productImageUrl: payload.productImageUrl,
+      clipUrl: payload.clipUrl,
     });
 
     return jsonOk(presentation);

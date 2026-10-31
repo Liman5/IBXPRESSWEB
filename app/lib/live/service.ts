@@ -22,6 +22,7 @@ import {
   normalizeLiveTitle,
   roomNameForLive,
   sanitizeAuthorName,
+  sanitizeAvatarUrl,
   sanitizeLiveLabels,
   sanitizeLiveOverlay,
   sanitizeSizeGuideText,
@@ -81,6 +82,10 @@ export interface LiveSessionView {
   sizeGuide: string;
   /** Étiquettes fixes affichées sur la carte produit. */
   labels: string[];
+  /** Photo choisie pour le direct (doit appartenir au produit présenté). */
+  productImageUrl: string | null;
+  /** Clip court (vidéo du produit présenté), arrêtable par le vendeur. */
+  clipUrl: string | null;
 }
 
 export interface LiveSellerContext {
@@ -220,6 +225,45 @@ async function loadProducts(
   return map;
 }
 
+/** Médias du produit présenté : galerie d'images + vidéo courte éventuelle. */
+export interface LiveProductMedia {
+  images: string[];
+  videoUrl: string | null;
+}
+
+async function loadProductMedia(
+  supabase: ServiceClient,
+  productId: string,
+): Promise<LiveProductMedia> {
+  const images: string[] = [];
+  let videoUrl: string | null = null;
+
+  const { data: product } = await supabase
+    .from("products")
+    .select("image_url, video_url")
+    .eq("id", productId)
+    .maybeSingle();
+
+  const mainImage = sanitizeAvatarUrl(product?.image_url);
+  if (mainImage) images.push(mainImage);
+  videoUrl = sanitizeAvatarUrl(product?.video_url);
+
+  const { data: media } = await supabase
+    .from("product_media")
+    .select("public_url, media_type, position")
+    .eq("product_id", productId)
+    .order("position", { ascending: true });
+
+  for (const row of (media ?? []) as Row[]) {
+    const url = sanitizeAvatarUrl(row.public_url);
+    if (!url) continue;
+    if (row.media_type === "image" && !images.includes(url)) images.push(url);
+    if (row.media_type === "video" && !videoUrl) videoUrl = url;
+  }
+
+  return { images: images.slice(0, 12), videoUrl };
+}
+
 async function loadLiveRow(supabase: ServiceClient, liveId: string): Promise<Row> {
   const { data, error } = await supabase
     .from("live_sessions")
@@ -254,6 +298,8 @@ function mapLiveRow(
     overlay: sanitizeLiveOverlay(row.overlay),
     sizeGuide: sanitizeSizeGuideText(row.size_guide),
     labels: sanitizeLiveLabels(row.labels),
+    productImageUrl: sanitizeAvatarUrl(row.product_image_url),
+    clipUrl: sanitizeAvatarUrl(row.clip_url),
   };
 }
 
@@ -261,7 +307,7 @@ function mapLiveRow(
 export async function getLiveDetail(
   supabase: ServiceClient,
   liveId: string,
-): Promise<{ live: LiveSessionView; product: LiveProductSnapshot | null }> {
+): Promise<{ live: LiveSessionView; product: LiveProductSnapshot | null; media: LiveProductMedia }> {
   assertLiveEnabled();
   const row = await loadLiveRow(supabase, liveId);
   const sellerId = asString(row.seller_id);
@@ -275,8 +321,11 @@ export async function getLiveDetail(
     sellers.get(sellerId) ??
     ({ id: sellerId, shopName: "Boutique", logoUrl: null } as LiveSellerSummary);
   const product = row.product_id ? products.get(asString(row.product_id)) ?? null : null;
+  const media = row.product_id
+    ? await loadProductMedia(supabase, asString(row.product_id))
+    : { images: [] as string[], videoUrl: null };
 
-  return { live: mapLiveRow(row, seller, product), product };
+  return { live: mapLiveRow(row, seller, product), product, media };
 }
 
 export interface ListLivesOptions {
@@ -480,6 +529,34 @@ export async function endLive(
  * Le produit est LU EN BASE, filtre par `seller_id` : un vendeur ne peut donc
  * jamais afficher le produit d'un autre, meme en forgeant l'identifiant.
  */
+/**
+ * Change le produit présenté en effaçant l'image/clip choisis pour l'ancien.
+ * Si la migration 95 n'est pas jouée, on réessaie sans ces colonnes.
+ */
+async function updateFeaturedProduct(
+  supabase: ServiceClient,
+  liveId: string,
+  productId: string | null,
+): Promise<void> {
+  const { error } = await supabase
+    .from("live_sessions")
+    .update({ product_id: productId, product_image_url: null, clip_url: null })
+    .eq("id", liveId);
+
+  if (!error) return;
+
+  if (/product_image_url|clip_url|column|schema cache/i.test(error.message)) {
+    const retry = await supabase
+      .from("live_sessions")
+      .update({ product_id: productId })
+      .eq("id", liveId);
+    if (retry.error) fail(retry.error, "live_sessions");
+    return;
+  }
+
+  fail(error, "live_sessions");
+}
+
 export async function setFeaturedProduct(
   supabase: ServiceClient,
   params: { liveId: string; userId: string; productId: unknown },
@@ -500,11 +577,7 @@ export async function setFeaturedProduct(
     typeof rawId === "string" && rawId.trim().length > 0 ? rawId.trim() : null;
 
   if (productId === null) {
-    const { error } = await supabase
-      .from("live_sessions")
-      .update({ product_id: null })
-      .eq("id", params.liveId);
-    if (error) fail(error, "live_sessions");
+    await updateFeaturedProduct(supabase, params.liveId, null);
     await broadcastLiveEvent(asString(row.room_name), { type: "featured", productId: null });
     return null;
   }
@@ -525,11 +598,7 @@ export async function setFeaturedProduct(
     throw new HttpError(404, "Ce produit n'existe pas ou n'appartient pas à votre boutique.");
   }
 
-  const { error } = await supabase
-    .from("live_sessions")
-    .update({ product_id: productId })
-    .eq("id", params.liveId);
-  if (error) fail(error, "live_sessions");
+  await updateFeaturedProduct(supabase, params.liveId, productId);
 
   await broadcastLiveEvent(asString(row.room_name), { type: "featured", productId });
 
@@ -592,8 +661,20 @@ export async function setLiveOverlay(
  */
 export async function setLivePresentation(
   supabase: ServiceClient,
-  params: { liveId: string; userId: string; sizeGuide: unknown; labels: unknown },
-): Promise<{ sizeGuide: string; labels: string[] }> {
+  params: {
+    liveId: string;
+    userId: string;
+    sizeGuide: unknown;
+    labels: unknown;
+    productImageUrl?: unknown;
+    clipUrl?: unknown;
+  },
+): Promise<{
+  sizeGuide: string;
+  labels: string[];
+  productImageUrl: string | null;
+  clipUrl: string | null;
+}> {
   const row = await loadLiveRow(supabase, params.liveId);
   const seller = await loadLiveSeller(supabase, params.userId);
 
@@ -607,23 +688,48 @@ export async function setLivePresentation(
   const sizeGuide = sanitizeSizeGuideText(params.sizeGuide);
   const labels = sanitizeLiveLabels(params.labels);
 
+  /*
+   * IMAGE ET CLIP : jamais une URL arbitraire. On relit les médias du produit
+   * PRÉSENTÉ et on n'accepte que ceux qui lui appartiennent réellement.
+   */
+  const productId = row.product_id ? asString(row.product_id) : null;
+  const media = productId ? await loadProductMedia(supabase, productId) : { images: [], videoUrl: null };
+
+  const requestedImage = sanitizeAvatarUrl(params.productImageUrl);
+  const productImageUrl = requestedImage && media.images.includes(requestedImage) ? requestedImage : null;
+
+  const requestedClip = sanitizeAvatarUrl(params.clipUrl);
+  const clipUrl = requestedClip && media.videoUrl === requestedClip ? requestedClip : null;
+
   const { error } = await supabase
     .from("live_sessions")
-    .update({ size_guide: sizeGuide.length > 0 ? sizeGuide : null, labels })
+    .update({
+      size_guide: sizeGuide.length > 0 ? sizeGuide : null,
+      labels,
+      product_image_url: productImageUrl,
+      clip_url: clipUrl,
+    })
     .eq("id", params.liveId);
 
   if (error) {
-    if (/size_guide|labels|column|schema cache/i.test(error.message)) {
+    if (/size_guide|labels|product_image_url|clip_url|column|schema cache/i.test(error.message)) {
       throw new HttpError(
         503,
-        "La fiche produit du live nécessite la migration 95 (size_guide, labels).",
+        "La fiche produit du live nécessite la migration 95 (size_guide, labels, image, clip).",
       );
     }
     fail(error, "live_sessions");
   }
 
-  await broadcastLiveEvent(asString(row.room_name), { type: "presentation", sizeGuide, labels });
-  return { sizeGuide, labels };
+  await broadcastLiveEvent(asString(row.room_name), {
+    type: "presentation",
+    sizeGuide,
+    labels,
+    productImageUrl,
+    clipUrl,
+  });
+
+  return { sizeGuide, labels, productImageUrl, clipUrl };
 }
 
 /* ───────────────────────────────── Chat ─────────────────────────────────── */
