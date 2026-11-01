@@ -34,9 +34,12 @@ import {
   featureLiveProduct,
   loadLive,
   loadLiveCoupon,
+  loadLiveLikes,
   loadSellerProducts,
   requestLiveToken,
+  sendLiveLike,
 } from "../../lib/live/client";
+import { getLiveGuestId } from "../../lib/live/guest";
 import { useLiveRoom } from "../../lib/live/useLiveRoom";
 import { useScreenWakeLock } from "../../lib/live/useScreenWakeLock";
 
@@ -75,6 +78,9 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
   /** Coupon du live : code et remise, copiables par le spectateur (Phase 4). */
   const [coupon, setCoupon] = useState(null);
   const [couponCopied, setCouponCopied] = useState(false);
+  /** « J'aime » : total partagé par la salle (compteur serveur). */
+  const [likes, setLikes] = useState(0);
+  const [liked, setLiked] = useState(false);
   const [tokenAuthRequired, setTokenAuthRequired] = useState(false);
 
   /* Sélecteur de produit du vendeur. */
@@ -134,6 +140,32 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
     };
   }, [liveId]);
 
+  /** Total initial des « j'aime » + mise à jour par le canal LiveKit. */
+  useEffect(() => {
+    if (!liveId) return;
+
+    let cancelled = false;
+
+    (async () => {
+      const result = await loadLiveLikes(liveId);
+      if (!cancelled && result.ok) setLikes(Number(result.data.total) || 0);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [liveId]);
+
+  /** Ajoute un « j'aime » : jamais de montant local inventé, le serveur tranche. */
+  const sendLike = useCallback(async () => {
+    if (!liveId) return;
+    const result = await sendLiveLike(liveId, user ? null : getLiveGuestId());
+    if (result.ok) {
+      setLikes(Number(result.data.total) || 0);
+      setLiked(true);
+    }
+  }, [liveId, user]);
+
   const copyCoupon = useCallback(async () => {
     if (!coupon?.code) return;
     try {
@@ -181,6 +213,7 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
       else if (event.type === "chat-deleted") setDeletedMessageId(event.messageId);
       else if (event.type === "pinned") setPushedPinned(event.message ?? null);
       else if (event.type === "overlay") setOverlay(event.overlay ?? null);
+      else if (event.type === "like") setLikes(Number(event.total) || 0);
       else if (event.type === "presentation")
         setLive((current) =>
           current
@@ -613,6 +646,19 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
               />
             </div>
           </div>
+
+          {/* « J'aime » : compteur partagé (serveur), jamais un chiffre local. */}
+          <button
+            type="button"
+            onClick={() => void sendLike()}
+            title="J'aime ce live"
+            className="pointer-events-auto mb-1 flex w-fit items-center gap-1 rounded-full bg-black/45 px-2.5 py-1 text-[10px] font-bold text-white backdrop-blur"
+          >
+            <span className={`material-icons text-sm ${liked ? "text-rose-400" : "text-white/80"}`}>
+              favorite
+            </span>
+            {likes.toLocaleString("fr-FR")}
+          </button>
 
           {/* Choix du spectateur : allège sa data (Jamais affiché au vendeur). */}
           {!isOwner && isLive ? (

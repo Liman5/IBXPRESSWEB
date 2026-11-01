@@ -245,6 +245,19 @@ export function loadLiveOrders(liveId: string) {
   );
 }
 
+/** Total de « j'aime » d'un live (compteur en mémoire côté serveur). */
+export function loadLiveLikes(liveId: string) {
+  return liveApi<{ total: number }>(`/api/live/${encodeURIComponent(liveId)}/likes`);
+}
+
+/** Ajoute un « j'aime » (compte ou invité : `guestId` sert à la cadence). */
+export function sendLiveLike(liveId: string, guestId?: string | null) {
+  return liveApi<{ total: number }>(`/api/live/${encodeURIComponent(liveId)}/likes`, {
+    method: "POST",
+    body: guestId ? { guestId } : {},
+  });
+}
+
 export function loadLive(liveId: string) {
   return liveApi<{ live: LiveSession; product: LiveProduct | null; media?: LiveProductMedia }>(
     `/api/live/${encodeURIComponent(liveId)}`,

@@ -402,6 +402,7 @@ export type LiveEvent =
   | { type: "pinned"; message: LiveChatMessage | null }
   | { type: "overlay"; overlay: LiveOverlay | null }
   | { type: "presentation"; sizeGuide: string; labels: string[]; productImageUrl: string | null; clipUrl: string | null }
+  | { type: "like"; total: number }
   | { type: "ended"; reason?: string }
   | { type: "kicked"; userId: string };
 
@@ -476,6 +477,10 @@ export function parseLiveEvent(raw: unknown): LiveEvent | null {
       return typeof value.messageId === "string"
         ? { type: "chat-deleted", messageId: value.messageId }
         : null;
+    case "like": {
+      const total = Number(value.total);
+      return { type: "like", total: Number.isFinite(total) ? Math.max(0, Math.floor(total)) : 0 };
+    }
     case "ended":
       return {
         type: "ended",

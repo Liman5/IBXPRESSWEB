@@ -42,6 +42,7 @@ import {
   pinChatMessage,
   removeChatMessage,
 } from "./chatStore";
+import { addLike } from "./likes";
 import {
   broadcastLiveEvent,
   closeLiveRoom,
@@ -858,6 +859,32 @@ export async function postLiveMessage(
 
   await broadcastLiveEvent(asString(row.room_name), { type: "chat", message: stored.message });
   return stored.message;
+}
+
+/* ──────────────────────────── J'aime (coeur) ─────────────────────────────── */
+
+/**
+ * « J'aime » : compteur en MÉMOIRE, diffusé à toute la salle. Aucune écriture en
+ * base (même décision que le chat) ; cadence anti-spam par clé (compte/invité/IP).
+ */
+export async function likeLive(
+  supabase: ServiceClient,
+  params: { liveId: string; key: string },
+): Promise<{ total: number }> {
+  assertLiveEnabled();
+
+  const row = await loadLiveRow(supabase, params.liveId);
+  if (asString(row.status) !== "live") {
+    throw new HttpError(409, "Ce live est terminé : les « j'aime » sont fermés.");
+  }
+
+  const result = addLike(params.liveId, params.key);
+  if (!result.ok) {
+    throw new HttpError(429, "Doucement : un « j'aime » à la fois.");
+  }
+
+  await broadcastLiveEvent(asString(row.room_name), { type: "like", total: result.total });
+  return { total: result.total };
 }
 
 /* ──────────────────────────── Moderation ────────────────────────────────── */
