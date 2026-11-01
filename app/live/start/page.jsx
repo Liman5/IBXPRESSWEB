@@ -88,6 +88,8 @@ export default function LiveStudioPage() {
   const [couponDiscount, setCouponDiscount] = useState("10");
   const [couponMaxUses, setCouponMaxUses] = useState("20");
   const [couponMinOrder, setCouponMinOrder] = useState("0");
+  /** Validité en minutes : alimente le compte à rebours chez les spectateurs. */
+  const [couponDuration, setCouponDuration] = useState("30");
   const [couponBusy, setCouponBusy] = useState(false);
   const [couponError, setCouponError] = useState("");
   /** Commandes passées pendant ce live (Phase 5). */
@@ -384,6 +386,7 @@ export default function LiveStudioPage() {
       discount: Number(couponDiscount),
       maxUses: couponMaxUses.trim() === "" ? null : Number(couponMaxUses),
       minOrder: Number(couponMinOrder) || 0,
+      durationMinutes: couponDuration.trim() === "" ? null : Number(couponDuration),
     });
 
     setCouponBusy(false);
@@ -1065,6 +1068,17 @@ export default function LiveStudioPage() {
                           onChange={(event) => setCouponMaxUses(event.target.value)}
                           inputMode="numeric"
                           maxLength={5}
+                          className="mt-0.5 w-full rounded-xl border border-zinc-200 px-3 py-2 text-xs outline-none focus:border-orange-400"
+                        />
+                      </label>
+                      <label className="flex-1 text-[10px] font-semibold text-zinc-500">
+                        Validité (minutes)
+                        <input
+                          value={couponDuration}
+                          onChange={(event) => setCouponDuration(event.target.value)}
+                          inputMode="numeric"
+                          maxLength={3}
+                          placeholder="30"
                           className="mt-0.5 w-full rounded-xl border border-zinc-200 px-3 py-2 text-xs outline-none focus:border-orange-400"
                         />
                       </label>

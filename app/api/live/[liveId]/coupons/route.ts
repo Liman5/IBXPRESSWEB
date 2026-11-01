@@ -49,6 +49,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       discount: payload.discount,
       maxUses: payload.maxUses,
       minOrder: payload.minOrder,
+      durationMinutes: payload.durationMinutes,
     });
 
     return jsonOk({ coupon }, 201);

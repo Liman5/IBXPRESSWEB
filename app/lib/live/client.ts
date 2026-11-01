@@ -175,6 +175,8 @@ export interface LiveCoupon {
   remaining: number | null;
   isActive: boolean;
   endsAt: string | null;
+  /** Fin de validité à l'heure près (compte à rebours). */
+  expiresAt: string | null;
 }
 
 export interface LiveOrderItem {
@@ -222,7 +224,13 @@ export function loadMyLiveCoupons(liveId: string) {
 
 export function createLiveCoupon(
   liveId: string,
-  input: { code: string; discount: number; maxUses?: number | null; minOrder?: number },
+  input: {
+    code: string;
+    discount: number;
+    maxUses?: number | null;
+    minOrder?: number;
+    durationMinutes?: number | null;
+  },
 ) {
   return liveApi<{ coupon: LiveCoupon }>(
     `/api/live/${encodeURIComponent(liveId)}/coupons`,

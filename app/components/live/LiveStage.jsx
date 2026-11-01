@@ -40,6 +40,7 @@ import {
   sendLiveLike,
 } from "../../lib/live/client";
 import { getLiveGuestId } from "../../lib/live/guest";
+import { remainingLabel } from "../../lib/live/countdown";
 import { useLiveRoom } from "../../lib/live/useLiveRoom";
 import { useScreenWakeLock } from "../../lib/live/useScreenWakeLock";
 
@@ -81,6 +82,8 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
   /** « J'aime » : total partagé par la salle (compteur serveur). */
   const [likes, setLikes] = useState(0);
   const [liked, setLiked] = useState(false);
+  /** Horloge du compte à rebours du coupon (1 s, seulement s'il expire). */
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const [tokenAuthRequired, setTokenAuthRequired] = useState(false);
 
   /* Sélecteur de produit du vendeur. */
@@ -139,6 +142,13 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
       clearInterval(timer);
     };
   }, [liveId]);
+
+  /** Compte à rebours du coupon : une seconde de rafraîchissement, pas plus. */
+  useEffect(() => {
+    if (!coupon?.expiresAt) return;
+    const timer = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [coupon?.expiresAt]);
 
   /** Total initial des « j'aime » + mise à jour par le canal LiveKit. */
   useEffect(() => {
@@ -693,6 +703,11 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
                 <span className="material-icons text-sm text-orange-400">local_offer</span>
                 <span>Code {coupon.code}</span>
                 <span className="text-orange-300">-{coupon.discount}%</span>
+                {remainingLabel(coupon.expiresAt, nowTick) ? (
+                  <span className="rounded-full bg-orange-500/25 px-1.5 py-0.5 font-black tabular-nums text-orange-200">
+                    {remainingLabel(coupon.expiresAt, nowTick)}
+                  </span>
+                ) : null}
                 {coupon.remaining !== null ? (
                   <span className="font-medium text-white/60">
                     · {coupon.remaining} restant{coupon.remaining > 1 ? "s" : ""}

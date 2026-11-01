@@ -35,6 +35,8 @@ export interface LiveCouponView {
   remaining: number | null;
   isActive: boolean;
   endsAt: string | null;
+  /** Fin de validité à l'heure près (compte à rebours). */
+  expiresAt: string | null;
 }
 
 export interface LiveCouponInput {
@@ -42,6 +44,8 @@ export interface LiveCouponInput {
   discount?: unknown;
   maxUses?: unknown;
   minOrder?: unknown;
+  /** Durée de validité en minutes (5..240). Vide = pas de compte à rebours. */
+  durationMinutes?: unknown;
 }
 
 const MAX_DISCOUNT = 70;
@@ -84,6 +88,17 @@ export function validateLiveCouponInput(input: LiveCouponInput): string | null {
     const minOrder = Number(input.minOrder);
     if (!Number.isFinite(minOrder) || minOrder < 0) {
       return "Le minimum de panier ne peut pas être négatif.";
+    }
+  }
+
+  if (
+    input.durationMinutes !== null &&
+    input.durationMinutes !== undefined &&
+    input.durationMinutes !== ""
+  ) {
+    const minutes = Number(input.durationMinutes);
+    if (!Number.isInteger(minutes) || minutes < 5 || minutes > 240) {
+      return "La durée de validité doit être comprise entre 5 et 240 minutes.";
     }
   }
 
@@ -183,6 +198,7 @@ function mapCoupon(row: Row, usedCount: number): LiveCouponView {
     remaining: computeRemaining(maxUses, usedCount),
     isActive: row.is_active === true,
     endsAt: row.end_date ? asString(row.end_date) : null,
+    expiresAt: row.expires_at ? asString(row.expires_at) : null,
   };
 }
 
@@ -196,7 +212,7 @@ export async function listLiveCoupons(
 
   const { data, error } = await supabase
     .from("seller_promos")
-    .select("id, code, discount, min_order, max_uses, max_uses_per_buyer, is_active, end_date")
+    .select("id, code, discount, min_order, max_uses, max_uses_per_buyer, is_active, end_date, expires_at")
     .eq("live_id", liveId)
     .eq("promo_type", "coupon")
     .order("created_at", { ascending: false })
@@ -252,6 +268,22 @@ export async function createLiveCoupon(
     throw new HttpError(409, "Ce code existe déjà dans votre boutique. Choisissez-en un autre.");
   }
 
+  /*
+   * DURÉE DE VALIDITÉ : on enregistre `expires_at` (heure exacte, pour le compte
+   * à rebours) ET `end_date` (jour), afin que `create_order` — qui ne connaît que
+   * la date — continue de refuser un code expiré sans modification SQL.
+   */
+  const durationRaw = params.durationMinutes;
+  const durationMinutes =
+    durationRaw === null || durationRaw === undefined || durationRaw === ""
+      ? null
+      : Math.round(Number(durationRaw));
+
+  const expiresAt =
+    durationMinutes && durationMinutes > 0
+      ? new Date(Date.now() + durationMinutes * 60_000)
+      : null;
+
   const { data, error } = await supabase
     .from("seller_promos")
     .insert({
@@ -266,8 +298,10 @@ export async function createLiveCoupon(
       live_id: params.liveId,
       max_uses: maxUses,
       max_uses_per_buyer: 1,
+      ...(expiresAt ? { expires_at: expiresAt.toISOString() } : {}),
+      ...(expiresAt ? { end_date: expiresAt.toISOString().slice(0, 10) } : {}),
     })
-    .select("id, code, discount, min_order, max_uses, max_uses_per_buyer, is_active, end_date")
+    .select("id, code, discount, min_order, max_uses, max_uses_per_buyer, is_active, end_date, expires_at")
     .single();
 
   if (error) {
@@ -309,7 +343,7 @@ export async function getPublicLiveCoupon(
 
   const { data, error } = await supabase
     .from("seller_promos")
-    .select("id, code, discount, min_order, max_uses, max_uses_per_buyer, is_active, end_date")
+    .select("id, code, discount, min_order, max_uses, max_uses_per_buyer, is_active, end_date, expires_at")
     .eq("live_id", liveId)
     .eq("promo_type", "coupon")
     .eq("is_active", true)
@@ -323,7 +357,13 @@ export async function getPublicLiveCoupon(
 
   const rows = ((data ?? []) as Row[]).filter((row) => {
     const end = row.end_date ? asString(row.end_date) : "";
-    return !end || end >= today;
+    if (end && end < today) return false;
+
+    // Expiration à l'heure près : un code épuisé en cours de direct disparaît.
+    const expires = row.expires_at ? asString(row.expires_at) : "";
+    if (expires && new Date(expires).getTime() <= Date.now()) return false;
+
+    return true;
   });
 
   const counts = await countRedemptions(
