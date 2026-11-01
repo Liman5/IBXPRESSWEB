@@ -18,7 +18,11 @@ import { HttpError } from "../http";
 import type { ServiceClient } from "../delivery/missionService";
 import { assertLiveEnabled } from "./config";
 import {
+  CHAT_GUEST_MAX_LENGTH,
+  CHAT_GUEST_MIN_INTERVAL_MS,
   REPORT_REASONS,
+  guestAuthorName,
+  isValidGuestId,
   normalizeLiveTitle,
   roomNameForLive,
   sanitizeAuthorName,
@@ -755,12 +759,21 @@ export function listLiveMessages(params: {
 async function requireChatAccess(
   supabase: ServiceClient,
   liveId: string,
-  userId: string,
+  userId: string | null,
 ): Promise<{ row: Row; seller: LiveSellerContext | null; isSeller: boolean }> {
   const row = await loadLiveRow(supabase, liveId);
 
   if (asString(row.status) !== "live") {
     throw new HttpError(409, "Ce live est terminé : le chat est fermé.");
+  }
+
+  /*
+   * INVITÉ (sans compte) : il peut lire et écrire. Il n'a ni profil ni ligne
+   * `live_bans` (colonne UUID), donc aucun nom à relire et aucun blocage
+   * nominatif — le vendeur peut toujours supprimer son message.
+   */
+  if (!userId) {
+    return { row, seller: null, isSeller: false };
   }
 
   const seller = await loadLiveSeller(supabase, userId);
@@ -782,9 +795,15 @@ async function requireChatAccess(
 /** Ecrit un message : limite 1/seconde, filtre de mots, auteur verifie en base. */
 export async function postLiveMessage(
   supabase: ServiceClient,
-  params: { liveId: string; userId: string; body: unknown },
+  params: { liveId: string; userId: string | null; guestId?: string | null; body: unknown },
 ): Promise<LiveChatMessage> {
   assertLiveEnabled();
+
+  const isGuest = !params.userId;
+  if (isGuest && !isValidGuestId(params.guestId)) {
+    throw new HttpError(401, "Rechargez la page pour commenter en tant qu'invité.");
+  }
+
   const { row, seller, isSeller } = await requireChatAccess(
     supabase,
     params.liveId,
@@ -796,34 +815,44 @@ export async function postLiveMessage(
     throw new HttpError(400, validation.errors[0] ?? "Message invalide.", validation.errors);
   }
 
-  const { data: profile, error: profileError } = await supabase
-    .from("profiles")
-    .select("full_name")
-    .eq("id", params.userId)
-    .maybeSingle();
-  if (profileError) fail(profileError, "profiles");
+  let authorName: string;
 
-  /*
-   * CONFIDENTIALITE : le nom public vient de `full_name` ou de la boutique.
-   * L'e-mail n'est JAMAIS utilise comme nom affiche (meme partiellement) : la
-   * migration 91 interdit d'ailleurs toute valeur contenant « @ ».
-   */
-  const authorName = sanitizeAuthorName(
-    isSeller ? seller?.shopName : profile?.full_name,
-    isSeller ? "Vendeur IBXpress" : "Spectateur",
-  );
+  if (isGuest) {
+    // Aucune lecture de profil : le nom d'invité est derivé de son identifiant.
+    authorName = guestAuthorName(String(params.guestId));
+  } else {
+    const { data: profile, error: profileError } = await supabase
+      .from("profiles")
+      .select("full_name")
+      .eq("id", params.userId)
+      .maybeSingle();
+    if (profileError) fail(profileError, "profiles");
+
+    /*
+     * CONFIDENTIALITE : le nom public vient de `full_name` ou de la boutique.
+     * L'e-mail n'est JAMAIS utilise comme nom affiche (meme partiellement).
+     */
+    authorName = sanitizeAuthorName(
+      isSeller ? seller?.shopName : profile?.full_name,
+      isSeller ? "Vendeur IBXpress" : "Spectateur",
+    );
+  }
+
+  const authorId = params.userId ?? `guest:${params.guestId}`;
 
   /*
    * CHAT ÉPHÉMÈRE : aucune écriture en base. Le message vit en mémoire pour la
-   * durée du live, avec la cadence « 1 par seconde » et le plafond de
+   * durée du live, avec la cadence (1 s ; 5 s pour un invité) et le plafond de
    * conservation ; il part aussitôt par le canal de données LiveKit.
    */
   const stored = appendChatMessage({
     liveId: params.liveId,
-    authorId: params.userId,
+    authorId,
     authorName,
     isSeller,
     body: validation.value,
+    minIntervalMs: isGuest ? CHAT_GUEST_MIN_INTERVAL_MS : undefined,
+    maxLength: isGuest ? CHAT_GUEST_MAX_LENGTH : undefined,
   });
   if (!stored.ok) throw new HttpError(429, stored.reason);
 

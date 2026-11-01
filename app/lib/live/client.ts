@@ -297,10 +297,14 @@ export function pinLiveMessage(liveId: string, messageId: string | null) {
   );
 }
 
-export function sendLiveMessage(liveId: string, body: string) {
+/**
+ * Envoie un message. `guestId` est fourni quand la personne n'est PAS connectée :
+ * le serveur applique alors une cadence plus stricte (1 message / 5 s).
+ */
+export function sendLiveMessage(liveId: string, body: string, guestId?: string | null) {
   return liveApi<{ message: LiveChatEntry }>(
     `/api/live/${encodeURIComponent(liveId)}/messages`,
-    { method: "POST", auth: true, body: { body } },
+    { method: "POST", body: guestId ? { body, guestId } : { body } },
   );
 }
 

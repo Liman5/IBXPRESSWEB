@@ -22,6 +22,7 @@ import { randomUUID } from "node:crypto";
 
 import {
   CHAT_MAX_LENGTH,
+  CHAT_MIN_INTERVAL_MS,
   CHAT_PAGE_SIZE,
   canPostMessage,
   sanitizeAuthorName,
@@ -74,6 +75,10 @@ export function appendChatMessage(params: {
   isSeller: boolean;
   body: unknown;
   now?: number;
+  /** Cadence imposée (par défaut 1 s ; 5 s pour un invité). */
+  minIntervalMs?: number;
+  /** Longueur maximale conservée (140 pour un invité, 300 sinon). */
+  maxLength?: number;
 }): AppendChatResult {
   const now = params.now ?? Date.now();
 
@@ -83,8 +88,14 @@ export function appendChatMessage(params: {
   }
 
   const room = openRoom(params.liveId, now);
-  if (!canPostMessage(room.lastPostByUser.get(params.authorId), now)) {
-    return { ok: false, reason: "Doucement : un seul message par seconde." };
+  if (!canPostMessage(room.lastPostByUser.get(params.authorId), now, params.minIntervalMs)) {
+    return {
+      ok: false,
+      reason:
+        (params.minIntervalMs ?? 0) > CHAT_MIN_INTERVAL_MS
+          ? "Doucement : attendez quelques secondes entre deux messages."
+          : "Doucement : un seul message par seconde.",
+    };
   }
 
   const message: LiveChatMessage = {
@@ -96,7 +107,7 @@ export function appendChatMessage(params: {
       params.isSeller ? "Vendeur IBXpress" : "Spectateur",
     ),
     isSeller: params.isSeller,
-    body: validation.value.slice(0, CHAT_MAX_LENGTH),
+    body: validation.value.slice(0, params.maxLength ?? CHAT_MAX_LENGTH),
     createdAt: new Date(now).toISOString(),
   };
 

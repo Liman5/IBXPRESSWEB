@@ -15,9 +15,9 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
 
 import { startPolling } from "../../lib/client/polling";
+import { getLiveGuestId } from "../../lib/live/guest";
 import {
   blockLiveViewer,
   loadLiveMessages,
@@ -125,7 +125,13 @@ export default function LiveChat({
     if (element) element.scrollTop = element.scrollHeight;
   }, [messages]);
 
-  const canWrite = isAuthenticated && liveStatus === "live";
+  const canWrite = liveStatus === "live";
+
+  /**
+   * INVITÉ : un visiteur sans compte peut écrire. On garde un identifiant local
+   * (jamais affiché) pour que le serveur applique sa cadence anti-spam.
+   */
+  const guestId = isAuthenticated ? null : getLiveGuestId();
 
   const handleSend = async (event) => {
     event.preventDefault();
@@ -134,7 +140,7 @@ export default function LiveChat({
 
     setSending(true);
     setError("");
-    const result = await sendLiveMessage(liveId, body);
+    const result = await sendLiveMessage(liveId, body, guestId);
     setSending(false);
 
     if (!result.ok) {
@@ -369,17 +375,7 @@ export default function LiveChat({
           </p>
         ) : null}
 
-        {!isAuthenticated ? (
-          <Link
-            href="/login"
-            className={`flex items-center justify-center gap-2 rounded-xl bg-orange-500 px-3 font-bold text-white hover:bg-orange-600 ${
-              overlay ? "py-2 text-xs" : "py-2.5 text-sm"
-            }`}
-          >
-            <span className="material-icons text-base">login</span>
-            Connectez-vous pour écrire
-          </Link>
-        ) : !canWrite ? (
+        {!canWrite ? (
           <p
             className={`py-2 text-center text-xs font-semibold ${
               overlay ? "text-white/70" : "text-zinc-500"

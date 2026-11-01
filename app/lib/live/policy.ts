@@ -13,6 +13,12 @@ export const LIVE_TITLE_MIN_LENGTH = 3;
 export const LIVE_TITLE_MAX_LENGTH = 120;
 
 export const CHAT_MAX_LENGTH = 300;
+/**
+ * INVITÉS (sans compte) : ils peuvent écrire, mais avec une cadence plus lente
+ * et un message plus court. C'est la contrepartie d'un chat ouvert à tous.
+ */
+export const CHAT_GUEST_MAX_LENGTH = 140;
+export const CHAT_GUEST_MIN_INTERVAL_MS = 5000;
 /** Une personne ne peut ecrire qu'un message par seconde (§ prompt 6). */
 export const CHAT_MIN_INTERVAL_MS = 1000;
 /** Taille d'une page de messages renvoyee au navigateur. */
@@ -162,6 +168,24 @@ export function canPostMessage(
   const interval =
     Number.isFinite(minIntervalMs) && minIntervalMs > 0 ? minIntervalMs : CHAT_MIN_INTERVAL_MS;
   return nowMs - lastPostedAtMs >= interval;
+}
+
+/**
+ * Identifiant d'invité : UUID fourni par le navigateur et conservé localement.
+ * Il sert UNIQUEMENT à appliquer la cadence anti-spam ; il n'est jamais affiché
+ * et il n'est jamais écrit en base.
+ */
+export function isValidGuestId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(value)
+  );
+}
+
+/** Nom affiché d'un invité : jamais choisi par lui (« Invité 3F2A »). */
+export function guestAuthorName(guestId: string): string {
+  const suffix = guestId.replace(/[^a-zA-Z0-9]/g, "").slice(-4).toUpperCase();
+  return suffix.length === 4 ? `Invité ${suffix}` : "Invité";
 }
 
 /** Nom affiche : borne et nettoye (JAMAIS une adresse e-mail). */

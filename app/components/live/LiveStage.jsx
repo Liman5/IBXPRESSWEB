@@ -281,6 +281,8 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
   }, [live?.clipUrl]);
 
   const ended = live ? live.status !== "live" : false;
+  /** Direct en cours (utilisé par les surimpressions : clip, coupon, qualité). */
+  const isLive = Boolean(live) && live.status === "live" && !ended;
   const disconnected = room.status === "disconnected";
   const isOwner = Boolean(tokenInfo?.isOwner) && !ended;
   const initial = (live?.seller?.shopName ?? "IB").trim().charAt(0).toUpperCase() || "I";
