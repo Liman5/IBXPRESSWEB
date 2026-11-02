@@ -71,6 +71,92 @@ function asText(value: unknown, max: number): string | null {
  * quantité par article, ce qui évite qu'un client contourne la limite en
  * répétant la même ligne.
  */
+/**
+ * Validation des LIGNES du panier, SANS adresse ni moyen de paiement.
+ *
+ * Pourquoi cette fonction existe : l'aperçu d'un code promo (`/api/promos/validate`)
+ * n'a pas encore d'adresse choisie. En réutilisant `validateOrderCreateInput`,
+ * l'aperçu répondait « Adresse de livraison requise » et AUCUN code promo ne
+ * pouvait être testé dans le panier. Les règles d'articles sont identiques à
+ * celles de la création de commande (mêmes constantes, mêmes messages).
+ */
+export function validateOrderItemsOnly(rawItemsInput: unknown): ValidationResult<OrderLineInput[]> {
+  const errors: string[] = [];
+  const rawItems = Array.isArray(rawItemsInput) ? rawItemsInput : null;
+
+  if (!rawItems || rawItems.length === 0) {
+    return { ok: false, errors: ["Le panier est vide."] };
+  }
+
+  if (rawItems.length > ORDER_LIMITS.maxLines * 4) {
+    return { ok: false, errors: ["Trop d'articles envoyés en une seule fois."] };
+  }
+
+  const merged = new Map<string, number>();
+
+  for (const rawItem of rawItems) {
+    if (typeof rawItem !== "object" || rawItem === null) {
+      errors.push("Article de panier invalide.");
+      continue;
+    }
+
+    const item = rawItem as Record<string, unknown>;
+    const productId = typeof item.productId === "string" ? item.productId.trim() : "";
+
+    if (!UUID_RE.test(productId)) {
+      errors.push("Identifiant de produit invalide dans le panier.");
+      continue;
+    }
+
+    const rawQty = item.quantity;
+    let quantity = Number.NaN;
+    if (typeof rawQty === "number") {
+      quantity = rawQty;
+    } else if (typeof rawQty === "string" && /^[0-9]{1,3}$/.test(rawQty.trim())) {
+      quantity = Number(rawQty.trim());
+    }
+
+    if (!Number.isInteger(quantity) || quantity <= 0) {
+      errors.push("Quantité invalide : elle doit être un entier supérieur à 0.");
+      continue;
+    }
+
+    merged.set(productId, (merged.get(productId) ?? 0) + quantity);
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors: errors.slice(0, 10) };
+  }
+
+  const items: OrderLineInput[] = [];
+  for (const [productId, quantity] of merged) {
+    if (quantity > ORDER_LIMITS.maxQuantityPerLine) {
+      errors.push(
+        `Quantité maximale de ${ORDER_LIMITS.maxQuantityPerLine} par article (dépassée pour ${quantity}).`,
+      );
+      continue;
+    }
+    items.push({ productId, quantity });
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors: errors.slice(0, 10) };
+  }
+
+  if (items.length === 0) {
+    return { ok: false, errors: ["Le panier est vide."] };
+  }
+
+  if (items.length > ORDER_LIMITS.maxLines) {
+    return {
+      ok: false,
+      errors: [`Maximum ${ORDER_LIMITS.maxLines} articles différents par commande.`],
+    };
+  }
+
+  return { ok: true, errors: [], value: items };
+}
+
 export function validateOrderCreateInput(payload: unknown): ValidationResult<OrderCreateValue> {
   const errors: string[] = [];
 

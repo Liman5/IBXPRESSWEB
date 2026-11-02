@@ -13,7 +13,7 @@
 
 import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../../lib/http";
 import { createServiceClient } from "../../../lib/supabaseServer";
-import { validateOrderCreateInput } from "../../../lib/orders/orderValidation";
+import { validateOrderItemsOnly } from "../../../lib/orders/orderValidation";
 import {
   PROMO_REJECTION_LABELS,
   PROMO_REJECTION_REASONS,
@@ -31,8 +31,12 @@ export async function POST(request: Request): Promise<Response> {
     const body =
       typeof payload === "object" && payload !== null ? (payload as Record<string, unknown>) : {};
 
-    // Les lignes passent par la MÊME validation que la création de commande.
-    const validation = validateOrderCreateInput({ items: body.items });
+    /*
+     * On valide UNIQUEMENT les lignes du panier : à ce stade l'acheteur n'a pas
+     * encore choisi d'adresse. Exiger l'adresse ici rendait tout code promo
+     * invalide (« Adresse de livraison requise »).
+     */
+    const validation = validateOrderItemsOnly(body.items);
     if (!validation.ok || !validation.value) {
       return jsonError(400, "Panier invalide.", validation.errors);
     }
@@ -47,7 +51,7 @@ export async function POST(request: Request): Promise<Response> {
     const supabase = createServiceClient();
     const promo = await findPromoCouponByCode(supabase, code);
     const eligibleSubtotal = promo
-      ? await computeEligibleSubtotal(supabase, promo, validation.value.items)
+      ? await computeEligibleSubtotal(supabase, promo, validation.value)
       : 0;
 
     const evaluation = evaluatePromoCoupon({ promo, eligibleSubtotal });
