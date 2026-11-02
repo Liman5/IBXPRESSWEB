@@ -1,4 +1,4 @@
-/**
+﻿/**
  * IBXpress – Live shopping : service metier (cote SERVEUR uniquement).
  *
  * SOURCE DE VERITE : `public.live_sessions`, `public.live_messages`,
@@ -57,6 +57,11 @@ export interface LiveSellerSummary {
   id: string;
   shopName: string;
   logoUrl: string | null;
+  /**
+   * Vendeur VÉRIFIÉ (`seller_profiles.is_verified`) : affiché comme gage de
+   * confiance dans l'en-tête du live. Jamais déduit côté client.
+   */
+  verified: boolean;
 }
 
 /** Instantane du produit : prix et stock lus EN BASE, jamais recus du client. */
@@ -197,7 +202,7 @@ async function loadSellers(
 
   const { data, error } = await supabase
     .from("seller_profiles")
-    .select("id, shop_name, logo_url")
+    .select("id, shop_name, logo_url, is_verified")
     .in("id", sellerIds);
 
   if (error) fail(error, "seller_profiles");
@@ -206,6 +211,7 @@ async function loadSellers(
       id: asString(row.id),
       shopName: asString(row.shop_name) || "Boutique",
       logoUrl: typeof row.logo_url === "string" ? row.logo_url : null,
+      verified: row.is_verified === true,
     });
   }
   return map;
@@ -321,7 +327,7 @@ export async function getLiveDetail(
 
   const seller =
     sellers.get(sellerId) ??
-    ({ id: sellerId, shopName: "Boutique", logoUrl: null } as LiveSellerSummary);
+    ({ id: sellerId, shopName: "Boutique", logoUrl: null, verified: false } as LiveSellerSummary);
   const product = row.product_id ? products.get(asString(row.product_id)) ?? null : null;
   const media = row.product_id
     ? await loadProductMedia(supabase, asString(row.product_id))
@@ -368,7 +374,7 @@ export async function listLiveSessions(
     const product = row.product_id ? products.get(asString(row.product_id)) ?? null : null;
     const seller =
       sellers.get(sellerId) ??
-      ({ id: sellerId, shopName: "Boutique", logoUrl: null } as LiveSellerSummary);
+      ({ id: sellerId, shopName: "Boutique", logoUrl: null, verified: false } as LiveSellerSummary);
     return mapLiveRow(row, seller, product);
   });
 }

@@ -598,7 +598,18 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
               {initial}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[12px] font-extrabold">{live.seller.shopName}</p>
+              <p className="flex items-center gap-1 truncate text-[12px] font-extrabold">
+                <span className="truncate">{live.seller.shopName}</span>
+                {/* Vendeur vérifié (colonne serveur, jamais déduite côté client). */}
+                {live.seller.verified ? (
+                  <span
+                    className="material-icons shrink-0 text-[12px] text-sky-400"
+                    title="Vendeur vérifié par IBXpress"
+                  >
+                    verified
+                  </span>
+                ) : null}
+              </p>
               <p className="line-clamp-1 text-[10px] text-white/70">{live.title}</p>
             </div>
 
