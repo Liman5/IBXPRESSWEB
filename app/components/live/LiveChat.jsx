@@ -274,7 +274,8 @@ export default function LiveChat({
             key={message.id}
             style={
               overlay
-                ? { opacity: Math.min(1, 0.45 + (index / Math.max(1, messages.length - 1)) * 0.55) }
+                ? // Fondu discret : le premier message reste bien lisible (0,8 mini).
+                  { opacity: Math.min(1, 0.8 + (index / Math.max(1, messages.length - 1)) * 0.2) }
                 : undefined
             }
             className={

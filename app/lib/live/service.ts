@@ -877,12 +877,7 @@ export async function likeLive(
 
   const result = addLike(params.liveId, params.key);
   if (!result.ok) {
-    throw new HttpError(
-      429,
-      result.reason === "already"
-        ? "Vous avez déjà aimé ce live."
-        : "Doucement : un « j'aime » à la fois.",
-    );
+    throw new HttpError(429, "Doucement : un « j'aime » à la fois.");
   }
 
   await broadcastLiveEvent(asString(row.room_name), { type: "like", total: result.total });

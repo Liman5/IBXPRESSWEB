@@ -11,13 +11,33 @@ describe("compteur de « j'aime »", () => {
     assert.equal(getLikes(liveId), 1);
   });
 
-  it("refuse un second like de la même personne (un seul par live)", () => {
+  it("s'accumule : le même visiteur peut aimer plusieurs fois (avec cadence)", () => {
     const liveId = "live-likes-test-2";
+    assert.deepEqual(addLike(liveId, "user:a", 1_000), { ok: true, total: 1 });
+    assert.deepEqual(addLike(liveId, "user:a", 1_000 + LIKE_MIN_INTERVAL_MS), {
+      ok: true,
+      total: 2,
+    });
+    assert.deepEqual(addLike(liveId, "user:a", 1_000 + LIKE_MIN_INTERVAL_MS * 2), {
+      ok: true,
+      total: 3,
+    });
+    assert.equal(getLikes(liveId), 3);
+  });
+
+  it("refuse un appui trop rapide (anti-martèlement)", () => {
+    const liveId = "live-likes-test-rate";
     addLike(liveId, "user:a", 1_000);
-    const refused = addLike(liveId, "user:a", 10_000);
+    const refused = addLike(liveId, "user:a", 1_000 + LIKE_MIN_INTERVAL_MS - 1);
     assert.equal(refused.ok, false);
-    assert.equal(refused.reason, "already");
+    assert.equal(refused.reason, "rate");
     assert.equal(refused.total, 1);
+  });
+
+  it("compte aussi les visiteurs non connectés (invité / IP)", () => {
+    const liveId = "live-likes-test-guest";
+    assert.deepEqual(addLike(liveId, "guest:abc", 1_000), { ok: true, total: 1 });
+    assert.deepEqual(addLike(liveId, "ip:1.2.3.4", 1_000), { ok: true, total: 2 });
   });
 
   it("accepte un like d'une autre personne", () => {

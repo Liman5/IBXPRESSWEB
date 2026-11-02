@@ -854,13 +854,18 @@ export default function LiveStudioPage() {
             {/* Bloc bas : vendeur, chat, produit */}
             <div className="absolute inset-x-0 bottom-0 z-20 flex flex-col gap-1 bg-gradient-to-t from-black/90 to-transparent px-2 pb-2 pt-6">
               <div className="flex items-center gap-1.5">
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-orange-500 text-[11px] font-extrabold">
-                  {(live.seller?.shopName ?? "V").trim().charAt(0).toUpperCase()}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[11px] font-extrabold">Vous êtes en direct</p>
-                  <p className="line-clamp-1 text-[9px] text-white/60">{live.title}</p>
-                </div>
+                {/*
+                  PAS de bloc « Vous êtes en direct » (déjà dans la barre haute) :
+                  cet emplacement sert au message épinglé du vendeur.
+                */}
+                {pushedPinned?.body ? (
+                  <p className="mr-1 flex min-w-0 flex-1 items-center gap-1 truncate rounded-full bg-black/45 px-2 py-1 text-[10px] font-bold backdrop-blur">
+                    <span className="material-icons text-[13px] text-orange-300">push_pin</span>
+                    <span className="truncate">{pushedPinned.body}</span>
+                  </p>
+                ) : (
+                  <div className="flex-1" />
+                )}
                 <button
                   type="button"
                   onClick={() => {
