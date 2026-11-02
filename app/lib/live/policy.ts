@@ -395,6 +395,48 @@ export function sanitizeLiveOverlay(input: unknown): LiveOverlay | null {
   };
 }
 
+/**
+ * MÉDIAS DU PRODUIT PRÉSENTÉ (galerie + clip), à partir des trois sources
+ * réelles : `products.image_url`, `products.images[]` (historique) puis
+ * `product_media` (ordre `position`). Sans doublon, uniquement des URL
+ * publiques (`https://`). Les vidéos ne sont jamais prises pour des images.
+ *
+ * Fonction PURE (aucune base, aucun réseau) : elle est donc testable et c'est
+ * elle qui décide de ce que le vendeur peut sélectionner.
+ */
+export function buildProductMedia(input: {
+  mainImage?: unknown;
+  legacyImages?: unknown;
+  videoUrl?: unknown;
+  mediaRows?: Array<{ public_url?: unknown; media_type?: unknown }>;
+}): { images: string[]; videoUrl: string | null } {
+  const images: string[] = [];
+
+  const add = (raw: unknown) => {
+    const url = sanitizeAvatarUrl(raw);
+    if (url && !images.includes(url)) images.push(url);
+  };
+
+  add(input.mainImage);
+
+  const legacy = Array.isArray(input.legacyImages) ? input.legacyImages : [];
+  for (const raw of legacy) add(raw);
+
+  let videoUrl = sanitizeAvatarUrl(input.videoUrl);
+
+  for (const row of input.mediaRows ?? []) {
+    const url = sanitizeAvatarUrl(row?.public_url);
+    if (!url) continue;
+    if (row?.media_type === "image") {
+      if (!images.includes(url)) images.push(url);
+    } else if (row?.media_type === "video") {
+      if (!videoUrl) videoUrl = url;
+    }
+  }
+
+  return { images: images.slice(0, 12), videoUrl };
+}
+
 export type LiveEvent =
   | { type: "featured"; productId: string | null }
   | { type: "chat"; message: LiveChatMessage }

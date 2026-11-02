@@ -21,6 +21,7 @@ import {
   CHAT_GUEST_MAX_LENGTH,
   CHAT_GUEST_MIN_INTERVAL_MS,
   REPORT_REASONS,
+  buildProductMedia,
   guestAuthorName,
   isValidGuestId,
   normalizeLiveTitle,
@@ -240,32 +241,11 @@ async function loadProductMedia(
   supabase: ServiceClient,
   productId: string,
 ): Promise<LiveProductMedia> {
-  const images: string[] = [];
-  let videoUrl: string | null = null;
-
   const { data: product } = await supabase
     .from("products")
     .select("image_url, images, video_url")
     .eq("id", productId)
     .maybeSingle();
-
-  /*
-   * GALERIE COMPLÈTE : on combine les trois sources réelles.
-   *   1. `products.image_url` (colonne historique) ;
-   *   2. `products.images` (tableau historique — souvent la vraie galerie) ;
-   *   3. `product_media` (galerie récente, ordonnée par `position`).
-   * Sans doublon, uniquement des URL publiques (`https://`).
-   */
-  const mainImage = sanitizeAvatarUrl(product?.image_url);
-  if (mainImage) images.push(mainImage);
-
-  const legacyImages = Array.isArray(product?.images) ? (product.images as unknown[]) : [];
-  for (const raw of legacyImages) {
-    const url = sanitizeAvatarUrl(raw);
-    if (url && !images.includes(url)) images.push(url);
-  }
-
-  videoUrl = sanitizeAvatarUrl(product?.video_url);
 
   const { data: media } = await supabase
     .from("product_media")
@@ -273,14 +253,17 @@ async function loadProductMedia(
     .eq("product_id", productId)
     .order("position", { ascending: true });
 
-  for (const row of (media ?? []) as Row[]) {
-    const url = sanitizeAvatarUrl(row.public_url);
-    if (!url) continue;
-    if (row.media_type === "image" && !images.includes(url)) images.push(url);
-    if (row.media_type === "video" && !videoUrl) videoUrl = url;
-  }
-
-  return { images: images.slice(0, 12), videoUrl };
+  /*
+   * GALERIE COMPLÈTE : la combinaison des trois sources (image principale,
+   * tableau historique `images`, puis `product_media`) est faite par une
+   * fonction PURE et testée (`buildProductMedia`), partagée avec les tests.
+   */
+  return buildProductMedia({
+    mainImage: product?.image_url,
+    legacyImages: product?.images,
+    videoUrl: product?.video_url,
+    mediaRows: (media ?? []) as Array<{ public_url?: unknown; media_type?: unknown }>,
+  });
 }
 
 async function loadLiveRow(supabase: ServiceClient, liveId: string): Promise<Row> {

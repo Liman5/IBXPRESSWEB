@@ -69,6 +69,10 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
   const [shareStatus, setShareStatus] = useState("");
   /** Photo du produit présenté, affichée en grand. */
   const [imageOpen, setImageOpen] = useState(false);
+  /** Index de la photo affichée dans la galerie plein écran. */
+  const [imageIndex, setImageIndex] = useState(0);
+  /** Lecture MANUELLE du clip depuis la galerie (aucune lecture automatique). */
+  const [clipInGallery, setClipInGallery] = useState(false);
   /** Tiroir « spectateurs » du vendeur (liste + blocage). */
   const [audienceOpen, setAudienceOpen] = useState(false);
   /** Tableau de tailles ouvert/fermé. */
@@ -326,6 +330,24 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
   const ended = live ? live.status !== "live" : false;
   /** Direct en cours (utilisé par les surimpressions : clip, coupon, qualité). */
   const isLive = Boolean(live) && live.status === "live" && !ended;
+
+  /**
+   * GALERIE DU PRODUIT : photo du direct d'abord, puis TOUTES les images du
+   * produit (galerie `product_media` + colonnes historiques), sans doublon.
+   * Le serveur ne renvoie que des URL publiques (https).
+   */
+  const galleryImages = useMemo(() => {
+    const list = [];
+    const push = (url) => {
+      if (typeof url === "string" && url.startsWith("https://") && !list.includes(url)) {
+        list.push(url);
+      }
+    };
+    push(live?.productImageUrl);
+    for (const url of media.images ?? []) push(url);
+    push(product?.imageUrl);
+    return list;
+  }, [live?.productImageUrl, media.images, product?.imageUrl]);
   const disconnected = room.status === "disconnected";
   const isOwner = Boolean(tokenInfo?.isOwner) && !ended;
   const initial = (live?.seller?.shopName ?? "IB").trim().charAt(0).toUpperCase() || "I";
@@ -728,37 +750,106 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
                 labels={live.labels ?? []}
                 imageUrl={live.productImageUrl || undefined}
                 onClear={isOwner ? () => pickProduct(null) : undefined}
-                onOpenImage={() => setImageOpen(true)}
+                onOpenImage={() => {
+                  setImageIndex(0);
+                  setClipInGallery(false);
+                  setImageOpen(true);
+                }}
               />
             </div>
           ) : null}
         </div>
 
-        {/* ── Produit en grand : la photo présentée, sur fond noir ─────── */}
+        {/* ── Galerie du produit : TOUTES les photos + clip (lecture manuelle) ── */}
         {imageOpen && product ? (
           <div
             role="dialog"
             aria-modal="true"
             aria-label={product.name}
-            className="absolute inset-0 z-[60] flex flex-col items-center justify-center gap-3 bg-black/95 px-6 text-center"
+            className="absolute inset-0 z-[60] flex flex-col items-center justify-center gap-3 bg-black/95 px-4 text-center"
             onClick={() => setImageOpen(false)}
           >
-            {product.imageUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={live.productImageUrl || product.imageUrl}
-                alt={product.name}
-                className="max-h-[66vh] max-w-full object-contain"
-              />
-            ) : (
-              <span className="material-icons text-5xl text-zinc-600">image</span>
-            )}
+            <div
+              className="flex w-full items-center justify-center gap-2"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => setImageIndex((value) => Math.max(0, value - 1))}
+                aria-label="Photo précédente"
+                disabled={clipInGallery || imageIndex === 0}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/15 text-white disabled:opacity-30"
+              >
+                <span className="material-icons text-lg">chevron_left</span>
+              </button>
+
+              {clipInGallery && live.clipUrl ? (
+                <video
+                  key={`gallery-clip-${live.clipUrl}`}
+                  src={live.clipUrl}
+                  controls
+                  playsInline
+                  muted
+                  className="max-h-[62vh] max-w-full object-contain"
+                />
+              ) : galleryImages.length > 0 ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={galleryImages[Math.min(imageIndex, galleryImages.length - 1)]}
+                  alt={product.name}
+                  className="max-h-[62vh] max-w-full object-contain"
+                />
+              ) : (
+                <span className="material-icons text-5xl text-zinc-600">image</span>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  setImageIndex((value) => Math.min(galleryImages.length - 1, value + 1))
+                }
+                aria-label="Photo suivante"
+                disabled={clipInGallery || imageIndex >= galleryImages.length - 1}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/15 text-white disabled:opacity-30"
+              >
+                <span className="material-icons text-lg">chevron_right</span>
+              </button>
+            </div>
+
+            {/* Points : on voit tout de suite qu'il y a plusieurs photos. */}
+            {!clipInGallery && galleryImages.length > 1 ? (
+              <div
+                className="flex items-center gap-1.5"
+                onClick={(event) => event.stopPropagation()}
+              >
+                {galleryImages.map((url, index) => (
+                  <button
+                    key={`dot-${url}`}
+                    type="button"
+                    onClick={() => setImageIndex(index)}
+                    aria-label={`Photo ${index + 1}`}
+                    className={`h-1.5 rounded-full ${
+                      index === Math.min(imageIndex, galleryImages.length - 1)
+                        ? "w-4 bg-orange-400"
+                        : "w-1.5 bg-white/35"
+                    }`}
+                  />
+                ))}
+              </div>
+            ) : null}
+
             <p className="text-base font-extrabold">{product.name}</p>
             <p className="text-lg font-black text-orange-400">
               {Number(product.price ?? 0).toLocaleString("fr-FR")} FCFA
             </p>
+            {!clipInGallery && galleryImages.length > 1 ? (
+              <p className="text-[10px] text-white/60">
+                Photo {Math.min(imageIndex + 1, galleryImages.length)} / {galleryImages.length}
+              </p>
+            ) : null}
+
             <div
-              className="flex items-center gap-2"
+              className="flex flex-wrap items-center justify-center gap-2"
               onClick={(event) => event.stopPropagation()}
             >
               <Link
@@ -767,6 +858,19 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
               >
                 Acheter
               </Link>
+              {/* Clip : lecture MANUELLE (aucune lecture automatique, économe en data). */}
+              {live.clipUrl ? (
+                <button
+                  type="button"
+                  onClick={() => setClipInGallery((value) => !value)}
+                  className="flex items-center gap-1 rounded-xl bg-white/15 px-4 py-2 text-sm font-bold"
+                >
+                  <span className="material-icons text-base">
+                    {clipInGallery ? "photo_library" : "play_circle"}
+                  </span>
+                  {clipInGallery ? "Photos" : "Voir le clip"}
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={() => setImageOpen(false)}
