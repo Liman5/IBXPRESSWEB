@@ -103,7 +103,7 @@ export function useLiveRoom(options: UseLiveRoomOptions) {
   const [micEnabled, setMicEnabled] = useState(false);
   const [cameraEnabled, setCameraEnabled] = useState(false);
   const [facing, setFacing] = useState<"user" | "environment">("user");
-  const [quality, setQuality] = useState<LiveQuality>("360p");
+  const [quality, setQuality] = useState<LiveQuality>("720p");
   /**
    * Qualité CHOISIE PAR LE SPECTATEUR (Phase 6) : "auto" laisse le moteur
    * s'adapter (adaptiveStream + simulcast) ; 360/720/1080 forcent une couche.
@@ -240,7 +240,7 @@ export function useLiveRoom(options: UseLiveRoomOptions) {
           adaptiveStream: true,
           dynacast: true,
           // 360p par defaut : la realite reseau au Togo (3G / data limitee).
-          videoCaptureDefaults: { resolution: LK.VideoPresets.h360.resolution },
+          videoCaptureDefaults: { resolution: LK.VideoPresets.h720.resolution },
           publishDefaults: {
             simulcast: true,
             videoSimulcastLayers: [LK.VideoPresets.h180, LK.VideoPresets.h360],

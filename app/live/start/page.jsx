@@ -496,7 +496,7 @@ export default function LiveStudioPage() {
       const result = await liveApi("/api/live/config");
       if (cancelled || !result.ok) return;
       const max = Number(result.data.maxVideoHeight) || DEFAULT_MAX_VIDEO_HEIGHT;
-      setQualityOptions(availableQualities(max));
+      setQualityOptions(availableQualities(max).filter((value) => value !== "360p"));
     })();
 
     return () => {
