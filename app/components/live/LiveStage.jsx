@@ -166,15 +166,15 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
     };
   }, [liveId]);
 
-  /** Ajoute un « j'aime » : jamais de montant local inventé, le serveur tranche. */
+  /** Ajoute un « j'aime » : une seule fois par personne. */
   const sendLike = useCallback(async () => {
-    if (!liveId) return;
+    if (!liveId || liked) return;
+    setLiked(true);
     const result = await sendLiveLike(liveId, user ? null : getLiveGuestId());
     if (result.ok) {
       setLikes(Number(result.data.total) || 0);
-      setLiked(true);
     }
-  }, [liveId, user]);
+  }, [liveId, user, liked]);
 
   const copyCoupon = useCallback(async () => {
     if (!coupon?.code) return;

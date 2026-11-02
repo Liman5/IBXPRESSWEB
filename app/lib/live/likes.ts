@@ -18,6 +18,8 @@ const LIKE_ROOM_TTL_MS = 2 * 60 * 60 * 1000;
 interface LikeRoom {
   total: number;
   lastByKey: Map<string, number>;
+  /** Clés ayant DÉJÀ aimé : un seul « j'aime » par personne et par live. */
+  likedKeys: Set<string>;
   touchedAt: number;
 }
 
@@ -29,7 +31,12 @@ function openRoom(liveId: string, now: number): LikeRoom {
     existing.touchedAt = now;
     return existing;
   }
-  const created: LikeRoom = { total: 0, lastByKey: new Map(), touchedAt: now };
+  const created: LikeRoom = {
+    total: 0,
+    lastByKey: new Map(),
+    likedKeys: new Set(),
+    touchedAt: now,
+  };
   rooms.set(liveId, created);
   return created;
 }
@@ -46,23 +53,30 @@ export function getLikes(liveId: string): number {
 }
 
 /**
- * Ajoute un « j'aime ». Retourne `ok: false` si la cadence est trop rapide —
- * l'appelant répond alors 429 sans faire échouer l'interface.
+ * Ajoute un « j'aime ». **UNE SEULE FOIS par personne et par live.**
+ * Retours : `ok: false, reason: "already"` si la clé a déjà aimé,
+ * `reason: "rate"` si l'appel arrive trop vite (double-clic).
  */
 export function addLike(
   liveId: string,
   key: string,
   now = Date.now(),
-): { ok: boolean; total: number } {
+): { ok: boolean; total: number; reason?: "already" | "rate" } {
   purge(now);
 
   const room = openRoom(liveId, now);
+
+  if (room.likedKeys.has(key)) {
+    return { ok: false, total: room.total, reason: "already" };
+  }
+
   const last = room.lastByKey.get(key);
   if (typeof last === "number" && now - last < LIKE_MIN_INTERVAL_MS) {
-    return { ok: false, total: room.total };
+    return { ok: false, total: room.total, reason: "rate" };
   }
 
   room.lastByKey.set(key, now);
+  room.likedKeys.add(key);
   if (room.total < LIKE_MAX_TOTAL) room.total += 1;
 
   return { ok: true, total: room.total };

@@ -11,22 +11,19 @@ describe("compteur de « j'aime »", () => {
     assert.equal(getLikes(liveId), 1);
   });
 
-  it("refuse un like trop rapproché pour la même clé", () => {
+  it("refuse un second like de la même personne (un seul par live)", () => {
     const liveId = "live-likes-test-2";
     addLike(liveId, "user:a", 1_000);
-    const refused = addLike(liveId, "user:a", 1_000 + LIKE_MIN_INTERVAL_MS - 1);
+    const refused = addLike(liveId, "user:a", 10_000);
     assert.equal(refused.ok, false);
+    assert.equal(refused.reason, "already");
     assert.equal(refused.total, 1);
   });
 
-  it("accepte après l'intervalle et pour une autre clé", () => {
+  it("accepte un like d'une autre personne", () => {
     const liveId = "live-likes-test-3";
     addLike(liveId, "user:a", 1_000);
-    assert.deepEqual(addLike(liveId, "user:a", 1_000 + LIKE_MIN_INTERVAL_MS), {
-      ok: true,
-      total: 2,
-    });
-    assert.deepEqual(addLike(liveId, "guest:b", 1_000), { ok: true, total: 3 });
+    assert.deepEqual(addLike(liveId, "guest:b", 1_000), { ok: true, total: 2 });
   });
 
   it("ne dépasse jamais le plafond défensif", () => {
