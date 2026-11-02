@@ -53,6 +53,7 @@ export default function FeaturedProductBar({
           /*
            * CLIP DANS LA CARTE : muet + boucle, donc la lecture automatique est
            * autorisée par les navigateurs (un `<video>` avec son est bloqué).
+           * Aucun badge : la vidéo parle d'elle-même.
            */
           <video
             key={clipUrl}
@@ -71,13 +72,6 @@ export default function FeaturedProductBar({
             <span className="material-icons text-lg">image</span>
           </span>
         )}
-
-        {clipUrl ? (
-          <span className="absolute left-1 top-1 flex items-center gap-0.5 rounded-full bg-black/60 px-1 py-[1px] text-[7px] font-black text-white">
-            <span className="material-icons text-[9px]">play_arrow</span>
-            CLIP
-          </span>
-        ) : null}
 
         {outOfStock ? (
           <span className="absolute inset-x-0 bottom-0 bg-zinc-900/85 py-0.5 text-center text-[7px] font-bold text-white">

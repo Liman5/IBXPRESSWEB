@@ -930,6 +930,8 @@ export default function LiveStudioPage() {
                   <FeaturedProductBar
                     product={featured}
                     labels={live.labels ?? []}
+                    imageUrl={live.productImageUrl || undefined}
+                    clipUrl={live.clipUrl || null}
                     onClear={() => handleFeature(null)}
                   />
                 ) : null}
