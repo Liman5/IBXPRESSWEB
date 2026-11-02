@@ -245,12 +245,26 @@ async function loadProductMedia(
 
   const { data: product } = await supabase
     .from("products")
-    .select("image_url, video_url")
+    .select("image_url, images, video_url")
     .eq("id", productId)
     .maybeSingle();
 
+  /*
+   * GALERIE COMPLÈTE : on combine les trois sources réelles.
+   *   1. `products.image_url` (colonne historique) ;
+   *   2. `products.images` (tableau historique — souvent la vraie galerie) ;
+   *   3. `product_media` (galerie récente, ordonnée par `position`).
+   * Sans doublon, uniquement des URL publiques (`https://`).
+   */
   const mainImage = sanitizeAvatarUrl(product?.image_url);
   if (mainImage) images.push(mainImage);
+
+  const legacyImages = Array.isArray(product?.images) ? (product.images as unknown[]) : [];
+  for (const raw of legacyImages) {
+    const url = sanitizeAvatarUrl(raw);
+    if (url && !images.includes(url)) images.push(url);
+  }
+
   videoUrl = sanitizeAvatarUrl(product?.video_url);
 
   const { data: media } = await supabase

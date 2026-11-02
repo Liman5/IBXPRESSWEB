@@ -73,11 +73,21 @@ export async function listLiveOrders(
 
   const { data: live, error: liveError } = await supabase
     .from("live_sessions")
-    .select("id, seller_id, currency")
+    .select("id, seller_id")
     .eq("id", params.liveId)
     .maybeSingle();
 
-  if (liveError) throw new HttpError(500, "Base de données indisponible (live_sessions).");
+  if (liveError) {
+    /*
+     * Le détail technique reste dans les journaux du serveur ; l'interface
+     * affiche un message compréhensible pour le vendeur.
+     */
+    console.error("[live/orders] lecture live_sessions impossible:", liveError);
+    throw new HttpError(
+      500,
+      "Impossible de charger les ventes du live pour le moment. Réessayez dans un instant.",
+    );
+  }
   if (!live) throw new HttpError(404, "Ce live n'existe pas.");
   if (!seller || asString(live.seller_id) !== seller.sellerId) {
     throw new HttpError(403, "Seul le vendeur de ce live peut voir ses commandes.");
@@ -96,10 +106,14 @@ export async function listLiveOrders(
     if (missingMigration(error)) {
       throw new HttpError(
         503,
-        "Les commandes du live nécessitent la migration 96 (coupons live et commandes rattachées).",
+        "Les ventes du live ne sont pas encore activées (mise à jour de la base requise).",
       );
     }
-    throw new HttpError(500, "Base de données indisponible (orders).");
+    console.error("[live/orders] lecture orders impossible:", error);
+    throw new HttpError(
+      500,
+      "Impossible de charger les ventes du live pour le moment. Réessayez dans un instant.",
+    );
   }
 
   const rows = (data ?? []) as Row[];
@@ -166,7 +180,7 @@ export async function listLiveOrders(
     discountTotal: orders
       .filter((order) => order.status !== "cancelled")
       .reduce((sum, order) => sum + order.discountAmount, 0),
-    currency: orders[0]?.currency ?? (asString(live.currency) || "XOF"),
+    currency: orders[0]?.currency ?? "XOF",
   };
 
   return { orders, summary };

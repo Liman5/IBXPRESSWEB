@@ -31,7 +31,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
     const { data: live, error } = await supabase
       .from("live_sessions")
       .select(
-        "id, title, status, started_at, ended_at, viewer_peak, seller_id, currency, size_guide, labels",
+        "id, title, status, started_at, ended_at, viewer_peak, seller_id",
       )
       .eq("id", liveId)
       .maybeSingle();
@@ -62,7 +62,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
         endedAt,
         durationMinutes,
         viewerPeak: Number(live.viewer_peak ?? 0),
-        currency: String(live.currency ?? "XOF"),
+        currency: orders.summary.currency,
       },
       orders: orders.summary,
       recentOrders: orders.orders.slice(0, 10),
