@@ -24,9 +24,14 @@ export async function GET(_request: Request, context: RouteContext): Promise<Res
     if (!isUuid(liveId)) return jsonError(400, "Identifiant de live invalide.");
 
     const supabase = createServiceClient();
-    const { live, product } = await getLiveDetail(supabase, liveId);
-
-    return jsonOk({ live, product });
+    /*
+     * IMPORTANT : on renvoie le détail COMPLET (`live`, `product`, `media`).
+     * Une version précédente ne renvoyait que `{ live, product }`, ce qui
+     * supprimait `media` (photos + clip) : la galerie n'avait qu'une image et le
+     * vendeur lisait « aucune vidéo sur ce produit » alors que la vidéo existait
+     * en base. On ne déstructure donc plus le résultat.
+     */
+    return jsonOk(await getLiveDetail(supabase, liveId));
   } catch (error) {
     return handleApiError(error);
   }
