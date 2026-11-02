@@ -77,9 +77,8 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
   const [audienceOpen, setAudienceOpen] = useState(false);
   /** Tableau de tailles ouvert/fermé. */
   const [sizeOpen, setSizeOpen] = useState(false);
-  /** Galerie du produit présenté (images + clip) et état du clip. */
+  /** Galerie du produit présenté (images + clip). */
   const [media, setMedia] = useState({ images: [], videoUrl: null });
-  const [clipClosed, setClipClosed] = useState(false);
   /** Coupon du live : code et remise, copiables par le spectateur (Phase 4). */
   const [coupon, setCoupon] = useState(null);
   const [couponCopied, setCouponCopied] = useState(false);
@@ -323,10 +322,6 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
     return list.filter((item) => String(item.name ?? "").toLowerCase().includes(query)).slice(0, 60);
   }, [sellerProducts, pickerQuery]);
 
-  useEffect(() => {
-    setClipClosed(false);
-  }, [live?.clipUrl]);
-
   const ended = live ? live.status !== "live" : false;
   /** Direct en cours (utilisé par les surimpressions : clip, coupon, qualité). */
   const isLive = Boolean(live) && live.status === "live" && !ended;
@@ -541,28 +536,12 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
           </div>
         </div>
 
-        {/* Clip court du produit : lancé par le vendeur, arrêtable. */}
-        {live.clipUrl && isLive && !clipClosed ? (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/75">
-            <video
-              key={live.clipUrl}
-              src={live.clipUrl}
-              controls
-              playsInline
-              muted
-              autoPlay={!lowData}
-              className="max-h-[70%] max-w-full"
-            />
-            <button
-              type="button"
-              onClick={() => setClipClosed(true)}
-              aria-label="Fermer le clip"
-              className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white"
-            >
-              <span className="material-icons text-base">close</span>
-            </button>
-          </div>
-        ) : null}
+        {/*
+          CLIP DU PRODUIT : il est joué DANS LA CARTE PRODUIT (muet, en boucle),
+          comme sur les lives de vente — pas en plein écran par-dessus la vidéo
+          (le vendeur resterait masqué). La lecture en grand se fait à la demande
+          depuis la galerie (« Voir le clip »).
+        */}
 
         {/* Tableau de tailles (si le vendeur en a renseigné un). */}
         {live.sizeGuide ? (
@@ -749,6 +728,8 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
                 product={product}
                 labels={live.labels ?? []}
                 imageUrl={live.productImageUrl || undefined}
+                clipUrl={live.clipUrl || null}
+                lowData={lowData}
                 onClear={isOwner ? () => pickProduct(null) : undefined}
                 onOpenImage={() => {
                   setImageIndex(0);

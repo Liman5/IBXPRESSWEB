@@ -19,7 +19,15 @@ function formatPrice(value) {
   return `${amount.toLocaleString("fr-FR")} FCFA`;
 }
 
-export default function FeaturedProductBar({ product, onClear, onOpenImage, labels = [], imageUrl }) {
+export default function FeaturedProductBar({
+  product,
+  onClear,
+  onOpenImage,
+  labels = [],
+  imageUrl,
+  clipUrl = null,
+  lowData = false,
+}) {
   const [collapsed, setCollapsed] = useState(false);
   if (!product) return null;
 
@@ -41,7 +49,21 @@ export default function FeaturedProductBar({ product, onClear, onOpenImage, labe
         aria-label={typeof onOpenImage === "function" ? "Agrandir la photo du produit" : undefined}
         className="relative block aspect-square w-full bg-zinc-100 text-left disabled:cursor-default"
       >
-        {picture ? (
+        {clipUrl && !lowData ? (
+          /*
+           * CLIP DANS LA CARTE : muet + boucle, donc la lecture automatique est
+           * autorisée par les navigateurs (un `<video>` avec son est bloqué).
+           */
+          <video
+            key={clipUrl}
+            src={clipUrl}
+            muted
+            loop
+            autoPlay
+            playsInline
+            className="h-full w-full object-cover"
+          />
+        ) : picture ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={picture} alt={product.name} className="h-full w-full object-cover" />
         ) : (
@@ -49,6 +71,13 @@ export default function FeaturedProductBar({ product, onClear, onOpenImage, labe
             <span className="material-icons text-lg">image</span>
           </span>
         )}
+
+        {clipUrl ? (
+          <span className="absolute left-1 top-1 flex items-center gap-0.5 rounded-full bg-black/60 px-1 py-[1px] text-[7px] font-black text-white">
+            <span className="material-icons text-[9px]">play_arrow</span>
+            CLIP
+          </span>
+        ) : null}
 
         {outOfStock ? (
           <span className="absolute inset-x-0 bottom-0 bg-zinc-900/85 py-0.5 text-center text-[7px] font-bold text-white">
