@@ -527,6 +527,7 @@ export default function LiveStage({ liveId, backHref = "/live", backLabel = "Ret
               src={live.clipUrl}
               controls
               playsInline
+              muted
               autoPlay={!lowData}
               className="max-h-[70%] max-w-full"
             />
