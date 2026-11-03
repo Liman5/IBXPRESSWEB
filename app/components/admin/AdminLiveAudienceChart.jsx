@@ -19,7 +19,16 @@ export default function AdminLiveAudienceChart({ items = [] }) {
       value: Math.max(0, Number(item.viewerPeak ?? 0)),
     }));
 
-  if (data.length === 0) return null;
+  if (data.length === 0) {
+    return (
+      <section className="rounded-2xl border border-dashed border-zinc-300 bg-white p-4 text-center">
+        <p className="text-sm font-semibold text-zinc-600">Aucune audience à afficher</p>
+        <p className="text-xs text-zinc-400">
+          Le graphique apparaîtra dès le premier live terminé.
+        </p>
+      </section>
+    );
+  }
 
   const max = Math.max(1, ...data.map((point) => point.value));
   const chartHeight = 96;

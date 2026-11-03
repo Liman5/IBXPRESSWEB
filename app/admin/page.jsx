@@ -18,6 +18,8 @@ import AdminPartnersPanel from "../components/delivery/AdminPartnersPanel";
 import AdminPickupPointsPanel from "../components/delivery/AdminPickupPointsPanel";
 import AdminTeamPanel from "../components/delivery/AdminTeamPanel";
 import AdminLivesPanel from "../components/admin/AdminLivesPanel";
+import AdminLiveAudienceChart from "../components/admin/AdminLiveAudienceChart";
+import { loadAdminLives } from "../lib/live/client";
 import { useLiveEnabled } from "../lib/live/featureFlag";
 
 const ADMIN_EMAILS = ["admin@ibxpress.com"];
@@ -84,6 +86,30 @@ export default function AdminPage() {
   const [applications, setApplications] = useState([]);
   const [applicationsLoading, setApplicationsLoading] = useState(false);
   const [applicationsError, setApplicationsError] = useState("");
+  /** Audience des derniers lives, pour le graphique de la vue d'ensemble. */
+  const [audience, setAudience] = useState([]);
+
+  /*
+   * Vue d'ensemble : le graphique d'audience utilise les VRAIES données du
+   * serveur (`/api/admin/live`). Un échec laisse simplement le cadre vide.
+   */
+  useEffect(() => {
+    if (section !== "overview" || !liveEnabled) return;
+
+    let active = true;
+
+    void (async () => {
+      const result = await loadAdminLives();
+      if (!active || !result.ok) return;
+      const ended = result.data?.recent ?? [];
+      const running = result.data?.live ?? [];
+      setAudience(ended.length > 0 ? ended : running);
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [section, liveEnabled]);
 
   // TODO: re-enable admin guard before production
   // const isAdmin = user && (ADMIN_EMAILS.includes(user.email) || user.email?.endsWith("@ibxpress.com"));
@@ -206,6 +232,11 @@ export default function AdminPage() {
                     </div>
                   ))}
                 </div>
+
+                {/* Graphique : audience réelle des derniers lives (si le live est actif). */}
+                {liveEnabled && (
+                  <AdminLiveAudienceChart items={audience} />
+                )}
 
                 {/* Quick actions */}
                 <div className="bg-white rounded-2xl border border-gray-100 p-6">
