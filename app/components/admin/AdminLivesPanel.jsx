@@ -21,6 +21,7 @@ import Link from "next/link";
 import { startPolling } from "../../lib/client/polling";
 import { adminStopLive, loadAdminLives } from "../../lib/live/client";
 import { useLiveEnabled } from "../../lib/live/featureFlag";
+import AdminLiveAudienceChart from "./AdminLiveAudienceChart";
 
 function dateLabel(iso) {
   const date = new Date(iso);
@@ -162,6 +163,10 @@ export default function AdminLivesPanel({ showDedicatedLink = true }) {
         <h3 className="mb-2 text-sm font-bold uppercase tracking-wide text-zinc-500">
           Derniers lives terminés
         </h3>
+        {/* Graphique d'audience (SVG pur, chiffres serveur). */}
+        <div className="mb-3">
+          <AdminLiveAudienceChart items={recent} />
+        </div>
         {recent.length === 0 ? (
           <p className="rounded-2xl border border-dashed border-zinc-300 bg-white px-4 py-6 text-center text-sm text-zinc-500">
             Aucun historique.
