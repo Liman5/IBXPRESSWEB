@@ -14,7 +14,8 @@ import { randomUUID } from "node:crypto";
 
 import { HttpError } from "../http";
 import { createServiceClient, getRequestUser } from "../supabaseServer";
-import { LIVE_NOT_CONFIGURED_MESSAGE, assertLiveEnabled, readLiveKitConfig } from "./config";
+import { LIVE_NOT_CONFIGURED_MESSAGE, assertLiveEnabled } from "./config";
+import { getInfrastructureForLive } from "./infrastructure";
 import {
   countLiveAnonymousViewers,
   countLiveParticipants,
@@ -50,13 +51,20 @@ export async function issueLiveToken(
   options: { preferViewer?: boolean } = {},
 ): Promise<IssuedLiveToken> {
   assertLiveEnabled();
-  const liveKit = readLiveKitConfig();
-  if (!liveKit) {
-    throw new HttpError(503, LIVE_NOT_CONFIGURED_MESSAGE);
-  }
 
   const supabase = createServiceClient();
   const { live } = await getLiveDetail(supabase, liveId);
+
+  /*
+   * INFRASTRUCTURE (migration 98) : le jeton est signé avec la configuration du
+   * CLUSTER attribué au live. Sans cluster attribué, on retombe exactement sur
+   * la configuration d'environnement (comportement historique).
+   */
+  const infrastructure = await getInfrastructureForLive(supabase, live.clusterId);
+  const liveKit = infrastructure.config;
+  if (!liveKit) {
+    throw new HttpError(503, LIVE_NOT_CONFIGURED_MESSAGE);
+  }
 
   const user = await getRequestUser(request);
   const seller = user ? await loadLiveSeller(supabase, user.id) : null;
@@ -109,7 +117,7 @@ export async function issueLiveToken(
    * LiveKit refuse alors lui-meme les personnes en trop (pas seulement notre
    * compteur). Le comptage ci-dessous donne en plus un message clair.
    */
-  await ensureLiveRoom(live.roomName, liveKit.maxParticipants);
+  await ensureLiveRoom(live.roomName, liveKit.maxParticipants, liveKit);
 
   /*
    * SEUIL D'INVITES
@@ -118,7 +126,7 @@ export async function issueLiveToken(
    * Le comptage se fait sur les identites `guest:` creees par ce module.
    */
   if (!user && liveKit.anonymousViewerLimit > 0) {
-    const anonymousViewers = await countLiveAnonymousViewers(live.roomName);
+    const anonymousViewers = await countLiveAnonymousViewers(live.roomName, liveKit);
     if (anonymousViewers !== null && anonymousViewers >= liveKit.anonymousViewerLimit) {
       throw new HttpError(
         401,
@@ -129,7 +137,7 @@ export async function issueLiveToken(
   }
 
   if (access === "viewer") {
-    const participants = await countLiveParticipants(live.roomName);
+    const participants = await countLiveParticipants(live.roomName, liveKit);
     if (participants !== null && participants >= liveKit.maxParticipants) {
       throw new HttpError(
         429,
@@ -147,7 +155,7 @@ export async function issueLiveToken(
    * jamais empêcher quelqu'un d'entrer dans le live.
    */
   try {
-    const viewers = await countLiveViewers(live.roomName);
+    const viewers = await countLiveViewers(live.roomName, liveKit);
     if (viewers !== null) {
       const projected = viewers + (access === "viewer" ? 1 : 0);
       if (projected > live.viewerPeak) {
@@ -208,20 +216,24 @@ export async function issueLiveToken(
     showInLive = false;
   }
 
-  const signed = await createLiveToken({
-    identity,
-    displayName,
-    roomName: live.roomName,
-    canPublish: access === "publisher",
-    metadata: {
-      liveId,
-      role: access,
-      // `null` = la personne ne souhaite pas apparaître (compteur seulement).
-      displayName: showInLive ? displayName : null,
-      avatarUrl,
-      showInLive,
+  const signed = await createLiveToken(
+    {
+      identity,
+      displayName,
+      roomName: live.roomName,
+      canPublish: access === "publisher",
+      metadata: {
+        liveId,
+        role: access,
+        // `null` = la personne ne souhaite pas apparaître (compteur seulement).
+        displayName: showInLive ? displayName : null,
+        avatarUrl,
+        showInLive,
+      },
     },
-  });
+    /* Clés du CLUSTER attribué au live (jamais transmises au client). */
+    liveKit,
+  );
 
   return {
     token: signed.token,

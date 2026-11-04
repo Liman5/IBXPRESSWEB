@@ -19,6 +19,7 @@ import AdminPickupPointsPanel from "../components/delivery/AdminPickupPointsPane
 import AdminTeamPanel from "../components/delivery/AdminTeamPanel";
 import AdminLivesPanel from "../components/admin/AdminLivesPanel";
 import AdminLiveAudienceChart from "../components/admin/AdminLiveAudienceChart";
+import AdminLiveClustersPanel from "../components/admin/AdminLiveClustersPanel";
 import { loadAdminLives } from "../lib/live/client";
 import { useLiveEnabled } from "../lib/live/featureFlag";
 
@@ -60,6 +61,12 @@ const ADMIN_SECTIONS = [
  */
 const LIVE_SECTION = { id: "lives", icon: "sensors", label: "Lives en direct" };
 
+/**
+ * Section CLUSTERS : gestion des infrastructures média (multi-clusters).
+ * Affichée uniquement quand le live est actif.
+ */
+const LIVE_CLUSTERS_SECTION = { id: "live-clusters", icon: "dns", label: "Clusters live" };
+
 const MOCK_USERS = [
   { id: "u1", name: "Ahmed Benali", email: "ahmed@example.com", role: "buyer", status: "active", joined: "2025-01-15" },
   { id: "u2", name: "TechHub Store", email: "techhub@example.com", role: "seller", status: "active", joined: "2024-12-01" },
@@ -80,6 +87,7 @@ export default function AdminPage() {
     ? [
         ...ADMIN_SECTIONS.slice(0, sellerSectionIndex + 1),
         LIVE_SECTION,
+        LIVE_CLUSTERS_SECTION,
         ...ADMIN_SECTIONS.slice(sellerSectionIndex + 1),
       ]
     : ADMIN_SECTIONS;
@@ -382,6 +390,9 @@ export default function AdminPage() {
                 La section n'apparaît dans le menu que si LIVE_ENABLED est actif ;
                 le panneau est le même que la page dédiée /admin/lives. */}
             {section === "lives" && <AdminLivesPanel />}
+
+            {/* INFRASTRUCTURES MÉDIA : état, activation, priorité, poids. */}
+            {section === "live-clusters" && <AdminLiveClustersPanel />}
 
             {/* INCIDENTS & LITIGES – §23 à §26 */}
             {section === "cases" && <AdminCasesPanel />}

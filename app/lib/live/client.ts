@@ -23,7 +23,7 @@ export interface ApiResult<T> {
 }
 
 interface RequestOptions {
-  method?: "GET" | "POST" | "DELETE";
+  method?: "GET" | "POST" | "PATCH" | "DELETE";
   body?: unknown;
   /** true = connexion obligatoire (aucune requete sans jeton). */
   auth?: boolean;
@@ -393,6 +393,49 @@ export function loadSellerProducts() {
   return liveApi<{ products: SellerProductRow[] }>("/api/seller/products?withMedia=1", {
     auth: true,
   });
+}
+
+/* ─────────────────── Administration : clusters média ─────────────────────── */
+
+export interface AdminLiveCluster {
+  id: string;
+  name: string;
+  slug: string;
+  provider: string;
+  region: string | null;
+  status: "ACTIVE" | "DRAINING" | "MAINTENANCE" | "UNAVAILABLE" | "DISABLED";
+  selectionMode: "AUTO" | "MANUAL";
+  livekitUrl: string | null;
+  isEnabled: boolean;
+  isDefault: boolean;
+  priority: number;
+  capacityWeight: number;
+  activeLives: number;
+}
+
+export function loadAdminLiveClusters() {
+  return liveApi<{ clusters: AdminLiveCluster[]; available: boolean }>("/api/admin/live/clusters", {
+    auth: true,
+  });
+}
+
+export function updateAdminLiveCluster(
+  clusterId: string,
+  patch: Partial<{
+    status: AdminLiveCluster["status"];
+    isEnabled: boolean;
+    isDefault: boolean;
+    priority: number;
+    capacityWeight: number;
+    name: string;
+    livekitUrl: string | null;
+    region: string | null;
+  }>,
+) {
+  return liveApi<{ cluster: AdminLiveCluster }>(
+    `/api/admin/live/clusters/${encodeURIComponent(clusterId)}`,
+    { method: "PATCH", auth: true, body: patch },
+  );
 }
 
 /* ─────────────────────────── Administration ─────────────────────────────── */

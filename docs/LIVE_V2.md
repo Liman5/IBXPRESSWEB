@@ -131,3 +131,53 @@ ajoutées, tests, ce qui doit être vérifié sur téléphone, limites connues.
 - **Data mobile** : 720p ≈ 1,2 Go/h, 1080p ≈ 2,5 Go/h → d'où le plafond 1080 et
   le mode « économiser ma data ».
 
+---
+
+# 11. Infrastructure multi-clusters (migration 98)
+
+## Principe
+L'application ne connaît plus « une URL LiveKit » : elle demande un jeton, le
+serveur choisit l'infrastructure et renvoie l'URL + le jeton du bon cluster.
+
+```
+Vendeur/Spectateur → API IBXpress → LiveInfrastructureManager → Cluster → LiveKit
+```
+
+## Fichiers
+| Fichier | Rôle |
+|---|---|
+| `prisma/sql/98_live_clusters.sql` | tables `live_clusters`, `live_cluster_nodes` + colonnes `assigned_cluster_id`, `assigned_node_id`, `broadcast_mode` |
+| `app/lib/live/clusterSelection.ts` | **logique pure** : éligibilité, classement, sélection, fusion de configuration |
+| `app/lib/live/clusters.ts` | lecture base + résolution des credentials (`LIVEKIT_<SLUG>_API_KEY`) |
+| `app/lib/live/infrastructure.ts` | **LiveInfrastructureManager** (+ cache 60 s) |
+| `app/lib/live/clusterAdmin.ts` | validation pure des entrées admin |
+| `app/api/admin/live/clusters[/id]` | API admin (liste, création, modification) |
+| `app/components/admin/AdminLiveClustersPanel.jsx` | panneau admin |
+
+## Règles appliquées
+- Un live **conserve** son cluster jusqu'à la fin (aucun déplacement à chaud).
+- Seuls les clusters **ACTIVE + is_enabled** reçoivent de nouveaux lives.
+- `DRAINING` : les lives en cours continuent, aucun nouveau.
+- Une attribution forcée est respectée **seulement** si le cluster est éligible.
+- Aucun secret en base : seules les URL publiques. Clés API = variables
+  d'environnement (`LIVEKIT_API_KEY` global, ou `LIVEKIT_<SLUG>_API_KEY`).
+
+## Compatibilité
+- Migration non jouée ⇒ `listLiveClusters` renvoie `available: false` et le
+  serveur utilise la configuration d'environnement : comportement identique.
+- `livekit_url` NULL sur le cluster LiveKit Cloud ⇒ l'URL d'environnement est
+  utilisée (pas de duplication de configuration).
+
+## Ajouter un cluster (plus tard)
+1. Renseigner `LIVEKIT_<SLUG>_API_KEY` et `LIVEKIT_<SLUG>_API_SECRET` côté serveur.
+2. Créer/activer le cluster en admin (`status = ACTIVE`, `is_enabled = true`),
+   avec son `livekit_url` (`wss://`).
+3. Ajuster `priority` / `capacity_weight` si plusieurs clusters actifs.
+Aucune modification de l'application mobile n'est nécessaire.
+
+## Volontairement non implémenté
+- métriques CPU/RAM/bande passante (aucune infrastructure auto-hébergée) ;
+- déplacement d'une session WebRTC active ;
+- HLS / LL-HLS (`broadcast_mode` existe mais reste `REALTIME_WEBRTC`).
+
+

@@ -20,8 +20,8 @@ import type { LiveEvent } from "./policy";
 /** Sujet des messages de donnees IBXpress (les autres sont ignores). */
 export const LIVE_DATA_TOPIC = "ibx-live";
 
-function requireConfig(): LiveKitConfig {
-  const config = readLiveKitConfig();
+function requireConfig(override?: LiveKitConfig | null): LiveKitConfig {
+  const config = override ?? readLiveKitConfig();
   if (!config) throw new HttpError(503, LIVE_NOT_CONFIGURED_MESSAGE);
   return config;
 }
@@ -58,9 +58,16 @@ export interface LiveTokenResult {
  * Signe un jeton de courte duree.
  * Un spectateur ne peut NI publier de piste, NI envoyer de message de donnees :
  * il ne peut donc jamais diffuser, meme en modifiant le JavaScript du site.
+ *
+ * `configOverride` (migration 98) permet de signer avec les cles du CLUSTER
+ * attribué au live. Sans lui, la configuration d'environnement est utilisée :
+ * c'est le comportement historique, inchangé.
  */
-export async function createLiveToken(input: LiveTokenInput): Promise<LiveTokenResult> {
-  const config = requireConfig();
+export async function createLiveToken(
+  input: LiveTokenInput,
+  configOverride?: LiveKitConfig | null,
+): Promise<LiveTokenResult> {
+  const config = requireConfig(configOverride);
 
   const at = new AccessToken(config.apiKey, config.apiSecret, {
     identity: input.identity,
@@ -91,8 +98,12 @@ export async function createLiveToken(input: LiveTokenInput): Promise<LiveTokenR
  * N'ECHOUE JAMAIS l'action metier : si la poussee temps reel echoue, la base
  * fait foi et l'interface se resynchronise par sondage.
  */
-export async function broadcastLiveEvent(roomName: string, event: LiveEvent): Promise<boolean> {
-  const config = readLiveKitConfig();
+export async function broadcastLiveEvent(
+  roomName: string,
+  event: LiveEvent,
+  configOverride?: LiveKitConfig | null,
+): Promise<boolean> {
+  const config = configOverride ?? readLiveKitConfig();
   if (!config) return false;
 
   try {
@@ -115,8 +126,11 @@ export async function broadcastLiveEvent(roomName: string, event: LiveEvent): Pr
  * Retourne `null` si LiveKit n'est pas joignable : l'appelant affiche alors sa
  * propre estimation plutot qu'un faux « 0 ».
  */
-export async function countLiveViewers(roomName: string): Promise<number | null> {
-  const config = readLiveKitConfig();
+export async function countLiveViewers(
+  roomName: string,
+  configOverride?: LiveKitConfig | null,
+): Promise<number | null> {
+  const config = configOverride ?? readLiveKitConfig();
   if (!config) return null;
 
   try {
@@ -128,8 +142,11 @@ export async function countLiveViewers(roomName: string): Promise<number | null>
 }
 
 /** Tous les participants (diffuseur compris). `null` si LiveKit est injoignable. */
-export async function countLiveParticipants(roomName: string): Promise<number | null> {
-  const config = readLiveKitConfig();
+export async function countLiveParticipants(
+  roomName: string,
+  configOverride?: LiveKitConfig | null,
+): Promise<number | null> {
+  const config = configOverride ?? readLiveKitConfig();
   if (!config) return null;
 
   try {
@@ -144,8 +161,11 @@ export async function countLiveParticipants(roomName: string): Promise<number | 
 }
 
 /** Spectateurs anonymes connectes (identite `guest:...`). */
-export async function countLiveAnonymousViewers(roomName: string): Promise<number | null> {
-  const config = readLiveKitConfig();
+export async function countLiveAnonymousViewers(
+  roomName: string,
+  configOverride?: LiveKitConfig | null,
+): Promise<number | null> {
+  const config = configOverride ?? readLiveKitConfig();
   if (!config) return null;
 
   try {
@@ -164,8 +184,12 @@ export async function countLiveAnonymousViewers(roomName: string): Promise<numbe
  * pose par le serveur, et la salle est recreee a l'identique si elle a ete
  * fermee entre deux lives.
  */
-export async function ensureLiveRoom(roomName: string, maxParticipants: number): Promise<void> {
-  const config = readLiveKitConfig();
+export async function ensureLiveRoom(
+  roomName: string,
+  maxParticipants: number,
+  configOverride?: LiveKitConfig | null,
+): Promise<void> {
+  const config = configOverride ?? readLiveKitConfig();
   if (!config) return;
 
   try {
@@ -184,8 +208,12 @@ export async function ensureLiveRoom(roomName: string, maxParticipants: number):
 }
 
 /** Retire un participant (spectateur bloqué par le vendeur). */
-export async function removeLiveParticipant(roomName: string, identity: string): Promise<boolean> {
-  const config = readLiveKitConfig();
+export async function removeLiveParticipant(
+  roomName: string,
+  identity: string,
+  configOverride?: LiveKitConfig | null,
+): Promise<boolean> {
+  const config = configOverride ?? readLiveKitConfig();
   if (!config) return false;
 
   try {
@@ -197,8 +225,11 @@ export async function removeLiveParticipant(roomName: string, identity: string):
 }
 
 /** Ferme la salle : tous les participants sont deconnectes. */
-export async function closeLiveRoom(roomName: string): Promise<boolean> {
-  const config = readLiveKitConfig();
+export async function closeLiveRoom(
+  roomName: string,
+  configOverride?: LiveKitConfig | null,
+): Promise<boolean> {
+  const config = configOverride ?? readLiveKitConfig();
   if (!config) return false;
 
   try {

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * IBXpress – Live shopping : service metier (cote SERVEUR uniquement).
  *
  * SOURCE DE VERITE : `public.live_sessions`, `public.live_messages`,
@@ -16,7 +16,7 @@ import { randomUUID } from "node:crypto";
 
 import { HttpError } from "../http";
 import type { ServiceClient } from "../delivery/missionService";
-import { assertLiveEnabled } from "./config";
+import { LIVE_NOT_CONFIGURED_MESSAGE, assertLiveEnabled } from "./config";
 import {
   CHAT_GUEST_MAX_LENGTH,
   CHAT_GUEST_MIN_INTERVAL_MS,
@@ -50,6 +50,11 @@ import {
   countLiveViewers,
   removeLiveParticipant,
 } from "./livekit";
+import {
+  getInfrastructureForLiveCached,
+  selectInfrastructureForNewLive,
+} from "./infrastructure";
+import type { LiveKitConfig } from "./config";
 
 /* ───────────────────────────── Types exposes ────────────────────────────── */
 
@@ -97,6 +102,13 @@ export interface LiveSessionView {
   productImageUrl: string | null;
   /** Clip court (vidéo du produit présenté), arrêtable par le vendeur. */
   clipUrl: string | null;
+  /**
+   * INFRASTRUCTURE (migration 98) : cluster média attribué au live. `null` =
+   * configuration d'environnement (comportement historique).
+   */
+  clusterId: string | null;
+  /** Stratégie de diffusion du live (REALTIME_WEBRTC aujourd'hui). */
+  broadcastMode: "REALTIME_WEBRTC" | "BROADCAST_HLS" | "BROADCAST_LL_HLS";
 }
 
 export interface LiveSellerContext {
@@ -108,6 +120,24 @@ export interface LiveSellerContext {
 }
 
 type Row = Record<string, unknown>;
+
+/**
+ * Configuration LiveKit du CLUSTER attribué à un live (migration 98).
+ *
+ * - `undefined` renvoyé = on laisse les fonctions LiveKit utiliser la
+ *   configuration d'environnement (comportement historique) ;
+ * - le résultat est mémoïsé 60 s par cluster : diffuser un message de chat ne
+ *   provoque donc PAS une lecture de base supplémentaire.
+ */
+async function liveKitConfigForRow(
+  supabase: ServiceClient,
+  row: Row,
+): Promise<LiveKitConfig | undefined> {
+  const clusterId = row.assigned_cluster_id ? asString(row.assigned_cluster_id) : null;
+  const infra = await getInfrastructureForLiveCached(supabase, clusterId);
+  return infra.config ?? undefined;
+}
+
 
 /* ───────────────────────────── Utilitaires ──────────────────────────────── */
 
@@ -308,7 +338,20 @@ function mapLiveRow(
     labels: sanitizeLiveLabels(row.labels),
     productImageUrl: sanitizeAvatarUrl(row.product_image_url),
     clipUrl: sanitizeAvatarUrl(row.clip_url),
+    clusterId: row.assigned_cluster_id ? asString(row.assigned_cluster_id) : null,
+    broadcastMode: asBroadcastMode(row.broadcast_mode),
   };
+}
+
+/**
+ * Stratégie de diffusion : toute valeur inconnue retombe sur le WebRTC, qui est
+ * le seul mode réellement opérationnel aujourd'hui.
+ */
+function asBroadcastMode(value: unknown): LiveSessionView["broadcastMode"] {
+  const raw = asString(value).toUpperCase();
+  if (raw === "BROADCAST_HLS") return "BROADCAST_HLS";
+  if (raw === "BROADCAST_LL_HLS") return "BROADCAST_LL_HLS";
+  return "REALTIME_WEBRTC";
 }
 
 /** Detail public d'un live : produit revalide et relu en base. */
@@ -446,13 +489,41 @@ export async function startLive(
   }
 
   const liveId = randomUUID();
-  const { error } = await supabase.from("live_sessions").insert({
+
+  /*
+   * INFRASTRUCTURE (migration 98) : le cluster est choisi AVANT l'écriture de la
+   * ligne, puis enregistré dans la MÊME insertion. Il n'existe donc jamais de
+   * live « sans infrastructure », et deux onglets simultanés ne peuvent pas
+   * attribuer le même live à deux clusters.
+   */
+  const infrastructure = await selectInfrastructureForNewLive(supabase);
+  if (!infrastructure) {
+    throw new HttpError(
+      503,
+      "Aucune infrastructure live n'est disponible pour le moment. Réessayez dans un instant.",
+      { code: "no_live_infrastructure" },
+    );
+  }
+  if (!infrastructure.config) throw new HttpError(503, LIVE_NOT_CONFIGURED_MESSAGE);
+
+  const baseRow = {
     id: liveId,
     seller_id: seller.sellerId,
     room_name: roomNameForLive(liveId),
     title: validation.value,
     status: "live",
-  });
+  };
+
+  const insertRow = infrastructure.cluster
+    ? { ...baseRow, assigned_cluster_id: infrastructure.cluster.id }
+    : baseRow;
+
+  let { error } = await supabase.from("live_sessions").insert(insertRow);
+
+  /* Migration 98 non jouée : on réessaie SANS la colonne (comportement historique). */
+  if (error && /assigned_cluster_id|column|schema cache/i.test(error.message ?? "")) {
+    ({ error } = await supabase.from("live_sessions").insert(baseRow));
+  }
 
   if (error) {
     // Deux onglets ont clique en meme temps : l'index unique partiel a tranche.
@@ -497,10 +568,12 @@ export async function endLive(
 
   const roomName = asString(row.room_name);
   const wasLive = asString(row.status) === "live";
+  /* Configuration du CLUSTER attribué (migration 98), mémoïsée 60 s. */
+  const liveConfig = await liveKitConfigForRow(supabase, row);
 
   if (wasLive) {
     // Pic de spectateurs : mesure AVANT la fermeture de la salle.
-    const viewers = await countLiveViewers(roomName);
+    const viewers = await countLiveViewers(roomName, liveConfig);
     const peak = Math.max(Number(row.viewer_peak ?? 0), viewers ?? 0);
 
     const { error } = await supabase
@@ -520,11 +593,11 @@ export async function endLive(
 
     // Les navigateurs affichent « Le vendeur a terminé le live » avant d'etre
     // deconnectes par la fermeture de la salle.
-    await broadcastLiveEvent(roomName, { type: "ended", reason: params.reason });
+    await broadcastLiveEvent(roomName, { type: "ended", reason: params.reason }, liveConfig);
   }
 
   await syncSellerLiveFlags(supabase, sellerId, false);
-  await closeLiveRoom(roomName);
+  await closeLiveRoom(roomName, liveConfig);
 
   const detail = await getLiveDetail(supabase, params.liveId);
   return detail.live;
@@ -586,7 +659,7 @@ export async function setFeaturedProduct(
 
   if (productId === null) {
     await updateFeaturedProduct(supabase, params.liveId, null);
-    await broadcastLiveEvent(asString(row.room_name), { type: "featured", productId: null });
+    await broadcastLiveEvent(asString(row.room_name), { type: "featured", productId: null }, await liveKitConfigForRow(supabase, row));
     return null;
   }
 
@@ -608,7 +681,7 @@ export async function setFeaturedProduct(
 
   await updateFeaturedProduct(supabase, params.liveId, productId);
 
-  await broadcastLiveEvent(asString(row.room_name), { type: "featured", productId });
+  await broadcastLiveEvent(asString(row.room_name), { type: "featured", productId }, await liveKitConfigForRow(supabase, row));
 
   return mapProduct(product as Row);
 }
@@ -656,7 +729,7 @@ export async function setLiveOverlay(
     }
   }
 
-  await broadcastLiveEvent(asString(row.room_name), { type: "overlay", overlay });
+  await broadcastLiveEvent(asString(row.room_name), { type: "overlay", overlay }, await liveKitConfigForRow(supabase, row));
   return overlay;
 }
 
@@ -729,13 +802,17 @@ export async function setLivePresentation(
     fail(error, "live_sessions");
   }
 
-  await broadcastLiveEvent(asString(row.room_name), {
-    type: "presentation",
-    sizeGuide,
-    labels,
-    productImageUrl,
-    clipUrl,
-  });
+  await broadcastLiveEvent(
+    asString(row.room_name),
+    {
+      type: "presentation",
+      sizeGuide,
+      labels,
+      productImageUrl,
+      clipUrl,
+    },
+    await liveKitConfigForRow(supabase, row),
+  );
 
   return { sizeGuide, labels, productImageUrl, clipUrl };
 }
@@ -860,7 +937,7 @@ export async function postLiveMessage(
   });
   if (!stored.ok) throw new HttpError(429, stored.reason);
 
-  await broadcastLiveEvent(asString(row.room_name), { type: "chat", message: stored.message });
+  await broadcastLiveEvent(asString(row.room_name), { type: "chat", message: stored.message }, await liveKitConfigForRow(supabase, row));
   return stored.message;
 }
 
@@ -886,7 +963,7 @@ export async function likeLive(
     throw new HttpError(429, "Doucement : un « j'aime » à la fois.");
   }
 
-  await broadcastLiveEvent(asString(row.room_name), { type: "like", total: result.total });
+  await broadcastLiveEvent(asString(row.room_name), { type: "like", total: result.total }, await liveKitConfigForRow(supabase, row));
   return { total: result.total };
 }
 
@@ -940,7 +1017,7 @@ export async function pinLiveMessage(
   const result = pinChatMessage(params.liveId, params.messageId);
   if (!result.found) throw new HttpError(404, "Message introuvable.");
 
-  await broadcastLiveEvent(asString(row.room_name), { type: "pinned", message: result.pinned });
+  await broadcastLiveEvent(asString(row.room_name), { type: "pinned", message: result.pinned }, await liveKitConfigForRow(supabase, row));
   return { pinned: result.pinned };
 }
 
@@ -971,8 +1048,9 @@ export async function banLiveViewer(
   if (error) fail(error, "live_bans");
 
   const roomName = asString(row.room_name);
-  await broadcastLiveEvent(roomName, { type: "kicked", userId: params.targetUserId });
-  await removeLiveParticipant(roomName, `user:${params.targetUserId}`);
+  const kickedConfig = await liveKitConfigForRow(supabase, row);
+  await broadcastLiveEvent(roomName, { type: "kicked", userId: params.targetUserId }, kickedConfig);
+  await removeLiveParticipant(roomName, `user:${params.targetUserId}`, kickedConfig);
 
   return { banned: true };
 }
@@ -1032,7 +1110,13 @@ export async function listLivesForAdmin(supabase: ServiceClient): Promise<{
   ]);
 
   const liveWithCounts = await Promise.all(
-    live.map(async (item) => ({ ...item, viewerCount: await countLiveViewers(item.roomName) })),
+    live.map(async (item) => ({
+      ...item,
+      viewerCount: await countLiveViewers(
+        item.roomName,
+        (await getInfrastructureForLiveCached(supabase, item.clusterId)).config ?? undefined,
+      ),
+    })),
   );
 
   return {
