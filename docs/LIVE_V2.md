@@ -135,6 +135,10 @@ ajoutées, tests, ce qui doit être vérifié sur téléphone, limites connues.
 
 # 11. Infrastructure multi-clusters (migration 98)
 
+> 📘 **Document de référence détaillé** : [`LIVE_INFRASTRUCTURE.md`](./LIVE_INFRASTRUCTURE.md)
+> (modèle de données, flux, clarifications, backlog priorisé, procédure d'ajout
+> d'un cluster). La présente section n'en est que le résumé.
+
 ## Principe
 L'application ne connaît plus « une URL LiveKit » : elle demande un jeton, le
 serveur choisit l'infrastructure et renvoie l'URL + le jeton du bon cluster.
