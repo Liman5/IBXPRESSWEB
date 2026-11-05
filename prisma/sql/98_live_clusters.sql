@@ -115,6 +115,7 @@ EXCEPTION
 END $$;
 
 CREATE INDEX IF NOT EXISTS live_sessions_cluster_idx
+  ON public.live_sessions (assigned_cluster_id, status);
 
 -- ───────────────────── 4. Les trois premiers emplacements ───────────────────
 
@@ -153,4 +154,3 @@ ON CONFLICT (slug) DO NOTHING;
 --   DROP TABLE IF EXISTS public.live_clusters;
 -- =============================================================================
 
-  ON public.live_sessions (assigned_cluster_id, status);
