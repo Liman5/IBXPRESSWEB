@@ -20,6 +20,7 @@ import AdminTeamPanel from "../components/delivery/AdminTeamPanel";
 import AdminLivesPanel from "../components/admin/AdminLivesPanel";
 import AdminLiveAudienceChart from "../components/admin/AdminLiveAudienceChart";
 import AdminLiveClustersPanel from "../components/admin/AdminLiveClustersPanel";
+import AdminLiveClustersSummary from "../components/admin/AdminLiveClustersSummary";
 import { loadAdminLives } from "../lib/live/client";
 import { useLiveEnabled } from "../lib/live/featureFlag";
 
@@ -245,6 +246,9 @@ export default function AdminPage() {
                 {liveEnabled && (
                   <AdminLiveAudienceChart items={audience} />
                 )}
+
+                {/* INFRASTRUCTURES LIVE : visibles immédiatement, même inactives. */}
+                <AdminLiveClustersSummary />
 
                 {/* Quick actions */}
                 <div className="bg-white rounded-2xl border border-gray-100 p-6">

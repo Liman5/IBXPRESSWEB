@@ -114,6 +114,14 @@ export default function AdminLivesPanel({ showDedicatedLink = true }) {
             <span className="material-icons text-base">refresh</span>
             Actualiser
           </button>
+          {/* Accès direct à la gestion des infrastructures média. */}
+          <Link
+            href="/admin/live-clusters"
+            className="flex items-center gap-1.5 rounded-xl border border-zinc-200 px-3 py-2 text-xs font-semibold text-zinc-600 hover:bg-zinc-50"
+          >
+            <span className="material-icons text-base">dns</span>
+            Clusters média
+          </Link>
           {showDedicatedLink && (
             <Link
               href="/admin/lives"
