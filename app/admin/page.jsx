@@ -19,6 +19,7 @@ import AdminPickupPointsPanel from "../components/delivery/AdminPickupPointsPane
 import AdminTeamPanel from "../components/delivery/AdminTeamPanel";
 import AdminLivesPanel from "../components/admin/AdminLivesPanel";
 import AdminLiveAudienceChart from "../components/admin/AdminLiveAudienceChart";
+import AdminProductsPanel from "../components/admin/AdminProductsPanel";
 import AdminLiveClustersPanel from "../components/admin/AdminLiveClustersPanel";
 import AdminLiveClustersSummary from "../components/admin/AdminLiveClustersSummary";
 import { loadAdminLives } from "../lib/live/client";
@@ -360,6 +361,9 @@ export default function AdminPage() {
                   ))}
                 </div>
             )}</>)}
+
+            {/* PRODUITS – catalogue de tous les vendeurs, rangé PAR CATÉGORIE. */}
+            {section === "products" && <AdminProductsPanel />}
 
             {/* LIVREURS IBXpress – vérification des dossiers (§8, §30) */}
             {section === "drivers" && (

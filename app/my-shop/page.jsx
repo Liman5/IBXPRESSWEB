@@ -520,12 +520,38 @@ export default function MyShopPage() {
     // Produit de démonstration : stocké sur cet appareil uniquement.
     // On ne réécrit QUE la liste de démonstration : y enregistrer la liste
     // fusionnée (réels + démo) dupliquerait les produits publiés.
-    const arr = demoProducts.map((p) =>
-      p.id === editProdId ? { ...p, title: draft.name, category: draft.category, price: draft.price, stock: draft.stock, description: draft.description } : p,
-    );
-    saveProducts(arr);
+    /*
+     * NOUVEAU PRODUIT : création RÉELLE via l'API.
+     *
+     * Avant, ce chemin ne faisait qu'un enregistrement local (« démo ») : le
+     * produit n'existait pas en base, donc les images/vidéo choisies dans le
+     * formulaire ne pouvaient JAMAIS être envoyées (il fallait enregistrer, puis
+     * rouvrir le produit pour ajouter les médias).
+     *
+     * Désormais : on crée le produit, on garde le formulaire OUVERT sur ce
+     * produit (`realId` renseigné) et `ProductImageField` téléverse
+     * automatiquement les fichiers déjà sélectionnés.
+     */
+    setProdSaving(true);
+    const created = await sellerProducts.save(null, { ...draft, isActive: true });
+    setProdSaving(false);
+
+    if (!created.ok) {
+      setProdNotice(`Produit non enregistré : ${created.message}`);
+      return;
+    }
+
+    if (created.productId) {
+      setEditProdId(created.productId);
+      setProdForm((current) => ({ ...current, ...draft, realId: created.productId }));
+      setProdNotice("Produit publié · envoi des images et de la vidéo sélectionnées…");
+      notify("Produit publié dans le marketplace.", "success");
+      // Le modal RESTE ouvert : c'est ce qui permet l'envoi des médias.
+      return;
+    }
+
     setProdModal(false);
-    notify("Produit de démonstration mis à jour sur cet appareil.", "info");
+    notify("Produit publié.", "success");
   };
 
   const deleteProd = async (id) => {
