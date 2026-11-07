@@ -573,3 +573,43 @@ Dépendances externes :
 - ❌ utiliser l'image originale d'un produit dans une push.
 
 | `ticket.created` / `ticket.updated` | suivi de demande | demandeur, support |
+
+---
+
+## 18. Etat d''implementation
+
+### P0 - FONDATION PURE (fait)
+
+| Fichier | Role |
+|---|---|
+| `app/lib/notifications/catalog.ts` | Catalogue des evenements (cles stables), niveau, priorite, canaux, conservation, audiences |
+| `app/lib/notifications/rules.ts` | Fusion catalogue + surcharges admin (`resolveNotificationRule`, `buildEffectiveRules`) |
+| `app/lib/notifications/guards.ts` | Garde-fous : critique non modifiable, cloche incompressible, canaux supportes |
+| `app/lib/notifications/quotas.ts` | Quotas par categorie (heure/jour/espacement) ; critique jamais limite |
+| `app/lib/notifications/grouping.ts` | Regroupement + textes groupes (chat : jamais le contenu) |
+| `app/lib/notifications/render.ts` | Table de modeles, liens profonds filtres, images https seulement |
+| `app/lib/notifications/expiry.ts` | `expire_at`, expiration, purge autorisee (plancher critique 365 j) |
+| `tests/notifications/notifications.test.ts` | 21 tests (catalogue, garde-fous, quotas, regroupement, rendu, cycle de vie) |
+
+### P1 - MIGRATION (fichier pret, a executer par le proprietaire)
+
+`prisma/sql/99_notifications_engine.sql` :
+- 10 colonnes ajoutees a `notifications` (aucune suppression) ;
+- 4 index de lecture (cloche, categorie, expiration, non-lus) ;
+- 5 tables : `notification_rules`, `notification_category_preferences`,
+  `notification_outbox`, `notification_admin_log`, `notification_digests` ;
+- `notifications_purge_expired(p_batch)` : purge par lots, plancher critique 365 j ;
+- 8 surcharges de reference (aucun evenement critique) ;
+- bloc de verification `RAISE NOTICE`.
+
+### Reste a faire
+
+- **P2** : `dispatch.ts` (porte d''ecriture unique) + branchement commandes/paiements.
+- **P3** : cloche (API `GET /api/notifications` paginee + filtres categorie).
+- **P4** : chat (pagination 20/50, conversations liees aux commandes, archivage).
+- **P5** : administration (liste des regles, modification avec journal, protection critique).
+- **P6** : mobile (3 canaux Android, deep links, desinscription des jetons morts).
+- **P7** : tache de purge planifiee (cron) + digests quotidiens.
+
+> Les modules P0 ne sont pas encore appeles par les routes existantes :
+> aucun comportement actuel n''a ete modifie.
