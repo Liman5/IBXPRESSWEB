@@ -613,3 +613,61 @@ Dépendances externes :
 
 > Les modules P0 ne sont pas encore appeles par les routes existantes :
 > aucun comportement actuel n''a ete modifie.
+
+---
+
+## 19. Etat d''implementation P2 -> P7 (livre)
+
+### P2 - Moteur d''envoi
+
+| Fichier | Role |
+|---|---|
+| `app/lib/notifications/dispatchPlan.ts` | CERVEAU PUR : regle -> activation -> preferences -> quotas -> regroupement -> rendu -> expiration |
+| `app/lib/notifications/service.ts` | Execution : surcharges, preferences, compteurs, ecriture, push Expo, repli si migration absente |
+| `app/lib/notifications/integrations.ts` | Branchements metier (commande, chat, live) ; ne notifie jamais l''auteur de l''action |
+| Branche reellement | `POST /api/orders` (accuse acheteur) et `POST /api/chat/.../messages` (destinataire, sans contenu) |
+
+### P3 - Cloche
+
+`app/api/notifications/cloche/route.ts` (GET page + POST actions) et `app/lib/notifications/cloche.ts` :
+page de 20 (max 50), curseur `created_at|id`, filtre par categorie, `mark_all_read`,
+suppression LOGIQUE (critique seulement masquee), preferences par categorie (paiement/securite refusees).
+
+### P4 - Chat
+
+`app/lib/chat/pagination.ts` : 20 conversations / 50 messages, curseurs surs, fusion sans doublon,
+archivage (jamais de suppression). `listMessages` accepte `before` ; `listConversations` accepte
+`limit`/`cursor`/`includeArchived` ; `PATCH /api/chat/conversations/{id} { archived }`.
+Migration `100_chat_archive.sql` (`archived_at` + `chat_archive_inactive`).
+
+### P5 - Administration
+
+`app/lib/notifications/admin.ts` (validation pure + journal), `GET/PATCH /api/admin/notifications/rules`
+(409 pour un evenement critique), `app/lib/notifications/client.ts`, panneau
+`AdminNotificationRulesPanel.jsx` et section **Notifications** du menu admin.
+
+### P6 - Mobile
+
+`src/features/notifications/channels.ts` (3 canaux Android, chargement OPTIONNEL),
+`src/features/notifications/deepLink.ts` (liens internes uniquement),
+`src/api/notifications.ts` (cloche paginee, tout lire, suppression, preferences).
+**Activation du push = installer `expo-notifications` + build** (module natif absent du binaire 1.3.0).
+
+### P7 - Maintenance
+
+`app/lib/notifications/digest.ts` (un digest par jour et par categorie)
+et `app/api/cron/notifications-purge/route.ts` : purge par lots, archivage des conversations,
+purge de l''outbox. Protege par `CRON_SECRET` (503 si absent).
+
+### Migrations a executer
+
+1. `prisma/sql/99_notifications_engine.sql`
+2. `prisma/sql/100_chat_archive.sql`
+
+Les deux sont idempotentes. Sans elles, le systeme fonctionne avec les colonnes historiques
+(repli explicite dans `service.ts` et `cloche.ts`).
+
+### Tests
+
+`tests/notifications/notifications.test.ts` (21) + `tests/notifications/notificationsEngine.test.ts` (11)
+= **32 tests** des modules purs. Total projet : **172 tests**.

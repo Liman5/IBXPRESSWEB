@@ -22,6 +22,7 @@ import AdminLiveAudienceChart from "../components/admin/AdminLiveAudienceChart";
 import AdminProductsPanel from "../components/admin/AdminProductsPanel";
 import AdminLiveClustersPanel from "../components/admin/AdminLiveClustersPanel";
 import AdminLiveClustersSummary from "../components/admin/AdminLiveClustersSummary";
+import AdminNotificationRulesPanel from "../components/admin/AdminNotificationRulesPanel";
 import { loadAdminLives } from "../lib/live/client";
 import { useLiveEnabled } from "../lib/live/featureFlag";
 
@@ -69,6 +70,16 @@ const LIVE_SECTION = { id: "lives", icon: "sensors", label: "Lives en direct" };
  */
 const LIVE_CLUSTERS_SECTION = { id: "live-clusters", icon: "dns", label: "Clusters live" };
 
+/**
+ * Section NOTIFICATIONS : règles du moteur (P5).
+ * Toujours proposée : elle existe même quand le live est désactivé.
+ */
+const NOTIFICATIONS_SECTION = {
+  id: "notifications",
+  icon: "notifications",
+  label: "Notifications",
+};
+
 const MOCK_USERS = [
   { id: "u1", name: "Ahmed Benali", email: "ahmed@example.com", role: "buyer", status: "active", joined: "2025-01-15" },
   { id: "u2", name: "TechHub Store", email: "techhub@example.com", role: "seller", status: "active", joined: "2024-12-01" },
@@ -91,8 +102,9 @@ export default function AdminPage() {
         LIVE_SECTION,
         LIVE_CLUSTERS_SECTION,
         ...ADMIN_SECTIONS.slice(sellerSectionIndex + 1),
+        NOTIFICATIONS_SECTION,
       ]
-    : ADMIN_SECTIONS;
+    : [...ADMIN_SECTIONS, NOTIFICATIONS_SECTION];
   const [applications, setApplications] = useState([]);
   const [applicationsLoading, setApplicationsLoading] = useState(false);
   const [applicationsError, setApplicationsError] = useState("");
@@ -401,6 +413,7 @@ export default function AdminPage() {
 
             {/* INFRASTRUCTURES MÉDIA : état, activation, priorité, poids. */}
             {section === "live-clusters" && <AdminLiveClustersPanel />}
+            {section === "notifications" && <AdminNotificationRulesPanel />}
 
             {/* INCIDENTS & LITIGES – §23 à §26 */}
             {section === "cases" && <AdminCasesPanel />}

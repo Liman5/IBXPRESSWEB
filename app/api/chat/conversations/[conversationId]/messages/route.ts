@@ -17,6 +17,8 @@ import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../../../../
 import { createServiceClient, requireUser } from "../../../../../lib/supabaseServer";
 import { listMessages, sendMessage } from "../../../../../lib/chat/service";
 import { validateMessageInput } from "../../../../../lib/chat/validation";
+import { clampMessageLimit, encodeMessageCursor } from "../../../../../lib/chat/pagination";
+import { notifyChatMessage } from "../../../../../lib/notifications/integrations";
 
 export const dynamic = "force-dynamic";
 
@@ -32,11 +34,23 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
 
     const url = new URL(request.url);
     const after = url.searchParams.get("after");
-    const limitParam = Number(url.searchParams.get("limit"));
-    const limit = Number.isFinite(limitParam) && limitParam > 0 ? limitParam : undefined;
+    const before = url.searchParams.get("before");
+    const limit = clampMessageLimit(url.searchParams.get("limit"));
 
-    const messages = await listMessages(supabase, conversationId, user.id, { after, limit });
-    return jsonOk({ messages });
+    const messages = await listMessages(supabase, conversationId, user.id, {
+      after,
+      before,
+      limit,
+    });
+
+    /* Curseur pour « charger plus ancien » : le message le plus ancien reçu. */
+    const oldest = messages[0];
+    const nextCursor =
+      messages.length >= limit && oldest
+        ? encodeMessageCursor(String(oldest.createdAt), String(oldest.id))
+        : null;
+
+    return jsonOk({ messages, nextCursor, hasMore: nextCursor !== null });
   } catch (error) {
     return handleApiError(error);
   }
@@ -55,6 +69,13 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
 
     const supabase = createServiceClient();
     const message = await sendMessage(supabase, conversationId, user.id, validation.value);
+
+    /* Notification du destinataire : jamais bloquante pour l'envoi du message. */
+    void notifyChatMessage(supabase, {
+      conversationId,
+      senderId: user.id,
+      senderName: null,
+    });
 
     return jsonOk({ message }, 201);
   } catch (error) {

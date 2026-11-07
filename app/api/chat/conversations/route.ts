@@ -17,6 +17,7 @@
 import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../../lib/http";
 import { createServiceClient, requireUser } from "../../../lib/supabaseServer";
 import { findOrCreateConversation, listConversations } from "../../../lib/chat/service";
+import { clampConversationLimit, encodeConversationCursor } from "../../../lib/chat/pagination";
 
 export const dynamic = "force-dynamic";
 
@@ -25,8 +26,25 @@ export async function GET(request: Request): Promise<Response> {
     const user = await requireUser(request);
     const supabase = createServiceClient();
 
-    const conversations = await listConversations(supabase, user.id);
-    return jsonOk({ conversations });
+    const url = new URL(request.url);
+    const limitParam = url.searchParams.get("limit");
+    const cursor = url.searchParams.get("cursor");
+    const includeArchived = url.searchParams.get("archived") === "1";
+
+    const conversations = await listConversations(supabase, user.id, {
+      limit: clampConversationLimit(limitParam),
+      cursor,
+      includeArchived,
+    });
+
+    /* Curseur de la page suivante : dernière conversation reçue. */
+    const last = conversations[conversations.length - 1];
+    const nextCursor =
+      conversations.length >= clampConversationLimit(limitParam) && last
+        ? encodeConversationCursor(last.lastMessageAt ?? null, last.id)
+        : null;
+
+    return jsonOk({ conversations, nextCursor, hasMore: nextCursor !== null });
   } catch (error) {
     return handleApiError(error);
   }

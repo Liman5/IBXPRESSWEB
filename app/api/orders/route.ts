@@ -19,6 +19,7 @@
  */
 
 import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../lib/http";
+import { notifyUser } from "../../lib/notifications/service";
 import { createServiceClient, requireUser } from "../../lib/supabaseServer";
 import { createCheckout } from "../../lib/orders/checkoutService";
 import { validateDeliverySelections } from "../../lib/orders/orderDeliveryValidation";
@@ -81,6 +82,21 @@ export async function POST(request: Request): Promise<Response> {
      * fonctionner, et le panier multi-vendeurs reçoit tout.
      */
     const first = result.orders[0] ?? null;
+
+    /**
+     * Accusé de commande à l'ACHETEUR (P2). `void` = jamais bloquant :
+     * un échec de notification ne doit pas faire échouer un paiement enregistré.
+     * (Le vendeur est notifié par `notifyOrderCreated` quand son identifiant
+     *  utilisateur est disponible.)
+     */
+    if (first) {
+      void notifyUser(supabase, {
+        eventKey: "order.created",
+        userId: user.id,
+        audience: "buyer",
+        params: { orderShort: String(first.id).slice(0, 8), deepLink: "/orders" },
+      });
+    }
 
     return jsonOk(
       {

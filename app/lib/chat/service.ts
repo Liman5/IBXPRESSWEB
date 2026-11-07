@@ -34,6 +34,7 @@ import type {
 } from "./types";
 import { buildConversationPreview, buildMessagePreview, MAX_ATTACHMENTS_PER_MESSAGE } from "./validation";
 import { isRecipientActive, notifyChat } from "./notify";
+import { clampConversationLimit, parseCursor } from "./pagination";
 import { dispatchToExternalChannel } from "./channels";
 import type { ChatChannelName } from "./channels";
 
@@ -271,9 +272,19 @@ export async function findOrCreateConversation(
  * leurs derniers messages, puis un comptage exact des non lus UNIQUEMENT pour
  * les fils dont le dernier message n'est pas encore lu.
  */
+export interface ListConversationsOptions {
+  /** Nombre de conversations par page (20 par défaut, 40 max). */
+  limit?: number;
+  /** Curseur `last_message_at|id` fourni par la page précédente. */
+  cursor?: string | null;
+  /** Inclure les conversations archivées (défaut : non). */
+  includeArchived?: boolean;
+}
+
 export async function listConversations(
   supabase: ServiceClient,
   userId: string,
+  options: ListConversationsOptions = {},
 ): Promise<ConversationSummary[]> {
   const seller = await loadSellerIdentity(supabase, userId);
 
@@ -281,16 +292,27 @@ export async function listConversations(
     ? `buyer_id.eq.${userId},seller_id.eq.${seller.id}`
     : `buyer_id.eq.${userId}`;
 
-  const { data: rows, error } = await supabase
+  const limit = clampConversationLimit(options.limit);
+  const cursor = parseCursor(options.cursor);
+
+  let query = supabase
     .from("conversations")
     .select("*")
     .or(filter)
     .order("last_message_at", { ascending: false })
-    .limit(60);
+    .limit(limit);
+
+  if (cursor) query = query.lt("last_message_at", cursor.at);
+
+  const { data: rows, error } = await query;
 
   if (error) throw new HttpError(500, `Conversations illisibles : ${error.message}`);
 
-  const conversations = (rows ?? []) as DbRow[];
+  const allRows = (rows ?? []) as DbRow[];
+  /* Archivage : filtrage applicatif (la colonne peut ne pas exister encore). */
+  const conversations = options.includeArchived
+    ? allRows
+    : allRows.filter((row) => !row.archived_at);
   if (conversations.length === 0) return [];
 
   const ids = conversations.map((row) => String(row.id));
@@ -461,6 +483,8 @@ export async function loadConversationDetail(
 export interface ListMessagesOptions {
   /** Ne renvoyer que les messages POSTÉRIEURS à cet horodatage ISO (polling). */
   after?: string | null;
+  /** Ne renvoyer que les messages ANTÉRIEURS (chargement vers le haut, P4). */
+  before?: string | null;
   limit?: number;
 }
 
@@ -476,6 +500,25 @@ export async function listMessages(
   const parsedAfter = options.after ? new Date(options.after) : null;
   const afterIso =
     parsedAfter && !Number.isNaN(parsedAfter.getTime()) ? parsedAfter.toISOString() : null;
+  const parsedBefore = options.before ? new Date(options.before) : null;
+  const beforeIso =
+    parsedBefore && !Number.isNaN(parsedBefore.getTime()) ? parsedBefore.toISOString() : null;
+
+  // Pagination vers le haut (P4) : les messages plus ANCIENS que le curseur,
+  // du plus récent au plus ancien, puis remis dans l'ordre de lecture.
+  if (beforeIso) {
+    const { data, error } = await supabase
+      .from("messages")
+      .select("*")
+      .eq("conversation_id", conversationId)
+      .is("deleted_at", null)
+      .lt("created_at", beforeIso)
+      .order("created_at", { ascending: false })
+      .limit(limit);
+
+    if (error) throw new HttpError(500, `Messages illisibles : ${error.message}`);
+    return ((data ?? []) as DbRow[]).reverse().map(mapMessageRow);
+  }
 
   // Rafraîchissement incrémental : uniquement ce qui est plus récent, dans
   // l'ordre de lecture.
@@ -725,6 +768,34 @@ export async function markConversationRead(
 
   if (error) throw new HttpError(500, `Mise à jour de lecture impossible : ${error.message}`);
   return { readAt };
+}
+
+/**
+ * Archive (ou désarchive) un fil pour l'appelant.
+ *
+ * L'archivage est PRÉFÉRÉ à la suppression : les conversations de commande
+ * restent consultables en cas de litige (P4). L'appartenance est revérifiée.
+ */
+export async function setConversationArchived(
+  supabase: ServiceClient,
+  conversationId: string,
+  userId: string,
+  archived: boolean,
+): Promise<{ archived: boolean }> {
+  await loadConversationAccess(supabase, conversationId, userId);
+
+  const { error } = await supabase
+    .from("conversations")
+    .update({ archived_at: archived ? new Date().toISOString() : null })
+    .eq("id", conversationId);
+
+  if (error) {
+    throw new HttpError(
+      500,
+      `Archivage impossible (migration 100 requise) : ${error.message}`,
+    );
+  }
+  return { archived };
 }
 
 /* ─────────────────────── Pièces jointes privées ─────────────────────── */
