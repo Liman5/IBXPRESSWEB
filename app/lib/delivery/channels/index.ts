@@ -147,6 +147,40 @@ async function dispatchWebhook(
   }
 }
 
+/**
+ * Catégorie métier → canal Android (créés par l'application mobile).
+ *
+ * POURQUOI : depuis Android 8, une notification appartient à un canal. Sans
+ * `channelId`, Expo/FCM la place dans le canal par défaut : les canaux
+ * « messages » (discret) et « marketing » (silencieux) devenaient alors inutiles,
+ * et une promotion pouvait sonner comme une commande.
+ */
+export function androidChannelForCategory(category: unknown): "default" | "messages" | "marketing" {
+  const key = typeof category === "string" ? category.trim().toLowerCase() : "";
+
+  if (key === "communication" || key === "support") return "messages";
+  if (
+    key === "promotions" ||
+    key === "recommendations" ||
+    key === "product_alerts" ||
+    key === "followed_sellers" ||
+    key === "system"
+  ) {
+    return "marketing";
+  }
+  return "default";
+}
+
+/** Priorité Expo : « high » réveille l'écran, « normal » reste discret. */
+export function expoPriorityForCategory(category: unknown, level?: unknown): "default" | "high" {
+  const key = typeof category === "string" ? category.trim().toLowerCase() : "";
+  if (typeof level === "string" && level.toLowerCase() === "critical") return "high";
+  if (key === "payment" || key === "security" || key === "commerce" || key === "delivery") {
+    return "high";
+  }
+  return "default";
+}
+
 /* ─────────────────────────── Push (Expo, §35) ──────────────────────────── */
 
 /**
@@ -205,11 +239,19 @@ async function dispatchPush(payload: ChannelPayload): Promise<ChannelResult> {
     };
   }
 
+  const category = (payload.metadata ?? {}).category;
+  const channelId = androidChannelForCategory(category);
+  const priority = expoPriorityForCategory(category, (payload.metadata ?? {}).level);
+
   const messages = tokens.map((token) => ({
     to: token,
     title: payload.title,
     body: payload.body,
     data: payload.metadata ?? {},
+    /* Android 8+ : le canal décide du son et de la discrétion. */
+    channelId,
+    priority,
+    sound: channelId === "marketing" ? null : "default",
   }));
 
   try {
