@@ -438,6 +438,12 @@ export async function notifyEvent(
           deepLink: job.deepLink,
           imageUrl: job.imageUrl,
           category: job.category,
+          /*
+           * Identifiant de la ligne de cloche : l'application peut ainsi ACCUSER
+           * RÉCEPTION (état « reçue sur l'appareil »), le seul état que seul le
+           * téléphone peut attester.
+           */
+          notificationId: pushRowIds.get(job.userId) ?? null,
         },
       });
 

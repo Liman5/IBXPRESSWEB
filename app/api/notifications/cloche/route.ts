@@ -108,6 +108,53 @@ export async function POST(request: Request): Promise<Response> {
       return jsonOk({ saved: true });
     }
 
+    if (action === "ack_received") {
+      /*
+       * ACCUSÉ DE RÉCEPTION envoyé par l'application mobile.
+       *
+       * C'est le SEUL état que seul l'appareil peut attester : Expo sait que le
+       * message a été remis à FCM/APNs, jamais qu'il a été affiché. On enregistre
+       * donc `payload.received_at` sur la ligne de cloche concernée, ce qui donne
+       * une preuve vérifiable côté serveur (et non une supposition).
+       */
+      const rawIds = Array.isArray(payload.ids) ? payload.ids : [];
+      const ids = rawIds
+        .filter((value): value is string => typeof value === "string" && UUID_RE.test(value))
+        .slice(0, 50);
+
+      if (ids.length === 0) return jsonError(400, "Identifiants manquants.");
+
+      const receivedAt = new Date().toISOString();
+      let updated = 0;
+
+      for (const id of ids) {
+        const { data } = await supabase
+          .from("notifications")
+          .select("payload")
+          .eq("id", id)
+          .eq("user_id", user.id)
+          .maybeSingle();
+
+        if (!data) continue;
+
+        const current = ((data as { payload?: Record<string, unknown> }).payload ?? {}) as Record<
+          string,
+          unknown
+        >;
+        if (current.received_at) continue; // déjà accusé : idempotent
+
+        const { error } = await supabase
+          .from("notifications")
+          .update({ payload: { ...current, received_at: receivedAt } })
+          .eq("id", id)
+          .eq("user_id", user.id);
+
+        if (!error) updated += 1;
+      }
+
+      return jsonOk({ updated, receivedAt });
+    }
+
     return jsonError(400, "Action inconnue.");
   } catch (error) {
     return handleApiError(error);
