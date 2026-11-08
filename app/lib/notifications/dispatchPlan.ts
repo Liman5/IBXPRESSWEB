@@ -18,6 +18,7 @@ import { applyUserChannelPreferences, isChannelSupported } from "./guards";
 import { buildGroupedCopy, shouldGroup } from "./grouping";
 import { evaluateQuota, type QuotaState } from "./quotas";
 import { applyQuietHours, type QuietHoursSettings } from "./quietHours";
+import { decideChatAlert, type ChatAlertInput } from "./burst";
 import { renderNotification } from "./render";
 import { resolveNotificationRule, type NotificationRuleOverride } from "./rules";
 import { computeExpireAt } from "./expiry";
@@ -32,6 +33,11 @@ export interface RecipientInput {
   preferences?: { in_app?: boolean; push?: boolean; email?: boolean } | null;
   /** Plage de silence de l'utilisateur (null = aucune). */
   quietHours?: QuietHoursSettings | null;
+  /**
+   * Faits nécessaires à l'anti-rafale du chat (catégorie `communication`).
+   * Absent ⇒ aucune régulation (comportement historique).
+   */
+  chatAlert?: Omit<ChatAlertInput, "now"> | null;
 }
 
 
@@ -68,6 +74,16 @@ export interface PlanResult {
   deferred: Array<{ userId: string; reason: "hour" | "day" | "gap" | "quiet" }>;
   /** Push reportées à la fin d'une plage de silence (la cloche est conservée). */
   quietDeferred: Array<{ userId: string; resumeAt: string | null }>;
+  /**
+   * Chat : rafale détectée. Aucune push immédiate ; le service met un digest en
+   * file (`notification_outbox`) et la cloche porte le compte réel.
+   */
+  consolidated: Array<{
+    userId: string;
+    action: "consolidate" | "digest";
+    reason: string;
+    groupCount: number;
+  }>;
   skipped: Array<{ userId: string; reason: string }>;
 }
 
@@ -80,7 +96,13 @@ export function planNotifications(input: PlanInput): PlanResult {
   const grouped = shouldGroup(occurrences);
   const overrides = input.ruleOverrides ?? [];
 
-  const result: PlanResult = { jobs: [], deferred: [], quietDeferred: [], skipped: [] };
+  const result: PlanResult = {
+    jobs: [],
+    deferred: [],
+    quietDeferred: [],
+    consolidated: [],
+    skipped: [],
+  };
 
   for (const recipient of input.recipients) {
     const override = overrides.find((row) => row.eventKey === input.eventKey) ?? null;
@@ -93,6 +115,31 @@ export function planNotifications(input: PlanInput): PlanResult {
     if (!rule.isEnabled) {
       result.skipped.push({ userId: recipient.userId, reason: "disabled" });
       continue;
+    }
+
+    /*
+     * ANTI-RAFALE — UNIQUEMENT pour la catégorie `communication`.
+     * Les catégories critique et transactionnelle (paiement, sécurité, commande,
+     * livraison) n'entrent jamais ici : aucune n'est consolidée ni différée.
+     */
+    if (rule.category === "communication" && recipient.chatAlert) {
+      const decision = decideChatAlert({ ...recipient.chatAlert, now });
+
+      if (decision.action === "silent_active" || decision.action === "none") {
+        result.skipped.push({ userId: recipient.userId, reason: decision.reason });
+        continue;
+      }
+
+      if (decision.action === "consolidate" || decision.action === "digest") {
+        result.consolidated.push({
+          userId: recipient.userId,
+          action: decision.action,
+          reason: decision.reason,
+          groupCount: decision.groupCount,
+        });
+        continue;
+      }
+      /* action === "send" : comportement normal (messages 1 → 7). */
     }
 
     const allowed = rule.channels.filter((channel) => isChannelSupported(channel));

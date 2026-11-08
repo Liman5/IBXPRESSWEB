@@ -34,6 +34,7 @@ import type {
 } from "./types";
 import { buildConversationPreview, buildMessagePreview, MAX_ATTACHMENTS_PER_MESSAGE } from "./validation";
 import { isRecipientActive, notifyChat } from "./notify";
+import { cancelDue } from "../notifications/outbox";
 import { clampConversationLimit, parseCursor } from "./pagination";
 import { dispatchToExternalChannel } from "./channels";
 import type { ChatChannelName } from "./channels";
@@ -163,6 +164,32 @@ export async function loadConversationAccess(
 /** Colonne d'état de lecture correspondant au côté de l'appelant. */
 function readColumn(side: "buyer" | "seller"): string {
   return side === "buyer" ? "buyer_last_read_at" : "seller_last_read_at";
+}
+
+/**
+ * Nombre RÉEL de messages non lus d'un destinataire dans un fil.
+ *
+ * SOURCE DE VÉRITÉ : la table `messages` (jamais un compteur incrémenté à la
+ * main). C'est ce nombre qui est écrit dans la cloche et dans le digest, donc
+ * l'écran Messages et la notification ne peuvent pas diverger.
+ */
+async function countUnreadForRecipient(
+  supabase: ServiceClient,
+  conversationId: string,
+  recipientId: string,
+  lastReadAt: string | null,
+): Promise<number> {
+  let query = supabase
+    .from("messages")
+    .select("id", { count: "exact", head: true })
+    .eq("conversation_id", conversationId)
+    .neq("sender_id", recipientId);
+
+  if (lastReadAt) query = query.gt("created_at", lastReadAt);
+
+  const { count, error } = await query;
+  if (error) return 1;
+  return Math.max(0, count ?? 0);
 }
 
 /* ───────────────────── Création / récupération d'un fil ───────────────────── */
@@ -669,6 +696,14 @@ async function notifyCounterpart(
 
   const senderName = await loadCounterpartLabel(supabase, conversation, side);
 
+  /* Compte RÉEL : la cloche affichera exactement ce que l'écran Messages montre. */
+  const unreadCount = await countUnreadForRecipient(
+    supabase,
+    asString(conversation.id),
+    recipientId,
+    lastReadAt,
+  );
+
   await notifyChat(supabase, {
     userId: recipientId,
     audience: side === "buyer" ? "seller" : "buyer",
@@ -677,6 +712,7 @@ async function notifyCounterpart(
     body: preview.length > 0 ? preview : "Nouveau message",
     conversationId: asString(conversation.id),
     coalesce: true,
+    unreadCount,
   });
 }
 
@@ -785,6 +821,13 @@ export async function markConversationRead(
     /* Jamais bloquant : le fil est lu, la cloche se corrigera au prochain envoi. */
     console.warn(`[chat] cloche non mise à jour pour ${conversationId} : ${bellError.message}`);
   }
+
+  /*
+   * Un digest de rafale n'a plus aucune raison d'être : le destinataire vient de
+   * lire. Annulé AVEC MOTIF (jamais une disparition silencieuse), et aucune push
+   * inutile ne sera envoyée.
+   */
+  await cancelDue(supabase, { userId, conversationId, reason: "already_read" });
 
   return { readAt };
 }

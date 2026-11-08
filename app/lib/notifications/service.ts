@@ -21,6 +21,8 @@ import { findNotificationEvent, type NotificationAudience, type NotificationChan
 import { planNotifications, type PlanResult, type RecipientInput } from "./dispatchPlan";
 import { loadQuietHoursSettings } from "./preferences";
 import { DEFAULT_QUIET_HOURS } from "./quietHours";
+import { digestExpireAt, digestNextAttemptAt } from "./burst";
+import { drainDue, enqueueChatDigest } from "./outbox";
 import type { NotificationRuleOverride } from "./rules";
 
 type ServiceClient = SupabaseClient;
@@ -38,6 +40,8 @@ export interface NotifyEventInput {
   params?: Record<string, unknown>;
   /** Nombre d'occurrences déjà survenues dans la fenêtre (regroupement). */
   occurrences?: number;
+  /** Fil de discussion concerné (chat uniquement) — sert au digest de rafale. */
+  chatConversationId?: string | null;
   /**
    * Canaux à planifier pour cet appel.
    *
@@ -57,6 +61,10 @@ export interface NotifyEventResult {
   deferred: number;
   /** Push retenues par une plage de silence (cloche conservée). */
   quietDeferred: number;
+  /** Chat : messages consolidés dans une rafale (aucune push immédiate). */
+  consolidated: number;
+  /** Digests de rattrapage mis en file (jamais perdus, jamais silencieux). */
+  digestsQueued: number;
   skipped: number;
   /** Renseigné si la base a refusé l'écriture (jamais silencieux). */
   error?: string;
@@ -174,6 +182,8 @@ function buildRows(
       grouped: job.grouped,
       level: job.level,
       priority: job.priority,
+      /* Traçabilité : toute ligne dit ce qui a été décidé pour elle. */
+      decision: "sent",
       params: { ...params },
     } as Record<string, unknown>,
     category: job.category,
@@ -210,6 +220,68 @@ function stripExtended(row: Record<string, unknown>): Record<string, unknown> {
 
 
 /**
+ * Met en file un digest de rattrapage par destinataire consolidé (IDEMPOTENT).
+ * Si la rafale est TERMINÉE (`digest`), le rattrapage est tenté immédiatement ;
+ * sinon il attend le calme (`digestNextAttemptAt`).
+ */
+async function enqueueChatDigests(
+  supabase: ServiceClient,
+  input: NotifyEventInput,
+  consolidated: PlanResult["consolidated"],
+  now: Date,
+): Promise<number> {
+  const conversationId =
+    typeof input.chatConversationId === "string" ? input.chatConversationId.trim() : "";
+
+  if (conversationId.length === 0) {
+    console.warn(
+      `[notifications] ${input.eventKey} consolidé sans conversation : digest impossible (aucune perte côté cloche)`,
+    );
+    return 0;
+  }
+
+  const senderName =
+    typeof input.params?.senderName === "string" ? input.params.senderName.trim() : null;
+
+  let queued = 0;
+  let burstEnded = false;
+  const seen = new Set<string>();
+
+  for (const entry of consolidated) {
+    if (seen.has(entry.userId)) continue;
+    seen.add(entry.userId);
+
+    if (entry.action === "digest") burstEnded = true;
+
+    const outcome = await enqueueChatDigest(supabase, {
+      userId: entry.userId,
+      conversationId,
+      groupCount: entry.groupCount,
+      eventKey: input.eventKey,
+      senderName,
+      deepLink: `/messages/${conversationId}`,
+      nextAttemptAt: entry.action === "digest" ? now.toISOString() : digestNextAttemptAt(now),
+      expireAt: digestExpireAt(now),
+      decision: entry.reason,
+      now,
+    });
+
+    if (outcome.queued) queued += 1;
+  }
+
+  if (burstEnded) {
+    const drained = await drainDue(supabase, { conversationId, now });
+    if (drained.sent > 0 || drained.cancelled > 0 || drained.deferred > 0) {
+      console.info(
+        `[notifications] digest ${conversationId.slice(0, 8)}… : ${drained.sent} envoyé(s), ${drained.cancelled} annulé(s), ${drained.deferred} reporté(s)`,
+      );
+    }
+  }
+
+  return queued;
+}
+
+/**
  * Crée les notifications d'un événement métier.
  *
  * Ne lève JAMAIS d'exception : un échec de notification ne doit pas faire
@@ -227,6 +299,8 @@ export async function notifyEvent(
     pushFailed: 0,
     deferred: 0,
     quietDeferred: 0,
+    consolidated: 0,
+    digestsQueued: 0,
     skipped: 0,
   };
 
@@ -292,6 +366,16 @@ export async function notifyEvent(
     result.deferred = plan.deferred.length;
     result.quietDeferred = plan.quietDeferred.length;
     result.skipped = plan.skipped.length;
+    result.consolidated = plan.consolidated.length;
+
+    /*
+     * CHAT EN RAFALE : mise en file du digest de rattrapage — TOUJOURS, même
+     * quand aucune push immédiate n'est planifiée. C'est ce qui garantit qu'une
+     * rafale ne peut pas faire disparaître l'information.
+     */
+    if (plan.consolidated.length > 0) {
+      result.digestsQueued = await enqueueChatDigests(supabase, input, plan.consolidated, now);
+    }
 
     if (jobs.length === 0) {
       /*

@@ -11,8 +11,67 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { notifyEvent, notifyPushOnly } from "./service";
+import { BURST_WINDOW_MS, type ChatAlertInput } from "./burst";
 
 type ServiceClient = SupabaseClient;
+
+/**
+ * Faits nécessaires à l'anti-rafale, mesurés sur les données RÉELLES.
+ *
+ * - `recentFromSender` : messages du même expéditeur dans la fenêtre (vélocité) ;
+ * - `unreadForRecipient` : messages non lus réels (source : `messages`) ;
+ * - `digestPending` / `calmElapsed` : état DURABLE lu dans `notification_outbox`
+ *   (aucune mémoire de processus, aucun minuteur).
+ */
+async function loadChatAlertFacts(
+  supabase: ServiceClient,
+  input: {
+    conversationId: string;
+    senderId: string;
+    recipientId: string;
+    recipientReadAt: string | null;
+    now: Date;
+  },
+): Promise<Omit<ChatAlertInput, "now">> {
+  const windowStart = new Date(input.now.getTime() - BURST_WINDOW_MS).toISOString();
+
+  const recent = await supabase
+    .from("messages")
+    .select("id", { count: "exact", head: true })
+    .eq("conversation_id", input.conversationId)
+    .eq("sender_id", input.senderId)
+    .gte("created_at", windowStart);
+
+  let unreadQuery = supabase
+    .from("messages")
+    .select("id", { count: "exact", head: true })
+    .eq("conversation_id", input.conversationId)
+    .neq("sender_id", input.recipientId);
+  if (input.recipientReadAt) unreadQuery = unreadQuery.gt("created_at", input.recipientReadAt);
+  const unread = await unreadQuery;
+
+  const pending = await supabase
+    .from("notification_outbox")
+    .select("id, next_attempt_at")
+    .eq("user_id", input.recipientId)
+    .eq("channel", "push")
+    .in("status", ["pending", "failed"])
+    .contains("payload", { conversationId: input.conversationId })
+    .order("created_at", { ascending: false })
+    .limit(1);
+
+  const pendingRow = ((pending.data ?? []) as Array<{ next_attempt_at: string }>)[0] ?? null;
+
+  return {
+    lastReadAt: input.recipientReadAt,
+    recentFromSender: Math.max(1, Number(recent.count ?? 1)),
+    unreadForRecipient: Math.max(0, Number(unread.count ?? 0)),
+    digestPending: pendingRow !== null,
+    calmElapsed: pendingRow
+      ? Date.parse(pendingRow.next_attempt_at) <= input.now.getTime()
+      : false,
+  };
+}
 
 /**
  * Choisit les destinataires d'un message de chat (fonction PURE, testable).
@@ -179,7 +238,7 @@ export async function notifyChatMessage(
   try {
     const { data, error } = await supabase
       .from("conversations")
-      .select("id, buyer_id, seller_id, order_id")
+      .select("id, buyer_id, seller_id, order_id, buyer_last_read_at, seller_last_read_at")
       .eq("id", input.conversationId)
       .maybeSingle();
 
@@ -188,7 +247,13 @@ export async function notifyChatMessage(
       return;
     }
 
-    const row = data as { buyer_id?: string | null; seller_id?: string | null; order_id?: string | null };
+    const row = data as {
+      buyer_id?: string | null;
+      seller_id?: string | null;
+      order_id?: string | null;
+      buyer_last_read_at?: string | null;
+      seller_last_read_at?: string | null;
+    };
 
     /*
      * `conversations.seller_id` désigne `seller_profiles.id` : on le convertit en
@@ -208,6 +273,28 @@ export async function notifyChatMessage(
     if (recipientIds.length === 0) return;
 
     const eventKey = row.order_id ? "chat.order_message" : "chat.message_received";
+    const now = new Date();
+
+    /* État de lecture par destinataire (l'anti-rafale en a besoin). */
+    const readAtById = new Map<string, string | null>();
+    if (row.buyer_id) readAtById.set(row.buyer_id, row.buyer_last_read_at ?? null);
+    const sellerKey = sellerUserId ?? row.seller_id ?? null;
+    if (sellerKey) readAtById.set(sellerKey, row.seller_last_read_at ?? null);
+
+    const recipients = [];
+    for (const userId of recipientIds) {
+      recipients.push({
+        userId,
+        audience: "buyer" as const,
+        chatAlert: await loadChatAlertFacts(supabase, {
+          conversationId: input.conversationId,
+          senderId: input.senderId,
+          recipientId: userId,
+          recipientReadAt: readAtById.get(userId) ?? null,
+          now,
+        }),
+      });
+    }
 
     /*
      * ALERTE SEULEMENT : la cloche est écrite par `chat/notify.ts`, qui regroupe
@@ -216,17 +303,23 @@ export async function notifyChatMessage(
      */
     const result = await notifyPushOnly(supabase, {
       eventKey,
-      recipients: recipientIds.map((userId) => ({
-        userId,
-        audience: "buyer" as const,
-      })),
+      recipients,
+      chatConversationId: input.conversationId,
       params: {
         sellerName: input.senderName ?? null,
         deepLink: `/messages/${input.conversationId}`,
         groupSuffix: input.conversationId,
       },
     });
+
     logFailure(`message ${input.conversationId}`, result.error);
+
+    /* Traçabilité : une rafale ne se contente jamais d'un silence. */
+    if (result.consolidated > 0 || result.digestsQueued > 0) {
+      console.info(
+        `[notifications] chat ${input.conversationId.slice(0, 8)}… : ${result.consolidated} consolidé(s), ${result.digestsQueued} digest(s) en file`,
+      );
+    }
   } catch (error) {
     logFailure(`message ${input.conversationId}`, error instanceof Error ? error.message : undefined);
   }

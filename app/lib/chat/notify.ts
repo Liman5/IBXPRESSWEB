@@ -31,6 +31,11 @@ export interface ChatNotificationInput {
   orderId?: string | null;
   /** Regrouper avec une notification non lue du même fil plutôt qu'empiler. */
   coalesce?: boolean;
+  /**
+   * Nombre RÉEL de messages non lus du destinataire dans ce fil.
+   * Stocké dans `payload.groupCount` : la cloche ne peut pas dériver du vrai compte.
+   */
+  unreadCount?: number;
 }
 
 export function logChatNotificationFailure(action: string, reason: unknown): void {
@@ -53,6 +58,8 @@ export async function notifyChat(
       orderId: input.orderId ?? null,
       // Lien direct vers le fil, utilisable par la cloche comme par le mobile.
       path: `/messages?c=${input.conversationId}`,
+      /* Compte RÉEL des messages non lus : la source de vérité reste `messages`. */
+      groupCount: Math.max(1, Math.trunc(input.unreadCount ?? 1)),
     };
 
     if (input.coalesce) {

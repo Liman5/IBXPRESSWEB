@@ -28,6 +28,8 @@ import {
   setCategoryPreference,
   softDeleteCloche,
 } from "../../../lib/notifications/cloche";
+import { cancelDue } from "../../../lib/notifications/outbox";
+import { pollReceipts } from "../../../lib/notifications/receipts";
 
 export const dynamic = "force-dynamic";
 
@@ -43,6 +45,15 @@ export async function GET(request: Request): Promise<Response> {
       cursor: getQueryParam(request, "cursor"),
       limit: Number(getQueryParam(request, "limit") ?? 0) || undefined,
     });
+
+    /*
+     * DÉCLENCHEUR 2 (Vercel Hobby) : la personne ouvre la cloche.
+     *   - un digest de rafale devient inutile (elle lit) → annulé AVEC MOTIF ;
+     *   - on profite de l'occasion pour vérifier les accusés Expo en attente.
+     * Aucun envoi ici : on ne « pousse » pas quelqu'un qui est déjà dans l'app.
+     */
+    await cancelDue(supabase, { userId: user.id, reason: "opened_in_app" });
+    void pollReceipts(supabase, { limit: 10 });
 
     return jsonOk(page);
   } catch (error) {

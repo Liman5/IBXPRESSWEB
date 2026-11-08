@@ -23,20 +23,26 @@ export interface QuotaPolicy {
  * que faire désinstaller l'application.
  */
 export const QUOTA_POLICY: Record<NotificationCategory, QuotaPolicy> = {
+  /*
+   * CRITIQUE ET TRANSACTIONNEL : AUCUN plafond.
+   * Une commande, une livraison, un paiement ou une alerte de sécurité ne doit
+   * jamais être différée parce qu'un compteur arbitraire est atteint : c'est un
+   * message métier, pas du démarchage.
+   */
   payment: { perHour: null, perDay: null, minGapMinutes: 0 },
   security: { perHour: null, perDay: null, minGapMinutes: 0 },
-  commerce: { perHour: 20, perDay: 60, minGapMinutes: 0 },
-  delivery: { perHour: 20, perDay: 60, minGapMinutes: 0 },
-  account_kyc: { perHour: 5, perDay: 10, minGapMinutes: 0 },
+  commerce: { perHour: null, perDay: null, minGapMinutes: 0 },
+  delivery: { perHour: null, perDay: null, minGapMinutes: 0 },
+  account_kyc: { perHour: 20, perDay: 40, minGapMinutes: 0 },
+  support: { perHour: 20, perDay: 60, minGapMinutes: 0 },
   /*
-   * CHAT : conversation engagée par deux personnes, jamais du démarchage.
-   * Un plafond trop bas coupait la conversation en pleine discussion : au 11ᵉ
-   * message de l'heure, l'alerte était DIFFÉRÉE (donc silencieuse) alors que la
-   * personne attendait une réponse. 30/h et 100/jour restent une protection
-   * anti-rafale tout en laissant une vraie conversation vivante.
+   * CHAT : AUCUN plafond non plus. La régulation se fait par l'anti-rafale
+   * (`burst.ts` + `notification_outbox`) : messages 1→7 poussent normalement,
+   * seule une vélocité anormale est consolidée, et le compte réel reste dans la
+   * cloche. Un plafond fixe coupait la conversation sans le dire.
    */
-  communication: { perHour: 30, perDay: 100, minGapMinutes: 0 },
-  support: { perHour: 10, perDay: 30, minGapMinutes: 0 },
+  communication: { perHour: null, perDay: null, minGapMinutes: 0 },
+  /* NON ESSENTIEL : les plafonds restent, c'est ici que le spam se joue. */
   followed_sellers: { perHour: 4, perDay: 3, minGapMinutes: 120 },
   product_alerts: { perHour: 4, perDay: 3, minGapMinutes: 120 },
   recommendations: { perHour: 1, perDay: 1, minGapMinutes: 600 },

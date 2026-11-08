@@ -17,6 +17,7 @@
 
 import { jsonError, jsonOk } from "../../../lib/http";
 import { createServiceClient } from "../../../lib/supabaseServer";
+import { expireStale } from "../../../lib/notifications/outbox";
 
 export const dynamic = "force-dynamic";
 
@@ -66,7 +67,15 @@ async function run(): Promise<Response> {
     report.conversationsArchived = error instanceof Error ? error.message : "erreur";
   }
 
-  /* 3. Outbox : lignes envoyées depuis plus de 30 jours. */
+  /* 3. Outbox : digests de rafale trop anciens → clos AVEC MOTIF (jamais perdus). */
+  try {
+    const expired = await expireStale(supabase);
+    report.digestsExpired = expired;
+  } catch (error) {
+    report.digestsExpired = error instanceof Error ? error.message : "erreur";
+  }
+
+  /* 4. Outbox : lignes envoyées depuis plus de 30 jours. */
   try {
     const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
     const { data, error } = await supabase
