@@ -122,7 +122,14 @@ export interface QuietHoursOutcome {
 
 /**
  * Retire la push d'un envoi pendant la plage silencieuse.
- * Le critique est INTÉGRALEMENT épargné (canaux inchangés).
+ *
+ * RÈGLE PRODUIT (corrigée) : seules les notifications **MARKETING** sont mises en
+ * silence la nuit. Une commande, une livraison, un paiement, une alerte de
+ * sécurité ou **un message de chat** sont des informations importantes : les
+ * taire la nuit revenait à faire croire que le service ne fonctionnait plus
+ * (11 heures de silence constatées en production).
+ *
+ * Le critique est, comme avant, intégralement épargné.
  */
 export function applyQuietHours(input: {
   channels: readonly NotificationChannel[];
@@ -138,6 +145,8 @@ export function applyQuietHours(input: {
 
   /* Critique : jamais de silence (paiement, sécurité). */
   if (input.level === "critical") return unchanged;
+  /* Transactionnel et conversationnel : toujours alertés, même la nuit. */
+  if (input.level !== "marketing") return unchanged;
   if (!input.channels.includes("push")) return unchanged;
 
   const now = input.now ?? new Date();

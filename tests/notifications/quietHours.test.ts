@@ -88,7 +88,7 @@ test("silence : le CRITIQUE n'est jamais mis en silence", () => {
 
   const transactional = applyQuietHours({
     channels: ["in_app", "push"],
-    level: "transactional",
+    level: "marketing",
     settings: DEFAULT_QUIET_HOURS,
     now: NIGHT,
   });
@@ -96,9 +96,19 @@ test("silence : le CRITIQUE n'est jamais mis en silence", () => {
   assert.equal(transactional.pushDeferred, true);
   assert.equal(transactional.resumeAt, "2026-03-11T08:00:00.000Z");
 
-  const daytime = applyQuietHours({
+  /* Transactionnel (commandes, livraisons) et chat : JAMAIS mis en silence. */
+  const business = applyQuietHours({
     channels: ["in_app", "push"],
     level: "transactional",
+    settings: DEFAULT_QUIET_HOURS,
+    now: NIGHT,
+  });
+  assert.deepEqual(business.channels, ["in_app", "push"], "une commande la nuit doit alerter");
+  assert.equal(business.pushDeferred, false);
+
+  const daytime = applyQuietHours({
+    channels: ["in_app", "push"],
+    level: "marketing",
     settings: DEFAULT_QUIET_HOURS,
     now: NOON,
   });
@@ -132,9 +142,9 @@ test("silence : lecture d'une ligne en base (ou de son absence)", () => {
   assert.equal(describeQuietHours({ ...DEFAULT_QUIET_HOURS, enabled: false }), "Aucune plage de silence");
 });
 
-test("plan : la nuit, la cloche reste et la push est reportée", () => {
+test("plan : la nuit, une promo garde la cloche et attend (push reportée)", () => {
   const plan = planNotifications({
-    eventKey: "order.shipped",
+    eventKey: "promo.started",
     recipients: [{ ...BUYER, quietHours: DEFAULT_QUIET_HOURS }],
     now: NIGHT,
   });
@@ -144,6 +154,24 @@ test("plan : la nuit, la cloche reste et la push est reportée", () => {
   assert.equal(plan.quietDeferred.length, 1);
   assert.equal(plan.quietDeferred[0].resumeAt, "2026-03-11T08:00:00.000Z");
   assert.equal(plan.deferred.length, 0, "la cloche n'est pas différée");
+});
+
+test("plan : un message de chat ou une commande la nuit ALERTE quand même", () => {
+  const chat = planNotifications({
+    eventKey: "chat.order_message",
+    recipients: [{ ...BUYER, quietHours: DEFAULT_QUIET_HOURS }],
+    now: NIGHT,
+  });
+  assert.ok(chat.jobs[0]?.channels.includes("push"), "le chat ne doit jamais être mis en silence");
+  assert.equal(chat.quietDeferred.length, 0);
+
+  const order = planNotifications({
+    eventKey: "order.shipped",
+    recipients: [{ ...BUYER, quietHours: DEFAULT_QUIET_HOURS }],
+    now: NIGHT,
+  });
+  assert.ok(order.jobs[0]?.channels.includes("push"), "une commande la nuit doit alerter");
+  assert.equal(order.quietDeferred.length, 0);
 });
 
 test("plan : un paiement la nuit part quand même en push", () => {

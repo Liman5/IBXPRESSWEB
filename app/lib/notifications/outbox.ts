@@ -25,8 +25,6 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { dispatchChannel } from "../delivery/channels";
 import { NOTIFICATION_CHANNELS } from "../delivery/notificationPolicy";
 import { buildGroupedCopy } from "./grouping";
-import { loadQuietHoursSettingsForUser } from "./preferences";
-import { isQuietHours, quietHoursResumeAt } from "./quietHours";
 import { DIGEST_TTL_MS } from "./burst";
 
 type ServiceClient = SupabaseClient;
@@ -471,25 +469,11 @@ export async function drainDue(
     /* Compte FRAIS : la push annonce exactement ce qui reste à lire. */
     groupCount = unread;
 
-    /* 3) Plage de silence : reporté à la fin de la plage, rien n'est perdu. */
-    const quiet = await loadQuietHoursSettingsForUser(supabase, row.user_id);
-    if (isQuietHours(now, quiet.settings)) {
-      const resumeAt = quietHoursResumeAt(now, quiet.settings);
-      const nextAttempt = (resumeAt ?? new Date(now.getTime() + 15 * 60_000)).toISOString();
-
-      await supabase
-        .from("notification_outbox")
-        .update({
-          status: "pending",
-          next_attempt_at: nextAttempt,
-          last_error: "quiet_hours",
-          updated_at: now.toISOString(),
-        })
-        .eq("id", row.id);
-
-      result.deferred += 1;
-      continue;
-    }
+    /*
+     * 3) Plage de silence : ne concerne QUE le marketing.
+     * Un digest de chat est une information attendue : il part même la nuit
+     * (l'ancienne règle supprimait toute alerte entre 21 h et 8 h).
+     */
 
     /* 4) Envoi : un seul appel par utilisateur, texte = compte RÉEL. */
     const copy = buildGroupedCopy(eventKey, groupCount);
