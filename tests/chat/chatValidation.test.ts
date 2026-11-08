@@ -57,9 +57,21 @@ test("une image doit être une vraie image, dans un dossier valide", () => {
   assert.equal(ok.ok, true);
   assert.equal(ok.ok && ok.value.attachments.length, 1);
 
-  const wrongMime = validateMessageInput({
+  /**
+   * ÉVOLUTION PRODUIT ASSUMÉE : un PDF est désormais une pièce jointe légitime
+   * (devis, facture, bon de commande). Ce test vérifiait l'inverse ; il vérifie
+   * maintenant que les types HORS images/PDF restent refusés — la protection
+   * contre les fichiers exécutables n'a pas bougé.
+   */
+  const pdf = validateMessageInput({
     type: "image",
     attachments: [{ objectKey: VALID_KEY, mimeType: "application/pdf", sizeBytes: 1024 }],
+  });
+  assert.equal(pdf.ok, true);
+
+  const wrongMime = validateMessageInput({
+    type: "image",
+    attachments: [{ objectKey: VALID_KEY, mimeType: "application/zip", sizeBytes: 1024 }],
   });
   assert.equal(wrongMime.ok, false);
 

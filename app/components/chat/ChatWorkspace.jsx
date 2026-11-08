@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 
 import ChatMessageBubble from "./ChatMessageBubble";
+import ChatAvatar from "./ChatAvatar";
+import ChatImageLightbox from "./ChatImageLightbox";
 import ChatSuggestions from "./ChatSuggestions";
 import ChatAiRobot from "./ChatAiRobot";
 import InvoiceComposer from "./InvoiceComposer";
@@ -70,6 +72,12 @@ export default function ChatWorkspace({
   const [search, setSearch] = useState("");
   const [activeId, setActiveId] = useState(initialConversationId ?? null);
   const [text, setText] = useState("");
+
+  /**
+   * Visionneuse d'image DANS le fil : appuyer sur une photo l'agrandit sur
+   * place (zoom, déplacement) au lieu d'ouvrir un nouvel onglet.
+   */
+  const [lightboxUrl, setLightboxUrl] = useState(null);
 
   /* Facture en cours de traitement + messages d'erreur des actions. */
   const [invoiceBusyId, setInvoiceBusyId] = useState(null);
@@ -245,9 +253,12 @@ export default function ChatWorkspace({
               }`}
             >
               <div className="flex items-center gap-2">
-                <span className="material-icons text-base text-orange-500" aria-hidden="true">
-                  {conversation.side === "seller" ? "person" : "storefront"}
-                </span>
+                <ChatAvatar
+                  url={conversation.counterpartAvatarUrl ?? null}
+                  name={conversation.counterpartName}
+                  kind={conversation.side === "buyer" ? "shop" : "client"}
+                  size={30}
+                />
                 <p className="flex-1 min-w-0 text-sm font-bold text-gray-800 truncate">
                   {conversation.counterpartName}
                 </p>
@@ -310,13 +321,21 @@ export default function ChatWorkspace({
                   arrow_back
                 </span>
               </button>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-bold text-gray-900 truncate">
-                  {active?.counterpartName ?? "Conversation"}
-                </p>
-                {active?.productName && (
-                  <p className="text-[11px] text-gray-500 truncate">À propos : {active.productName}</p>
-                )}
+              <div className="flex items-center gap-2 flex-1 min-w-0">
+                <ChatAvatar
+                  url={active?.counterpartAvatarUrl ?? null}
+                  name={active?.counterpartName}
+                  kind={active?.side === "buyer" ? "shop" : "client"}
+                  size={34}
+                />
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-bold text-gray-900 truncate">
+                    {active?.counterpartName ?? "Conversation"}
+                  </p>
+                  {active?.productName && (
+                    <p className="text-[11px] text-gray-500 truncate">À propos : {active.productName}</p>
+                  )}
+                </div>
               </div>
 
               {isLive ? (
@@ -360,7 +379,7 @@ export default function ChatWorkspace({
                     <ChatMessageBubble
                       message={message}
                       mine={message.senderId === currentUserId}
-                      onOpenImage={(url) => window.open(url, "_blank", "noopener,noreferrer")}
+                      onOpenImage={(url) => setLightboxUrl(url)}
                       side={viewerSide}
                       invoicesById={invoices.byId}
                       busyInvoiceId={invoiceBusyId}
@@ -378,12 +397,24 @@ export default function ChatWorkspace({
               <div className="flex gap-2 px-3 py-2 border-t border-gray-100 overflow-x-auto">
                 {thread.pending.map((item, index) => (
                   <div key={item.previewUrl} className="relative shrink-0">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={item.previewUrl}
-                      alt={item.file.name}
-                      className="w-16 h-16 object-cover rounded-lg border border-gray-200"
-                    />
+                    {item.file.type === "application/pdf" ? (
+                      /* PDF : pas d'aperçu visuel possible — carte nommée. */
+                      <div className="w-28 h-16 rounded-lg border border-gray-200 bg-white flex flex-col items-center justify-center px-1">
+                        <span className="material-icons text-red-500" aria-hidden="true">
+                          picture_as_pdf
+                        </span>
+                        <span className="text-[9px] text-gray-600 truncate w-full text-center">
+                          {item.file.name}
+                        </span>
+                      </div>
+                    ) : (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={item.previewUrl}
+                        alt={item.file.name}
+                        className="w-16 h-16 object-cover rounded-lg border border-gray-200"
+                      />
+                    )}
                     <button
                       type="button"
                       onClick={() => thread.removePending(index)}
@@ -429,7 +460,7 @@ export default function ChatWorkspace({
               <input
                 ref={fileRef}
                 type="file"
-                accept="image/*"
+                accept="image/*,application/pdf"
                 multiple
                 onChange={(event) => thread.addFiles([...(event.target.files ?? [])])}
                 className="hidden"
@@ -439,10 +470,11 @@ export default function ChatWorkspace({
                 onClick={() => fileRef.current?.click()}
                 disabled={thread.sending || thread.pending.length >= 4}
                 className="p-2.5 text-gray-500 hover:text-orange-500 transition-colors disabled:opacity-40"
-                aria-label="Ajouter une photo"
+                aria-label="Ajouter une photo ou un PDF"
+                title="Ajouter une photo ou un PDF"
               >
                 <span className="material-icons text-xl" aria-hidden="true">
-                  add_photo_alternate
+                  attach_file
                 </span>
               </button>
 
@@ -490,11 +522,19 @@ export default function ChatWorkspace({
           <div className="space-y-3">
             <p className="text-xs font-bold text-gray-500 uppercase">Conversation</p>
 
-            <div>
-              <p className="text-sm font-bold text-gray-900">{active.counterpartName}</p>
-              <p className="text-[11px] text-gray-500">
-                {active.side === "buyer" ? "Vendeur" : "Client"}
-              </p>
+            <div className="flex items-center gap-2">
+              <ChatAvatar
+                url={active.counterpartAvatarUrl ?? null}
+                name={active.counterpartName}
+                kind={active.side === "buyer" ? "shop" : "client"}
+                size={40}
+              />
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-gray-900 truncate">{active.counterpartName}</p>
+                <p className="text-[11px] text-gray-500">
+                  {active.side === "buyer" ? "Vendeur" : "Client"}
+                </p>
+              </div>
             </div>
 
             {active.productId && (
@@ -547,6 +587,9 @@ export default function ChatWorkspace({
           </p>
         )}
       </aside>
+
+      {/* Visionneuse d'image : s'ouvre PAR-DESSUS le fil, sans changer de page. */}
+      <ChatImageLightbox url={lightboxUrl} onClose={() => setLightboxUrl(null)} />
     </div>
   );
 }

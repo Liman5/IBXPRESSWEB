@@ -107,8 +107,8 @@ export function validateAttachments(value: unknown): {
     }
 
     const mimeType = typeof record?.mimeType === "string" ? record.mimeType.trim() : "";
-    if (!mimeType.startsWith("image/")) {
-      errors.push("Seules les images sont acceptées dans le chat.");
+    if (!mimeType.startsWith("image/") && mimeType !== "application/pdf") {
+      errors.push("Seules les images et les fichiers PDF sont acceptés dans le chat.");
       continue;
     }
 

@@ -339,14 +339,21 @@ export function useChatThread(
   );
 
   const addFiles = useCallback((files: readonly File[]) => {
-    const images = [...files].filter((file) => file.type.startsWith("image/"));
-    if (images.length === 0) return;
+    /**
+     * Images ET PDF : demande produit explicite (un acheteur doit pouvoir
+     * envoyer un devis ou une facture). La politique de stockage `chat_attachment`
+     * accepte exactement ces deux familles — le serveur reste seul juge.
+     */
+    const allowed = [...files].filter(
+      (file) => file.type.startsWith("image/") || file.type === "application/pdf",
+    );
+    if (allowed.length === 0) return;
 
     setPending((current) => {
       const room = Math.max(0, 4 - current.length);
       return [
         ...current,
-        ...images.slice(0, room).map((file) => ({ file, previewUrl: URL.createObjectURL(file) })),
+        ...allowed.slice(0, room).map((file) => ({ file, previewUrl: URL.createObjectURL(file) })),
       ];
     });
   }, []);

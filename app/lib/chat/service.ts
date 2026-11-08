@@ -372,10 +372,10 @@ export async function listConversations(
       ? supabase.from("products").select("id, name, image_url").in("id", productIds)
       : Promise.resolve(emptyResult),
     sellerIds.length > 0
-      ? supabase.from("seller_profiles").select("id, shop_name, user_id").in("id", sellerIds)
+      ? supabase.from("seller_profiles").select("id, shop_name, user_id, logo_url").in("id", sellerIds)
       : Promise.resolve(emptyResult),
     buyerIds.length > 0
-      ? supabase.from("profiles").select("id, full_name, email").in("id", buyerIds)
+      ? supabase.from("profiles").select("id, full_name, email, avatar_url").in("id", buyerIds)
       : Promise.resolve(emptyResult),
   ]);
 
@@ -438,6 +438,11 @@ export async function listConversations(
       sellerId: asString(row.seller_id),
       side,
       counterpartName,
+      /* Avatar de l'interlocuteur : logo de la boutique ou photo du client. */
+      counterpartAvatarUrl:
+        side === "buyer"
+          ? asNullableString(sellerRow?.logo_url)
+          : asNullableString(buyerRow?.avatar_url),
       productId: asNullableString(row.product_id),
       productName: productRow ? asString(productRow.name) : null,
       productImageUrl: productRow ? asNullableString(productRow.image_url) : null,
@@ -470,15 +475,25 @@ export async function loadConversationDetail(
   const [sellerRes, buyerRes] = await Promise.all([
     supabase
       .from("seller_profiles")
-      .select("shop_name, user_id")
+      .select("shop_name, user_id, logo_url")
       .eq("id", asString(conversation.seller_id))
       .maybeSingle(),
     supabase
       .from("profiles")
-      .select("full_name, email")
+      .select("full_name, email, avatar_url")
       .eq("id", asString(conversation.buyer_id))
       .maybeSingle(),
   ]);
+
+  /**
+   * AVATARS : le chat doit montrer la photo de profil de l'interlocuteur, que
+   * l'on soit acheteur ou vendeur (le vendeur montre le logo de sa boutique).
+   * Une adresse absente laisse l'affichage aux initiales — jamais une image
+   * cassée.
+   */
+  const buyerAvatarUrl = asNullableString(buyerRes.data?.avatar_url);
+  const sellerAvatarUrl = asNullableString(sellerRes.data?.logo_url);
+  const counterpartAvatarUrl = side === "buyer" ? sellerAvatarUrl : buyerAvatarUrl;
 
   return {
     ...(summary ?? {
@@ -502,6 +517,9 @@ export async function loadConversationDetail(
     buyerName: asNullableString(buyerRes.data?.full_name) ?? asNullableString(buyerRes.data?.email),
     sellerName: asNullableString(sellerRes.data?.shop_name),
     sellerUserId: asNullableString(sellerRes.data?.user_id),
+    buyerAvatarUrl,
+    sellerAvatarUrl,
+    counterpartAvatarUrl,
   };
 }
 

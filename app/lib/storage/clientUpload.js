@@ -103,6 +103,7 @@ export async function uploadToStorage(options) {
   if (!ticket?.uploadUrl) return { ok: false, reason: "Autorisation d'upload invalide." };
 
   // 2) Envoi DIRECT vers R2 (pas de transit complet par l'API).
+  let directFailure = null;
   try {
     const put = await fetch(ticket.uploadUrl, {
       method: "PUT",
@@ -110,14 +111,49 @@ export async function uploadToStorage(options) {
       body: file,
     });
     if (!put.ok) {
-      return { ok: false, reason: `Stockage : envoi refusé (HTTP ${put.status}).` };
+      directFailure = `Stockage : envoi refusé (HTTP ${put.status}).`;
     }
   } catch {
+    directFailure =
+      "Envoi direct bloqué par le navigateur (le bucket privé n'autorise pas le CORS).";
+  }
+
+  /**
+   * 2 bis) RELAIS SERVEUR — indispensable pour le CHAT.
+   *
+   * Le bucket PRIVÉ n'envoie pas d'en-tête CORS (préflight `OPTIONS` → 403) :
+   * le navigateur refuse le PUT direct, alors que le mobile y arrive. Le relais
+   * fait passer les octets par l'API, qui écrit dans R2 avec les droits serveur.
+   * Borné à 4 Mo (limite d'une fonction Vercel) ; au-delà, on explique quoi faire.
+   */
+  if (directFailure !== null && scope === "chat_attachment" && options.conversationId) {
+    const relayed = await relayChatAttachment({
+      file,
+      conversationId: options.conversationId,
+      headers,
+    });
+
+    if (relayed.ok) {
+      return {
+        ok: true,
+        objectKey: relayed.objectKey ?? null,
+        mimeType: relayed.mimeType ?? file.type,
+        sizeBytes: relayed.sizeBytes ?? file.size,
+        publicUrl: null,
+      };
+    }
+
     return {
       ok: false,
       reason:
-        "Envoi vers le stockage impossible. Vérifiez la configuration du bucket (CORS) et votre connexion.",
+        file.size > RELAY_MAX_BYTES
+          ? `${directFailure} Le relais est limité à 4 Mo : envoyez une image plus légère (ou depuis l'application mobile).`
+          : `${directFailure} ${relayed.reason ?? ""}`.trim(),
     };
+  }
+
+  if (directFailure !== null) {
+    return { ok: false, reason: directFailure };
   }
 
   /**
@@ -160,6 +196,48 @@ export async function uploadToStorage(options) {
     };
   } catch {
     return { ok: false, reason: "Enregistrement du fichier impossible." };
+  }
+}
+
+/**
+ * Relais serveur d'une pièce jointe de chat (voir la route `/api/storage/relay`).
+ *
+ * Utilisé SEULEMENT quand l'envoi direct vers R2 a été bloqué par le navigateur.
+ * Les octets partent tels quels (aucun encodage base64 : ni surpoids, ni perte).
+ */
+const RELAY_MAX_BYTES = 4 * 1024 * 1024;
+
+async function relayChatAttachment({ file, conversationId, headers }) {
+  if (!file || file.size > RELAY_MAX_BYTES) {
+    return { ok: false, reason: "Fichier trop lourd pour le relais (4 Mo maximum)." };
+  }
+
+  try {
+    const response = await fetch("/api/storage/relay", {
+      method: "POST",
+      headers: {
+        Authorization: headers.Authorization,
+        "Content-Type": file.type || "application/octet-stream",
+        "x-ibx-scope": "chat_attachment",
+        "x-ibx-conversation-id": conversationId,
+        "x-ibx-name": file.name || "",
+      },
+      body: file,
+    });
+
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || !payload?.ok) {
+      return { ok: false, reason: payload?.error || `Relais refusé (HTTP ${response.status}).` };
+    }
+
+    return {
+      ok: true,
+      objectKey: payload.data?.objectKey ?? null,
+      mimeType: payload.data?.mimeType ?? file.type,
+      sizeBytes: payload.data?.sizeBytes ?? file.size,
+    };
+  } catch {
+    return { ok: false, reason: "Relais serveur injoignable." };
   }
 }
 

@@ -185,6 +185,11 @@ export interface ConversationSummary {
   side: ChatSenderRole;
   /** Nom affiché de l'interlocuteur (boutique côté acheteur, client côté vendeur). */
   counterpartName: string;
+  /**
+   * Avatar de l'interlocuteur (logo de la boutique / photo du client).
+   * `null` ou absent → les initiales sont affichées.
+   */
+  counterpartAvatarUrl?: string | null;
   productId: string | null;
   productName: string | null;
   productImageUrl: string | null;
@@ -202,4 +207,12 @@ export interface ConversationDetail extends ConversationSummary {
   buyerName: string | null;
   sellerName: string | null;
   sellerUserId: string | null;
+  /**
+   * Photos de profil des deux côtés (le chat affiche l'avatar de
+   * l'interlocuteur, vendeur comme client). `null` → initiales affichées.
+   */
+  buyerAvatarUrl: string | null;
+  sellerAvatarUrl: string | null;
+  /** Avatar de l'interlocuteur, déjà choisi selon le côté de l'appelant. */
+  counterpartAvatarUrl: string | null;
 }

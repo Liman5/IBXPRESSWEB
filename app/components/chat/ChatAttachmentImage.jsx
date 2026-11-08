@@ -5,11 +5,15 @@ import { useEffect, useState } from "react";
 import { fetchAttachmentUrl } from "../../lib/chat/client";
 
 /**
- * Image d'une conversation.
+ * Pièce jointe d'une conversation : image OU document PDF.
  *
- * Les images de chat vivent dans le bucket PRIVÉ : il n'existe aucun lien
- * public. Ce composant demande donc au serveur une URL signée (5 minutes), qui
- * n'est délivrée qu'aux participants du fil — puis l'affiche.
+ * Les fichiers vivent dans le bucket PRIVÉ : il n'existe aucun lien public. Ce
+ * composant demande donc au serveur une URL signée (5 minutes), qui n'est
+ * délivrée qu'aux participants du fil — puis l'affiche.
+ *
+ * Un PDF ne peut pas être « zoomé » comme une image : il est présenté comme une
+ * pièce jointe nommée, qui s'ouvre dans l'onglet du navigateur (le lecteur PDF
+ * du système fait le reste).
  *
  * Composant défini au niveau du module (jamais dans le corps d'un autre
  * composant) : il ne doit pas être remonté à chaque rendu du fil.
@@ -17,6 +21,9 @@ import { fetchAttachmentUrl } from "../../lib/chat/client";
 export default function ChatAttachmentImage({ attachment, onOpen }) {
   const [url, setUrl] = useState(null);
   const [failed, setFailed] = useState(false);
+
+  const isPdf = attachment.mimeType === "application/pdf";
+  const name = attachment.name ?? (isPdf ? "Document PDF" : "Image");
 
   // Le composant est monté par clé d'objet (`key={attachment.objectKey}`) : son
   // état repart donc de zéro à chaque nouvelle image, sans remise à zéro dans
@@ -39,16 +46,50 @@ export default function ChatAttachmentImage({ attachment, onOpen }) {
     return (
       <div className="flex items-center gap-2 text-xs text-gray-500 bg-gray-100 rounded-xl px-3 py-2">
         <span className="material-icons text-base" aria-hidden="true">
-          broken_image
+          {isPdf ? "picture_as_pdf" : "broken_image"}
         </span>
-        Image indisponible
+        {isPdf ? `${name} (indisponible)` : "Image indisponible"}
       </div>
     );
   }
 
   if (!url) {
     return (
-      <div className="w-40 h-40 rounded-xl bg-gray-200 animate-pulse" aria-label="Chargement de l'image" />
+      <div
+        className={`rounded-xl bg-gray-200 animate-pulse ${isPdf ? "w-52 h-14" : "w-40 h-40"}`}
+        aria-label="Chargement de la pièce jointe"
+      />
+    );
+  }
+
+  /* ── Document PDF : carte nommée, ouverture dans un onglet ─────────────── */
+  if (isPdf) {
+    const sizeLabel =
+      Number.isFinite(attachment.sizeBytes) && attachment.sizeBytes > 0
+        ? `${Math.max(1, Math.round(attachment.sizeBytes / 1024))} Ko`
+        : "";
+
+    return (
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="flex items-center gap-2 max-w-[240px] rounded-xl border border-gray-200 bg-white px-3 py-2 hover:border-orange-300 transition-colors"
+        title={name}
+      >
+        <span className="material-icons text-red-500" aria-hidden="true">
+          picture_as_pdf
+        </span>
+        <span className="min-w-0">
+          <span className="block text-xs font-semibold text-gray-800 truncate">{name}</span>
+          <span className="block text-[10px] text-gray-500">
+            PDF{sizeLabel ? ` · ${sizeLabel}` : ""} · appuyez pour ouvrir
+          </span>
+        </span>
+        <span className="material-icons text-gray-400" style={{ fontSize: "16px" }} aria-hidden="true">
+          open_in_new
+        </span>
+      </a>
     );
   }
 
@@ -57,12 +98,13 @@ export default function ChatAttachmentImage({ attachment, onOpen }) {
       type="button"
       onClick={() => onOpen?.(url)}
       className="block overflow-hidden rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-400"
-      title={attachment.name ?? "Image"}
+      title={name}
+      aria-label="Agrandir l'image"
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={url}
-        alt={attachment.name ?? "Image envoyée dans la conversation"}
+        alt={name}
         className="max-w-[220px] max-h-[220px] object-cover rounded-xl"
         loading="lazy"
       />

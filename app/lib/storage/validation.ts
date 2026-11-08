@@ -59,6 +59,24 @@ const DOC_EXT: Record<string, string> = {
   "application/pdf": "pdf",
 };
 
+/**
+ * Politique des pièces jointes de CHAT : images + PDF (voir
+ * `SCOPE_POLICIES.chat_attachment`). Volontairement plus étroite que `DOC_MIME`
+ * (pas de GIF côté document, pas de PDF côté avatar produit).
+ */
+const CHAT_MIME = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "application/pdf",
+] as const;
+
+const CHAT_EXT: Record<string, string> = {
+  ...IMAGE_EXT,
+  "application/pdf": "pdf",
+};
+
 export const SCOPE_POLICIES: Record<StorageScope, ScopePolicy> = {
   [STORAGE_SCOPES.PRODUCT_IMAGE]: {
     kind: "image",
@@ -168,10 +186,16 @@ export const SCOPE_POLICIES: Record<StorageScope, ScopePolicy> = {
     kind: "image",
     folder: "chat",
     bucket: "private",
-    mimeTypes: IMAGE_MIME,
+    /**
+     * Pièces jointes de conversation : images ET **PDF**.
+     * Demande produit explicite : un acheteur doit pouvoir envoyer un devis ou
+     * une facture au format PDF. Rien d'exécutable n'est accepté (pas de zip,
+     * pas d'office) : la surface reste étroite et sûre.
+     */
+    mimeTypes: CHAT_MIME,
     maxSizeBytes: 8 * MB,
     maxPerResource: 60,
-    extension: (mime) => extFromMap(IMAGE_EXT, mime),
+    extension: (mime) => extFromMap(CHAT_EXT, mime),
   },
   [STORAGE_SCOPES.DISPUTE_FILE]: {
     kind: "document",

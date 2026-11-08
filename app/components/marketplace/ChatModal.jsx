@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 import ChatMessageBubble from "../chat/ChatMessageBubble";
+import ChatImageLightbox from "../chat/ChatImageLightbox";
 import ChatAiRobot from "../chat/ChatAiRobot";
 import ChatSuggestions from "../chat/ChatSuggestions";
 import { invoiceAction, openConversation } from "../../lib/chat/client";
@@ -47,6 +48,8 @@ export default function ChatModal({
   const [text, setText] = useState("");
   const [invoiceBusyId, setInvoiceBusyId] = useState(null);
   const [invoiceNotice, setInvoiceNotice] = useState("");
+  /* Visionneuse d'image dans la fenêtre (aucune navigation). */
+  const [lightboxUrl, setLightboxUrl] = useState(null);
 
   const bottomRef = useRef(null);
   const inputRef = useRef(null);
@@ -215,7 +218,7 @@ export default function ChatModal({
               key={message.id}
               message={message}
               mine={message.senderId === currentUserId}
-              onOpenImage={(url) => window.open(url, "_blank", "noopener,noreferrer")}
+              onOpenImage={(url) => setLightboxUrl(url)}
               side="buyer"
               invoicesById={invoices.byId}
               busyInvoiceId={invoiceBusyId}
@@ -293,7 +296,7 @@ export default function ChatModal({
           <input
             ref={fileRef}
             type="file"
-            accept="image/*"
+            accept="image/*,application/pdf"
             multiple
             onChange={(event) => thread.addFiles([...(event.target.files ?? [])])}
             className="hidden"
@@ -303,10 +306,11 @@ export default function ChatModal({
             onClick={() => fileRef.current?.click()}
             disabled={thread.sending || thread.pending.length >= 4 || !conversationId}
             className="p-2.5 text-gray-500 hover:text-orange-500 transition-colors disabled:opacity-40"
-            aria-label="Ajouter une photo"
+            aria-label="Ajouter une photo ou un PDF"
+            title="Ajouter une photo ou un PDF"
           >
             <span className="material-icons text-xl" aria-hidden="true">
-              add_photo_alternate
+              attach_file
             </span>
           </button>
           <input
@@ -341,6 +345,9 @@ export default function ChatModal({
           </div>
         )}
       </div>
+
+      {/* Visionneuse d'image : au-dessus de la fenêtre, sans changer de page. */}
+      <ChatImageLightbox url={lightboxUrl} onClose={() => setLightboxUrl(null)} />
     </div>
   );
 }
