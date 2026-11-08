@@ -11,6 +11,7 @@ import {
   uploadChatImage,
 } from "./client";
 import { startPolling } from "../client/polling";
+import { notifyBellChanged } from "../notifications/bellBus";
 import {
   subscribeToConversation,
   subscribeToUserConversations,
@@ -284,6 +285,8 @@ export function useChatThread(
       setLoading(false);
 
       await markConversationRead(conversationId);
+      /* La pastille de l'en-tête se remet à jour immédiatement. */
+      notifyBellChanged();
     })();
 
     return () => {
@@ -306,6 +309,7 @@ export function useChatThread(
     // Fusion sans doublon : l'envoi local a pu déjà ajouter ce message.
     setMessages((current) => mergeMessages(current, received));
     await markConversationRead(id);
+    notifyBellChanged();
   }, []);
 
   // Abonnement du fil — SOURCE UNIQUE : la page Messages et la fenêtre flottante

@@ -293,7 +293,21 @@ export async function notifyEvent(
     result.quietDeferred = plan.quietDeferred.length;
     result.skipped = plan.skipped.length;
 
-    if (jobs.length === 0) return result;
+    if (jobs.length === 0) {
+      /*
+       * RIEN À ENVOYER DOIT ÊTRE VISIBLE. Un report (quota, plage de silence) ou
+       * un refus n'est jamais silencieux : sans cette trace, « plus aucune push »
+       * ressemble à une panne alors que c'est une règle qui a parlé.
+       */
+      if (plan.deferred.length > 0) {
+        console.warn(
+          `[notifications] ${input.eventKey} différé pour ${plan.deferred.length} destinataire(s) : ${plan.deferred
+            .map((row) => row.reason)
+            .join(", ")}`,
+        );
+      }
+      return result;
+    }
 
     const rows = jobs.flatMap((job) => buildRows(job, input.eventKey, input.params ?? {}, now));
 

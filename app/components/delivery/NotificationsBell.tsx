@@ -1,46 +1,61 @@
 "use client";
 
 /**
- * IBXpress – Notifications : cloche avec compteur réel (§35).
+ * IBXpress – Cloche de l'en-tête : compteur RÉEL, et surtout RÉACTIF.
  *
- * Le compteur provient du serveur (aucune donnée inventée côté client) et la
- * page /notifications affiche le détail + le consentement par canal.
+ * Ce qui a changé (vécu : « le compteur reste à 1 pendant 3 minutes ») :
+ *   1. la source est l'endpoint LÉGER de la cloche (`limit=1` → compteur exact,
+ *      une seule ligne) au lieu de `/api/notifications` (qui matérialisait les
+ *      notifications de livraison à chaque appel) ;
+ *   2. le sondage passe de 120 s à 30 s, et s'arrête quand l'onglet est masqué ;
+ *   3. rafraîchissement IMMÉDIAT au retour sur l'onglet et dès que la page
+ *      /notifications signale une lecture ou une suppression (bus d'événements).
  *
- * CONSOMMATION MAÎTRISÉE (chantier « requêtes DB »)
- *   La cloche est présente sur TOUTES les pages : c'est donc le plus gros
- *   générateur de requêtes passives de la plateforme. Elle utilise le sondage
- *   sobre (`startPolling`) :
- *     * aucune requête quand l'onglet est masqué ;
- *     * rattrapage immédiat au retour sur l'onglet ;
- *     * 120 s au lieu de 60 s entre deux appels (une pastille n'a pas besoin
- *       d'être à la seconde) ;
- *     * ralentissement automatique si la route échoue.
+ * Aucune valeur inventée : le compteur vient toujours du serveur.
  */
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { startPolling } from "../../lib/client/polling";
 import { deliveryApiFetch } from "../../lib/delivery/clientApi";
-import type { NotificationsResponse } from "../../lib/delivery/apiTypes";
+import { subscribeBellChanged } from "../../lib/notifications/bellBus";
 
-/** Cadence de la pastille : volontairement lente (elle n'est pas urgente). */
-const NOTIFICATIONS_POLL_INTERVAL_MS = 120_000;
+/** Cadence de fond : une pastille peut attendre 30 s, jamais 3 minutes. */
+const NOTIFICATIONS_POLL_INTERVAL_MS = 30_000;
+
+/** Réponse de `GET /api/notifications/cloche?limit=1`. */
+interface ClocheCount {
+  unread: number;
+}
 
 export default function NotificationsBell() {
   const [unread, setUnread] = useState(0);
 
-  useEffect(() => {
-    const handle = startPolling(
-      async () => {
-        const result = await deliveryApiFetch<NotificationsResponse>("/api/notifications");
-        if (result.ok) setUnread(result.data.unread);
-      },
-      { intervalMs: NOTIFICATIONS_POLL_INTERVAL_MS },
-    );
-
-    return () => handle.stop();
+  const refresh = useCallback(async (): Promise<void> => {
+    const result = await deliveryApiFetch<ClocheCount>("/api/notifications/cloche?limit=1");
+    if (result.ok && result.data) setUnread(Number(result.data.unread ?? 0));
   }, []);
+
+  useEffect(() => {
+    const handle = startPolling(refresh, { intervalMs: NOTIFICATIONS_POLL_INTERVAL_MS });
+    const unsubscribe = subscribeBellChanged(() => void refresh());
+
+    /* Retour sur l'onglet : on rattrape tout de suite, sans attendre le cycle. */
+    const onVisibility = (): void => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    /* Premier affichage : compteur juste dès l'ouverture. */
+    void refresh();
+
+    return () => {
+      handle.stop();
+      unsubscribe();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [refresh]);
 
   return (
     <Link

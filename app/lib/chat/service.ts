@@ -767,6 +767,25 @@ export async function markConversationRead(
     .eq("id", conversationId);
 
   if (error) throw new HttpError(500, `Mise à jour de lecture impossible : ${error.message}`);
+
+  /*
+   * LA CLOCHE DOIT SUIVRE — bug vécu : « le compteur reste à 1 même après avoir
+   * lu la conversation ». L'état de lecture du FIL était mis à jour, mais la
+   * ligne de notification restait `read_at = null` pour toujours.
+   */
+  const { error: bellError } = await supabase
+    .from("notifications")
+    .update({ read_at: readAt })
+    .eq("user_id", userId)
+    .eq("channel", "in_app")
+    .is("read_at", null)
+    .contains("payload", { conversationId });
+
+  if (bellError) {
+    /* Jamais bloquant : le fil est lu, la cloche se corrigera au prochain envoi. */
+    console.warn(`[chat] cloche non mise à jour pour ${conversationId} : ${bellError.message}`);
+  }
+
   return { readAt };
 }
 

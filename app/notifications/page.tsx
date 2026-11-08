@@ -22,6 +22,7 @@ import MainLayout from "../components/layout/MainLayout";
 import { deliveryApiFetch, formatApiDetails } from "../lib/delivery/clientApi";
 import type { ChannelPreferencePayload } from "../lib/delivery/apiTypes";
 import { supabase } from "../lib/supabaseClient";
+import { notifyBellChanged } from "../lib/notifications/bellBus";
 import {
   clocheChanged,
   describeClocheCacheAge,
@@ -76,6 +77,8 @@ export default function NotificationsPage() {
     setPage((current) => (clocheChanged(current, next) ? next : current));
     writeClocheCache(owner, next);
     setCacheAge(describeClocheCacheAge(Date.now()));
+    /* La pastille de l'en-tête se met à jour TOUT DE SUITE (sans attendre 30 s). */
+    notifyBellChanged();
   }, []);
 
   /** Premier écran : cache immédiat, puis vérification silencieuse. */

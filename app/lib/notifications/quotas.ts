@@ -28,7 +28,14 @@ export const QUOTA_POLICY: Record<NotificationCategory, QuotaPolicy> = {
   commerce: { perHour: 20, perDay: 60, minGapMinutes: 0 },
   delivery: { perHour: 20, perDay: 60, minGapMinutes: 0 },
   account_kyc: { perHour: 5, perDay: 10, minGapMinutes: 0 },
-  communication: { perHour: 10, perDay: 40, minGapMinutes: 0 },
+  /*
+   * CHAT : conversation engagée par deux personnes, jamais du démarchage.
+   * Un plafond trop bas coupait la conversation en pleine discussion : au 11ᵉ
+   * message de l'heure, l'alerte était DIFFÉRÉE (donc silencieuse) alors que la
+   * personne attendait une réponse. 30/h et 100/jour restent une protection
+   * anti-rafale tout en laissant une vraie conversation vivante.
+   */
+  communication: { perHour: 30, perDay: 100, minGapMinutes: 0 },
   support: { perHour: 10, perDay: 30, minGapMinutes: 0 },
   followed_sellers: { perHour: 4, perDay: 3, minGapMinutes: 120 },
   product_alerts: { perHour: 4, perDay: 3, minGapMinutes: 120 },
