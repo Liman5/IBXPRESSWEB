@@ -223,6 +223,10 @@ Règles :
 - **transactionnel** : push modifiable, **cloche toujours active** ;
 - **marketing** : tout modifiable, plus un interrupteur global « Ne pas déranger ».
 
+« Ne pas déranger » est **implémenté** (P8, `app/lib/notifications/quietHours.ts`) : plage horaire
+par utilisateur (21 h – 8 h par défaut, heure locale de l'appareil). Pendant la plage, la **push
+attend**, la **cloche conserve tout**, et les événements **critiques** passent toujours.
+
 Valeurs par défaut proposées : push **ON** pour `commerce`, `delivery`, `payment`,
 `security`, `communication` ; push **OFF** pour `recommendations` ; le reste **ON** avec
 quotas.
@@ -523,6 +527,7 @@ Aucune phase ne casse les notifications de livraison existantes.
 | **P5 — Admin** | section « Notifications » : matrice, quotas, conservation, journal ; **critiques en lecture seule** | Web | moyen |
 | **P6 — Mobile** | canaux Android (3), deep links, préférences par catégorie | **OTA** (runtime 1.3.0) | bas |
 | **P7 — Nettoyage** | tâche planifiée `notifications_purge_expired(5000)`, métriques | Serveur (cron) | bas |
+| **P8 — Ne pas déranger** | plage de silence par utilisateur (21 h → 8 h par défaut), migration 101, réglage dans le profil ; le critique n'y échappe pas et la cloche garde tout | Web + mobile | bas |
 
 Dépendances externes :
 
@@ -659,15 +664,31 @@ Migration `100_chat_archive.sql` (`archived_at` + `chat_archive_inactive`).
 et `app/api/cron/notifications-purge/route.ts` : purge par lots, archivage des conversations,
 purge de l''outbox. Protege par `CRON_SECRET` (503 si absent).
 
+### P8 - Ne pas deranger (plage de silence)
+
+| Fichier | Role |
+|---|---|
+| `app/lib/notifications/quietHours.ts` | CERVEAU PUR : plage horaire locale (21 h -> 8 h par defaut), traversee de minuit, reprise de la push, validation du reglage |
+| `app/lib/notifications/preferences.ts` | lecture/ecriture de `notification_quiet_hours` (repli sur la plage par defaut si la migration 101 manque) |
+| `app/lib/notifications/dispatchPlan.ts` | applique la plage AVANT les quotas : la push attend, la cloche reste, `quietDeferred` journalise la reprise |
+| `app/lib/notifications/service.ts` | charge les plages des destinataires en une requete et expose `quietDeferred` |
+| `POST /api/notifications/preferences` | `{ quietHours: { enabled, startHour, endHour, offsetMinutes } }` (400 si heures invalides) |
+| `NotificationPreferencesPanel.jsx` | bloc « Ne pas deranger » dans le profil (interrupteur + heures, heure de l'appareil) |
+
+Invariants verifies par les tests : le CRITIQUE (`payment.*`, `security.*`) **n'est jamais**
+mis en silence ; la cloche n'est **jamais** retiree ; une notification sans canal restant est
+**reportee** (jamais jetee).
+
 ### Migrations a executer
 
 1. `prisma/sql/99_notifications_engine.sql`
 2. `prisma/sql/100_chat_archive.sql`
+3. `prisma/sql/101_notification_quiet_hours.sql`
 
-Les deux sont idempotentes. Sans elles, le systeme fonctionne avec les colonnes historiques
+Les trois sont idempotentes. Sans elles, le systeme fonctionne avec les colonnes historiques
 (repli explicite dans `service.ts` et `cloche.ts`).
 
 ### Tests
 
 `tests/notifications/notifications.test.ts` (21) + `tests/notifications/notificationsEngine.test.ts` (11)
-= **32 tests** des modules purs. Total projet : **172 tests**.
+= **46 tests** des modules purs au total (dont 11 pour la plage de silence « Ne pas déranger »).

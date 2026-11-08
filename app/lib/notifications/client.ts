@@ -108,9 +108,25 @@ export interface UserNotificationPreference {
   emailEnabled: boolean;
 }
 
+/** Plage de silence « Ne pas déranger » (P8). */
+export interface QuietHoursView {
+  enabled: boolean;
+  startHour: number;
+  endHour: number;
+  offsetMinutes: number;
+  /** Libellé prêt à afficher (« Silence de 21 h à 8 h »). */
+  label: string;
+}
+
 /** Mes préférences par catégorie (celles que je peux désactiver). */
 export function loadNotificationPreferences(): Promise<
-  ApiResult<{ categories: UserNotificationPreference[]; available: boolean; message?: string }>
+  ApiResult<{
+    categories: UserNotificationPreference[];
+    available: boolean;
+    quietHours?: QuietHoursView;
+    quietHoursAvailable?: boolean;
+    message?: string;
+  }>
 > {
   return call("/api/notifications/preferences", { method: "GET" });
 }
@@ -123,3 +139,17 @@ export function saveNotificationPreference(input: {
 }): Promise<ApiResult<{ saved: boolean; categories: UserNotificationPreference[] }>> {
   return call("/api/notifications/preferences", { method: "POST", body: input });
 }
+
+/** Enregistre la plage de silence (400 si les heures sont invalides). */
+export function saveQuietHours(input: {
+  enabled: boolean;
+  startHour: number;
+  endHour: number;
+  offsetMinutes: number;
+}): Promise<ApiResult<{ saved: boolean; quietHours: QuietHoursView }>> {
+  return call("/api/notifications/preferences", {
+    method: "POST",
+    body: { quietHours: input },
+  });
+}
+

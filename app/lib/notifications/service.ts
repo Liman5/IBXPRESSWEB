@@ -18,6 +18,8 @@ import { dispatchChannel } from "../delivery/channels";
 import { NOTIFICATION_CHANNELS } from "../delivery/notificationPolicy";
 import { findNotificationEvent, type NotificationAudience } from "./catalog";
 import { planNotifications, type PlanResult, type RecipientInput } from "./dispatchPlan";
+import { loadQuietHoursSettings } from "./preferences";
+import { DEFAULT_QUIET_HOURS } from "./quietHours";
 import type { NotificationRuleOverride } from "./rules";
 
 type ServiceClient = SupabaseClient;
@@ -43,6 +45,8 @@ export interface NotifyEventResult {
   pushSent: number;
   pushFailed: number;
   deferred: number;
+  /** Push retenues par une plage de silence (cloche conservée). */
+  quietDeferred: number;
   skipped: number;
   /** Renseigné si la base a refusé l'écriture (jamais silencieux). */
   error?: string;
@@ -212,6 +216,7 @@ export async function notifyEvent(
     pushSent: 0,
     pushFailed: 0,
     deferred: 0,
+    quietDeferred: 0,
     skipped: 0,
   };
 
@@ -224,10 +229,11 @@ export async function notifyEvent(
     if (input.recipients.length === 0) return result;
 
     const userIds = [...new Set(input.recipients.map((item) => item.userId))];
-    const [overrides, preferences, quotas] = await Promise.all([
+    const [overrides, preferences, quotas, quietHours] = await Promise.all([
       loadRuleOverrides(supabase, input.eventKey),
       loadCategoryPreferences(supabase, userIds, spec.category),
       loadQuotaStates(supabase, userIds, now),
+      loadQuietHoursSettings(supabase, userIds),
     ]);
 
     const recipients: Array<NotifyRecipient & { muted?: boolean }> = input.recipients
@@ -240,6 +246,8 @@ export async function notifyEvent(
           ...item,
           muted,
           quota: quotas.get(item.userId) ?? { countLastHour: 0, countLastDay: 0 },
+          /* Plage de silence : par défaut 21 h – 8 h (le critique y échappe). */
+          quietHours: quietHours.get(item.userId) ?? DEFAULT_QUIET_HOURS,
           preferences: row
             ? { in_app: row.in_app_enabled, push: row.push_enabled, email: row.email_enabled }
             : null,
@@ -259,6 +267,7 @@ export async function notifyEvent(
 
     result.planned = plan.jobs.length;
     result.deferred = plan.deferred.length;
+    result.quietDeferred = plan.quietDeferred.length;
     result.skipped = plan.skipped.length;
 
     if (plan.jobs.length === 0) return result;

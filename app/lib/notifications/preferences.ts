@@ -13,6 +13,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { NotificationCategory } from "./catalog";
+import {
+  DEFAULT_QUIET_HOURS,
+  normalizeHour,
+  normalizeOffset,
+  parseQuietHoursSettings,
+  type QuietHoursSettings,
+} from "./quietHours";
 
 type ServiceClient = SupabaseClient;
 
@@ -148,3 +155,98 @@ export async function loadNotificationPreferences(
     available: !error,
   };
 }
+
+/* ────────────────── « Ne pas déranger » (plage de silence, P8) ───────────── */
+
+interface StoredQuietHours {
+  enabled: boolean;
+  start_hour: number;
+  end_hour: number;
+  offset_minutes: number;
+}
+
+/** Convertit une ligne en base (ou son absence) en réglage utilisable. */
+export function toQuietHoursSettings(row: StoredQuietHours | null | undefined): QuietHoursSettings {
+  if (!row) return { ...DEFAULT_QUIET_HOURS };
+  return {
+    enabled: row.enabled !== false,
+    startHour: normalizeHour(row.start_hour, DEFAULT_QUIET_HOURS.startHour),
+    endHour: normalizeHour(row.end_hour, DEFAULT_QUIET_HOURS.endHour),
+    offsetMinutes: normalizeOffset(row.offset_minutes),
+  };
+}
+
+/**
+ * Réglages « Ne pas déranger » des destinataires (une seule requête).
+ * Tolérant : si la migration 101 n'est pas passée, la plage par défaut
+ * (21 h – 8 h) s'applique et aucun push de nuit n'est envoyé.
+ */
+export async function loadQuietHoursSettings(
+  supabase: ServiceClient,
+  userIds: readonly string[],
+): Promise<Map<string, QuietHoursSettings>> {
+  const map = new Map<string, QuietHoursSettings>();
+  if (userIds.length === 0) return map;
+
+  const { data, error } = await supabase
+    .from("notification_quiet_hours")
+    .select("user_id, enabled, start_hour, end_hour, offset_minutes")
+    .in("user_id", userIds as string[]);
+
+  if (error) return map; // table absente : repli sur la plage par défaut
+
+  for (const row of (data ?? []) as Array<StoredQuietHours & { user_id: string }>) {
+    map.set(String(row.user_id), toQuietHoursSettings(row));
+  }
+  return map;
+}
+
+/** Comptes utilisateurs pour lesquels la plage a été explicitement enregistrée. */
+export async function loadQuietHoursSettingsForUser(
+  supabase: ServiceClient,
+  userId: string,
+): Promise<{ settings: QuietHoursSettings; available: boolean }> {
+  const { data, error } = await supabase
+    .from("notification_quiet_hours")
+    .select("enabled, start_hour, end_hour, offset_minutes")
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  return {
+    settings: toQuietHoursSettings((data ?? null) as StoredQuietHours | null),
+    available: !error,
+  };
+}
+
+/** Enregistre la plage de silence (refus explicite si le réglage est invalide). */
+export async function saveQuietHoursSettings(
+  supabase: ServiceClient,
+  input: { userId: string; settings: unknown },
+): Promise<{ saved: boolean; settings: QuietHoursSettings; reason?: string }> {
+  const parsed = parseQuietHoursSettings(input.settings);
+  if (!parsed.ok) {
+    return { saved: false, settings: parsed.value, reason: parsed.reason };
+  }
+
+  const { error } = await supabase.from("notification_quiet_hours").upsert(
+    {
+      user_id: input.userId,
+      enabled: parsed.value.enabled,
+      start_hour: parsed.value.startHour,
+      end_hour: parsed.value.endHour,
+      offset_minutes: parsed.value.offsetMinutes,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "user_id" },
+  );
+
+  if (error) {
+    return {
+      saved: false,
+      settings: parsed.value,
+      reason: "Enregistrement impossible pour le moment.",
+    };
+  }
+  return { saved: true, settings: parsed.value };
+}
+

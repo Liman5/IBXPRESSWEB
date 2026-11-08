@@ -8,14 +8,16 @@
  * Ordre des décisions (jamais contournable) :
  *   1. règle (catalogue + surcharge admin) ; 2. activation ;
  *   3. préférences utilisateur (les canaux critiques sont forcés) ;
- *   4. quotas anti-spam (critique jamais limité) ;
- *   5. regroupement (≥ 3 occurrences) ; 6. rendu + expiration.
+ *   4. « ne pas déranger » (plage horaire : la push attend, la cloche reste) ;
+ *   5. quotas anti-spam (critique jamais limité) ;
+ *   6. regroupement (≥ 3 occurrences) ; 7. rendu + expiration.
  */
 
 import type { NotificationAudience, NotificationChannel } from "./catalog";
 import { applyUserChannelPreferences, isChannelSupported } from "./guards";
 import { buildGroupedCopy, shouldGroup } from "./grouping";
 import { evaluateQuota, type QuotaState } from "./quotas";
+import { applyQuietHours, type QuietHoursSettings } from "./quietHours";
 import { renderNotification } from "./render";
 import { resolveNotificationRule, type NotificationRuleOverride } from "./rules";
 import { computeExpireAt } from "./expiry";
@@ -28,7 +30,10 @@ export interface RecipientInput {
   quota?: QuotaState;
   /** Préférences par catégorie (null = valeurs par défaut). */
   preferences?: { in_app?: boolean; push?: boolean; email?: boolean } | null;
+  /** Plage de silence de l'utilisateur (null = aucune). */
+  quietHours?: QuietHoursSettings | null;
 }
+
 
 export interface PlanInput {
   eventKey: string;
@@ -60,7 +65,9 @@ export interface PlannedJob {
 
 export interface PlanResult {
   jobs: PlannedJob[];
-  deferred: Array<{ userId: string; reason: "hour" | "day" | "gap" }>;
+  deferred: Array<{ userId: string; reason: "hour" | "day" | "gap" | "quiet" }>;
+  /** Push reportées à la fin d'une plage de silence (la cloche est conservée). */
+  quietDeferred: Array<{ userId: string; resumeAt: string | null }>;
   skipped: Array<{ userId: string; reason: string }>;
 }
 
@@ -73,7 +80,7 @@ export function planNotifications(input: PlanInput): PlanResult {
   const grouped = shouldGroup(occurrences);
   const overrides = input.ruleOverrides ?? [];
 
-  const result: PlanResult = { jobs: [], deferred: [], skipped: [] };
+  const result: PlanResult = { jobs: [], deferred: [], quietDeferred: [], skipped: [] };
 
   for (const recipient of input.recipients) {
     const override = overrides.find((row) => row.eventKey === input.eventKey) ?? null;
@@ -89,16 +96,36 @@ export function planNotifications(input: PlanInput): PlanResult {
     }
 
     const allowed = rule.channels.filter((channel) => isChannelSupported(channel));
-    const channels = applyUserChannelPreferences(
+    const preferred = applyUserChannelPreferences(
       rule.level,
       allowed,
       recipient.preferences ?? {},
     );
 
-    if (channels.length === 0) {
+    if (preferred.length === 0) {
       result.skipped.push({ userId: recipient.userId, reason: "no_channel" });
       continue;
     }
+
+    /* « Ne pas déranger » : la push attend la fin de la plage, la cloche reste. */
+    const quiet = applyQuietHours({
+      channels: preferred,
+      level: rule.level,
+      settings: recipient.quietHours ?? null,
+      now,
+    });
+
+    if (quiet.pushDeferred) {
+      result.quietDeferred.push({ userId: recipient.userId, resumeAt: quiet.resumeAt });
+    }
+
+    if (quiet.channels.length === 0) {
+      /* Rien d'envoyable maintenant : reporté (jamais silencieusement jeté). */
+      result.deferred.push({ userId: recipient.userId, reason: "quiet" });
+      continue;
+    }
+
+    const channels = quiet.channels;
 
     const quota = evaluateQuota({
       category: rule.category,
