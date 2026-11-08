@@ -42,7 +42,7 @@ async function headers(): Promise<Record<string, string> | null> {
 
 async function call<T>(
   path: string,
-  init: { method: "GET" | "PATCH"; body?: unknown },
+  init: { method: "GET" | "POST" | "PATCH"; body?: unknown },
 ): Promise<ApiResult<T>> {
   const authHeaders = await headers();
   if (!authHeaders) {
@@ -94,4 +94,32 @@ export function updateAdminNotificationRule(input: {
   isEnabled?: boolean;
 }): Promise<ApiResult<{ rule: AdminNotificationRule }>> {
   return call("/api/admin/notifications/rules", { method: "PATCH", body: input });
+}
+
+/* ─────────────── Préférences de l'utilisateur (profil, P3) ─────────────── */
+
+export interface UserNotificationPreference {
+  category: string;
+  label: string;
+  description: string;
+  locked: boolean;
+  inAppEnabled: boolean;
+  pushEnabled: boolean;
+  emailEnabled: boolean;
+}
+
+/** Mes préférences par catégorie (celles que je peux désactiver). */
+export function loadNotificationPreferences(): Promise<
+  ApiResult<{ categories: UserNotificationPreference[]; available: boolean; message?: string }>
+> {
+  return call("/api/notifications/preferences", { method: "GET" });
+}
+
+/** Enregistre un choix (409 si la catégorie est protégée). */
+export function saveNotificationPreference(input: {
+  category: string;
+  channel: "in_app" | "push" | "email";
+  enabled: boolean;
+}): Promise<ApiResult<{ saved: boolean; categories: UserNotificationPreference[] }>> {
+  return call("/api/notifications/preferences", { method: "POST", body: input });
 }

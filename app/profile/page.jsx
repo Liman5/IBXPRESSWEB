@@ -9,6 +9,7 @@ import { getAccessToken } from "../lib/delivery/clientApi";
 import { supabase } from "../lib/supabaseClient";
 import { accountTypeLabel } from "../lib/accountType";
 import SearchSelect from "../components/delivery/SearchSelect";
+import NotificationPreferencesPanel from "../components/notifications/NotificationPreferencesPanel";
 import { CURRENCY_OPTIONS } from "../lib/currency";
 import { useDisplayCurrency } from "../lib/useDisplayCurrency";
 import { useMarketplaceCatalog } from "../lib/products/useMarketplaceCatalog";
@@ -576,6 +577,11 @@ export default function ProfilePage() {
                   />
                   <div className="w-11 h-6 bg-gray-200 peer-checked:bg-orange-500 rounded-full transition-colors peer-checked:after:translate-x-5 after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:w-5 after:h-5 after:transition-transform" />
                 </label>
+              </div>
+
+              {/* NOTIFICATIONS : catégories réglables par l'utilisateur (P3). */}
+              <div className="p-4 rounded-xl bg-gray-50">
+                <NotificationPreferencesPanel />
               </div>
 
               <div className="flex items-center justify-between p-4 rounded-xl bg-gray-50">
