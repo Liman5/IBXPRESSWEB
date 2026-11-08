@@ -34,7 +34,7 @@ function base(overrides: Partial<Parameters<typeof decideChatAlert>[0]> = {}) {
 }
 
 test("messages 1 à 7 : PUSH IMMÉDIATE, jamais de consolidation", () => {
-  for (let count = 1; count < BURST_THRESHOLD; count += 1) {
+  for (let count = 1; count <= 7; count += 1) {
     const decision = decideChatAlert(base({ recentFromSender: count, unreadForRecipient: count }));
     assert.equal(decision.action, "send", `message ${count} doit envoyer une push`);
     assert.equal(decision.reason, "normal");
@@ -42,14 +42,22 @@ test("messages 1 à 7 : PUSH IMMÉDIATE, jamais de consolidation", () => {
   }
 });
 
-test("8e message en moins de 60 s : début de rafale, aucune push", () => {
+test("jusqu'au seuil de FLOOD (20) : chaque message pousse encore", () => {
+  const decision = decideChatAlert(
+    base({ recentFromSender: BURST_THRESHOLD - 1, unreadForRecipient: BURST_THRESHOLD - 1 }),
+  );
+
+  assert.equal(decision.action, "send");
+});
+
+test("au seuil de FLOOD : début de rafale, aucune push", () => {
   const decision = decideChatAlert(
     base({ recentFromSender: BURST_THRESHOLD, unreadForRecipient: BURST_THRESHOLD }),
   );
 
   assert.equal(decision.action, "consolidate");
   assert.equal(decision.reason, "burst");
-  assert.equal(decision.groupCount, 8);
+  assert.equal(decision.groupCount, BURST_THRESHOLD);
 });
 
 test("rafale en cours : consolidation, compteur = non-lus RÉELS (pas un incrément)", () => {
@@ -74,7 +82,7 @@ test("rafale terminée (calme écoulé) : une seule push de rattrapage", () => {
 test("destinataire dans le fil : aucun envoi, quelle que soit la vélocité", () => {
   const decision = decideChatAlert(
     base({
-      lastReadAt: new Date(NOW.getTime() - 30_000).toISOString(),
+      lastReadAt: new Date(NOW.getTime() - 10_000).toISOString(),
       recentFromSender: 20,
       unreadForRecipient: 20,
       digestPending: true,

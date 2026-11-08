@@ -16,8 +16,19 @@
  * l'appelant — aucun minuteur, aucune mémoire de processus.
  */
 
-/** Messages du même expéditeur dans la fenêtre au-delà desquels on consolide. */
-export const BURST_THRESHOLD = 8;
+/**
+ * Seuil de FLOOD (et non « rythme de conversation »).
+ *
+ * Exigence produit réaffirmée : un message de chat doit TOUJOURS produire une
+ * alerte. La consolidation ne doit exister que pour un comportement
+ * mécanique (script, robot, inondation). 20 messages en 60 s depuis le MÊME
+ * expéditeur = 1 toutes les 3 s en continu : impossible pour un humain qui
+ * écrit, évident pour un automate.
+ *
+ * (Historique : un seuil à 8 coupait des conversations normales — comportement
+ * refusé par le propriétaire du produit.)
+ */
+export const BURST_THRESHOLD = 20;
 
 /** Fenêtre d'observation de la vélocité. */
 export const BURST_WINDOW_MS = 60_000;
@@ -25,8 +36,14 @@ export const BURST_WINDOW_MS = 60_000;
 /** Calme nécessaire pour considérer la rafale terminée. */
 export const BURST_CALM_MS = 60_000;
 
-/** Destinataire considéré présent dans le fil (a lu il y a moins de 2 min). */
-export const ACTIVE_READ_MS = 120_000;
+/**
+ * Destinataire considéré présent dans le fil.
+ *
+ * Réduit à 30 s (au lieu de 2 min) : être passé dans le chat il y a une minute ne
+ * signifie pas être en train de lire. Seul un message envoyé pendant que la
+ * personne regarde vraiment le fil peut être silencieux.
+ */
+export const ACTIVE_READ_MS = 30_000;
 
 /** Durée de vie d'un digest en attente (au-delà : annulé, motif conservé). */
 export const DIGEST_TTL_MS = 30 * 60_000;

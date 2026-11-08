@@ -328,6 +328,11 @@ export async function notifyChatMessage(
       console.info(
         `[notifications] chat ${input.conversationId.slice(0, 8)}… : ${result.consolidated} consolidé(s), ${result.digestsQueued} digest(s) en file`,
       );
+    } else if (result.planned === 0) {
+      /* Aucune push : on dit POURQUOI (destinataire actif, rien de non lu, …). */
+      console.info(
+        `[notifications] chat ${input.conversationId.slice(0, 8)}… : aucune push (${result.skipped} destinataire(s) ignoré(s))`,
+      );
     }
   } catch (error) {
     logFailure(`message ${input.conversationId}`, error instanceof Error ? error.message : undefined);
