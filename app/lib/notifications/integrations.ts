@@ -10,9 +10,60 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { notifyEvent } from "./service";
+import { notifyEvent, notifyPushOnly } from "./service";
 
 type ServiceClient = SupabaseClient;
+
+/**
+ * Choisit les destinataires d'un message de chat (fonction PURE, testable).
+ *
+ * RÈGLES :
+ *   - l'expéditeur n'est JAMAIS notifié (il vient d'écrire) ;
+ *   - aucune personne notifiée deux fois (acheteur = vendeur possible) ;
+ *   - `sellerUserId` prime sur `sellerId` : `conversations.seller_id` désigne en
+ *     pratique `seller_profiles.id`, alors que `notifications.user_id` référence
+ *     `profiles.id`. Utiliser l'id brut provoque une erreur de clé étrangère et
+ *     AUCUNE notification n'est créée.
+ */
+export function pickChatRecipients(input: {
+  buyerId: string | null;
+  sellerId: string | null;
+  sellerUserId?: string | null;
+  senderId: string;
+}): string[] {
+  const candidates = [input.buyerId, input.sellerUserId ?? input.sellerId].filter(
+    (value): value is string => typeof value === "string" && value.length > 0,
+  );
+
+  const seen = new Set<string>();
+  const recipients: string[] = [];
+  for (const id of candidates) {
+    if (id === input.senderId) continue;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    recipients.push(id);
+  }
+  return recipients;
+}
+
+/** `seller_profiles.id` → identifiant UTILISATEUR propriétaire (ou null). */
+async function resolveSellerUserId(
+  supabase: ServiceClient,
+  sellerId: string,
+): Promise<string | null> {
+  try {
+    const { data } = await supabase
+      .from("seller_profiles")
+      .select("user_id")
+      .eq("id", sellerId)
+      .maybeSingle();
+
+    const userId = (data as { user_id?: string | null } | null)?.user_id ?? null;
+    return typeof userId === "string" && userId.length > 0 ? userId : null;
+  } catch {
+    return null;
+  }
+}
 
 function logFailure(context: string, error?: string): void {
   if (!error) return;
@@ -138,16 +189,32 @@ export async function notifyChatMessage(
     }
 
     const row = data as { buyer_id?: string | null; seller_id?: string | null; order_id?: string | null };
-    const candidates = [row.buyer_id, row.seller_id].filter(
-      (value): value is string => typeof value === "string" && value.length > 0,
-    );
+
+    /*
+     * `conversations.seller_id` désigne `seller_profiles.id` : on le convertit en
+     * identifiant UTILISATEUR avant d'écrire. Sans cette conversion, l'insertion
+     * échouait en clé étrangère (`notifications.user_id` → `profiles.id`) et
+     * AUCUNE notification n'était créée — cause réelle du « je n'ai rien reçu ».
+     */
+    const sellerUserId = row.seller_id ? await resolveSellerUserId(supabase, row.seller_id) : null;
+
     /* Le destinataire est l'AUTRE participant : l'expéditeur ne se notifie pas. */
-    const recipientIds = candidates.filter((id) => id !== input.senderId);
+    const recipientIds = pickChatRecipients({
+      buyerId: row.buyer_id ?? null,
+      sellerId: row.seller_id ?? null,
+      sellerUserId,
+      senderId: input.senderId,
+    });
     if (recipientIds.length === 0) return;
 
     const eventKey = row.order_id ? "chat.order_message" : "chat.message_received";
 
-    const result = await notifyEvent(supabase, {
+    /*
+     * ALERTE SEULEMENT : la cloche est écrite par `chat/notify.ts`, qui regroupe
+     * les messages d'un même fil dans UNE seule ligne. Passer par `notifyEvent`
+     * créerait une seconde ligne in_app pour le même message (doublon visible).
+     */
+    const result = await notifyPushOnly(supabase, {
       eventKey,
       recipients: recipientIds.map((userId) => ({
         userId,

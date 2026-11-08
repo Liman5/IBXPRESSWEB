@@ -16,7 +16,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { dispatchChannel } from "../delivery/channels";
 import { NOTIFICATION_CHANNELS } from "../delivery/notificationPolicy";
-import { findNotificationEvent, type NotificationAudience } from "./catalog";
+import { findNotificationEvent, type NotificationAudience, type NotificationChannel } from "./catalog";
+
 import { planNotifications, type PlanResult, type RecipientInput } from "./dispatchPlan";
 import { loadQuietHoursSettings } from "./preferences";
 import { DEFAULT_QUIET_HOURS } from "./quietHours";
@@ -37,6 +38,15 @@ export interface NotifyEventInput {
   params?: Record<string, unknown>;
   /** Nombre d'occurrences déjà survenues dans la fenêtre (regroupement). */
   occurrences?: number;
+  /**
+   * Canaux à planifier pour cet appel.
+   *
+   * POURQUOI : certains événements ont déjà un écrivain pour la cloche (le chat,
+   * qui regroupe ses messages dans UNE ligne). Sans ce filtre, l'appel créerait
+   * une seconde ligne in_app pour le même événement. `["push"]` = « alerte
+   * seulement, la cloche est gérée ailleurs ».
+   */
+  onlyChannels?: readonly NotificationChannel[];
 }
 
 export interface NotifyEventResult {
@@ -265,14 +275,27 @@ export async function notifyEvent(
       now,
     });
 
-    result.planned = plan.jobs.length;
+    /*
+     * Filtre de canaux (voir `onlyChannels`) : le chat garde SON écrivain pour la
+     * cloche, ce moteur n'ajoute alors que l'alerte.
+     */
+    const jobs = input.onlyChannels
+      ? plan.jobs
+          .map((job) => ({
+            ...job,
+            channels: job.channels.filter((channel) => input.onlyChannels!.includes(channel)),
+          }))
+          .filter((job) => job.channels.length > 0)
+      : plan.jobs;
+
+    result.planned = jobs.length;
     result.deferred = plan.deferred.length;
     result.quietDeferred = plan.quietDeferred.length;
     result.skipped = plan.skipped.length;
 
-    if (plan.jobs.length === 0) return result;
+    if (jobs.length === 0) return result;
 
-    const rows = plan.jobs.flatMap((job) => buildRows(job, input.eventKey, input.params ?? {}, now));
+    const rows = jobs.flatMap((job) => buildRows(job, input.eventKey, input.params ?? {}, now));
 
     const first = await supabase.from("notifications").insert(rows);
 
@@ -290,7 +313,7 @@ export async function notifyEvent(
     result.inserted = rows.length;
 
     /* Push : un seul appel par destinataire (tous ses jetons sont groupés). */
-    for (const job of plan.jobs) {
+    for (const job of jobs) {
       if (!job.channels.includes(NOTIFICATION_CHANNELS.PUSH)) continue;
 
       const outcome = await dispatchChannel(NOTIFICATION_CHANNELS.PUSH, {
@@ -361,6 +384,20 @@ async function markPushOutcome(
   } catch {
     /* Sans conséquence : la notification reste visible dans la cloche. */
   }
+}
+
+/**
+ * Envoie UNIQUEMENT l'alerte (canal push) d'un événement.
+ *
+ * Utilisé par le chat : la cloche y est écrite par `chat/notify.ts` (une seule
+ * ligne, regroupée). Ce moteur n'ajoute alors que la notification SYSTÈME, avec
+ * ses règles, préférences par catégorie, quotas et sa plage de silence.
+ */
+export async function notifyPushOnly(
+  supabase: ServiceClient,
+  input: Omit<NotifyEventInput, "onlyChannels">,
+): Promise<NotifyEventResult> {
+  return notifyEvent(supabase, { ...input, onlyChannels: ["push"] });
 }
 
 /** Raccourci pour un destinataire unique. */
