@@ -21,6 +21,35 @@ import { OUTBOX_MAX_ATTEMPTS } from "./outbox";
 type ServiceClient = SupabaseClient;
 
 /**
+ * Nom affichable de l'expéditeur (profil, sinon partie locale de l'e-mail).
+ * Le produit exige que la push dise QUI a écrit.
+ */
+async function resolveSenderName(
+  supabase: ServiceClient,
+  userId: string,
+): Promise<string | null> {
+  try {
+    const { data } = await supabase
+      .from("profiles")
+      .select("full_name, email")
+      .eq("id", userId)
+      .maybeSingle();
+
+    const row = (data ?? null) as { full_name?: string | null; email?: string | null } | null;
+
+    const full = typeof row?.full_name === "string" ? row.full_name.trim() : "";
+    if (full.length > 0) return full.slice(0, 60);
+
+    const email = typeof row?.email === "string" ? row.email.trim() : "";
+    if (email.includes("@")) return email.split("@")[0]!.slice(0, 40);
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Faits nécessaires à l'anti-rafale, mesurés sur les données RÉELLES.
  *
  * - `recentFromSender` : messages du même expéditeur dans la fenêtre (vélocité) ;
@@ -286,6 +315,9 @@ export async function notifyChatMessage(
     const eventKey = row.order_id ? "chat.order_message" : "chat.message_received";
     const now = new Date();
 
+    /* QUI a écrit : demandé explicitement — jamais « Nouveau message » anonyme. */
+    const senderName = input.senderName?.trim() || (await resolveSenderName(supabase, input.senderId));
+
     /* État de lecture par destinataire (l'anti-rafale en a besoin). */
     const readAtById = new Map<string, string | null>();
     if (row.buyer_id) readAtById.set(row.buyer_id, row.buyer_last_read_at ?? null);
@@ -317,7 +349,7 @@ export async function notifyChatMessage(
       recipients,
       chatConversationId: input.conversationId,
       params: {
-        sellerName: input.senderName ?? null,
+        sellerName: senderName,
         /* Texte du message (aperçu borné) : demandé explicitement par le produit. */
         preview: input.preview ?? null,
         deepLink: `/messages/${input.conversationId}`,
