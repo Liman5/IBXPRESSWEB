@@ -19,6 +19,7 @@ import { NOTIFICATION_CHANNELS } from "../delivery/notificationPolicy";
 import { findNotificationEvent, type NotificationAudience, type NotificationChannel } from "./catalog";
 
 import { planNotifications, type PlanResult, type RecipientInput } from "./dispatchPlan";
+import { buildGroupedCopy } from "./grouping";
 import { loadQuietHoursSettings } from "./preferences";
 import { DEFAULT_QUIET_HOURS } from "./quietHours";
 import { digestExpireAt, digestNextAttemptAt } from "./burst";
@@ -274,6 +275,43 @@ async function enqueueChatDigests(
     if (drained.sent > 0 || drained.cancelled > 0 || drained.deferred > 0) {
       console.info(
         `[notifications] digest ${conversationId.slice(0, 8)}… : ${drained.sent} envoyé(s), ${drained.cancelled} annulé(s), ${drained.deferred} reporté(s)`,
+      );
+    }
+
+    /*
+     * FILET DE SÉCURITÉ — « aucune notification importante perdue » :
+     * si aucune ligne n'a pu être réclamée (digest bloqué, épuisé ou absent), on
+     * envoie l'alerte MAINTENANT plutôt que de rester muet. Une rafale ne doit
+     * jamais se traduire par un silence.
+     */
+    const handled = drained.sent + drained.cancelled + drained.deferred + drained.retried;
+    if (handled === 0) {
+      let pushed = 0;
+
+      for (const entry of consolidated) {
+        if (entry.action !== "digest") continue;
+
+        const copy = buildGroupedCopy(input.eventKey, entry.groupCount);
+        const title = senderName ? `${copy.title} — ${senderName}` : copy.title;
+
+        const outcome = await dispatchChannel(NOTIFICATION_CHANNELS.PUSH, {
+          to: entry.userId,
+          title,
+          body: copy.body,
+          metadata: {
+            eventKey: input.eventKey,
+            deepLink: `/messages/${conversationId}`,
+            category: "communication",
+            decision: "burst_digest_fallback",
+            groupCount: entry.groupCount,
+          },
+        });
+
+        if (outcome.status === "sent") pushed += 1;
+      }
+
+      console.warn(
+        `[notifications] chat ${conversationId.slice(0, 8)}… : digest non réclamable → ${pushed} push directe(s) de secours`,
       );
     }
   }

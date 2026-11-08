@@ -11,7 +11,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { notifyEvent, notifyPushOnly } from "./service";
-import { BURST_WINDOW_MS, type ChatAlertInput } from "./burst";
+import {
+  BURST_WINDOW_MS,
+  DIGEST_TTL_MS,
+  type ChatAlertInput,
+} from "./burst";
+import { OUTBOX_MAX_ATTEMPTS } from "./outbox";
 
 type ServiceClient = SupabaseClient;
 
@@ -56,6 +61,10 @@ async function loadChatAlertFacts(
     .eq("user_id", input.recipientId)
     .eq("channel", "push")
     .in("status", ["pending", "failed"])
+    /* Seuls les digests ENCORE RÉCLAMABLES comptent : une ligne épuisée (3
+       tentatives) ou trop ancienne ne doit pas bloquer les push suivantes. */
+    .lt("attempts", OUTBOX_MAX_ATTEMPTS)
+    .gte("created_at", new Date(input.now.getTime() - DIGEST_TTL_MS).toISOString())
     .contains("payload", { conversationId: input.conversationId })
     .order("created_at", { ascending: false })
     .limit(1);

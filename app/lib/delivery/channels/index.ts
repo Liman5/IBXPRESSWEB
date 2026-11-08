@@ -271,10 +271,15 @@ async function dispatchPush(payload: ChannelPayload): Promise<ChannelResult> {
 
     const tickets = result.data ?? [];
     let accepted = 0;
+    const ticketIds: string[] = [];
+
     for (let index = 0; index < tickets.length; index += 1) {
       const ticket = tickets[index];
       if (ticket?.status === "ok") {
         accepted += 1;
+        /* VRAI identifiant de ticket : indispensable pour `/push/getReceipts`
+           (savoir si Expo a réellement remis le message à FCM/APNs). */
+        if (typeof ticket.id === "string" && ticket.id.length > 0) ticketIds.push(ticket.id);
       } else if (ticket?.details?.error === "DeviceNotRegistered") {
         await deactivatePushToken(tokens[index]);
       }
@@ -284,7 +289,7 @@ async function dispatchPush(payload: ChannelPayload): Promise<ChannelResult> {
       return { status: "failed", reason: "Aucun appareil n'a accepté la notification." };
     }
 
-    return { status: "sent", providerReference: `expo:${accepted}` };
+    return { status: "sent", providerReference: ticketIds[0] ?? `expo:${accepted}` };
   } catch (error) {
     return {
       status: "failed",
