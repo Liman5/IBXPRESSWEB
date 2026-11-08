@@ -137,27 +137,17 @@ export function applyQuietHours(input: {
   settings: QuietHoursSettings | null | undefined;
   now?: Date;
 }): QuietHoursOutcome {
-  const unchanged: QuietHoursOutcome = {
-    channels: [...input.channels],
-    pushDeferred: false,
-    resumeAt: null,
-  };
+  /*
+   * RÈGLE DISSOUTE (décision du propriétaire, 2026-11) :
+   * il n'existe PLUS de plage de silence. Une conversation, une commande ou une
+   * alerte de sécurité doit alerter à toute heure. Conserver la fonction évite
+   * de casser les appelants, mais elle ne retire JAMAIS un canal.
+   */
+  void input.settings;
+  void input.now;
+  void input.level;
 
-  /* Critique : jamais de silence (paiement, sécurité). */
-  if (input.level === "critical") return unchanged;
-  /* Transactionnel et conversationnel : toujours alertés, même la nuit. */
-  if (input.level !== "marketing") return unchanged;
-  if (!input.channels.includes("push")) return unchanged;
-
-  const now = input.now ?? new Date();
-  if (!isQuietHours(now, input.settings)) return unchanged;
-
-  const resumeAt = quietHoursResumeAt(now, input.settings);
-  return {
-    channels: input.channels.filter((channel) => channel !== "push"),
-    pushDeferred: true,
-    resumeAt: resumeAt ? resumeAt.toISOString() : null,
-  };
+  return { channels: [...input.channels], pushDeferred: false, resumeAt: null };
 }
 
 /* ─────────────────────────── Validation (API) ────────────────────────────── */

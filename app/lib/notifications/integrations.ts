@@ -241,6 +241,8 @@ export async function notifyChatMessage(
     conversationId: string;
     senderId: string;
     senderName?: string | null;
+    /** Aperçu du message (tronqué à l'affichage) : c'est ce que voit l'utilisateur. */
+    preview?: string | null;
     hasOrder?: boolean;
   },
 ): Promise<void> {
@@ -316,6 +318,8 @@ export async function notifyChatMessage(
       chatConversationId: input.conversationId,
       params: {
         sellerName: input.senderName ?? null,
+        /* Texte du message (aperçu borné) : demandé explicitement par le produit. */
+        preview: input.preview ?? null,
         deepLink: `/messages/${input.conversationId}`,
         groupSuffix: input.conversationId,
       },

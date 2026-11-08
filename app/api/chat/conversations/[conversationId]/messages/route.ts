@@ -16,7 +16,7 @@
 import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../../../../lib/http";
 import { createServiceClient, requireUser } from "../../../../../lib/supabaseServer";
 import { listMessages, sendMessage } from "../../../../../lib/chat/service";
-import { validateMessageInput } from "../../../../../lib/chat/validation";
+import { validateMessageInput, buildMessagePreview } from "../../../../../lib/chat/validation";
 import { clampMessageLimit, encodeMessageCursor } from "../../../../../lib/chat/pagination";
 import { notifyChatMessage } from "../../../../../lib/notifications/integrations";
 
@@ -70,11 +70,13 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     const supabase = createServiceClient();
     const message = await sendMessage(supabase, conversationId, user.id, validation.value);
 
-    /* Notification du destinataire : jamais bloquante pour l'envoi du message. */
+    /* Notification du destinataire : jamais bloquante pour l'envoi du message.
+       L'aperçu est borné côté rendu (`safePreview`) : jamais le message entier. */
     void notifyChatMessage(supabase, {
       conversationId,
       senderId: user.id,
       senderName: null,
+      preview: buildMessagePreview(message),
     });
 
     return jsonOk({ message }, 201);

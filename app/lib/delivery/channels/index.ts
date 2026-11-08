@@ -155,10 +155,10 @@ async function dispatchWebhook(
  * « messages » (discret) et « marketing » (silencieux) devenaient alors inutiles,
  * et une promotion pouvait sonner comme une commande.
  */
-export function androidChannelForCategory(category: unknown): "default" | "messages" | "marketing" {
+export function androidChannelForCategory(category: unknown): "default_v2" | "messages_v2" | "marketing" {
   const key = typeof category === "string" ? category.trim().toLowerCase() : "";
 
-  if (key === "communication" || key === "support") return "messages";
+  if (key === "communication" || key === "support") return "messages_v2";
   if (
     key === "promotions" ||
     key === "recommendations" ||
@@ -168,14 +168,24 @@ export function androidChannelForCategory(category: unknown): "default" | "messa
   ) {
     return "marketing";
   }
-  return "default";
+  return "default_v2";
 }
 
-/** Priorité Expo : « high » réveille l'écran, « normal » reste discret. */
+/**
+ * Priorité Expo : `high` réveille l'écran et autorise la bannière (heads-up).
+ * Toutes les catégories « importantes » la reçoivent, chat compris.
+ */
 export function expoPriorityForCategory(category: unknown, level?: unknown): "default" | "high" {
   const key = typeof category === "string" ? category.trim().toLowerCase() : "";
   if (typeof level === "string" && level.toLowerCase() === "critical") return "high";
-  if (key === "payment" || key === "security" || key === "commerce" || key === "delivery") {
+  if (
+    key === "payment" ||
+    key === "security" ||
+    key === "commerce" ||
+    key === "delivery" ||
+    key === "communication" ||
+    key === "support"
+  ) {
     return "high";
   }
   return "default";

@@ -15,6 +15,7 @@ import {
   androidChannelForCategory,
   expoPriorityForCategory,
 } from "../../app/lib/delivery/channels";
+import { PREVIEW_MAX_CHARS, safePreview } from "../../app/lib/notifications/render";
 
 /**
  * CLOCHE (Phase 4) et PUSH (Phase 2) — fonctions PURES.
@@ -85,24 +86,35 @@ test("cloche : âge du cache lisible", () => {
 });
 
 test("push : le canal Android découle de la catégorie (jamais deviné au hasard)", () => {
-  assert.equal(androidChannelForCategory("communication"), "messages");
-  assert.equal(androidChannelForCategory("support"), "messages");
+  assert.equal(androidChannelForCategory("communication"), "messages_v2");
+  assert.equal(androidChannelForCategory("support"), "messages_v2");
   assert.equal(androidChannelForCategory("promotions"), "marketing");
   assert.equal(androidChannelForCategory("recommendations"), "marketing");
   assert.equal(androidChannelForCategory("product_alerts"), "marketing");
   assert.equal(androidChannelForCategory("followed_sellers"), "marketing");
-  assert.equal(androidChannelForCategory("commerce"), "default");
-  assert.equal(androidChannelForCategory("payment"), "default");
-  assert.equal(androidChannelForCategory("security"), "default");
-  assert.equal(androidChannelForCategory(null), "default", "valeur inconnue ⇒ canal sûr");
+  assert.equal(androidChannelForCategory("commerce"), "default_v2");
+  assert.equal(androidChannelForCategory("payment"), "default_v2");
+  assert.equal(androidChannelForCategory("security"), "default_v2");
+  assert.equal(androidChannelForCategory(null), "default_v2", "valeur inconnue ⇒ canal sûr");
 });
 
-test("push : priorité haute pour le transactionnel, normale sinon", () => {
+test("push : priorité haute pour l'important (bannière), normale pour le marketing", () => {
   assert.equal(expoPriorityForCategory("commerce"), "high");
   assert.equal(expoPriorityForCategory("delivery"), "high");
   assert.equal(expoPriorityForCategory("payment"), "high");
   assert.equal(expoPriorityForCategory("security", "critical"), "high");
+  assert.equal(expoPriorityForCategory("communication"), "high", "un message doit réveiller l'écran");
   assert.equal(expoPriorityForCategory("promotions"), "default");
-  assert.equal(expoPriorityForCategory("communication"), "default");
   assert.equal(expoPriorityForCategory(undefined), "default");
+});
+
+test("push : aperçu du message borné à une ligne, jamais le texte entier", () => {
+  assert.equal(safePreview("  Salut   le vendeur,\n\nvous avez du stock ?  "), "Salut le vendeur, vous avez du stock ?");
+  assert.equal(safePreview(null), "");
+  assert.equal(safePreview(undefined), "");
+
+  const long = "a".repeat(PREVIEW_MAX_CHARS + 50);
+  const out = safePreview(long);
+  assert.equal(out.length, PREVIEW_MAX_CHARS);
+  assert.ok(out.endsWith("…"), "un texte trop long est tronqué avec une ellipse");
 });

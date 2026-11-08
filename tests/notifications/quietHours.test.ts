@@ -76,44 +76,19 @@ test("silence : reprise de la push à la fin de la plage", () => {
   );
 });
 
-test("silence : le CRITIQUE n'est jamais mis en silence", () => {
-  const critical = applyQuietHours({
-    channels: ["in_app", "push"],
-    level: "critical",
-    settings: DEFAULT_QUIET_HOURS,
-    now: NIGHT,
-  });
-  assert.deepEqual(critical.channels, ["in_app", "push"]);
-  assert.equal(critical.pushDeferred, false);
+test("silence : RÈGLE DISSOUTE - aucun canal n'est retiré, à aucune heure", () => {
+  for (const level of ["critical", "transactional", "marketing"] as const) {
+    const outcome = applyQuietHours({
+      channels: ["in_app", "push"],
+      level,
+      settings: DEFAULT_QUIET_HOURS,
+      now: NIGHT,
+    });
 
-  const transactional = applyQuietHours({
-    channels: ["in_app", "push"],
-    level: "marketing",
-    settings: DEFAULT_QUIET_HOURS,
-    now: NIGHT,
-  });
-  assert.deepEqual(transactional.channels, ["in_app"], "la cloche reste, la push attend");
-  assert.equal(transactional.pushDeferred, true);
-  assert.equal(transactional.resumeAt, "2026-03-11T08:00:00.000Z");
-
-  /* Transactionnel (commandes, livraisons) et chat : JAMAIS mis en silence. */
-  const business = applyQuietHours({
-    channels: ["in_app", "push"],
-    level: "transactional",
-    settings: DEFAULT_QUIET_HOURS,
-    now: NIGHT,
-  });
-  assert.deepEqual(business.channels, ["in_app", "push"], "une commande la nuit doit alerter");
-  assert.equal(business.pushDeferred, false);
-
-  const daytime = applyQuietHours({
-    channels: ["in_app", "push"],
-    level: "marketing",
-    settings: DEFAULT_QUIET_HOURS,
-    now: NOON,
-  });
-  assert.deepEqual(daytime.channels, ["in_app", "push"]);
-  assert.equal(daytime.pushDeferred, false);
+    assert.deepEqual(outcome.channels, ["in_app", "push"], `niveau ${level} : rien n'est retiré`);
+    assert.equal(outcome.pushDeferred, false);
+    assert.equal(outcome.resumeAt, null);
+  }
 });
 
 test("silence : validation stricte du réglage envoyé par l'utilisateur", () => {
@@ -142,7 +117,7 @@ test("silence : lecture d'une ligne en base (ou de son absence)", () => {
   assert.equal(describeQuietHours({ ...DEFAULT_QUIET_HOURS, enabled: false }), "Aucune plage de silence");
 });
 
-test("plan : la nuit, une promo garde la cloche et attend (push reportée)", () => {
+test("plan : la nuit, une promo alerte aussi (plus aucune plage de silence)", () => {
   const plan = planNotifications({
     eventKey: "promo.started",
     recipients: [{ ...BUYER, quietHours: DEFAULT_QUIET_HOURS }],
@@ -150,10 +125,9 @@ test("plan : la nuit, une promo garde la cloche et attend (push reportée)", () 
   });
 
   assert.equal(plan.jobs.length, 1);
-  assert.deepEqual(plan.jobs[0].channels, ["in_app"]);
-  assert.equal(plan.quietDeferred.length, 1);
-  assert.equal(plan.quietDeferred[0].resumeAt, "2026-03-11T08:00:00.000Z");
-  assert.equal(plan.deferred.length, 0, "la cloche n'est pas différée");
+  assert.ok(plan.jobs[0].channels.includes("push"));
+  assert.equal(plan.quietDeferred.length, 0);
+  assert.equal(plan.deferred.length, 0);
 });
 
 test("plan : un message de chat ou une commande la nuit ALERTE quand même", () => {
@@ -188,17 +162,17 @@ test("plan : un paiement la nuit part quand même en push", () => {
 });
 
 
-test("plan : sans aucun canal restant, l'envoi est REPORTÉ (jamais perdu)", () => {
+test("plan : sans aucun canal accepté, l'envoi est ignoré (jamais silencieux)", () => {
   const plan = planNotifications({
     eventKey: "promo.started",
     recipients: [
-      { ...BUYER, quietHours: DEFAULT_QUIET_HOURS, preferences: { in_app: false, push: true } },
+      { ...BUYER, quietHours: DEFAULT_QUIET_HOURS, preferences: { in_app: false, push: false } },
     ],
     now: NIGHT,
   });
 
-  assert.equal(plan.jobs.length, 0, "pas de cloche : l'utilisateur l'a coupée");
-  assert.equal(plan.deferred[0]?.reason, "quiet");
+  assert.equal(plan.jobs.length, 0, "l'utilisateur a coupé cloche et push");
+  assert.equal(plan.skipped[0]?.reason, "no_channel");
 });
 
 test("plan : en journée, la plage de silence ne change rien", () => {

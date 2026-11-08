@@ -63,8 +63,8 @@ export const NOTIFICATION_TEMPLATES: Record<string, Template> = {
   "kyc.rejected": { title: "Vérification refusée", body: "Votre vérification n'a pas été acceptée. Vous pouvez soumettre de nouveaux documents." },
 
   /* Chat : JAMAIS le contenu du message */
-  "chat.message_received": { title: "{{sellerNameOrDefault}}", body: "Vous avez reçu un nouveau message." },
-  "chat.order_message": { title: "{{sellerNameOrDefault}}", body: "Vous avez reçu un nouveau message concernant une commande." },
+  "chat.message_received": { title: "{{sellerNameOrDefault}}", body: "{{previewOrDefault}}" },
+  "chat.order_message": { title: "{{sellerNameOrDefault}}", body: "{{previewOrDefault}}" },
   "support.reply": { title: "Réponse du support", body: "Le support IBXpress a répondu à votre demande." },
   "ticket.created": { title: "Demande enregistrée", body: "Votre demande a été enregistrée." },
   "ticket.updated": { title: "Demande mise à jour", body: "Le suivi de votre demande a été mis à jour." },
@@ -104,14 +104,31 @@ export function safeDeepLink(value: unknown): string | null {
   return /^\/[a-zA-Z0-9\-/_?=&.%[\]]*$/.test(link) ? link : null;
 }
 
+/** Longueur maximale de l'aperçu d'un message dans une notification. */
+export const PREVIEW_MAX_CHARS = 140;
+
+/**
+ * Aperçu SÛR d'un message : une seule ligne, espaces compactés, longueur bornée.
+ * On n'envoie JAMAIS le message entier (poids FCM + lisibilité + confidentialité
+ * à l'écran verrouillé) et jamais de HTML.
+ */
+export function safePreview(value: unknown): string {
+  const raw = typeof value === "string" ? value : "";
+  const flat = raw.replace(/\s+/g, " ").trim();
+  if (flat.length === 0) return "";
+  return flat.length > PREVIEW_MAX_CHARS ? `${flat.slice(0, PREVIEW_MAX_CHARS - 1)}…` : flat;
+}
+
 /** Remplacement simple des jetons `{{…}}` (aucune évaluation, aucun HTML). */
 function interpolate(template: string, params: Record<string, unknown>): string {
   const productName = text(params.productName).slice(0, 80);
   const sellerName = text(params.sellerName).slice(0, 60);
+  const preview = safePreview(params.preview);
 
   return template
     .replace(/\{\{productName\}\}/g, productName || "Ce produit")
     .replace(/\{\{sellerNameOrDefault\}\}/g, sellerName ? `Message de ${sellerName}` : "Nouveau message")
+    .replace(/\{\{previewOrDefault\}\}/g, preview || "Vous avez reçu un nouveau message.")
     .replace(
       /\{\{productOrSeller\}\}/g,
       productName
