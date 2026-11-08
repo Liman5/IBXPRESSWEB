@@ -47,12 +47,13 @@ export async function GET(request: Request): Promise<Response> {
     });
 
     /*
-     * DÉCLENCHEUR 2 (Vercel Hobby) : la personne ouvre la cloche.
-     *   - un digest de rafale devient inutile (elle lit) → annulé AVEC MOTIF ;
-     *   - on profite de l'occasion pour vérifier les accusés Expo en attente.
-     * Aucun envoi ici : on ne « pousse » pas quelqu'un qui est déjà dans l'app.
+     * DÉCLENCHEUR : la personne ouvre la cloche.
+     *
+     * On PROFITE de l'occasion pour vérifier les accusés Expo en attente.
+     * ⚠️ On n'annule PLUS les digests de chat ici : les messages ne figurent plus
+     * dans la cloche (règle métier), donc ouvrir la cloche ne signifie pas avoir
+     * lu la conversation. Les annuler supprimerait l'alerte légitime.
      */
-    await cancelDue(supabase, { userId: user.id, reason: "opened_in_app" });
     void pollReceipts(supabase, { limit: 10 });
 
     return jsonOk(page);

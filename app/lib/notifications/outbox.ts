@@ -349,6 +349,68 @@ export async function expireStale(
 }
 
 /**
+ * Compte RÉEL des non-lus d'un destinataire dans un fil (source : `messages`).
+ *
+ * Utilisé au moment d'envoyer un digest : c'est la seule mesure qui ne peut pas
+ * mentir, et elle remplace l'ancienne vérification sur la cloche (qui n'existe
+ * plus pour le chat — règle métier).
+ */
+export async function countUnreadForDigest(
+  supabase: ServiceClient,
+  input: { conversationId: string; recipientId: string },
+): Promise<number> {
+  try {
+    const { data: conv } = await supabase
+      .from("conversations")
+      .select("buyer_id, seller_id, buyer_last_read_at, seller_last_read_at")
+      .eq("id", input.conversationId)
+      .maybeSingle();
+
+    const row = (conv ?? null) as {
+      buyer_id?: string | null;
+      seller_id?: string | null;
+      buyer_last_read_at?: string | null;
+      seller_last_read_at?: string | null;
+    } | null;
+
+    if (!row) return 0;
+
+    let readAt: string | null = null;
+
+    if (row.buyer_id === input.recipientId) {
+      readAt = row.buyer_last_read_at ?? null;
+    } else if (row.seller_id === input.recipientId) {
+      readAt = row.seller_last_read_at ?? null;
+    } else if (row.seller_id) {
+      /* Le destinataire est peut-être le PROPRIÉTAIRE du profil vendeur. */
+      const { data: seller } = await supabase
+        .from("seller_profiles")
+        .select("user_id")
+        .eq("id", row.seller_id)
+        .maybeSingle();
+
+      const sellerUserId = (seller as { user_id?: string | null } | null)?.user_id ?? null;
+      if (sellerUserId === input.recipientId) readAt = row.seller_last_read_at ?? null;
+    }
+
+    let query = supabase
+      .from("messages")
+      .select("id", { count: "exact", head: true })
+      .eq("conversation_id", input.conversationId)
+      .neq("sender_id", input.recipientId);
+
+    if (readAt) query = query.gt("created_at", readAt);
+
+    const { count, error } = await query;
+    /* En cas de doute, on PRÉFÈRE alerter plutôt que de rester muet. */
+    if (error) return 1;
+    return Math.max(0, count ?? 0);
+  } catch {
+    return 1;
+  }
+}
+
+/**
  * Traite les digests échus : envoie, annule (déjà lu, périmé) ou reporte
  * (plage de silence). C'est LE point d'entrée des déclencheurs Hobby :
  *   - nouveau message dans le fil → `drainDue({ conversationId })` ;
@@ -368,12 +430,11 @@ export async function drainDue(
   for (const row of rows) {
     const payload = row.payload ?? {};
     const expireAt = text(payload.expireAt);
-    const notificationId = text(payload.notificationId);
     const conversationId = text(payload.conversationId);
     const eventKey = text(payload.eventKey) || "chat.order_message";
     const senderName = text(payload.senderName);
     const deepLink = text(payload.deepLink) || null;
-    const groupCount = Math.max(1, Math.trunc(Number(payload.groupCount ?? 1)));
+    let groupCount = Math.max(1, Math.trunc(Number(payload.groupCount ?? 1)));
 
     /* 1) Périmé : annulé avec motif (jamais une alerte en retard). */
     if (expireAt.length > 0 && Date.parse(expireAt) <= now.getTime()) {
@@ -382,37 +443,33 @@ export async function drainDue(
       continue;
     }
 
-    /* 2) La cloche a été lue (ou masquée) : plus rien à annoncer. */
-    if (notificationId.length > 0) {
-      const { data } = await supabase
-        .from("notifications")
-        .select("read_at, deleted_at")
-        .eq("id", notificationId)
-        .maybeSingle();
-
-      const entry = (data ?? null) as { read_at?: string | null; deleted_at?: string | null } | null;
-      if (!entry || entry.read_at || entry.deleted_at) {
-        await cancelDigest(supabase, { id: row.id, reason: "already_read", now });
-        result.cancelled += 1;
-        continue;
-      }
-    } else if (conversationId.length > 0) {
-      /* Pas d'identifiant connu : on retrouve la ligne de cloche du fil. */
-      const { data } = await supabase
-        .from("notifications")
-        .select("id")
-        .eq("user_id", row.user_id)
-        .eq("channel", "in_app")
-        .is("read_at", null)
-        .contains("payload", { conversationId })
-        .limit(1);
-
-      if (((data ?? []) as Array<{ id: string }>).length === 0) {
-        await cancelDigest(supabase, { id: row.id, reason: "already_read", now });
-        result.cancelled += 1;
-        continue;
-      }
+    /*
+     * 2) RIEN DE NON LU ? (mesure sur `messages`, jamais sur la cloche)
+     *
+     * CORRECTION DU BUG « une seule push puis plus rien » : l'ancienne
+     * vérification s'appuyait sur une ligne de cloche qui n'existe plus pour le
+     * chat → elle concluait « déjà lu » et ANNULAIT systématiquement le digest,
+     * donc plus aucune push n'était émise.
+     */
+    if (conversationId.length === 0) {
+      await cancelDigest(supabase, { id: row.id, reason: "no_conversation", now });
+      result.cancelled += 1;
+      continue;
     }
+
+    const unread = await countUnreadForDigest(supabase, {
+      conversationId,
+      recipientId: row.user_id,
+    });
+
+    if (unread <= 0) {
+      await cancelDigest(supabase, { id: row.id, reason: "nothing_unread", now });
+      result.cancelled += 1;
+      continue;
+    }
+
+    /* Compte FRAIS : la push annonce exactement ce qui reste à lire. */
+    groupCount = unread;
 
     /* 3) Plage de silence : reporté à la fin de la plage, rien n'est perdu. */
     const quiet = await loadQuietHoursSettingsForUser(supabase, row.user_id);

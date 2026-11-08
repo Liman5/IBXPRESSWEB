@@ -654,10 +654,15 @@ export async function sendMessage(
 
   const stored = data as DbRow;
 
-  // Après l'enregistrement seulement : prévenir l'autre côté, puis transmettre
-  // au canal externe s'il y en a un. Ni l'un ni l'autre ne peut faire échouer
-  // l'envoi — le message est déjà dans le fil.
-  await notifyCounterpart(supabase, conversation, side, stored);
+  // Après l'enregistrement seulement : transmettre au canal externe s'il existe.
+  // Ni l'une ni l'autre ne peut faire échouer l'envoi — le message est déjà dans
+  // le fil.
+  //
+  // ⚠️ RÈGLE MÉTIER (corrigée) : un message de chat NE CRÉE PLUS de ligne dans
+  // la cloche de notifications. Il est déjà visible dans la Messagerie, où il
+  // porte son propre compteur de non-lus (calculé sur `messages`). Doubler la
+  // cloche revenait à annoncer deux fois la même chose.
+  // L'alerte téléphone (push) reste envoyée par `notifyChatMessage`.
   await dispatchToChannel(supabase, conversation, side, userId, stored);
 
   return mapMessageRow(stored);
@@ -666,9 +671,10 @@ export async function sendMessage(
 /**
  * Prévient l'autre participant qu'un message est arrivé.
  *
- * On ne sonne pas si la personne vient de lire le fil (elle l'a sous les yeux),
- * et les messages non lus d'un même fil sont regroupés en une seule
- * notification (voir `notifyChat`).
+ * ⚠️ DÉSACTIVÉ VOLONTAIREMENT (règle métier) : la cloche n'est plus écrite pour
+ * un message de chat — il est déjà dans la Messagerie avec son propre compteur.
+ * Seule l'alerte téléphone (push) subsiste, via `notifyChatMessage`.
+ * Fonction conservée pour mémoire du comportement historique (non appelée).
  */
 async function notifyCounterpart(
   supabase: ServiceClient,
