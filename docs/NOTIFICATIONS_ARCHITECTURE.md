@@ -694,20 +694,20 @@ notifyEvent (serveur) -> INSERT public.notifications -> Supabase Realtime (WebSo
 | `src/features/notifications/inboxRealtime.ts` | abonnement `postgres_changes` sur `public.notifications` filtre `user_id=eq.<moi>`, une seule alerte par evenement (canal `in_app`), **premier plan uniquement** : ferme des que l'app passe en arriere-plan |
 | `src/features/notifications/localAlerts.ts` | permission + notification locale immediate (`trigger: null`), deep link transporte dans `data` |
 | `src/features/notifications/registerPush.ts` | la permission et les canaux Android sont assures MEME sans jeton push ; statut explicite `local_only` |
-| `prisma/sql/102_realtime_notifications.sql` | publie `notifications` sur `supabase_realtime` (idempotent) |
+| `prisma/sql/102_realtime_notifications.sql` | publie `notifications` sur `supabase_realtime` (INSERT seulement) ; aucune table, colonne ni policy modifiee |
 
 **Limite assumee** : sans FCM, une application **fermee** par Android ne peut pas etre
 reveillee. Les alertes arrivent application ouverte ou recemment en arriere-plan ;
 tout le reste apparait dans la cloche au lancement suivant. Aucun faux « envoye » :
 le statut est `local_only`, jamais `sent`.
 
-### Cloche : performance (web)
+### Cloche : performance (web + mobile)
 
 | Changement | Effet |
 |---|---|
-| `GET /api/notifications/cloche` au lieu de `GET /api/notifications` | la page n'appelle plus `materializeForUser` (scan des commandes de livraison) a chaque ouverture |
-| page de 20 par curseur `created_at|id` | aucune lecture de tout l'historique ; suite chargee sur action explicite |
-| cache local `ibx_cloche_v1_<userId>` (60 s) | affichage immediat, puis verification silencieuse ; aucun rendu si rien n'a change |
+| `GET /api/notifications/cloche` au lieu de `GET /api/notifications` | la page n'appelle plus `materializeForUser` (scan des commandes de livraison) a chaque ouverture — **web ET mobile** |
+| page de 20 par curseur STABLE `created_at + id` | aucune lecture de tout l'historique, et **aucune notification sautee ni dupliquee** quand plusieurs partagent le meme horodatage |
+| cache local par compte (60 s) : `localStorage` (web), `AsyncStorage` (mobile) | affichage immediat, puis verification silencieuse ; aucun rendu si rien n'a change |
 | canaux (`notification_preferences`) charges APRES le premier affichage | ils ne sont plus dans le chemin critique |
 | `channelId` + `priority` dans les messages Expo | le canal Android (messages / marketing / default) et la priorite sont enfin respectes |
 

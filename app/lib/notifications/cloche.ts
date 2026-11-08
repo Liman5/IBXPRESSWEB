@@ -105,6 +105,33 @@ function mapRow(row: Record<string, unknown>): ClocheItem {
   };
 }
 
+/**
+ * Expression PostgREST du curseur STABLE `(created_at, id)`.
+ *
+ * POURQUOI CE N'EST PAS QU'UN DÉTAIL : avec un curseur sur `created_at` seul,
+ * deux notifications créées dans la même milliseconde (un envoi groupé écrit
+ * plusieurs lignes d'affilée) pouvaient être **sautées** entre deux pages.
+ * L'ordre étant `created_at DESC, id DESC`, le filtre doit reproduire exactement
+ * cet ordre :
+ *
+ *     created_at < curseur.createdAt
+ *        OU (created_at = curseur.createdAt ET id < curseur.id)
+ *
+ * @returns l'expression à passer à `.or(...)`, ou `null` si le curseur n'est pas
+ *          sûr (on retombe alors sur un filtre simple, jamais sur une erreur).
+ */
+export function cursorFilterExpression(cursor: { createdAt: string; id: string }): string | null {
+  const at = String(cursor.createdAt ?? "").trim();
+  const id = String(cursor.id ?? "").trim();
+
+  /* Validation stricte : ces deux valeurs viennent d'un curseur opaque, mais on
+     ne les injecte JAMAIS sans contrôle dans une expression PostgREST. */
+  if (!/^\d{4}-\d{2}-\d{2}T[0-9:.]+Z?$/.test(at)) return null;
+  if (!/^[0-9a-fA-F-]{8,64}$/.test(id)) return null;
+
+  return `created_at.lt.${at},and(created_at.eq.${at},id.lt.${id})`;
+}
+
 /** Une page de cloche (in-app uniquement, non supprimées). */
 export async function listCloche(
   supabase: ServiceClient,
@@ -128,7 +155,14 @@ export async function listCloche(
     .limit(limit + 1);
 
   if (category) query = query.eq("category", category);
-  if (cursor) query = query.lt("created_at", cursor.createdAt);
+  if (cursor) {
+    /*
+     * Curseur STABLE `(created_at, id)` : aucune notification ne peut être
+     * sautée ni dupliquée quand plusieurs lignes partagent le même horodatage.
+     */
+    const filter = cursorFilterExpression(cursor);
+    query = filter ? query.or(filter) : query.lt("created_at", cursor.createdAt);
+  }
 
   const { data, error } = await query;
 
