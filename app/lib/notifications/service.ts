@@ -297,7 +297,14 @@ export async function notifyEvent(
 
     const rows = jobs.flatMap((job) => buildRows(job, input.eventKey, input.params ?? {}, now));
 
-    const first = await supabase.from("notifications").insert(rows);
+    const first = await supabase.from("notifications").insert(rows).select("id, channel, user_id");
+
+    /**
+     * Identifiant de la ligne push RÉELLEMENT écrite, par destinataire.
+     * Sans cela, deux envois rapprochés mettaient à jour la mauvaise ligne et
+     * l'un restait `pending` alors qu'il avait bien été remis à Expo.
+     */
+    const pushRowIds = new Map<string, string>();
 
     /* Repli : base sans migration 99 ⇒ colonnes historiques seulement. */
     if (first.error) {
@@ -307,6 +314,14 @@ export async function notifyEvent(
       if (fallback.error) {
         result.error = `Notification non enregistrée : ${fallback.error.message}`;
         return result;
+      }
+    } else {
+      for (const row of (first.data ?? []) as Array<{
+        id: string;
+        channel: string;
+        user_id: string;
+      }>) {
+        if (row.channel === NOTIFICATION_CHANNELS.PUSH) pushRowIds.set(row.user_id, row.id);
       }
     }
 
@@ -332,6 +347,7 @@ export async function notifyEvent(
       else result.pushFailed += 1;
 
       await markPushOutcome(supabase, {
+        rowId: pushRowIds.get(job.userId) ?? null,
         userId: job.userId,
         eventKey: input.eventKey,
         status: outcome.status === "sent" ? "sent" : outcome.status,
@@ -347,10 +363,17 @@ export async function notifyEvent(
   }
 }
 
-/** Met à jour la ligne push la plus récente (best-effort, jamais bloquant). */
+/**
+ * Met à jour la ligne push de l'envoi (best-effort, jamais bloquant).
+ *
+ * On cible d'abord la ligne EXACTE (`rowId`) : deux messages rapprochés ne se
+ * marchent plus dessus. À défaut (repli sans identifiants), on retombe sur la
+ * ligne push la plus récente — comportement historique.
+ */
 async function markPushOutcome(
   supabase: ServiceClient,
   input: {
+    rowId?: string | null;
     userId: string;
     eventKey: string;
     status: string;
@@ -359,17 +382,22 @@ async function markPushOutcome(
   },
 ): Promise<void> {
   try {
-    const { data } = await supabase
-      .from("notifications")
-      .select("id")
-      .eq("user_id", input.userId)
-      .eq("notification_type", input.eventKey)
-      .eq("channel", "push")
-      .order("created_at", { ascending: false })
-      .limit(1);
+    let targetId = input.rowId ?? null;
 
-    const row = ((data ?? []) as Array<{ id: string }>)[0];
-    if (!row?.id) return;
+    if (!targetId) {
+      const { data } = await supabase
+        .from("notifications")
+        .select("id")
+        .eq("user_id", input.userId)
+        .eq("notification_type", input.eventKey)
+        .eq("channel", "push")
+        .order("created_at", { ascending: false })
+        .limit(1);
+
+      targetId = ((data ?? []) as Array<{ id: string }>)[0]?.id ?? null;
+    }
+
+    if (!targetId) return;
 
     await supabase
       .from("notifications")
@@ -380,7 +408,7 @@ async function markPushOutcome(
         provider_reference: input.providerReference,
         attempts: 1,
       })
-      .eq("id", row.id);
+      .eq("id", targetId);
   } catch {
     /* Sans conséquence : la notification reste visible dans la cloche. */
   }
