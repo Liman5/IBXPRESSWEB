@@ -679,11 +679,34 @@ Invariants verifies par les tests : le CRITIQUE (`payment.*`, `security.*`) **n'
 mis en silence ; la cloche n'est **jamais** retiree ; une notification sans canal restant est
 **reportee** (jamais jetee).
 
+### P9 - Temps reel SANS Firebase (mobile)
+
+IBXpress **n'utilise pas Firebase** : aucune push systeme Android n'est possible sans
+FCM (contrainte Google). La voie retenue est donc :
+
+```
+notifyEvent (serveur) -> INSERT public.notifications -> Supabase Realtime (WebSocket)
+      -> telephone : notification LOCALE (expo-notifications) + cloche rafraichie
+```
+
+| Fichier | Role |
+|---|---|
+| `src/features/notifications/inboxRealtime.ts` | abonnement `postgres_changes` sur `public.notifications` filtre `user_id=eq.<moi>`, une seule alerte par evenement (canal `in_app`) |
+| `src/features/notifications/localAlerts.ts` | permission + notification locale immediate (`trigger: null`), deep link transporte dans `data` |
+| `src/features/notifications/registerPush.ts` | la permission et les canaux Android sont assures MEME sans jeton push ; statut explicite `local_only` |
+| `prisma/sql/102_realtime_notifications.sql` | publie `notifications` sur `supabase_realtime` (idempotent) |
+
+**Limite assumee** : sans FCM, une application **fermee** par Android ne peut pas etre
+reveillee. Les alertes arrivent application ouverte ou recemment en arriere-plan ;
+tout le reste apparait dans la cloche au lancement suivant. Aucun faux « envoye » :
+le statut est `local_only`, jamais `sent`.
+
 ### Migrations a executer
 
 1. `prisma/sql/99_notifications_engine.sql`
 2. `prisma/sql/100_chat_archive.sql`
 3. `prisma/sql/101_notification_quiet_hours.sql`
+4. `prisma/sql/102_realtime_notifications.sql`
 
 Les trois sont idempotentes. Sans elles, le systeme fonctionne avec les colonnes historiques
 (repli explicite dans `service.ts` et `cloche.ts`).
