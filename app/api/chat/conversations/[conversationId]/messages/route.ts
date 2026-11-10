@@ -13,6 +13,8 @@
  * chaque appel — voir `loadConversationAccess`).
  */
 
+import { after } from "next/server";
+
 import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../../../../lib/http";
 import { createServiceClient, requireUser } from "../../../../../lib/supabaseServer";
 import { listMessages, sendMessage } from "../../../../../lib/chat/service";
@@ -71,17 +73,23 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     const message = await sendMessage(supabase, conversationId, user.id, validation.value);
 
     /*
-     * Notification du destinataire : jamais bloquante pour l'envoi du message.
-     * AWAIT OBLIGATOIRE : sur Vercel, une promesse laissée « flottante » est
-     * tuée avec la fonction dès la réponse HTTP envoyée — la première push
-     * d'un fil partait alors une fois sur deux. Le rendu de l'aperçu reste
-     * borné (`safePreview`) : jamais le message entier.
+     * Notification du destinataire — FIABLE **et** sans latence pour l'expéditeur.
+     *
+     * Historique du défaut : `void notifyChatMessage(...)` = promesse flottante,
+     * tuée par la fin de la fonction Vercel (le 1ᵉʳ message ne partait pas).
+     * `await` corrigeait cela mais ajoutait 2 à 3 s au temps d'envoi du message.
+     *
+     * `after()` (Next.js) exécute le travail APRÈS l'envoi de la réponse en
+     * gardant l'invocation vivante : le message part immédiatement côté client,
+     * et l'alerte est terminée de façon garantie.
      */
-    await notifyChatMessage(supabase, {
-      conversationId,
-      senderId: user.id,
-      senderName: null,
-      preview: buildMessagePreview(message),
+    after(async () => {
+      await notifyChatMessage(supabase, {
+        conversationId,
+        senderId: user.id,
+        senderName: null,
+        preview: buildMessagePreview(message),
+      });
     });
 
     return jsonOk({ message }, 201);

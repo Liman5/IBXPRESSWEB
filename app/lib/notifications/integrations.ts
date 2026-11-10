@@ -69,34 +69,40 @@ async function loadChatAlertFacts(
 ): Promise<Omit<ChatAlertInput, "now">> {
   const windowStart = new Date(input.now.getTime() - BURST_WINDOW_MS).toISOString();
 
-  const recent = await supabase
-    .from("messages")
-    .select("id", { count: "exact", head: true })
-    .eq("conversation_id", input.conversationId)
-    .eq("sender_id", input.senderId)
-    .gte("created_at", windowStart);
-
+  /*
+   * Les trois lectures sont INDÉPENDANTES : les lancer ensemble évite deux
+   * allers-retours inutiles vers la base (≈ 300–600 ms par message) — visible
+   * sur la latence de l'alerte.
+   */
   let unreadQuery = supabase
     .from("messages")
     .select("id", { count: "exact", head: true })
     .eq("conversation_id", input.conversationId)
     .neq("sender_id", input.recipientId);
   if (input.recipientReadAt) unreadQuery = unreadQuery.gt("created_at", input.recipientReadAt);
-  const unread = await unreadQuery;
 
-  const pending = await supabase
-    .from("notification_outbox")
-    .select("id, next_attempt_at")
-    .eq("user_id", input.recipientId)
-    .eq("channel", "push")
-    .in("status", ["pending", "failed"])
-    /* Seuls les digests ENCORE RÉCLAMABLES comptent : une ligne épuisée (3
-       tentatives) ou trop ancienne ne doit pas bloquer les push suivantes. */
-    .lt("attempts", OUTBOX_MAX_ATTEMPTS)
-    .gte("created_at", new Date(input.now.getTime() - DIGEST_TTL_MS).toISOString())
-    .contains("payload", { conversationId: input.conversationId })
-    .order("created_at", { ascending: false })
-    .limit(1);
+  const [recent, unread, pending] = await Promise.all([
+    supabase
+      .from("messages")
+      .select("id", { count: "exact", head: true })
+      .eq("conversation_id", input.conversationId)
+      .eq("sender_id", input.senderId)
+      .gte("created_at", windowStart),
+    unreadQuery,
+    supabase
+      .from("notification_outbox")
+      .select("id, next_attempt_at")
+      .eq("user_id", input.recipientId)
+      .eq("channel", "push")
+      .in("status", ["pending", "failed"])
+      /* Seuls les digests ENCORE RÉCLAMABLES comptent : une ligne épuisée (3
+         tentatives) ou trop ancienne ne doit pas bloquer les push suivantes. */
+      .lt("attempts", OUTBOX_MAX_ATTEMPTS)
+      .gte("created_at", new Date(input.now.getTime() - DIGEST_TTL_MS).toISOString())
+      .contains("payload", { conversationId: input.conversationId })
+      .order("created_at", { ascending: false })
+      .limit(1),
+  ]);
 
   const pendingRow = ((pending.data ?? []) as Array<{ next_attempt_at: string }>)[0] ?? null;
 
