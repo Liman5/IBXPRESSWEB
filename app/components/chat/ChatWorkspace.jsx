@@ -519,7 +519,16 @@ export default function ChatWorkspace({
                       onOpenImage={(url) => setLightboxUrl(url)}
                       translatedText={translations[message.id] ?? null}
                       onContextMenu={(event, target) =>
-                        setMenu({ message: target, x: event.clientX, y: event.clientY })
+                        setMenu({
+                          message: target,
+                          x: event.clientX,
+                          y: event.clientY,
+                          readByCounterpart: Boolean(
+                            active?.counterpartLastReadAt &&
+                              new Date(active.counterpartLastReadAt).getTime() >=
+                                new Date(target.createdAt).getTime(),
+                          ),
+                        })
                       }
                       side={viewerSide}
                       invoicesById={invoices.byId}

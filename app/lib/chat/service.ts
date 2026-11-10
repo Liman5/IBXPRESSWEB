@@ -897,7 +897,7 @@ export async function editMessage(
   supabase: ServiceClient,
   input: { conversationId: string; messageId: string; userId: string; body: string },
 ): Promise<ChatMessage> {
-  await loadConversationAccess(supabase, input.conversationId, input.userId);
+  const access = await loadConversationAccess(supabase, input.conversationId, input.userId);
 
   const { data, error } = await supabase
     .from("messages")
@@ -910,15 +910,34 @@ export async function editMessage(
   if (!data) throw new HttpError(404, "Ce message n'existe pas dans cette conversation.");
 
   const existing = mapMessageRow(data as DbRow);
+
+  /*
+   * « LU = FIGÉ ». Une fois que l'autre a lu le message, il ne se réécrit plus :
+   * la conversation doit rester une preuve de ce qui a été dit.
+   */
+  const counterpartReadAt = asNullableString(
+    access.conversation[readColumn(access.side === "buyer" ? "seller" : "buyer")],
+  );
+  const readByCounterpart =
+    counterpartReadAt !== null &&
+    new Date(counterpartReadAt).getTime() >= new Date(existing.createdAt).getTime();
+
   const rights = messageRights({
     senderId: existing.senderId,
     viewerId: input.userId,
+    senderRole: existing.senderRole,
     deletedAt: existing.deletedAt,
     type: existing.type,
+    readByCounterpart,
   });
 
   if (!rights.canEdit) {
-    throw new HttpError(403, "Vous ne pouvez modifier que vos propres messages texte.");
+    throw new HttpError(
+      403,
+      readByCounterpart
+        ? "Ce message a déjà été lu par votre interlocuteur : il ne peut plus être modifié."
+        : "Vous ne pouvez modifier que vos propres messages texte, avant lecture.",
+    );
   }
 
   const body = input.body.trim();
@@ -967,12 +986,16 @@ export async function deleteMessage(
   const rights = messageRights({
     senderId: existing.senderId,
     viewerId: input.userId,
+    senderRole: existing.senderRole,
     deletedAt: existing.deletedAt,
     type: existing.type,
   });
 
   if (!rights.canDelete) {
-    throw new HttpError(403, "Vous ne pouvez supprimer que vos propres messages.");
+    throw new HttpError(
+      403,
+      "Seul le vendeur peut supprimer ses propres messages. Un message client reste dans l'historique.",
+    );
   }
 
   const { data: updated, error: writeError } = await supabase

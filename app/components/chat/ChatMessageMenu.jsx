@@ -38,12 +38,14 @@ export default function ChatMessageMenu({
 
   if (!state) return null;
 
-  const { message, x, y } = state;
+  const { message, x, y, readByCounterpart } = state;
   const rights = messageRights({
     senderId: message.senderId,
     viewerId: currentUserId,
+    senderRole: message.senderRole,
     deletedAt: message.deletedAt,
     type: message.type,
+    readByCounterpart: readByCounterpart === true,
   });
 
   const copy = async () => {

@@ -70,11 +70,26 @@ const CHAT_MIME = [
   "image/webp",
   "image/gif",
   "application/pdf",
+  /* Médias du chat : vocaux et courts extraits vidéo (demande produit). */
+  "audio/mp4",
+  "audio/mpeg",
+  "audio/webm",
+  "audio/ogg",
+  "video/mp4",
+  "video/quicktime",
+  "video/webm",
 ] as const;
 
 const CHAT_EXT: Record<string, string> = {
   ...IMAGE_EXT,
   "application/pdf": "pdf",
+  "audio/mp4": "m4a",
+  "audio/mpeg": "mp3",
+  "audio/webm": "weba",
+  "audio/ogg": "ogg",
+  "video/mp4": "mp4",
+  "video/quicktime": "mov",
+  "video/webm": "webm",
 };
 
 export const SCOPE_POLICIES: Record<StorageScope, ScopePolicy> = {
@@ -193,7 +208,9 @@ export const SCOPE_POLICIES: Record<StorageScope, ScopePolicy> = {
      * pas d'office) : la surface reste étroite et sûre.
      */
     mimeTypes: CHAT_MIME,
-    maxSizeBytes: 8 * MB,
+    /* Plafond du scope ; les limites PAR TYPE sont appliquées dans le message
+       (8 Mo image/PDF, 10 Mo audio, 25 Mo vidéo). */
+    maxSizeBytes: 25 * MB,
     maxPerResource: 60,
     extension: (mime) => extFromMap(CHAT_EXT, mime),
   },

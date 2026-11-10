@@ -23,7 +23,9 @@ export default function ChatAttachmentImage({ attachment, onOpen }) {
   const [failed, setFailed] = useState(false);
 
   const isPdf = attachment.mimeType === "application/pdf";
-  const name = attachment.name ?? (isPdf ? "Document PDF" : "Image");
+  const isAudio = String(attachment.mimeType ?? "").startsWith("audio/");
+  const isVideo = String(attachment.mimeType ?? "").startsWith("video/");
+  const name = attachment.name ?? (isPdf ? "Document PDF" : isAudio ? "Message vocal" : "Image");
 
   // Le composant est monté par clé d'objet (`key={attachment.objectKey}`) : son
   // état repart donc de zéro à chaque nouvelle image, sans remise à zéro dans
@@ -90,6 +92,34 @@ export default function ChatAttachmentImage({ attachment, onOpen }) {
           open_in_new
         </span>
       </a>
+    );
+  }
+
+  /* ── Message vocal : lecteur natif, contrôles standards ────────────────── */
+  if (isAudio) {
+    return (
+      <audio
+        src={url}
+        controls
+        preload="metadata"
+        className="w-[240px] max-w-full"
+        aria-label="Message vocal"
+      />
+    );
+  }
+
+  /* ── Extrait vidéo : lecteur natif, muet au départ ─────────────────────── */
+  if (isVideo) {
+    return (
+      <video
+        src={url}
+        controls
+        muted
+        playsInline
+        preload="metadata"
+        className="max-h-[220px] w-[240px] rounded-xl bg-black"
+        aria-label="Vidéo"
+      />
     );
   }
 

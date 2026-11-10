@@ -61,7 +61,38 @@ export const MESSAGES_PAGE_SIZE = 50;
  * et les montants recalculés. Sans cela, n'importe qui pourrait fabriquer une
  * fausse demande de paiement avec un montant libre.
  */
-export const CLIENT_MESSAGE_TYPES: readonly ChatMessageType[] = ["text", "image"] as const;
+export const CLIENT_MESSAGE_TYPES: readonly ChatMessageType[] = ["text", "image", "audio", "video"] as const;
+
+/** Limites des médias du chat (protection du stockage et des performances). */
+export const CHAT_MEDIA_LIMITS = {
+  /** Durée maximale d'un message vocal. */
+  audioMaxSeconds: 120,
+  /** Durée maximale d'un extrait vidéo. */
+  videoMaxSeconds: 60,
+  /** Poids maximal d'un vocal (AAC mono, compressé sur l'appareil). */
+  audioMaxBytes: 10 * 1024 * 1024,
+  /** Poids maximal d'un extrait vidéo. */
+  videoMaxBytes: 25 * 1024 * 1024,
+  /** Images et PDF (comportement inchangé). */
+  imageMaxBytes: 8 * 1024 * 1024,
+} as const;
+
+/** Le média est-il un audio ? */
+export function isAudioMime(mime: string): boolean {
+  return mime.startsWith("audio/");
+}
+
+/** Le média est-il une vidéo ? */
+export function isVideoMime(mime: string): boolean {
+  return mime.startsWith("video/");
+}
+
+/** Durée lisible : « 0:07 », « 1:32 ». */
+export function formatDuration(totalSeconds: number): string {
+  const seconds = Math.max(0, Math.round(Number(totalSeconds) || 0));
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
+}
 
 /** Bornes d'une facture : mêmes limites que le panier. */
 export const INVOICE_LIMITS = {
@@ -360,6 +391,61 @@ export function validateMessageInput(payload: unknown): ValidationResult<Message
   }
 
   /*
+   * VOCAL ET VIDÉO : le média EST le message. Le serveur revérifie le type réel
+   * et le poids, puis refuse tout dépassement avec un motif lisible (jamais un
+   * envoi silencieusement tronqué).
+   */
+  if (type === "audio" || type === "video") {
+    const checked = validateAttachments(record.attachments);
+    const media = checked.attachments.slice(0, 1);
+    errors.push(...checked.errors);
+
+    if (media.length === 0) {
+      errors.push(type === "audio" ? "Aucun fichier audio reçu." : "Aucune vidéo reçue.");
+    } else {
+      const file = media[0];
+      const validKind =
+        type === "audio" ? isAudioMime(file.mimeType) : isVideoMime(file.mimeType);
+      if (!validKind) {
+        errors.push(
+          type === "audio"
+            ? "Format audio non accepté (m4a, mp3, ogg ou webm)."
+            : "Format vidéo non accepté (mp4, mov ou webm).",
+        );
+      }
+
+      const maxBytes =
+        type === "audio" ? CHAT_MEDIA_LIMITS.audioMaxBytes : CHAT_MEDIA_LIMITS.videoMaxBytes;
+      if (file.sizeBytes > maxBytes) {
+        errors.push(
+          type === "audio"
+            ? "Message vocal trop lourd (10 Mo maximum)."
+            : "Extrait vidéo trop lourd (25 Mo maximum).",
+        );
+      }
+
+      const duration = Number(record.durationSeconds);
+      const maxSeconds =
+        type === "audio" ? CHAT_MEDIA_LIMITS.audioMaxSeconds : CHAT_MEDIA_LIMITS.videoMaxSeconds;
+      if (Number.isFinite(duration) && duration > maxSeconds) {
+        errors.push(
+          type === "audio"
+            ? `Message vocal trop long (${CHAT_MEDIA_LIMITS.audioMaxSeconds} s maximum).`
+            : `Extrait vidéo trop long (${CHAT_MEDIA_LIMITS.videoMaxSeconds} s maximum).`,
+        );
+      }
+
+      metadata.attachments = [
+        {
+          ...file,
+          durationSeconds: Number.isFinite(duration) && duration > 0 ? Math.round(duration) : null,
+        },
+      ];
+      attachments = metadata.attachments;
+    }
+  }
+
+  /*
    * RÉPONSE CITÉE : on ne fait confiance ni au texte ni à l'auteur envoyés par
    * le client — l'aperçu est borné ici, et le serveur revérifie que le message
    * cité appartient bien au fil (`sendMessage`).
@@ -385,6 +471,12 @@ export function buildMessagePreview(message: Pick<ChatMessage, "type" | "body" |
       const count = message.metadata.attachments?.length ?? 0;
       return count > 1 ? `📷 ${count} photos` : "📷 Photo";
     }
+    case "audio": {
+      const seconds = message.metadata.attachments?.[0]?.durationSeconds ?? null;
+      return seconds ? `🎤 Message vocal (${formatDuration(seconds)})` : "🎤 Message vocal";
+    }
+    case "video":
+      return "🎬 Vidéo";
     case "invoice":
       return "🧾 Facture";
     case "order_reference":

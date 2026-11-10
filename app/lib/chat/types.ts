@@ -7,7 +7,7 @@
  */
 
 /** Nature d'un message. `invoice`, `system` et `order_reference` sont préparés. */
-export type ChatMessageType = "text" | "image" | "invoice" | "system" | "order_reference";
+export type ChatMessageType = "text" | "image" | "audio" | "video" | "invoice" | "system" | "order_reference";
 
 /** Côté du fil : déterminé par le SERVEUR, jamais par le client. */
 export type ChatSenderRole = "buyer" | "seller" | "system";
@@ -31,6 +31,8 @@ export interface ChatAttachment {
   name?: string | null;
   width?: number | null;
   height?: number | null;
+  /** Durée d'un audio ou d'une vidéo, en secondes (null pour une image/PDF). */
+  durationSeconds?: number | null;
 }
 
 /**
