@@ -46,6 +46,11 @@ export interface ClocheItem {
   priority: string | null;
   createdAt: string;
   expireAt: string | null;
+  /**
+   * true = notification de félicitations (boutique approuvée…).
+   * L'interface peut alors déclencher son animation de confettis.
+   */
+  celebrate: boolean;
 }
 
 export interface ClochePage {
@@ -90,6 +95,15 @@ export function normalizeCategory(value: unknown): NotificationCategory | null {
 }
 
 function mapRow(row: Record<string, unknown>): ClocheItem {
+  const payload =
+    row.payload && typeof row.payload === "object"
+      ? (row.payload as Record<string, unknown>)
+      : null;
+  const params =
+    payload?.params && typeof payload.params === "object"
+      ? (payload.params as Record<string, unknown>)
+      : null;
+
   return {
     id: String(row.id),
     eventKey: String(row.event_key ?? row.notification_type ?? ""),
@@ -102,6 +116,7 @@ function mapRow(row: Record<string, unknown>): ClocheItem {
     priority: (row.priority as string | null) ?? null,
     createdAt: String(row.created_at ?? ""),
     expireAt: (row.expire_at as string | null) ?? null,
+    celebrate: payload?.celebrate === true || params?.celebrate === true,
   };
 }
 
@@ -145,7 +160,7 @@ export async function listCloche(
   let query = supabase
     .from("notifications")
     .select(
-      "id, event_key, notification_type, category, title, body, image_url, deep_link, read_at, priority, created_at, expire_at",
+      "id, event_key, notification_type, category, title, body, image_url, deep_link, read_at, priority, created_at, expire_at, payload",
     )
     .eq("user_id", userId)
     .eq("channel", "in_app")

@@ -482,6 +482,8 @@ export async function notifyEvent(
            * téléphone peut attester.
            */
           notificationId: pushRowIds.get(job.userId) ?? null,
+          /* Félicitations (boutique approuvée…) : l'app peut fêter ça. */
+          celebrate: (input.params ?? {}).celebrate === true,
         },
       });
 

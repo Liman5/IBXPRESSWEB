@@ -19,6 +19,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 
 import MainLayout from "../components/layout/MainLayout";
+import ConfettiBurst from "../components/notifications/ConfettiBurst";
 import { deliveryApiFetch, formatApiDetails } from "../lib/delivery/clientApi";
 import type { ChannelPreferencePayload } from "../lib/delivery/apiTypes";
 import { supabase } from "../lib/supabaseClient";
@@ -289,8 +290,9 @@ export default function NotificationsPage() {
           {items.map((item) => (
             <div
               key={item.id}
-              className={`bg-white rounded-2xl border p-4 ${item.isRead ? "border-gray-100" : "border-orange-200"}`}
+              className={`relative overflow-hidden bg-white rounded-2xl border p-4 ${item.isRead ? "border-gray-100" : "border-orange-200"}`}
             >
+              {item.celebrate ? <ConfettiBurst /> : null}
               <div className="flex items-start gap-3">
                 {item.imageUrl ? (
                   /* Miniature déjà optimisée par le serveur (jamais l'original). */

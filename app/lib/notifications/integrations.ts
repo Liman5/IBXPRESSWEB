@@ -374,6 +374,76 @@ export async function notifyChatMessage(
     logFailure(`message ${input.conversationId}`, error instanceof Error ? error.message : undefined);
   }
 }
+/**
+ * DÉCISION D'ADMINISTRATION sur une boutique : approuvée, refusée, suspendue.
+ *
+ * L'approbation est un moment FORT du parcours vendeur : elle produit une
+ * notification de cloche ET une push, avec un contenu de félicitations
+ * (`celebrate`). Le drapeau `celebrate` voyage dans `payload` : le site et
+ * l'application mobile peuvent alors déclencher leur animation de confettis.
+ *
+ * Le destinataire est TOUJOURS résolu depuis `seller_profiles.user_id` :
+ * cette route est appelée par un administrateur, jamais par le vendeur.
+ */
+export async function notifySellerDecision(
+  supabase: ServiceClient,
+  input: {
+    sellerId: string;
+    shopName?: string | null;
+    decision: "approved" | "rejected" | "banned";
+    reason?: string | null;
+  },
+): Promise<void> {
+  try {
+    const { data, error } = await supabase
+      .from("seller_profiles")
+      .select("user_id, shop_name, application_status")
+      .eq("id", input.sellerId)
+      .maybeSingle();
+
+    if (error) {
+      logFailure(`boutique ${input.sellerId}`, error.message);
+      return;
+    }
+
+    const sellerUserId = (data as { user_id?: string | null } | null)?.user_id;
+    if (typeof sellerUserId !== "string" || sellerUserId.length === 0) {
+      logFailure(`boutique ${input.sellerId}`, "aucun compte vendeur associé");
+      return;
+    }
+
+    const shopName =
+      (input.shopName ?? (data as { shop_name?: string | null } | null)?.shop_name ?? null) ||
+      null;
+
+    const eventKey =
+      input.decision === "approved"
+        ? "kyc.approved"
+        : input.decision === "banned"
+          ? "account.suspended"
+          : "kyc.rejected";
+
+    const result = await notifyEvent(supabase, {
+      eventKey,
+      recipients: [{ userId: sellerUserId, audience: "seller" as const }],
+      params: {
+        shopName,
+        celebrate: input.decision === "approved",
+        reason: input.reason ?? null,
+        deepLink: input.decision === "approved" ? "/seller-dashboard" : "/profile",
+      },
+    });
+
+    logFailure(`boutique ${input.sellerId} (${eventKey})`, result.error);
+  } catch (error) {
+    logFailure(
+      `boutique ${input.sellerId}`,
+      error instanceof Error ? error.message : undefined,
+    );
+  }
+}
+
+
 
 /** Notifie les abonnés qu'un vendeur est en direct (plafonné). */
 export async function notifyLiveStarted(

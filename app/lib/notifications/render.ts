@@ -59,7 +59,7 @@ export const NOTIFICATION_TEMPLATES: Record<string, Template> = {
   "security.password_changed": { title: "Mot de passe modifié", body: "Le mot de passe de votre compte vient d'être modifié." },
   "account.suspended": { title: "Compte suspendu", body: "Votre compte a été suspendu. Consultez votre espace pour les démarches." },
   "account.reactivated": { title: "Compte réactivé", body: "Votre compte est de nouveau actif." },
-  "kyc.approved": { title: "Vérification acceptée", body: "Votre vérification a été acceptée." },
+  "kyc.approved": { title: "🎉 Félicitations !", body: "{{shopApprovedOrDefault}}" },
   "kyc.rejected": { title: "Vérification refusée", body: "Votre vérification n'a pas été acceptée. Vous pouvez soumettre de nouveaux documents." },
 
   /* Chat : JAMAIS le contenu du message */
@@ -123,6 +123,7 @@ export function safePreview(value: unknown): string {
 function interpolate(template: string, params: Record<string, unknown>): string {
   const productName = text(params.productName).slice(0, 80);
   const sellerName = text(params.sellerName).slice(0, 60);
+  const shopName = text(params.shopName).slice(0, 60);
   const preview = safePreview(params.preview);
 
   return template
@@ -134,6 +135,12 @@ function interpolate(template: string, params: Record<string, unknown>): string 
       productName
         ? `${productName} vient d'être publié${sellerName ? ` par ${sellerName}` : ""}.`
         : "Un de vos vendeurs suivis a publié un nouveau produit.",
+    )
+    .replace(
+      /\{\{shopApprovedOrDefault\}\}/g,
+      shopName
+        ? `Votre boutique « ${shopName} » est approuvée : vous pouvez vendre dès maintenant. Bienvenue sur IBXpress !`
+        : "Votre vérification est acceptée : vous pouvez commencer dès maintenant. Bienvenue sur IBXpress !",
     )
     .slice(0, 300);
 }

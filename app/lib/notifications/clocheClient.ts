@@ -28,6 +28,8 @@ export interface ClocheItemView {
   priority: string | null;
   createdAt: string;
   expireAt: string | null;
+  /** true = notification de félicitations (confettis à l'affichage). */
+  celebrate?: boolean;
 }
 
 export interface ClochePageView {
