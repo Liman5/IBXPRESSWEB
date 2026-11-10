@@ -5,12 +5,14 @@ import Link from "next/link";
 
 import ChatMessageBubble from "./ChatMessageBubble";
 import ChatMessageMenu from "./ChatMessageMenu";
+import ChatAudioRecorder from "./ChatAudioRecorder";
 import ChatAvatar from "./ChatAvatar";
 import ChatImageLightbox from "./ChatImageLightbox";
 import ChatSuggestions from "./ChatSuggestions";
 import ChatAiRobot from "./ChatAiRobot";
 import InvoiceComposer from "./InvoiceComposer";
-import { invoiceAction } from "../../lib/chat/client";
+import { invoiceAction, sendMediaMessage, uploadChatMedia } from "../../lib/chat/client";
+import { readVideoDurationSeconds } from "../../lib/storage/clientUpload";
 import { mergeMessages } from "../../lib/chat/validation";
 import { formatPresence } from "../../lib/chat/presence";
 import { joinConversationPresence } from "../../lib/chat/presenceChannel";
@@ -102,6 +104,13 @@ export default function ChatWorkspace({
 
   const bottomRef = useRef(null);
   const fileRef = useRef(null);
+  /** Champs masqués du menu d'ajout : appareil photo et médias. */
+  const cameraRef = useRef(null);
+  const mediaRef = useRef(null);
+  /** Enregistreur vocal + menu d'ajout. */
+  const [recordOpen, setRecordOpen] = useState(false);
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [mediaNotice, setMediaNotice] = useState("");
   /** Défilement : savoir si la personne lit le bas du fil ou le début. */
   const scrollRef = useRef(null);
   const lastSeenMessageId = useRef(null);
@@ -245,6 +254,71 @@ export default function ChatWorkspace({
   async function deleteFromMenu(message) {
     if (typeof window !== "undefined" && !window.confirm("Supprimer ce message ?")) return;
     await thread.deleteMessageById(message.id);
+  }
+
+  /**
+   * ENVOI D'UN VOCAL enregistré dans le navigateur.
+   * Le fichier monte DIRECTEMENT vers R2 (autorisation signée), puis le message
+   * `audio` est créé avec sa durée. Une erreur est REMONTÉE (la barre l'affiche).
+   */
+  async function sendRecordedAudio(file, durationSeconds) {
+    const id = activeId;
+    if (!id) throw new Error("Choisissez une conversation.");
+
+    const uploaded = await uploadChatMedia(id, file);
+    if (!uploaded.ok || !uploaded.attachment) {
+      throw new Error(uploaded.reason ?? "Envoi du vocal impossible.");
+    }
+
+    const sent = await sendMediaMessage(id, {
+      kind: "audio",
+      attachment: uploaded.attachment,
+      durationSeconds: Math.max(1, Math.round(durationSeconds)),
+    });
+
+    if (!sent.ok) throw new Error(sent.error ?? "Message vocal refusé.");
+    await thread.refresh();
+    void list.reload();
+  }
+
+  /**
+   * ENVOI D'UN EXTRAIT VIDÉO choisi dans la galerie.
+   * Contrôles AVANT envoi : 60 s et 25 Mo (mêmes limites que le serveur).
+   */
+  async function sendRecordedVideo(file) {
+    const id = activeId;
+    if (!id) return;
+
+    if (file.size > 25 * 1024 * 1024) {
+      setMediaNotice("Extrait vidéo trop lourd : 25 Mo maximum.");
+      return;
+    }
+
+    const duration = await readVideoDurationSeconds(file);
+    if (duration !== null && duration > 60) {
+      setMediaNotice("Extrait vidéo trop long : 60 secondes maximum.");
+      return;
+    }
+
+    setMediaNotice("");
+    const uploaded = await uploadChatMedia(id, file);
+    if (!uploaded.ok || !uploaded.attachment) {
+      setMediaNotice(uploaded.reason ?? "Envoi de la vidéo impossible.");
+      return;
+    }
+
+    const sent = await sendMediaMessage(id, {
+      kind: "video",
+      attachment: uploaded.attachment,
+      durationSeconds: duration === null ? null : Math.round(duration),
+    });
+
+    if (!sent.ok) {
+      setMediaNotice(sent.error ?? "Vidéo refusée.");
+      return;
+    }
+    await thread.refresh();
+    void list.reload();
   }
 
   /** Envoie une action de facture, puis relit l'état réel depuis le serveur. */
@@ -422,12 +496,25 @@ export default function ChatWorkspace({
                 </span>
               </button>
               <div className="flex items-center gap-2 flex-1 min-w-0">
-                <ChatAvatar
-                  url={active?.counterpartAvatarUrl ?? null}
-                  name={active?.counterpartName}
-                  kind={active?.side === "buyer" ? "shop" : "client"}
-                  size={38}
-                />
+                {/* Logo de la boutique : un clic ouvre sa fiche (produits, lieu,
+                    description, note, contact). Côté vendeur : aucune action. */}
+                <button
+                  type="button"
+                  disabled={viewerSide !== "buyer" || !active?.sellerId}
+                  onClick={() => {
+                    if (active?.sellerId) window.open(`/boutique/${active.sellerId}`, "_blank", "noopener");
+                  }}
+                  className="shrink-0 rounded-full disabled:cursor-default"
+                  aria-label="Informations sur la boutique"
+                  title="Informations sur la boutique"
+                >
+                  <ChatAvatar
+                    url={active?.counterpartAvatarUrl ?? null}
+                    name={active?.counterpartName}
+                    kind={active?.side === "buyer" ? "shop" : "client"}
+                    size={38}
+                  />
+                </button>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-bold text-white truncate">
                     {active?.counterpartName ?? "Conversation"}
@@ -657,27 +744,101 @@ export default function ChatWorkspace({
               </div>
             )}
 
-            <form onSubmit={handleSend} className="flex items-center gap-2 px-3 py-3 border-t border-gray-100">
+            {/* Message d'erreur d'un média (vidéo refusée, taille, etc.). */}
+            {mediaNotice && (
+              <p className="mx-3 mb-1 rounded-lg bg-red-50 px-3 py-2 text-[11px] text-red-600" role="alert">
+                {mediaNotice}
+              </p>
+            )}
+
+            {/* ENREGISTREMENT VOCAL : prend la place de la zone de saisie. */}
+            <ChatAudioRecorder
+              visible={recordOpen}
+              onClose={() => setRecordOpen(false)}
+              onSend={(file, duration) => sendRecordedAudio(file, duration)}
+            />
+
+            <form
+              onSubmit={handleSend}
+              className={`${recordOpen ? "hidden" : "flex"} items-center gap-2 px-3 py-3 border-t border-gray-100`}
+            >
+              {/* UN SEUL bouton d'ajout : photo, image/vidéo, fichier. */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setAttachOpen((open) => !open)}
+                  disabled={thread.sending || thread.pending.length >= 4}
+                  className="p-2.5 text-gray-500 hover:text-orange-500 transition-colors disabled:opacity-40"
+                  aria-label="Ajouter une pièce jointe"
+                  title="Ajouter une pièce jointe"
+                >
+                  <span className="material-icons text-xl" aria-hidden="true">
+                    add_circle_outline
+                  </span>
+                </button>
+
+                {attachOpen && (
+                  <div className="absolute bottom-12 left-0 z-20 w-56 rounded-xl border border-gray-100 bg-white py-1 shadow-xl">
+                    {[
+                      { key: "camera", icon: "photo_camera", label: "Prendre une photo", input: cameraRef },
+                      { key: "media", icon: "perm_media", label: "Image ou vidéo", input: mediaRef },
+                      { key: "pdf", icon: "attach_file", label: "Fichier PDF", input: fileRef },
+                    ].map((item) => (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => {
+                          setAttachOpen(false);
+                          item.input.current?.click();
+                        }}
+                        className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-gray-700 hover:bg-gray-50"
+                      >
+                        <span className="material-icons text-base" aria-hidden="true">
+                          {item.icon}
+                        </span>
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Champs masqués : appareil photo, médias, PDF. */}
+              <input
+                ref={cameraRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={(event) => {
+                  const [file] = event.target.files ?? [];
+                  if (file) thread.addFiles([file]);
+                  event.target.value = "";
+                }}
+                className="hidden"
+              />
+              <input
+                ref={mediaRef}
+                type="file"
+                accept="image/*,video/*"
+                multiple
+                onChange={(event) => {
+                  const files = [...(event.target.files ?? [])];
+                  event.target.value = "";
+                  const videos = files.filter((file) => file.type.startsWith("video/"));
+                  const images = files.filter((file) => !file.type.startsWith("video/"));
+                  if (images.length > 0) thread.addFiles(images);
+                  videos.forEach((video) => void sendRecordedVideo(video));
+                }}
+                className="hidden"
+              />
               <input
                 ref={fileRef}
                 type="file"
-                accept="image/*,application/pdf"
+                accept="application/pdf"
                 multiple
                 onChange={(event) => thread.addFiles([...(event.target.files ?? [])])}
                 className="hidden"
               />
-              <button
-                type="button"
-                onClick={() => fileRef.current?.click()}
-                disabled={thread.sending || thread.pending.length >= 4}
-                className="p-2.5 text-gray-500 hover:text-orange-500 transition-colors disabled:opacity-40"
-                aria-label="Ajouter une photo ou un PDF"
-                title="Ajouter une photo ou un PDF"
-              >
-                <span className="material-icons text-xl" aria-hidden="true">
-                  attach_file
-                </span>
-              </button>
 
               {/* Facture : réservée au vendeur du fil. */}
               {viewerSide === "seller" && (
@@ -702,6 +863,20 @@ export default function ChatWorkspace({
                 className="flex-1 border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
                 maxLength={4000}
               />
+
+              {/* MICRO : enregistre un vocal (120 s max), écoutable avant envoi. */}
+              <button
+                type="button"
+                onClick={() => setRecordOpen(true)}
+                disabled={thread.sending}
+                className="p-2.5 text-gray-500 hover:text-orange-500 transition-colors disabled:opacity-40"
+                aria-label="Enregistrer un message vocal"
+                title="Enregistrer un message vocal"
+              >
+                <span className="material-icons text-xl" aria-hidden="true">
+                  mic
+                </span>
+              </button>
               <button
                 type="submit"
                 disabled={(!text.trim() && thread.pending.length === 0) || thread.sending}

@@ -146,6 +146,59 @@ export async function fetchMessages(
   );
 }
 
+/**
+ * TÉLÉVERSE UN MÉDIA (vocal ou vidéo) dans le fil.
+ * Même tunnel que les images : autorisation signée côté serveur, puis envoi
+ * DIRECT du fichier vers R2 (avec relais si le CORS du bucket privé bloque).
+ */
+export async function uploadChatMedia(
+  conversationId: string,
+  file: File,
+): Promise<{ ok: boolean; attachment?: ChatAttachment; reason?: string }> {
+  const result = await uploadToStorage({
+    file,
+    scope: "chat_attachment",
+    conversationId,
+    skipRegister: true,
+  });
+
+  if (!result.ok || !result.objectKey) {
+    return { ok: false, reason: result.reason ?? "Envoi du média impossible." };
+  }
+
+  return {
+    ok: true,
+    attachment: {
+      objectKey: result.objectKey,
+      mimeType: result.mimeType ?? file.type,
+      sizeBytes: result.sizeBytes ?? file.size,
+      name: file.name ?? null,
+    },
+  };
+}
+
+/** ENVOIE un message dont le média est déjà dans le stockage privé. */
+export async function sendMediaMessage(
+  conversationId: string,
+  input: {
+    kind: "audio" | "video";
+    attachment: ChatAttachment;
+    durationSeconds: number | null;
+  },
+): Promise<ApiResult<{ message: ChatMessage }>> {
+  return call<{ message: ChatMessage }>(
+    `/api/chat/conversations/${encodeURIComponent(conversationId)}/messages`,
+    {
+      method: "POST",
+      body: {
+        type: input.kind,
+        attachments: [input.attachment],
+        durationSeconds: input.durationSeconds,
+      },
+    },
+  );
+}
+
 /** MODIFIE le texte d'un de mes messages (le serveur vérifie l'auteur). */
 export async function editChatMessage(
   conversationId: string,
