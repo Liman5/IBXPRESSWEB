@@ -800,7 +800,7 @@ export default function ChatWorkspace({
           if (menu?.message) void deleteFromMenu(menu.message);
         }}
         onShopInfo={() => {
-          if (active?.sellerId) window.open(`/vendors/${active.sellerId}`, "_blank", "noopener");
+          if (active?.sellerId) window.open(`/boutique/${active.sellerId}`, "_blank", "noopener");
         }}
         onTranslated={(id, value) => setTranslations((current) => ({ ...current, [id]: value }))}
       />
