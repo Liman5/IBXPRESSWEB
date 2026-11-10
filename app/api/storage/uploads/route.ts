@@ -105,7 +105,20 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     const mimeType = typeof payload.mimeType === "string" ? payload.mimeType : "";
-    const sizeBytes = Number(payload.sizeBytes);
+    const declaredSize = Number(payload.sizeBytes);
+    /*
+     * TAILLE INCONNUE (0) : certains appareils n'arrivent pas à mesurer un
+     * enregistrement audio avant l'envoi. Pour les pièces jointes de chat, on
+     * signe alors avec le PLAFOND du scope : la taille réelle est relue dans R2
+     * au moment de créer le message, et la limite du type y est appliquée.
+     * Refuser ici bloquait tout vocal sur ces appareils.
+     */
+    const sizeBytes =
+      Number.isFinite(declaredSize) && declaredSize > 0
+        ? declaredSize
+        : scope === STORAGE_SCOPES.CHAT_ATTACHMENT
+          ? 25 * 1024 * 1024
+          : declaredSize;
 
     // Vidéo produit : la limite de 30 secondes est vérifiée AVANT de signer.
     if (scope === STORAGE_SCOPES.PRODUCT_VIDEO) {

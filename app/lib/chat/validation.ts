@@ -166,16 +166,33 @@ export function validateAttachments(value: unknown): {
     }
 
     const mimeType = typeof record?.mimeType === "string" ? record.mimeType.trim() : "";
-    if (!mimeType.startsWith("image/") && mimeType !== "application/pdf") {
-      errors.push("Seules les images et les fichiers PDF sont acceptés dans le chat.");
+    /*
+     * Médias autorisés : images, PDF, et désormais VOCAUX et VIDÉOS du chat.
+     * (Oubli corrigé : seul `image/*` et `application/pdf` passaient, donc un
+     * vocal était refusé avec « Message refusé ».)
+     */
+    if (
+      !mimeType.startsWith("image/") &&
+      !mimeType.startsWith("audio/") &&
+      !mimeType.startsWith("video/") &&
+      mimeType !== "application/pdf"
+    ) {
+      errors.push("Formats acceptés : images, PDF, audio et vidéo.");
       continue;
     }
 
+    /*
+     * Taille : 0 = « inconnue du téléphone ». Le serveur la relit dans R2 juste
+     * après (et applique alors la limite du type). Refuser ici bloquait tout
+     * envoi vocal sur les appareils qui ne savent pas mesurer le fichier.
+     */
     const size = Number(record?.sizeBytes);
-    if (!Number.isFinite(size) || size <= 0) {
+    if (!Number.isFinite(size) || size < 0) {
       errors.push("Taille de fichier invalide.");
       continue;
     }
+
+    const duration = Number(record?.durationSeconds);
 
     attachments.push({
       objectKey,
@@ -184,6 +201,8 @@ export function validateAttachments(value: unknown): {
       name: asText(record?.name, 120),
       width: Number.isFinite(Number(record?.width)) ? Math.round(Number(record?.width)) : null,
       height: Number.isFinite(Number(record?.height)) ? Math.round(Number(record?.height)) : null,
+      durationSeconds:
+        Number.isFinite(duration) && duration > 0 ? Math.round(duration) : null,
     });
   }
 

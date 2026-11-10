@@ -32,7 +32,7 @@ import type {
   ConversationDetail,
   ConversationSummary,
 } from "./types";
-import { buildConversationPreview, buildMessagePreview, MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_LENGTH } from "./validation";
+import { buildConversationPreview, buildMessagePreview, CHAT_MEDIA_LIMITS, MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_LENGTH } from "./validation";
 import { messageRights } from "./permissions";
 import { isRecipientActive, notifyChat } from "./notify";
 import { cancelDue } from "../notifications/outbox";
@@ -716,11 +716,38 @@ export async function sendMessage(
     attachments.push({
       objectKey: stored.objectKey,
       mimeType: stored.mimeType,
+      /* Taille RÉELLE relue dans R2 (le téléphone peut ne pas savoir la donner). */
       sizeBytes: stored.sizeBytes,
       name: attachment.name ?? stored.originalName,
       width: attachment.width ?? null,
       height: attachment.height ?? null,
+      durationSeconds: attachment.durationSeconds ?? null,
     });
+  }
+
+  /*
+   * LIMITE DE POIDS PAR TYPE, appliquée sur la taille RÉELLE du fichier stocké :
+   * images/PDF 8 Mo, vocal 10 Mo, vidéo 25 Mo. C'est ici que la protection est
+   * réelle — l'annonce du téléphone n'est jamais crue.
+   */
+  for (const attachment of attachments) {
+    const mime = attachment.mimeType;
+    const maxBytes = mime.startsWith("audio/")
+      ? CHAT_MEDIA_LIMITS.audioMaxBytes
+      : mime.startsWith("video/")
+        ? CHAT_MEDIA_LIMITS.videoMaxBytes
+        : CHAT_MEDIA_LIMITS.imageMaxBytes;
+
+    if (attachment.sizeBytes > maxBytes) {
+      throw new HttpError(
+        413,
+        mime.startsWith("audio/")
+          ? "Message vocal trop lourd (10 Mo maximum)."
+          : mime.startsWith("video/")
+            ? "Extrait vidéo trop lourd (25 Mo maximum)."
+            : "Fichier trop lourd (8 Mo maximum).",
+      );
+    }
   }
 
   const metadata: ChatMessageMetadata = { ...input.metadata };
