@@ -56,6 +56,12 @@ import type {
 export const CHAT_POLL_INTERVAL_MS = 15000;
 
 /**
+ * Messages chargés à l'ouverture d'un fil (≈ deux jours d'activité).
+ * L'historique complet n'est plus téléchargé d'office : il se demande.
+ */
+export const INITIAL_PAGE = 30;
+
+/**
  * Cadence des pastilles d'en-tête : bien plus lente que le fil. Le bandeau est
  * présent sur toutes les pages — inutile d'interroger le serveur aussi souvent
  * qu'une conversation ouverte.
@@ -256,10 +262,14 @@ export function useChatThread(
   /** Fil courant lu dans les rappels (évite les mises à jour d'un fil quitté). */
   const threadRef = useRef<string | null>(null);
   const lastAtRef = useRef<string | null>(null);
+  /** Curseur des messages PLUS ANCIENS (chargement à la demande). */
+  const olderCursorRef = useRef<string | null>(null);
+  const [hasOlder, setHasOlder] = useState(false);
 
   useEffect(() => {
     threadRef.current = conversationId;
     lastAtRef.current = null;
+    olderCursorRef.current = null;
 
     if (!conversationId) {
       return undefined;
@@ -268,7 +278,11 @@ export function useChatThread(
     let active = true;
 
     void (async () => {
-      const result = await fetchMessages(conversationId, { limit: 100 });
+      /*
+       * OUVERTURE ALLÉGÉE : les messages récents seulement (≈ deux jours
+       * d'activité). L'historique se charge par « Messages plus anciens ».
+       */
+      const result = await fetchMessages(conversationId, { limit: INITIAL_PAGE });
       if (!active || threadRef.current !== conversationId) return;
 
       if (!result.ok) {
@@ -280,6 +294,8 @@ export function useChatThread(
 
       const received = result.data?.messages ?? [];
       setMessages(received);
+      olderCursorRef.current = result.data?.nextCursor ?? null;
+      setHasOlder(Boolean(result.data?.nextCursor));
       lastAtRef.current = received.length > 0 ? received[received.length - 1].createdAt : null;
       setError("");
       setLoading(false);
@@ -418,6 +434,23 @@ export function useChatThread(
     [pending, sending],
   );
 
+  /**
+   * Charge UNE page de messages plus anciens (curseur `before`) et l'insère en
+   * tête. Ouvrir une conversation ne télécharge donc plus tout l'historique.
+   */
+  const loadOlder = useCallback(async () => {
+    const id = threadRef.current;
+    if (!id || !olderCursorRef.current) return;
+
+    const result = await fetchMessages(id, { limit: INITIAL_PAGE, before: olderCursorRef.current });
+    if (!result.ok || threadRef.current !== id) return;
+
+    const received = result.data?.messages ?? [];
+    setMessages((current) => mergeMessages(received, current));
+    olderCursorRef.current = result.data?.nextCursor ?? null;
+    setHasOlder(Boolean(result.data?.nextCursor));
+  }, []);
+
   return {
     messages,
     loading,
@@ -432,6 +465,9 @@ export function useChatThread(
     /** État du canal : « live » = le canal pousse, le sondage ralentit. */
     live,
     currentUserId,
+    /** Historique : chargement à la demande. */
+    loadOlder,
+    hasOlder,
   };
 }
 

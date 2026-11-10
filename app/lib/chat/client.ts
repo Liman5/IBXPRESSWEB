@@ -133,14 +133,15 @@ export async function fetchConversation(
 
 export async function fetchMessages(
   conversationId: string,
-  options: { after?: string | null; limit?: number } = {},
-): Promise<ApiResult<{ messages: ChatMessage[] }>> {
+  options: { after?: string | null; before?: string | null; limit?: number } = {},
+): Promise<ApiResult<{ messages: ChatMessage[]; nextCursor?: string | null; hasMore?: boolean }>> {
   const search = new URLSearchParams();
   if (options.after) search.set("after", options.after);
+  if (options.before) search.set("before", options.before);
   if (options.limit) search.set("limit", String(options.limit));
   const suffix = search.toString().length > 0 ? `?${search.toString()}` : "";
 
-  return call<{ messages: ChatMessage[] }>(
+  return call<{ messages: ChatMessage[]; nextCursor?: string | null; hasMore?: boolean }>(
     `/api/chat/conversations/${encodeURIComponent(conversationId)}/messages${suffix}`,
   );
 }

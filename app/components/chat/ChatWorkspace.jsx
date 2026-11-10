@@ -12,6 +12,7 @@ import InvoiceComposer from "./InvoiceComposer";
 import { invoiceAction } from "../../lib/chat/client";
 import { mergeMessages } from "../../lib/chat/validation";
 import { formatPresence } from "../../lib/chat/presence";
+import { joinConversationPresence } from "../../lib/chat/presenceChannel";
 import { playChatSound } from "../../lib/chat/sounds";
 import {
   useChatThread,
@@ -249,8 +250,18 @@ export default function ChatWorkspace({
   }
 
   const viewerSide = active?.side === "seller" ? "seller" : "buyer";
-  /** Présence de l'interlocuteur : « En ligne » ou sa dernière activité. */
-  const presence = formatPresence(active?.counterpartLastReadAt ?? null);
+  /** Présence RÉELLE (Realtime) de l'interlocuteur dans ce fil. */
+  const [counterpartOnline, setCounterpartOnline] = useState(false);
+  useEffect(() => {
+    if (!activeId || !currentUserId) return undefined;
+    const presence = joinConversationPresence(activeId, currentUserId, setCounterpartOnline);
+    return () => presence.close();
+  }, [activeId, currentUserId]);
+
+  /** « En ligne » (présence réelle) ou sa dernière activité connue. */
+  const presence = counterpartOnline
+    ? { online: true, label: "En ligne" }
+    : formatPresence(active?.counterpartLastReadAt ?? null);
   const suggestionContext = {
     side: viewerSide,
     productName: active?.productName ?? null,
@@ -420,6 +431,19 @@ export default function ChatWorkspace({
                   {thread.error}
                 </div>
               )}
+              {/* Historique : chargé uniquement si la personne le demande. */}
+              {thread.hasOlder && (
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => void thread.loadOlder()}
+                    className="text-[11px] font-semibold text-orange-600 bg-white border border-gray-100 rounded-full px-3 py-1.5"
+                  >
+                    Messages plus anciens
+                  </button>
+                </div>
+              )}
+
               {!thread.loading && thread.messages.length === 0 && (
                 <p className="text-center text-xs text-gray-400 py-8">
                   Aucun message pour l&apos;instant. Écrivez le premier.
