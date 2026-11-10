@@ -121,15 +121,47 @@ export default function ShopPage() {
               </p>
             ) : null}
 
+            {/* Photos réelles du lieu, publiées par la boutique. */}
+            {(shop.bannerUrl || shop.photos.length > 0) && (
+              <div className="rounded-2xl border border-gray-100 bg-white p-4">
+                <h2 className="mb-3 text-sm font-bold text-gray-900">La boutique</h2>
+                <div className="flex gap-2 overflow-x-auto">
+                  {[shop.bannerUrl, ...shop.photos]
+                    .filter(Boolean)
+                    .map((url) => (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        key={url}
+                        src={url}
+                        alt=""
+                        loading="lazy"
+                        className="h-24 w-32 shrink-0 rounded-xl object-cover bg-gray-100"
+                      />
+                    ))}
+                </div>
+              </div>
+            )}
+
             {data.topProducts.length > 0 && (
               <div className="rounded-2xl border border-gray-100 bg-white p-5">
                 <h2 className="mb-3 text-sm font-bold text-gray-900">Les plus vendus</h2>
                 <ul className="divide-y divide-gray-50">
                   {data.topProducts.map((product) => (
-                    <li key={product.id} className="flex items-center justify-between gap-3 py-2">
+                    <li key={product.id} className="flex items-center gap-3 py-2">
+                      {product.imageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={product.imageUrl}
+                          alt=""
+                          loading="lazy"
+                          className="h-12 w-12 shrink-0 rounded-lg object-cover bg-gray-100"
+                        />
+                      ) : (
+                        <span className="h-12 w-12 shrink-0 rounded-lg bg-gray-100" />
+                      )}
                       <Link
                         href={`/product/${product.id}`}
-                        className="truncate text-sm text-gray-800 hover:text-orange-600"
+                        className="min-w-0 flex-1 truncate text-sm text-gray-800 hover:text-orange-600"
                       >
                         {product.name}
                       </Link>
