@@ -13,6 +13,7 @@ import { STORAGE_BUCKETS, readR2Settings, type StorageBucketId } from "./config"
 import { buildObjectKey, newFileId } from "./paths";
 import { deleteObjectFile, headObject, presignGet, presignPut, putObject } from "./r2Client";
 import { SCOPE_POLICIES, validateFileForScope } from "./validation";
+import { normalizeMimeType } from "./mime";
 import type { SignedFileUrl, StorageScope, StoredFile, UploadTicket } from "./types";
 
 /** Base publique configurée (jamais codée en dur dans les composants). */
@@ -39,6 +40,11 @@ export function bucketForScope(scope: StorageScope): StorageBucketId {
     : STORAGE_BUCKETS.PUBLIC;
 }
 
+/**
+ * Type MIME SANS PARAMÈTRES (voir `mime.ts` : module partagé avec le navigateur).
+ */
+export { normalizeMimeType } from "./mime";
+
 export interface UploadRequest {
   scope: StorageScope;
   /** Propriétaire du fichier, issu de l'identité VÉRIFIÉE côté serveur. */
@@ -55,8 +61,11 @@ export interface UploadRequest {
  * par Next.js) ; `verifyUploadedFile` vérifie ensuite qu'il existe réellement.
  */
 export async function prepareUpload(request: UploadRequest): Promise<UploadTicket> {
+  /* Type normalisé (sans `;codecs=…`) : la liste blanche compare des types de base. */
+  const cleanMime = normalizeMimeType(request.mimeType);
+
   const validation = validateFileForScope(request.scope, {
-    mimeType: request.mimeType,
+    mimeType: cleanMime,
     sizeBytes: request.sizeBytes,
   });
   if (!validation.ok) {
@@ -66,7 +75,7 @@ export async function prepareUpload(request: UploadRequest): Promise<UploadTicke
   }
 
   const bucket = bucketForScope(request.scope);
-  const mimeType = request.mimeType.trim().toLowerCase();
+  const mimeType = cleanMime;
   const objectKey = buildObjectKey(
     { scope: request.scope, resourceId: request.resourceId, slug: request.slug ?? null },
     newFileId(),

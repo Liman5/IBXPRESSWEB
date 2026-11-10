@@ -108,7 +108,10 @@ export default function ChatAudioRecorder({ visible, onClose, onSend }) {
       };
 
       recorder.onstop = () => {
-        const type = mimeType || chunksRef.current[0]?.type || "audio/webm";
+        /* Type SANS paramètres (`audio/webm;codecs=opus` → `audio/webm`) :
+           c'est ce que la liste blanche du serveur accepte, et ce qui est stocké. */
+        const rawType = mimeType || chunksRef.current[0]?.type || "audio/webm";
+        const type = rawType.split(";")[0];
         const blob = new Blob(chunksRef.current, { type });
         const extension = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
         const file = new File([blob], `vocal.${extension}`, { type });

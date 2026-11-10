@@ -7,6 +7,7 @@
  */
 
 import { isSafeObjectKey } from "../storage/paths";
+import { normalizeMimeType } from "../storage/mime";
 import { CHAT_PAYMENT_METHODS } from "./types";
 import type {
   ChatAttachment,
@@ -165,7 +166,7 @@ export function validateAttachments(value: unknown): {
       continue;
     }
 
-    const mimeType = typeof record?.mimeType === "string" ? record.mimeType.trim() : "";
+    const mimeType = normalizeMimeType(record?.mimeType);
     /*
      * Médias autorisés : images, PDF, et désormais VOCAUX et VIDÉOS du chat.
      * (Oubli corrigé : seul `image/*` et `application/pdf` passaient, donc un
