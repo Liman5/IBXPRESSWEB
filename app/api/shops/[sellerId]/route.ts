@@ -1,0 +1,113 @@
+/**
+ * IBXpress – BOUTIQUE : fiche publique (résumé « infos boutique »).
+ *
+ * GET /api/shops/{sellerId}
+ *   → identité, ancienneté, vérification, note, ventes, produits les plus
+ *     vendus, abonnés, contact. Alimenté par la base : aucun chiffre inventé.
+ *
+ * Utilisée par le chat (bouton « Infos boutique ») pour que l'acheteur sache à
+ * qui il parle : depuis quand la boutique existe, sa note, ce qu'elle vend le
+ * plus, comment la joindre.
+ *
+ * Accès : tout compte connecté (les données sont publiques côté marketplace),
+ * mais aucune information privée (pas d'e-mail personnel, pas d'adresse exacte).
+ */
+
+import { handleApiError, jsonError, jsonOk } from "../../../lib/http";
+import { createServiceClient, requireUser } from "../../../lib/supabaseServer";
+
+export const dynamic = "force-dynamic";
+
+const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const TOP_PRODUCTS = 5;
+
+interface RouteContext {
+  params: Promise<{ sellerId: string }>;
+}
+
+export async function GET(request: Request, context: RouteContext): Promise<Response> {
+  try {
+    await requireUser(request);
+    const { sellerId } = await context.params;
+    if (!UUID_RE.test(sellerId)) return jsonError(400, "Boutique inconnue.");
+
+    const supabase = createServiceClient();
+
+    const { data: seller, error } = await supabase
+      .from("seller_profiles")
+      .select(
+        "id, user_id, shop_name, description, logo_url, contact_phone, application_country, application_status, is_verified, is_banned, created_at",
+      )
+      .eq("id", sellerId)
+      .maybeSingle();
+
+    if (error) throw new Error(`Boutique illisible : ${error.message}`);
+    if (!seller) return jsonError(404, "Cette boutique n'existe plus.");
+
+    const row = seller as Record<string, unknown>;
+    const userId = typeof row.user_id === "string" ? row.user_id : null;
+
+    /* Photo : logo de la boutique, sinon photo du compte (jamais un avatar vide). */
+    const account = userId
+      ? await supabase.from("profiles").select("avatar_url, full_name").eq("id", userId).maybeSingle()
+      : { data: null };
+
+    const [productsRes, followersRes] = await Promise.all([
+      supabase
+        .from("products")
+        .select("id, name, price, image_url, rating, sold, stock, category, is_active")
+        .eq("seller_id", sellerId)
+        .eq("is_active", true)
+        .limit(200),
+      supabase.from("seller_follows").select("user_id", { count: "exact", head: true }).eq("seller_id", sellerId),
+    ]);
+
+    const products = (productsRes.data ?? []) as Array<Record<string, unknown>>;
+
+    /* Note : moyenne des produits notés (aucune note inventée si personne n'a noté). */
+    const rated = products.filter((item) => Number(item.rating) > 0);
+    const rating =
+      rated.length > 0
+        ? rated.reduce((sum, item) => sum + Number(item.rating), 0) / rated.length
+        : null;
+
+    const totalSold = products.reduce((sum, item) => sum + Math.max(0, Number(item.sold) || 0), 0);
+
+    const topProducts = [...products]
+      .sort((a, b) => Number(b.sold ?? 0) - Number(a.sold ?? 0))
+      .slice(0, TOP_PRODUCTS)
+      .map((item) => ({
+        id: String(item.id),
+        name: String(item.name ?? ""),
+        price: Number(item.price ?? 0),
+        imageUrl: (item.image_url as string | null) ?? null,
+        rating: Number(item.rating ?? 0),
+        sold: Number(item.sold ?? 0),
+        stock: Number(item.stock ?? 0),
+      }));
+
+    return jsonOk({
+      shop: {
+        id: String(row.id),
+        name: String(row.shop_name ?? "Boutique"),
+        description: (row.description as string | null) ?? null,
+        logoUrl:
+          (row.logo_url as string | null) ??
+          ((account.data as { avatar_url?: string | null } | null)?.avatar_url ?? null),
+        contactPhone: (row.contact_phone as string | null) ?? null,
+        country: (row.application_country as string | null) ?? null,
+        verified: row.is_verified === true && row.application_status === "approved",
+        banned: row.is_banned === true,
+        createdAt: (row.created_at as string | null) ?? null,
+        rating: rating === null ? null : Math.round(rating * 10) / 10,
+        ratingCount: rated.length,
+        productCount: products.length,
+        totalSold,
+        followers: Number(followersRes.count ?? 0),
+      },
+      topProducts,
+    });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}

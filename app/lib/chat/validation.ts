@@ -16,12 +16,40 @@ import type {
   ChatMessageMetadata,
   ChatMessageType,
   ChatPaymentMethod,
+  ChatReplyReference,
   ConversationPreview,
   ConversationSummary,
 } from "./types";
 
 export const MAX_MESSAGE_LENGTH = 4000;
 export const MAX_ATTACHMENTS_PER_MESSAGE = 4;
+/** Longueur maximale de l'aperçu d'un message cité en réponse. */
+export const MAX_REPLY_PREVIEW = 120;
+
+/**
+ * Référence de réponse validée : identifiant UUID, auteur borné, aperçu borné.
+ * Renvoie `null` si la référence est inexploitable — la réponse est alors
+ * simplement omise, le message reste envoyable.
+ */
+export function validateReplyReference(value: unknown): ChatReplyReference | null {
+  const record = asRecord(value);
+  if (!record) return null;
+
+  const id = typeof record.id === "string" ? record.id.trim() : "";
+  if (!/^[0-9a-fA-F-]{8,64}$/.test(id)) return null;
+
+  const rawPreview = typeof record.preview === "string" ? record.preview : "";
+  const preview = rawPreview.replace(/\s+/g, " ").trim().slice(0, MAX_REPLY_PREVIEW);
+  if (preview.length === 0) return null;
+
+  const rawAuthor = typeof record.author === "string" ? record.author.trim() : "";
+
+  return {
+    id,
+    author: rawAuthor.length > 0 ? rawAuthor.slice(0, 60) : null,
+    preview,
+  };
+}
 export const MESSAGES_PAGE_SIZE = 50;
 
 /**
@@ -330,6 +358,14 @@ export function validateMessageInput(payload: unknown): ValidationResult<Message
     errors.push(...checked.errors);
     if (attachments.length > 0) metadata.attachments = attachments;
   }
+
+  /*
+   * RÉPONSE CITÉE : on ne fait confiance ni au texte ni à l'auteur envoyés par
+   * le client — l'aperçu est borné ici, et le serveur revérifie que le message
+   * cité appartient bien au fil (`sendMessage`).
+   */
+  const replyTo = validateReplyReference(record.replyTo);
+  if (replyTo) metadata.replyTo = replyTo;
 
   // `invoice` n'est pas traité ici : une facture n'est jamais construite par le
   // client (voir `CLIENT_MESSAGE_TYPES`), mais par la route du vendeur qui relit

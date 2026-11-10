@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 
 import ChatMessageBubble from "./ChatMessageBubble";
+import ChatMessageMenu from "./ChatMessageMenu";
 import ChatAvatar from "./ChatAvatar";
 import ChatImageLightbox from "./ChatImageLightbox";
 import ChatSuggestions from "./ChatSuggestions";
@@ -106,6 +107,12 @@ export default function ChatWorkspace({
   const lastSeenMessageId = useRef(null);
   const [newMessageHint, setNewMessageHint] = useState(false);
 
+  /* ── Actions sur un message (menu contextuel) ────────────────────────── */
+  const [menu, setMenu] = useState(null);
+  const [replyTarget, setReplyTarget] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [translations, setTranslations] = useState({});
+
   /** Vrai si le bas du fil est visible (marge de 120 px). */
   function isNearBottom() {
     const element = scrollRef.current;
@@ -202,13 +209,42 @@ export default function ChatWorkspace({
 
   async function handleSend(event) {
     event.preventDefault();
-    const sent = await thread.send(text);
+
+    /* MODIFICATION : on enregistre par PATCH, sans créer de nouveau message. */
+    if (editing) {
+      const ok = await thread.editMessageText(editing.id, text);
+      if (ok) {
+        setEditing(null);
+        setText("");
+        playChatSound("send");
+      }
+      return;
+    }
+
+    const sent = await thread.send(
+      text,
+      replyTarget
+        ? {
+            id: replyTarget.id,
+            author: replyTarget.senderId === currentUserId ? "Vous" : (active?.counterpartName ?? null),
+            preview: String(replyTarget.body ?? "").replace(/\s+/g, " ").slice(0, 120),
+          }
+        : null,
+    );
+
     if (sent) {
       setText("");
+      setReplyTarget(null);
       /* Son d'envoi : discret, joué après confirmation du serveur. */
       playChatSound("send");
       void list.reload();
     }
+  }
+
+  /** Suppression : confirmation explicite, puis remplacement par « supprimé ». */
+  async function deleteFromMenu(message) {
+    if (typeof window !== "undefined" && !window.confirm("Supprimer ce message ?")) return;
+    await thread.deleteMessageById(message.id);
   }
 
   /** Envoie une action de facture, puis relit l'état réel depuis le serveur. */
@@ -481,6 +517,10 @@ export default function ChatWorkspace({
                         )
                       }
                       onOpenImage={(url) => setLightboxUrl(url)}
+                      translatedText={translations[message.id] ?? null}
+                      onContextMenu={(event, target) =>
+                        setMenu({ message: target, x: event.clientX, y: event.clientY })
+                      }
                       side={viewerSide}
                       invoicesById={invoices.byId}
                       busyInvoiceId={invoiceBusyId}
@@ -574,6 +614,39 @@ export default function ChatWorkspace({
               onDraft={(value) => setText(value)}
               disabled={thread.sending}
             />
+
+            {/* Réponse / modification en cours : bandeau au-dessus du champ. */}
+            {(replyTarget || editing) && (
+              <div className="mx-3 mb-1 flex items-center gap-2 rounded-lg border-l-2 border-orange-500 bg-orange-50 px-3 py-2">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[10px] font-bold text-orange-700">
+                    {editing
+                      ? "Modification du message"
+                      : `Réponse à ${replyTarget?.senderId === currentUserId ? "vous" : (active?.counterpartName ?? "ce message")}`}
+                  </p>
+                  <p className="truncate text-[11px] text-gray-600">
+                    {String(editing?.body ?? replyTarget?.body ?? "").replace(/\s+/g, " ")}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (editing) {
+                      setEditing(null);
+                      setText("");
+                    } else {
+                      setReplyTarget(null);
+                    }
+                  }}
+                  className="text-gray-400 hover:text-red-500"
+                  aria-label="Annuler"
+                >
+                  <span className="material-icons text-base" aria-hidden="true">
+                    close
+                  </span>
+                </button>
+              </div>
+            )}
 
             <form onSubmit={handleSend} className="flex items-center gap-2 px-3 py-3 border-t border-gray-100">
               <input
@@ -709,6 +782,28 @@ export default function ChatWorkspace({
 
       {/* Visionneuse d'image : s'ouvre PAR-DESSUS le fil, sans changer de page. */}
       <ChatImageLightbox url={lightboxUrl} onClose={() => setLightboxUrl(null)} />
+
+      {/* Menu d'actions : clic droit / appui long sur un message. */}
+      <ChatMessageMenu
+        state={menu}
+        currentUserId={currentUserId}
+        canSeeShop={viewerSide === "buyer" && Boolean(active?.sellerId)}
+        onClose={() => setMenu(null)}
+        onReply={() => setReplyTarget(menu?.message ?? null)}
+        onEdit={() => {
+          if (!menu?.message) return;
+          setEditing(menu.message);
+          setText(menu.message.body ?? "");
+          setReplyTarget(null);
+        }}
+        onDelete={() => {
+          if (menu?.message) void deleteFromMenu(menu.message);
+        }}
+        onShopInfo={() => {
+          if (active?.sellerId) window.open(`/vendors/${active.sellerId}`, "_blank", "noopener");
+        }}
+        onTranslated={(id, value) => setTranslations((current) => ({ ...current, [id]: value }))}
+      />
     </div>
   );
 }

@@ -35,6 +35,10 @@ export default function ChatMessageBubble({
   mine,
   /** true = l'interlocuteur a lu ce message (deux coches). */
   read = false,
+  /** Traduction demandée depuis le menu (null = aucune). */
+  translatedText = null,
+  /** Clic droit / appui long : ouvre le menu d'actions. */
+  onContextMenu,
   onOpenImage,
   /** Côté de la personne qui consulte : décide des actions possibles. */
   side = "buyer",
@@ -128,15 +132,44 @@ export default function ChatMessageBubble({
     );
   }
 
+  const deleted = Boolean(message.deletedAt);
+  const replyTo = message.metadata?.replyTo ?? null;
+
   return (
     <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
       <div
+        onContextMenu={(event) => {
+          event.preventDefault();
+          onContextMenu?.(event, message);
+        }}
         className={`max-w-[80%] px-4 py-2.5 rounded-2xl text-sm shadow-sm ${
           mine
             ? "bg-orange-500 text-white rounded-br-sm"
             : "bg-white text-gray-800 border border-gray-100 rounded-bl-sm"
         }`}
       >
+        {/* Suppression : la trace de l'échange reste, le contenu disparaît. */}
+        {deleted ? (
+          <p className={`text-xs italic ${mine ? "text-orange-100" : "text-gray-400"}`}>
+            Message supprimé
+          </p>
+        ) : null}
+
+        {/* Réponse citée : auteur + aperçu borné. */}
+        {!deleted && replyTo ? (
+          <div
+            className={`mb-2 rounded-lg border-l-2 pl-2 pr-1 py-1 ${
+              mine ? "border-white/70 bg-white/15" : "border-orange-400 bg-orange-50"
+            }`}
+          >
+            <p className={`text-[10px] font-bold ${mine ? "text-white" : "text-orange-700"}`}>
+              {replyTo.author ?? "Message"}
+            </p>
+            <p className={`text-[11px] line-clamp-2 ${mine ? "text-orange-50" : "text-gray-600"}`}>
+              {replyTo.preview}
+            </p>
+          </div>
+        ) : null}
         {attachments.length > 0 && (
           <div className="flex flex-wrap gap-2 mb-2">
             {attachments.map((attachment) => (
@@ -170,11 +203,11 @@ export default function ChatMessageBubble({
           </p>
         )}
 
-        {body && !showTranslation && (
-          <p className="leading-snug whitespace-pre-wrap break-words">{body}</p>
+        {!deleted && (body || translatedText) && !showTranslation && (
+          <p className="leading-snug whitespace-pre-wrap break-words">{translatedText ?? body}</p>
         )}
 
-        {showTranslation && (
+        {!deleted && showTranslation && (
           <p className="leading-snug whitespace-pre-wrap break-words">{translated}</p>
         )}
 
@@ -183,7 +216,7 @@ export default function ChatMessageBubble({
           traduction / original. Volontairement minuscule — elle ne doit pas voler la
           vedette au message lui-même.
         */}
-        {(canOffer || translated || translationReason) && (
+        {!deleted && (canOffer || translated || translationReason) && (
           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px]">
             {!translated && translationReason.length === 0 && (
               <button

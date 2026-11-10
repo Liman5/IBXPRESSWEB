@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
+  deleteChatMessage,
+  editChatMessage,
   fetchConversations,
   fetchInvoices,
   fetchMessages,
@@ -384,7 +386,10 @@ export function useChatThread(
 
   /** Envoie le texte et/ou les images en attente. Renvoie false si refusé. */
   const send = useCallback(
-    async (text: string): Promise<boolean> => {
+    async (
+      text: string,
+      replyTo?: { id: string; author: string | null; preview: string } | null,
+    ): Promise<boolean> => {
       const id = threadRef.current;
       if (!id || sending) return false;
 
@@ -407,8 +412,8 @@ export function useChatThread(
 
         const payload =
           attachments.length > 0
-            ? { type: "image" as const, attachments, body: body || null }
-            : { type: "text" as const, body };
+            ? { type: "image" as const, attachments, body: body || null, replyTo: replyTo ?? undefined }
+            : { type: "text" as const, body, replyTo: replyTo ?? undefined };
 
         const sent = await sendChatMessage(id, payload);
         if (!sent.ok) {
@@ -451,6 +456,35 @@ export function useChatThread(
     setHasOlder(Boolean(result.data?.nextCursor));
   }, []);
 
+  /**
+   * MODIFIE un de mes messages puis remplace la bulle concernée.
+   * Le serveur reste l'autorité (auteur uniquement, texte non supprimé).
+   */
+  const editMessageText = useCallback(async (messageId: string, body: string) => {
+    const id = threadRef.current;
+    if (!id) return false;
+
+    const result = await editChatMessage(id, messageId, body);
+    const updated = result.data?.message ?? null;
+    if (!result.ok || !updated) return false;
+
+    setMessages((current) => mergeMessages(current.filter((item) => item.id !== messageId), [updated]));
+    return true;
+  }, []);
+
+  /** SUPPRIME (logiquement) un de mes messages ; la bulle devient « supprimé ». */
+  const deleteMessageById = useCallback(async (messageId: string) => {
+    const id = threadRef.current;
+    if (!id) return false;
+
+    const result = await deleteChatMessage(id, messageId);
+    const updated = result.data?.message ?? null;
+    if (!result.ok || !updated) return false;
+
+    setMessages((current) => mergeMessages(current.filter((item) => item.id !== messageId), [updated]));
+    return true;
+  }, []);
+
   return {
     messages,
     loading,
@@ -468,6 +502,9 @@ export function useChatThread(
     /** Historique : chargement à la demande. */
     loadOlder,
     hasOlder,
+    /** Actions sur un message (menu contextuel). */
+    editMessageText,
+    deleteMessageById,
   };
 }
 

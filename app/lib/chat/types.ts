@@ -152,6 +152,18 @@ export interface ChatMessageMetadata {
   attachments?: ChatAttachment[];
   invoice?: ChatInvoice;
   order?: ChatOrderReference;
+  /**
+   * Réponse à un message (façon messagerie) : on conserve l'auteur et un
+   * aperçu BORNÉ du texte cité. Aucun contenu intégral n'est dupliqué.
+   */
+  replyTo?: ChatReplyReference;
+}
+
+/** Référence d'une réponse citée. */
+export interface ChatReplyReference {
+  id: string;
+  author: string | null;
+  preview: string;
 }
 
 export interface ChatMessage {

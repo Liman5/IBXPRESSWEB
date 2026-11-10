@@ -146,11 +146,39 @@ export async function fetchMessages(
   );
 }
 
+/** MODIFIE le texte d'un de mes messages (le serveur vérifie l'auteur). */
+export async function editChatMessage(
+  conversationId: string,
+  messageId: string,
+  body: string,
+): Promise<ApiResult<{ message: ChatMessage }>> {
+  return call<{ message: ChatMessage }>(
+    `/api/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
+    { method: "PATCH", body: { body } },
+  );
+}
+
+/** SUPPRIME (logiquement) un de mes messages : la ligne reste en base. */
+export async function deleteChatMessage(
+  conversationId: string,
+  messageId: string,
+): Promise<ApiResult<{ message: ChatMessage }>> {
+  return call<{ message: ChatMessage }>(
+    `/api/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
+    { method: "DELETE" },
+  );
+}
+
 export async function sendChatMessage(
   conversationId: string,
   payload:
-    | { type: "text"; body: string }
-    | { type: "image"; attachments: ChatAttachment[]; body?: string | null }
+    | { type: "text"; body: string; replyTo?: { id: string; author: string | null; preview: string } }
+    | {
+        type: "image";
+        attachments: ChatAttachment[];
+        body?: string | null;
+        replyTo?: { id: string; author: string | null; preview: string };
+      }
     | { type: "invoice"; invoice: Record<string, unknown> },
 ): Promise<ApiResult<{ message: ChatMessage }>> {
   return call<{ message: ChatMessage }>(

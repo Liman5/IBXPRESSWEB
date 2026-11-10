@@ -32,7 +32,8 @@ import type {
   ConversationDetail,
   ConversationSummary,
 } from "./types";
-import { buildConversationPreview, buildMessagePreview, MAX_ATTACHMENTS_PER_MESSAGE } from "./validation";
+import { buildConversationPreview, buildMessagePreview, MAX_ATTACHMENTS_PER_MESSAGE, MAX_MESSAGE_LENGTH } from "./validation";
+import { messageRights } from "./permissions";
 import { isRecipientActive, notifyChat } from "./notify";
 import { cancelDue } from "../notifications/outbox";
 import { clampConversationLimit, parseCursor } from "./pagination";
@@ -108,14 +109,21 @@ export async function loadSellerUserId(
 
 /** Message enregistré → objet du domaine. */
 function mapMessageRow(row: DbRow): ChatMessage {
+  /**
+   * SUPPRESSION LOGIQUE : la ligne est conservée (traçabilité), mais son contenu
+   * n'est plus exposé. L'interface affiche « Message supprimé » à sa place — on
+   * ne fait pas disparaître l'échange comme s'il n'avait jamais eu lieu.
+   */
+  const deleted = Boolean(row.deleted_at);
+
   return {
     id: String(row.id),
     conversationId: String(row.conversation_id),
     senderId: asNullableString(row.sender_id),
     senderRole: asString(row.sender_role, "buyer") as ChatSenderRole,
     type: asString(row.type, "text") as ChatMessageType,
-    body: asNullableString(row.body),
-    metadata: asMetadata(row.metadata),
+    body: deleted ? null : asNullableString(row.body),
+    metadata: deleted ? {} : asMetadata(row.metadata),
     createdAt: asIso(row.created_at),
     editedAt: asNullableString(row.edited_at),
     deletedAt: asNullableString(row.deleted_at),
@@ -607,7 +615,6 @@ export async function listMessages(
       .from("messages")
       .select("*")
       .eq("conversation_id", conversationId)
-      .is("deleted_at", null)
       .lt("created_at", beforeIso)
       .order("created_at", { ascending: false })
       .limit(limit);
@@ -623,7 +630,6 @@ export async function listMessages(
       .from("messages")
       .select("*")
       .eq("conversation_id", conversationId)
-      .is("deleted_at", null)
       .gt("created_at", afterIso)
       .order("created_at", { ascending: true })
       .limit(limit);
@@ -639,7 +645,6 @@ export async function listMessages(
     .from("messages")
     .select("*")
     .eq("conversation_id", conversationId)
-    .is("deleted_at", null)
     .order("created_at", { ascending: false })
     .limit(limit);
 
@@ -669,6 +674,24 @@ export async function sendMessage(
   input: SendMessageInput,
 ): Promise<ChatMessage> {
   const { conversation, side } = await loadConversationAccess(supabase, conversationId, userId);
+
+  /*
+   * RÉPONSE CITÉE : l'identifiant vient du client, il est donc revérifié ici.
+   * Le message cité doit appartenir AU MÊME FIL et ne pas être supprimé ; sinon
+   * la citation est retirée — le message part quand même.
+   */
+  const replyTo = input.metadata.replyTo ?? null;
+  if (replyTo) {
+    const { data: quoted } = await supabase
+      .from("messages")
+      .select("id, conversation_id, deleted_at")
+      .eq("id", replyTo.id)
+      .maybeSingle();
+
+    const row = quoted as { conversation_id?: string; deleted_at?: string | null } | null;
+    const valid = Boolean(row) && row?.conversation_id === conversationId && !row?.deleted_at;
+    if (!valid) delete input.metadata.replyTo;
+  }
 
   const attachments: ChatAttachment[] = [];
 
@@ -861,6 +884,109 @@ async function dispatchToChannel(
     .eq("id", asString(message.id));
 
   if (error) console.warn(`[chat] trace du canal externe non écrite : ${error.message}`);
+}
+
+/**
+ * MODIFIE le texte d'un message dont l'appelant est l'AUTEUR.
+ *
+ * Le serveur est l'autorité : même si l'interface n'affichait pas l'option, la
+ * règle `messageRights` est appliquée ici (`canEdit`). Un message supprimé ne
+ * peut plus être modifié, et seule une réponse de type `text` est réécrite.
+ */
+export async function editMessage(
+  supabase: ServiceClient,
+  input: { conversationId: string; messageId: string; userId: string; body: string },
+): Promise<ChatMessage> {
+  await loadConversationAccess(supabase, input.conversationId, input.userId);
+
+  const { data, error } = await supabase
+    .from("messages")
+    .select("*")
+    .eq("id", input.messageId)
+    .eq("conversation_id", input.conversationId)
+    .maybeSingle();
+
+  if (error) throw new HttpError(500, `Message illisible : ${error.message}`);
+  if (!data) throw new HttpError(404, "Ce message n'existe pas dans cette conversation.");
+
+  const existing = mapMessageRow(data as DbRow);
+  const rights = messageRights({
+    senderId: existing.senderId,
+    viewerId: input.userId,
+    deletedAt: existing.deletedAt,
+    type: existing.type,
+  });
+
+  if (!rights.canEdit) {
+    throw new HttpError(403, "Vous ne pouvez modifier que vos propres messages texte.");
+  }
+
+  const body = input.body.trim();
+  if (body.length === 0) throw new HttpError(400, "Le message ne peut pas être vide.");
+  if (body.length > MAX_MESSAGE_LENGTH) {
+    throw new HttpError(400, `Message trop long (${MAX_MESSAGE_LENGTH} caractères maximum).`);
+  }
+
+  const { data: updated, error: writeError } = await supabase
+    .from("messages")
+    .update({ body, edited_at: new Date().toISOString() })
+    .eq("id", input.messageId)
+    .eq("conversation_id", input.conversationId)
+    .select("*")
+    .maybeSingle();
+
+  if (writeError) throw new HttpError(500, `Modification impossible : ${writeError.message}`);
+  if (!updated) throw new HttpError(409, "Le message n'a pas pu être modifié.");
+
+  return mapMessageRow(updated as DbRow);
+}
+
+/**
+ * SUPPRIME (logiquement) un message dont l'appelant est l'AUTEUR.
+ *
+ * La ligne reste en base — un litige de commande doit pouvoir être instruit —
+ * mais son contenu n'est plus servi : l'interface affiche « Message supprimé ».
+ */
+export async function deleteMessage(
+  supabase: ServiceClient,
+  input: { conversationId: string; messageId: string; userId: string },
+): Promise<ChatMessage> {
+  await loadConversationAccess(supabase, input.conversationId, input.userId);
+
+  const { data, error } = await supabase
+    .from("messages")
+    .select("*")
+    .eq("id", input.messageId)
+    .eq("conversation_id", input.conversationId)
+    .maybeSingle();
+
+  if (error) throw new HttpError(500, `Message illisible : ${error.message}`);
+  if (!data) throw new HttpError(404, "Ce message n'existe pas dans cette conversation.");
+
+  const existing = mapMessageRow(data as DbRow);
+  const rights = messageRights({
+    senderId: existing.senderId,
+    viewerId: input.userId,
+    deletedAt: existing.deletedAt,
+    type: existing.type,
+  });
+
+  if (!rights.canDelete) {
+    throw new HttpError(403, "Vous ne pouvez supprimer que vos propres messages.");
+  }
+
+  const { data: updated, error: writeError } = await supabase
+    .from("messages")
+    .update({ deleted_at: new Date().toISOString() })
+    .eq("id", input.messageId)
+    .eq("conversation_id", input.conversationId)
+    .select("*")
+    .maybeSingle();
+
+  if (writeError) throw new HttpError(500, `Suppression impossible : ${writeError.message}`);
+  if (!updated) throw new HttpError(409, "Le message n'a pas pu être supprimé.");
+
+  return mapMessageRow(updated as DbRow);
 }
 
 /** Marque le fil comme lu pour l'appelant. */
