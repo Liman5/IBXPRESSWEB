@@ -741,7 +741,20 @@ export async function sendMessage(
     .select("*")
     .maybeSingle();
 
-  if (error) throw new HttpError(500, `Envoi du message impossible : ${error.message}`);
+  /*
+   * CONTRAINTE DE TYPE : la table `messages` n'acceptait que texte/image/facture.
+   * Un vocal ou une vidéo échouait ici avec un message technique incompréhensible
+   * alors que le fichier était DÉJÀ dans R2. On explique l'action exacte.
+   */
+  if (error) {
+    if (error.message.includes("messages_type_check")) {
+      throw new HttpError(
+        503,
+        "Les messages vocaux et vidéo ne sont pas encore activés : exécutez prisma/sql/103_chat_media_types.sql dans Supabase.",
+      );
+    }
+    throw new HttpError(500, `Envoi du message impossible : ${error.message}`);
+  }
   if (!data) throw new HttpError(500, "Le message n'a pas pu être enregistré.");
 
   const stored = data as DbRow;
