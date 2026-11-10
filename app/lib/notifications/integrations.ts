@@ -16,7 +16,7 @@ import {
   DIGEST_TTL_MS,
   type ChatAlertInput,
 } from "./burst";
-import { OUTBOX_MAX_ATTEMPTS } from "./outbox";
+import { OUTBOX_MAX_ATTEMPTS, drainDue } from "./outbox";
 
 type ServiceClient = SupabaseClient;
 
@@ -276,6 +276,13 @@ export async function notifyChatMessage(
   },
 ): Promise<void> {
   try {
+    /*
+     * RATTRAPAGE EN ATTENTE : un digest arrivé à échéance (rafale terminée) est
+     * livré MAINTENANT, sans attendre un message de plus. C'est le déclencheur
+     * « nouveau message » prévu par l'architecture (aucun cron nécessaire).
+     */
+    await drainDue(supabase, { conversationId: input.conversationId });
+
     const { data, error } = await supabase
       .from("conversations")
       .select("id, buyer_id, seller_id, order_id, buyer_last_read_at, seller_last_read_at")

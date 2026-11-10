@@ -11,6 +11,8 @@ import ChatAiRobot from "./ChatAiRobot";
 import InvoiceComposer from "./InvoiceComposer";
 import { invoiceAction } from "../../lib/chat/client";
 import { mergeMessages } from "../../lib/chat/validation";
+import { formatPresence } from "../../lib/chat/presence";
+import { playChatSound } from "../../lib/chat/sounds";
 import {
   useChatThread,
   useConversationInvoices,
@@ -66,7 +68,7 @@ function dayLabel(value) {
 export default function ChatWorkspace({
   currentUserId,
   initialConversationId = null,
-  heightClass = "lg:h-[70vh]",
+  heightClass = "h-[calc(100dvh-12rem)] lg:h-[calc(100dvh-10.5rem)]",
   emptyListHint = "Aucune conversation. Contactez un vendeur depuis une fiche produit.",
 }) {
   const [search, setSearch] = useState("");
@@ -98,6 +100,17 @@ export default function ChatWorkspace({
 
   const bottomRef = useRef(null);
   const fileRef = useRef(null);
+  /** Défilement : savoir si la personne lit le bas du fil ou le début. */
+  const scrollRef = useRef(null);
+  const lastSeenMessageId = useRef(null);
+  const [newMessageHint, setNewMessageHint] = useState(false);
+
+  /** Vrai si le bas du fil est visible (marge de 120 px). */
+  function isNearBottom() {
+    const element = scrollRef.current;
+    if (!element) return true;
+    return element.scrollHeight - element.scrollTop - element.clientHeight < 120;
+  }
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -132,9 +145,45 @@ export default function ChatWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeId]);
 
+  /**
+   * DÉFILEMENT INTELLIGENT + SON DE RÉCEPTION.
+   *
+   * - premier chargement : on se place en bas, sans bruit ;
+   * - nouveau message et bas du fil visible : défilement + son ;
+   * - nouveau message alors que la personne lit plus haut : AUCUN défilement
+   *   forcé, un repère « Nouveau message » apparaît, et le son prévient.
+   */
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [thread.messages.length]);
+    const last = thread.messages[thread.messages.length - 1] ?? null;
+    if (!last) return;
+    if (lastSeenMessageId.current === last.id) return;
+
+    const firstLoad = lastSeenMessageId.current === null;
+    lastSeenMessageId.current = last.id;
+
+    if (firstLoad) {
+      bottomRef.current?.scrollIntoView({ behavior: "auto" });
+      return;
+    }
+
+    if (isNearBottom()) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+      setNewMessageHint(false);
+      if (last.senderId !== currentUserId) playChatSound("receive");
+      return;
+    }
+
+    if (last.senderId !== currentUserId) {
+      setNewMessageHint(true);
+      playChatSound("receive");
+    }
+  }, [thread.messages, currentUserId]);
+
+  /** Le fil change : on repart d'un état propre (pas de repère fantôme). */
+  useEffect(() => {
+    lastSeenMessageId.current = null;
+    setNewMessageHint(false);
+  }, [activeId]);
 
   /**
    * Chaque nouveau message peut accompagner un changement d'état de facture
@@ -155,6 +204,8 @@ export default function ChatWorkspace({
     const sent = await thread.send(text);
     if (sent) {
       setText("");
+      /* Son d'envoi : discret, joué après confirmation du serveur. */
+      playChatSound("send");
       void list.reload();
     }
   }
@@ -198,6 +249,8 @@ export default function ChatWorkspace({
   }
 
   const viewerSide = active?.side === "seller" ? "seller" : "buyer";
+  /** Présence de l'interlocuteur : « En ligne » ou sa dernière activité. */
+  const presence = formatPresence(active?.counterpartLastReadAt ?? null);
   const suggestionContext = {
     side: viewerSide,
     productName: active?.productName ?? null,
@@ -310,11 +363,11 @@ export default function ChatWorkspace({
 
         {activeId && (
           <>
-            <div className="flex items-center gap-2 px-3 py-3 border-b border-gray-100">
+            <div className="flex items-center gap-2 px-3 py-2.5 bg-orange-500 text-white">
               <button
                 type="button"
                 onClick={() => setActiveId(null)}
-                className="lg:hidden p-1.5 rounded-lg hover:bg-gray-100 text-gray-600"
+                className="lg:hidden p-1.5 rounded-lg hover:bg-white/15 text-white"
                 aria-label="Retour aux conversations"
               >
                 <span className="material-icons text-xl" aria-hidden="true">
@@ -326,30 +379,41 @@ export default function ChatWorkspace({
                   url={active?.counterpartAvatarUrl ?? null}
                   name={active?.counterpartName}
                   kind={active?.side === "buyer" ? "shop" : "client"}
-                  size={34}
+                  size={38}
                 />
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-bold text-gray-900 truncate">
+                  <p className="text-sm font-bold text-white truncate">
                     {active?.counterpartName ?? "Conversation"}
                   </p>
-                  {active?.productName && (
-                    <p className="text-[11px] text-gray-500 truncate">À propos : {active.productName}</p>
-                  )}
+                  <p className="text-[11px] text-white/85 truncate flex items-center gap-1">
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${presence.online ? "bg-green-300" : "bg-white/50"}`}
+                      aria-hidden="true"
+                    />
+                    {presence.label}
+                    {active?.productName ? ` · À propos : ${active.productName}` : ""}
+                  </p>
                 </div>
               </div>
 
-              {isLive ? (
-                <span
-                  className="flex items-center gap-1 text-[10px] font-semibold text-green-600 shrink-0"
-                  title="Les nouveaux messages arrivent en direct"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-green-500" aria-hidden="true" />
-                  En direct
-                </span>
-              ) : null}
+              {/*
+                Le badge technique « En direct » est REMPLACÉ par la présence
+                réelle de l'interlocuteur (demande produit) : l'utilisateur veut
+                savoir si la personne est là, pas si un canal est ouvert.
+              */}
+              <span className="hidden sm:flex items-center gap-1 text-[10px] font-semibold text-white/80 shrink-0">
+                <span className={`w-1.5 h-1.5 rounded-full ${isLive ? "bg-green-300" : "bg-white/40"}`} aria-hidden="true" />
+                {isLive ? "Temps réel" : "Actualisation"}
+              </span>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3 bg-gray-50">
+            <div
+              ref={scrollRef}
+              onScroll={() => {
+                if (newMessageHint && isNearBottom()) setNewMessageHint(false);
+              }}
+              className="flex-1 overflow-y-auto px-4 py-4 space-y-3 bg-gray-50"
+            >
               {thread.loading && <p className="text-xs text-gray-400">Chargement…</p>}
               {thread.error && (
                 <div className="text-xs text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2">
@@ -379,6 +443,19 @@ export default function ChatWorkspace({
                     <ChatMessageBubble
                       message={message}
                       mine={message.senderId === currentUserId}
+                      /*
+                        Accusés de réception : une coche = parti, deux coches =
+                        lu par l'interlocuteur (sa dernière lecture du fil est
+                        postérieure à ce message), comme dans WhatsApp.
+                      */
+                      read={
+                        message.senderId === currentUserId &&
+                        Boolean(
+                          active?.counterpartLastReadAt &&
+                            new Date(active.counterpartLastReadAt).getTime() >=
+                              new Date(message.createdAt).getTime(),
+                        )
+                      }
                       onOpenImage={(url) => setLightboxUrl(url)}
                       side={viewerSide}
                       invoicesById={invoices.byId}
@@ -392,6 +469,24 @@ export default function ChatWorkspace({
               })}
               <div ref={bottomRef} />
             </div>
+
+            {/* Repère « nouveau message » : la personne lit plus haut, on ne la
+                déplace pas de force — on l'invite à descendre. */}
+            {newMessageHint && (
+              <button
+                type="button"
+                onClick={() => {
+                  bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+                  setNewMessageHint(false);
+                }}
+                className="mx-auto -mt-9 mb-1 relative z-10 flex items-center gap-1 rounded-full bg-orange-500 px-3 py-1.5 text-[11px] font-bold text-white shadow-lg"
+              >
+                <span className="material-icons text-sm" aria-hidden="true">
+                  arrow_downward
+                </span>
+                Nouveau message
+              </button>
+            )}
 
             {thread.pending.length > 0 && (
               <div className="flex gap-2 px-3 py-2 border-t border-gray-100 overflow-x-auto">

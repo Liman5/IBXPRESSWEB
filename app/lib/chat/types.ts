@@ -190,6 +190,11 @@ export interface ConversationSummary {
    * `null` ou absent → les initiales sont affichées.
    */
   counterpartAvatarUrl?: string | null;
+  /**
+   * Dernière lecture de l'INTERLOCUTEUR (ISO). Présence (« En ligne » / « Vu il
+   * y a X ») et accusés de réception (✓ / ✓✓).
+   */
+  counterpartLastReadAt?: string | null;
   productId: string | null;
   productName: string | null;
   productImageUrl: string | null;
@@ -215,4 +220,9 @@ export interface ConversationDetail extends ConversationSummary {
   sellerAvatarUrl: string | null;
   /** Avatar de l'interlocuteur, déjà choisi selon le côté de l'appelant. */
   counterpartAvatarUrl: string | null;
+  /**
+   * Dernière lecture de l'interlocuteur (ISO). Sert aux accusés de réception :
+   * une coche = message parti, deux coches = message lu.
+   */
+  counterpartLastReadAt: string | null;
 }

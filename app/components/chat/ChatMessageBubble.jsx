@@ -33,6 +33,8 @@ import InvoiceCard from "./InvoiceCard";
 export default function ChatMessageBubble({
   message,
   mine,
+  /** true = l'interlocuteur a lu ce message (deux coches). */
+  read = false,
   onOpenImage,
   /** Côté de la personne qui consulte : décide des actions possibles. */
   side = "buyer",
@@ -225,10 +227,33 @@ export default function ChatMessageBubble({
         )}
 
         <p
-          className={`text-[10px] mt-1 text-right ${mine ? "text-orange-100" : "text-gray-400"}`}
+          className={`text-[10px] mt-1 text-right flex items-center justify-end gap-1 ${mine ? "text-orange-100" : "text-gray-400"}`}
         >
-          {hour}
-          {message.editedAt ? " · modifié" : ""}
+          <span>{hour}</span>
+          {message.editedAt ? <span>· modifié</span> : null}
+          {/*
+            ACCUSÉS DE RÉCEPTION (uniquement sur mes messages) :
+              ✓  = parti (le serveur a enregistré et alerté) ;
+              ✓✓ = lu par l'interlocuteur (sa dernière lecture couvre ce message).
+            Même lecture qu'une messagerie classique, sans invention : la source
+            est `conversations.*_last_read_at`.
+          */}
+          {mine ? (
+            <span
+              className="inline-flex items-center leading-none"
+              aria-label={read ? "Lu" : "Envoyé"}
+              title={read ? "Lu" : "Envoyé"}
+            >
+              {read ? (
+                <span className="relative inline-flex w-4 h-3">
+                  <span className="material-icons text-[13px]">check</span>
+                  <span className="material-icons text-[13px] -ml-2">check</span>
+                </span>
+              ) : (
+                <span className="material-icons text-[13px]">check</span>
+              )}
+            </span>
+          ) : null}
         </p>
       </div>
     </div>

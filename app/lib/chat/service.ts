@@ -379,6 +379,34 @@ export async function listConversations(
       : Promise.resolve(emptyResult),
   ]);
 
+  /*
+   * PHOTOS DES BOUTIQUES : beaucoup n'ont pas encore de logo, mais le COMPTE
+   * vendeur a une photo. On lit donc aussi ces comptes pour ne jamais afficher
+   * un avatar vide côté client.
+   */
+  const sellerUserIds = [
+    ...new Set(
+      ((sellersRes.data ?? []) as DbRow[])
+        .map((row) => asNullableString(row.user_id))
+        .filter(Boolean),
+    ),
+  ] as string[];
+
+  const sellerAccountsRes =
+    sellerUserIds.length > 0
+      ? await supabase
+          .from("profiles")
+          .select("id, avatar_url")
+          .in("id", sellerUserIds)
+      : emptyResult;
+
+  const sellerAccountAvatar = new Map<string, string | null>(
+    ((sellerAccountsRes.data ?? []) as DbRow[]).map((row) => [
+      String(row.id),
+      asNullableString(row.avatar_url),
+    ]),
+  );
+
   const productById = new Map<string, DbRow>(
     ((productsRes.data ?? []) as DbRow[]).map((row) => [String(row.id), row]),
   );
@@ -438,10 +466,12 @@ export async function listConversations(
       sellerId: asString(row.seller_id),
       side,
       counterpartName,
-      /* Avatar de l'interlocuteur : logo de la boutique ou photo du client. */
+      /* Avatar de l'interlocuteur : logo de la boutique (sinon photo du compte) ou photo du client. */
       counterpartAvatarUrl:
         side === "buyer"
-          ? asNullableString(sellerRow?.logo_url)
+          ? asNullableString(sellerRow?.logo_url) ??
+            sellerAccountAvatar.get(asNullableString(sellerRow?.user_id) ?? "") ??
+            null
           : asNullableString(buyerRow?.avatar_url),
       productId: asNullableString(row.product_id),
       productName: productRow ? asString(productRow.name) : null,
@@ -455,6 +485,10 @@ export async function listConversations(
         userId,
       ),
       unreadCount,
+      /* Présence et accusés de réception : dernière lecture de l'AUTRE côté. */
+      counterpartLastReadAt: asNullableString(
+        row[readColumn(side === "buyer" ? "seller" : "buyer")],
+      ),
       createdAt: asIso(row.created_at),
     });
   }
@@ -486,14 +520,30 @@ export async function loadConversationDetail(
   ]);
 
   /**
-   * AVATARS : le chat doit montrer la photo de profil de l'interlocuteur, que
-   * l'on soit acheteur ou vendeur (le vendeur montre le logo de sa boutique).
-   * Une adresse absente laisse l'affichage aux initiales — jamais une image
-   * cassée.
+   * Photo du VENDEUR : la plupart des boutiques n'ont pas encore de logo
+   * (`logo_url` vide) alors que le compte vendeur a bien une photo. On prend
+   * donc le logo, sinon la photo du compte — sinon les initiales. C'est ce qui
+   * faisait « le client ne voit pas la photo du vendeur ».
    */
+  const sellerUserId = asNullableString(sellerRes.data?.user_id);
+  const sellerAccount = sellerUserId
+    ? await supabase.from("profiles").select("avatar_url").eq("id", sellerUserId).maybeSingle()
+    : { data: null };
+
   const buyerAvatarUrl = asNullableString(buyerRes.data?.avatar_url);
-  const sellerAvatarUrl = asNullableString(sellerRes.data?.logo_url);
+  const sellerAvatarUrl =
+    asNullableString(sellerRes.data?.logo_url) ??
+    asNullableString((sellerAccount.data as { avatar_url?: string | null } | null)?.avatar_url);
   const counterpartAvatarUrl = side === "buyer" ? sellerAvatarUrl : buyerAvatarUrl;
+
+  /**
+   * DERNIÈRE LECTURE DE L'INTERLOCUTEUR : c'est elle qui décide des accusés de
+   * réception (une coche = envoyé, deux coches = lu), comme dans une messagerie.
+   */
+  const counterpartLastReadAt =
+    side === "buyer"
+      ? asNullableString(conversation.seller_last_read_at)
+      : asNullableString(conversation.buyer_last_read_at);
 
   return {
     ...(summary ?? {
@@ -520,6 +570,7 @@ export async function loadConversationDetail(
     buyerAvatarUrl,
     sellerAvatarUrl,
     counterpartAvatarUrl,
+    counterpartLastReadAt,
   };
 }
 

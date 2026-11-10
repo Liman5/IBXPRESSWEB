@@ -70,9 +70,14 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     const supabase = createServiceClient();
     const message = await sendMessage(supabase, conversationId, user.id, validation.value);
 
-    /* Notification du destinataire : jamais bloquante pour l'envoi du message.
-       L'aperçu est borné côté rendu (`safePreview`) : jamais le message entier. */
-    void notifyChatMessage(supabase, {
+    /*
+     * Notification du destinataire : jamais bloquante pour l'envoi du message.
+     * AWAIT OBLIGATOIRE : sur Vercel, une promesse laissée « flottante » est
+     * tuée avec la fonction dès la réponse HTTP envoyée — la première push
+     * d'un fil partait alors une fois sur deux. Le rendu de l'aperçu reste
+     * borné (`safePreview`) : jamais le message entier.
+     */
+    await notifyChatMessage(supabase, {
       conversationId,
       senderId: user.id,
       senderName: null,
