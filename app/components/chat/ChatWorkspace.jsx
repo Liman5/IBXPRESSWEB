@@ -539,6 +539,21 @@ export default function ChatWorkspace({
                 <span className={`w-1.5 h-1.5 rounded-full ${isLive ? "bg-green-300" : "bg-white/40"}`} aria-hidden="true" />
                 {isLive ? "Temps réel" : "Actualisation"}
               </span>
+
+              {/* BOUTON INFO en haut à droite : fiche boutique (acheteur). */}
+              {viewerSide === "buyer" && active?.sellerId && (
+                <button
+                  type="button"
+                  onClick={() => window.open(`/boutique/${active.sellerId}`, "_blank", "noopener")}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/20 text-white hover:bg-white/30"
+                  aria-label="Informations sur la boutique"
+                  title="Informations sur la boutique"
+                >
+                  <span className="material-icons text-xl" aria-hidden="true">
+                    info_outline
+                  </span>
+                </button>
+              )}
             </div>
 
             <div
@@ -971,7 +986,6 @@ export default function ChatWorkspace({
       <ChatMessageMenu
         state={menu}
         currentUserId={currentUserId}
-        canSeeShop={viewerSide === "buyer" && Boolean(active?.sellerId)}
         onClose={() => setMenu(null)}
         onReply={() => setReplyTarget(menu?.message ?? null)}
         onEdit={() => {
@@ -982,9 +996,6 @@ export default function ChatWorkspace({
         }}
         onDelete={() => {
           if (menu?.message) void deleteFromMenu(menu.message);
-        }}
-        onShopInfo={() => {
-          if (active?.sellerId) window.open(`/boutique/${active.sellerId}`, "_blank", "noopener");
         }}
         onTranslated={(id, value) => setTranslations((current) => ({ ...current, [id]: value }))}
       />

@@ -17,12 +17,10 @@ import { useViewerLanguage } from "../../lib/chat/useViewerLanguage";
 export default function ChatMessageMenu({
   state,
   currentUserId,
-  canSeeShop,
   onClose,
   onReply,
   onEdit,
   onDelete,
-  onShopInfo,
   onTranslated,
 }) {
   const [viewerLanguage] = useViewerLanguage();
@@ -107,7 +105,6 @@ export default function ChatMessageMenu({
         }
       : null,
     rights.canEdit ? { key: "edit", icon: "edit", label: "Modifier", run: onEdit } : null,
-    canSeeShop ? { key: "shop", icon: "storefront", label: "Infos boutique", run: onShopInfo } : null,
     rights.canDelete
       ? { key: "delete", icon: "delete", label: "Supprimer", run: onDelete, danger: true }
       : null,

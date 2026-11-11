@@ -102,7 +102,7 @@ export default function ChatAttachmentImage({ attachment, onOpen }) {
         src={url}
         controls
         preload="metadata"
-        className="w-[240px] max-w-full"
+        className="w-[220px] max-w-full"
         aria-label="Message vocal"
       />
     );

@@ -134,6 +134,8 @@ export default function ChatMessageBubble({
 
   const deleted = Boolean(message.deletedAt);
   const replyTo = message.metadata?.replyTo ?? null;
+  /** Vocal seul : la bulle EST le lecteur (forme arrondie, sans cadre). */
+  const audioOnly = message.type === "audio" && attachments.length === 1 && !deleted;
 
   return (
     <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
@@ -142,11 +144,17 @@ export default function ChatMessageBubble({
           event.preventDefault();
           onContextMenu?.(event, message);
         }}
-        className={`max-w-[80%] px-4 py-2.5 rounded-2xl text-sm shadow-sm ${
-          mine
-            ? "bg-orange-500 text-white rounded-br-sm"
-            : "bg-white text-gray-800 border border-gray-100 rounded-bl-sm"
-        }`}
+        className={
+          audioOnly
+            ? `max-w-[80%] overflow-hidden rounded-full px-3 py-2 ${
+                mine ? "bg-orange-500" : "bg-gray-100"
+              }`
+            : `max-w-[80%] px-4 py-2.5 rounded-2xl text-sm shadow-sm ${
+                mine
+                  ? "bg-orange-500 text-white rounded-br-sm"
+                  : "bg-white text-gray-800 border border-gray-100 rounded-bl-sm"
+              }`
+        }
       >
         {/* Suppression : la trace de l'échange reste, le contenu disparaît. */}
         {deleted ? (
