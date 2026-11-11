@@ -14,6 +14,7 @@ import InvoiceComposer from "./InvoiceComposer";
 import { invoiceAction, sendMediaMessage, uploadChatMedia } from "../../lib/chat/client";
 import { readVideoDurationSeconds } from "../../lib/storage/clientUpload";
 import { mergeMessages } from "../../lib/chat/validation";
+import { replyReferenceFor } from "../../lib/chat/replyPreview";
 import { formatPresence } from "../../lib/chat/presence";
 import { joinConversationPresence } from "../../lib/chat/presenceChannel";
 import { playChatSound } from "../../lib/chat/sounds";
@@ -232,13 +233,7 @@ export default function ChatWorkspace({
 
     const sent = await thread.send(
       text,
-      replyTarget
-        ? {
-            id: replyTarget.id,
-            author: replyTarget.senderId === currentUserId ? "Vous" : (active?.counterpartName ?? null),
-            preview: String(replyTarget.body ?? "").replace(/\s+/g, " ").slice(0, 120),
-          }
-        : null,
+      replyTarget ? replyReferenceFor(replyTarget, replyTarget.senderId === currentUserId ? "Vous" : (active?.counterpartName ?? null)) : null,
     );
 
     if (sent) {
@@ -540,7 +535,9 @@ export default function ChatWorkspace({
                 {isLive ? "Temps réel" : "Actualisation"}
               </span>
 
-              {/* BOUTON INFO en haut à droite : fiche boutique (acheteur). */}
+              {/* BOUTON BOUTIQUE en haut à droite : icône « market » (SVG
+                  Material) — l'icône d'information a été retirée (demande
+                  produit). Ouvre la fiche de la boutique. */}
               {viewerSide === "buyer" && active?.sellerId && (
                 <button
                   type="button"
@@ -550,7 +547,7 @@ export default function ChatWorkspace({
                   title="Informations sur la boutique"
                 >
                   <span className="material-icons text-xl" aria-hidden="true">
-                    info_outline
+                    storefront
                   </span>
                 </button>
               )}
@@ -619,6 +616,11 @@ export default function ChatWorkspace({
                         )
                       }
                       onOpenImage={(url) => setLightboxUrl(url)}
+                      /* Glisser pour répondre : geste de messagerie, à la souris. */
+                      onSwipeReply={(target) => setReplyTarget(target)}
+                      /* Photo de l'auteur : visible à gauche des vocaux reçus. */
+                      authorAvatarUrl={active?.counterpartAvatarUrl ?? null}
+                      authorName={active?.counterpartName ?? null}
                       translatedText={translations[message.id] ?? null}
                       onContextMenu={(event, target) =>
                         setMenu({
@@ -736,7 +738,11 @@ export default function ChatWorkspace({
                       : `Réponse à ${replyTarget?.senderId === currentUserId ? "vous" : (active?.counterpartName ?? "ce message")}`}
                   </p>
                   <p className="truncate text-[11px] text-gray-600">
-                    {String(editing?.body ?? replyTarget?.body ?? "").replace(/\s+/g, " ")}
+                    {editing
+                      ? String(editing.body ?? "").replace(/\s+/g, " ")
+                      : replyTarget
+                        ? replyReferenceFor(replyTarget, null).preview
+                        : ""}
                   </p>
                 </div>
                 <button

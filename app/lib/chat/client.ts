@@ -222,15 +222,23 @@ export async function deleteChatMessage(
   );
 }
 
+export interface ReplyPayload {
+  id: string;
+  author: string | null;
+  preview: string;
+  /** Type du message cité : permet un aperçu lisible pour un vocal/photo. */
+  kind?: string;
+}
+
 export async function sendChatMessage(
   conversationId: string,
   payload:
-    | { type: "text"; body: string; replyTo?: { id: string; author: string | null; preview: string } }
+    | { type: "text"; body: string; replyTo?: ReplyPayload }
     | {
         type: "image";
         attachments: ChatAttachment[];
         body?: string | null;
-        replyTo?: { id: string; author: string | null; preview: string };
+        replyTo?: ReplyPayload;
       }
     | { type: "invoice"; invoice: Record<string, unknown> },
 ): Promise<ApiResult<{ message: ChatMessage }>> {

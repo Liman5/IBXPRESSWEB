@@ -8,6 +8,7 @@
 
 import { isSafeObjectKey } from "../storage/paths";
 import { normalizeMimeType } from "../storage/mime";
+import { replyPreviewOf, REPLY_PREVIEW_MAX } from "./replyPreview";
 import { CHAT_PAYMENT_METHODS } from "./types";
 import type {
   ChatAttachment,
@@ -24,8 +25,16 @@ import type {
 
 export const MAX_MESSAGE_LENGTH = 4000;
 export const MAX_ATTACHMENTS_PER_MESSAGE = 4;
-/** Longueur maximale de l'aperçu d'un message cité en réponse. */
-export const MAX_REPLY_PREVIEW = 120;
+/**
+ * Longueur maximale de l'aperçu d'un message cité en réponse.
+ * Source unique : `replyPreview.ts` (partagé avec le navigateur).
+ */
+export const MAX_REPLY_PREVIEW = REPLY_PREVIEW_MAX;
+
+/**
+ * Libellé d'aperçu pour un message SANS TEXTE (vocal, photo, vidéo, fichier,
+ * facture) : voir `replyPreview.ts`, partagé avec le navigateur.
+ */
 
 /**
  * Référence de réponse validée : identifiant UUID, auteur borné, aperçu borné.
@@ -39,9 +48,13 @@ export function validateReplyReference(value: unknown): ChatReplyReference | nul
   const id = typeof record.id === "string" ? record.id.trim() : "";
   if (!/^[0-9a-fA-F-]{8,64}$/.test(id)) return null;
 
+  /*
+   * L'aperçu n'est PLUS une condition d'acceptation : répondre à un vocal ou à
+   * une photo est un cas normal. On retombe sur le libellé du type de message.
+   */
   const rawPreview = typeof record.preview === "string" ? record.preview : "";
-  const preview = rawPreview.replace(/\s+/g, " ").trim().slice(0, MAX_REPLY_PREVIEW);
-  if (preview.length === 0) return null;
+  const kind = typeof record.kind === "string" ? record.kind : "";
+  const preview = replyPreviewOf(kind, rawPreview);
 
   const rawAuthor = typeof record.author === "string" ? record.author.trim() : "";
 

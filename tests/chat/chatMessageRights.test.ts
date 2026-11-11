@@ -118,9 +118,16 @@ test("la référence de réponse est bornée et nettoyée", () => {
 
 test("une référence de réponse invalide est ignorée (le message part quand même)", () => {
   assert.equal(validateReplyReference({ id: "pas-un-id", preview: "salut" }), null);
-  assert.equal(
-    validateReplyReference({ id: "0b7c1d9e-1111-4222-8333-944455556666", preview: "  " }),
-    null,
-  );
+  /*
+   * COMPORTEMENT MODIFIÉ VOLONTAIREMENT : un aperçu vide n'invalide plus la
+   * citation. Répondre à un vocal ou à une photo est un cas NORMAL ; l'ancien
+   * code jetait la citation, elle n'apparaissait donc jamais (bug constaté en
+   * base). L'aperçu retombe désormais sur un libellé lisible.
+   */
+  const emptyPreview = validateReplyReference({
+    id: "0b7c1d9e-1111-4222-8333-944455556666",
+    preview: "  ",
+  });
+  assert.equal(emptyPreview?.preview, "Message");
   assert.equal(validateReplyReference(null), null);
 });

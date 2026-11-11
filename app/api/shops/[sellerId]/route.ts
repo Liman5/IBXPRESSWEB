@@ -36,7 +36,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
     const { data: seller, error } = await supabase
       .from("seller_profiles")
       .select(
-        "id, user_id, shop_name, description, logo_url, banner_url, shop_photos, contact_phone, application_country, application_status, is_verified, is_banned, created_at",
+        "id, user_id, shop_name, description, logo_url, banner_url, contact_phone, application_country, application_status, is_verified, is_banned, created_at",
       )
       .eq("id", sellerId)
       .maybeSingle();
@@ -46,6 +46,22 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
 
     const row = seller as Record<string, unknown>;
     const userId = typeof row.user_id === "string" ? row.user_id : null;
+
+    /*
+     * PHOTOS DU LIEU : elles vivent dans la VITRINE (`seller_shop_settings`,
+     * colonne `shop_photos`), pas dans `seller_profiles`.
+     *
+     * Requête SÉPARÉE et tolérante : une vitrine absente (ou une colonne
+     * optionnelle manquante) ne doit JAMAIS faire échouer la fiche — c'est
+     * exactement ce qui provoquait « erreur » au clic sur le bouton boutique.
+     */
+    const settingsRes = await supabase
+      .from("seller_shop_settings")
+      .select("banner_url, shop_photos")
+      .eq("seller_id", sellerId)
+      .maybeSingle();
+
+    const settings = (settingsRes.error ? null : settingsRes.data) as Record<string, unknown> | null;
 
     /* Photo : logo de la boutique, sinon photo du compte (jamais un avatar vide). */
     const account = userId
@@ -94,10 +110,11 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
         logoUrl:
           (row.logo_url as string | null) ??
           ((account.data as { avatar_url?: string | null } | null)?.avatar_url ?? null),
-        bannerUrl: (row.banner_url as string | null) ?? null,
+        bannerUrl:
+          (row.banner_url as string | null) ?? ((settings?.banner_url as string | null) ?? null),
         /* Photos réelles du lieu, publiées par la boutique (jamais inventées). */
-        photos: Array.isArray(row.shop_photos)
-          ? (row.shop_photos as unknown[]).filter((url): url is string => typeof url === "string").slice(0, 8)
+        photos: Array.isArray(settings?.shop_photos)
+          ? (settings?.shop_photos as unknown[]).filter((url): url is string => typeof url === "string").slice(0, 8)
           : [],
         contactPhone: (row.contact_phone as string | null) ?? null,
         country: (row.application_country as string | null) ?? null,

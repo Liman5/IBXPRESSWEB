@@ -1,12 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { languageBadge, shouldOfferTranslation } from "../../lib/chat/languageHint";
 import { useViewerLanguage } from "../../lib/chat/useViewerLanguage";
 import { getAccessToken } from "../../lib/delivery/clientApi";
 import ChatAttachmentImage from "./ChatAttachmentImage";
+import ChatAvatar from "./ChatAvatar";
 import InvoiceCard from "./InvoiceCard";
+
+/** Distance (px) à franchir pour déclencher « Répondre » au glisser. */
+const SWIPE_REPLY_PX = 64;
 
 /**
  * Bulle de message du chat marketplace.
@@ -39,6 +43,12 @@ export default function ChatMessageBubble({
   translatedText = null,
   /** Clic droit / appui long : ouvre le menu d'actions. */
   onContextMenu,
+  /** Glisser le message (vers la droite s'il est reçu, la gauche s'il est
+   *  envoyé) : répondre à ce message. */
+  onSwipeReply,
+  /** Photo de l'auteur : affichée à gauche des VOCAUX reçus. */
+  authorAvatarUrl = null,
+  authorName = null,
   onOpenImage,
   /** Côté de la personne qui consulte : décide des actions possibles. */
   side = "buyer",
@@ -137,12 +147,77 @@ export default function ChatMessageBubble({
   /** Vocal seul : la bulle EST le lecteur (forme arrondie, sans cadre). */
   const audioOnly = message.type === "audio" && attachments.length === 1 && !deleted;
 
+  /*
+   * GLISSER POUR RÉPONDRE (parité avec le mobile, à la souris) :
+   *   message reçu  → vers la DROITE ;
+   *   mon message   → vers la GAUCHE.
+   * Seul le mouvement HORIZONTAL est intercepté : le défilement du fil reste
+   * intact, et aucun clic n'est volé (seuil + remise à zéro au relâchement).
+   */
+  const dragRef = useRef({ x: 0, active: false, moved: false });
+  const [dragX, setDragX] = useState(0);
+
+  function clampedDrag(delta) {
+    const value = mine ? Math.min(0, delta) : Math.max(0, delta);
+    return Math.max(-96, Math.min(96, value));
+  }
+
+  function handlePointerDown(event) {
+    if (deleted || !onSwipeReply || event.button !== 0) return;
+    dragRef.current = { x: event.clientX, active: true, moved: false };
+  }
+
+  function handlePointerMove(event) {
+    if (!dragRef.current.active) return;
+    const delta = event.clientX - dragRef.current.x;
+    if (Math.abs(delta) > 6) dragRef.current.moved = true;
+    setDragX(clampedDrag(delta));
+  }
+
+  function endDrag() {
+    if (!dragRef.current.active) return;
+    const moved = dragRef.current.moved;
+    const distance = dragX;
+    dragRef.current = { x: 0, active: false, moved: false };
+    setDragX(0);
+    if (moved && Math.abs(distance) >= SWIPE_REPLY_PX) onSwipeReply?.(message);
+  }
+
+  const avatarVisible = audioOnly && !mine;
+  const replyHint = Math.abs(dragX) > 8;
+
   return (
-    <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
+    <div className={`flex items-end gap-1.5 ${mine ? "justify-end" : "justify-start"}`}>
+      {/* Photo de l'auteur à gauche des VOCAUX reçus (comme une messagerie). */}
+      {avatarVisible ? (
+        <ChatAvatar url={authorAvatarUrl} name={authorName} kind="shop" size={28} />
+      ) : null}
+
+      {/* Repère « répondre » : apparaît pendant le glissement. */}
+      {!mine ? (
+        <span
+          aria-hidden="true"
+          className={`material-icons shrink-0 overflow-hidden text-base text-gray-400 ${replyHint ? "opacity-100" : "opacity-0"}`}
+          style={{ width: replyHint ? 20 : 0 }}
+        >
+          reply
+        </span>
+      ) : null}
+
       <div
         onContextMenu={(event) => {
           event.preventDefault();
           onContextMenu?.(event, message);
+        }}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={endDrag}
+        onPointerLeave={endDrag}
+        onPointerCancel={endDrag}
+        style={{
+          transform: `translateX(${dragX}px)`,
+          transition: dragX === 0 ? "transform 160ms ease" : "none",
+          touchAction: "pan-y",
         }}
         className={
           audioOnly
@@ -297,6 +372,17 @@ export default function ChatMessageBubble({
           ) : null}
         </p>
       </div>
+
+      {/* Repère « répondre » côté messages envoyés (glissement vers la gauche). */}
+      {mine ? (
+        <span
+          aria-hidden="true"
+          className={`material-icons shrink-0 overflow-hidden text-base text-gray-400 ${replyHint ? "opacity-100" : "opacity-0"}`}
+          style={{ width: replyHint ? 20 : 0 }}
+        >
+          reply
+        </span>
+      ) : null}
     </div>
   );
 }

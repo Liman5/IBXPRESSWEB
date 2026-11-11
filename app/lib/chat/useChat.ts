@@ -388,7 +388,7 @@ export function useChatThread(
   const send = useCallback(
     async (
       text: string,
-      replyTo?: { id: string; author: string | null; preview: string } | null,
+      replyTo?: { id: string; author: string | null; preview: string; kind?: string } | null,
     ): Promise<boolean> => {
       const id = threadRef.current;
       if (!id || sending) return false;
