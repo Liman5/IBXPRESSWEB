@@ -146,6 +146,18 @@ export default function ChatMessageBubble({
   const replyTo = message.metadata?.replyTo ?? null;
   /** Vocal seul : la bulle EST le lecteur (forme arrondie, sans cadre). */
   const audioOnly = message.type === "audio" && attachments.length === 1 && !deleted;
+  /**
+   * MÉDIA SEUL (photo, vidéo, PDF, sans légende) : aucune bulle autour.
+   * Le fond orange/blanc derrière une image donnait un cadre disgracieux — le
+   * média s'affiche désormais « à nu », simplement arrondi.
+   */
+  const mediaOnly =
+    !deleted &&
+    attachments.length > 0 &&
+    !audioOnly &&
+    String(message.body ?? "").trim().length === 0 &&
+    !messageInvoice?.invoice_id &&
+    message.type !== "order_reference";
 
   /*
    * GLISSER POUR RÉPONDRE (parité avec le mobile, à la souris) :
@@ -221,14 +233,18 @@ export default function ChatMessageBubble({
         }}
         className={
           audioOnly
-            ? `max-w-[80%] overflow-hidden rounded-full px-3 py-2 ${
-                mine ? "bg-orange-500" : "bg-gray-100"
-              }`
-            : `max-w-[80%] px-4 py-2.5 rounded-2xl text-sm shadow-sm ${
+            ? `max-w-[80%] rounded-2xl px-2.5 py-2 ${
                 mine
-                  ? "bg-orange-500 text-white rounded-br-sm"
-                  : "bg-white text-gray-800 border border-gray-100 rounded-bl-sm"
+                  ? "bg-orange-500 text-white rounded-br-md"
+                  : "bg-white text-gray-800 border border-gray-100 rounded-bl-md"
               }`
+            : mediaOnly
+              ? "max-w-[80%] bg-transparent p-0"
+              : `max-w-[80%] px-4 py-2.5 rounded-2xl text-sm shadow-sm ${
+                  mine
+                    ? "bg-orange-500 text-white rounded-br-sm"
+                    : "bg-white text-gray-800 border border-gray-100 rounded-bl-sm"
+                }`
         }
       >
         {/* Suppression : la trace de l'échange reste, le contenu disparaît. */}
@@ -260,6 +276,7 @@ export default function ChatMessageBubble({
                 key={attachment.objectKey}
                 attachment={attachment}
                 onOpen={onOpenImage}
+                mine={mine}
               />
             ))}
           </div>
@@ -343,7 +360,9 @@ export default function ChatMessageBubble({
         )}
 
         <p
-          className={`text-[10px] mt-1 text-right flex items-center justify-end gap-1 ${mine ? "text-orange-100" : "text-gray-400"}`}
+          className={`text-[10px] mt-1 text-right flex items-center justify-end gap-1 ${
+            mediaOnly ? "text-gray-500" : mine ? "text-orange-100" : "text-gray-400"
+          }`}
         >
           <span>{hour}</span>
           {message.editedAt ? <span>· modifié</span> : null}

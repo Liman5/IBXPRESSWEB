@@ -6,6 +6,7 @@ import Link from "next/link";
 import ChatMessageBubble from "./ChatMessageBubble";
 import ChatMessageMenu from "./ChatMessageMenu";
 import ChatAudioRecorder from "./ChatAudioRecorder";
+import ChatMediaComposer from "./ChatMediaComposer";
 import ChatAvatar from "./ChatAvatar";
 import ChatImageLightbox from "./ChatImageLightbox";
 import ChatSuggestions from "./ChatSuggestions";
@@ -111,6 +112,8 @@ export default function ChatWorkspace({
   /** Enregistreur vocal + menu d'ajout. */
   const [recordOpen, setRecordOpen] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
+  /** Composition d'un média : aperçu, recadrage, commentaire AVANT envoi. */
+  const [composerFiles, setComposerFiles] = useState(null);
   const [mediaNotice, setMediaNotice] = useState("");
   /** Défilement : savoir si la personne lit le bas du fil ou le début. */
   const scrollRef = useRef(null);
@@ -280,7 +283,7 @@ export default function ChatWorkspace({
    * ENVOI D'UN EXTRAIT VIDÉO choisi dans la galerie.
    * Contrôles AVANT envoi : 60 s et 25 Mo (mêmes limites que le serveur).
    */
-  async function sendRecordedVideo(file) {
+  async function sendRecordedVideo(file, caption = "") {
     const id = activeId;
     if (!id) return;
 
@@ -306,6 +309,7 @@ export default function ChatWorkspace({
       kind: "video",
       attachment: uploaded.attachment,
       durationSeconds: duration === null ? null : Math.round(duration),
+      body: caption.trim().length > 0 ? caption.trim() : null,
     });
 
     if (!sent.ok) {
@@ -832,7 +836,7 @@ export default function ChatWorkspace({
                 capture="environment"
                 onChange={(event) => {
                   const [file] = event.target.files ?? [];
-                  if (file) thread.addFiles([file]);
+                  if (file) setComposerFiles([file]);
                   event.target.value = "";
                 }}
                 className="hidden"
@@ -845,10 +849,8 @@ export default function ChatWorkspace({
                 onChange={(event) => {
                   const files = [...(event.target.files ?? [])];
                   event.target.value = "";
-                  const videos = files.filter((file) => file.type.startsWith("video/"));
-                  const images = files.filter((file) => !file.type.startsWith("video/"));
-                  if (images.length > 0) thread.addFiles(images);
-                  videos.forEach((video) => void sendRecordedVideo(video));
+                  /* Aperçu + recadrage + commentaire AVANT envoi (demande produit). */
+                  if (files.length > 0) setComposerFiles(files);
                 }}
                 className="hidden"
               />
@@ -987,6 +989,33 @@ export default function ChatWorkspace({
 
       {/* Visionneuse d'image : s'ouvre PAR-DESSUS le fil, sans changer de page. */}
       <ChatImageLightbox url={lightboxUrl} onClose={() => setLightboxUrl(null)} />
+
+      {/* Aperçu AVANT ENVOI : recadrage + commentaire pour une photo/vidéo. */}
+      <ChatMediaComposer
+        open={Boolean(composerFiles)}
+        files={composerFiles ?? []}
+        onCancel={() => setComposerFiles(null)}
+        onConfirm={({ files: prepared, caption }) => {
+          const images = prepared.filter((file) => !file.type.startsWith("video/"));
+          const videos = prepared.filter((file) => file.type.startsWith("video/"));
+          setComposerFiles(null);
+
+          void (async () => {
+            if (images.length > 0) {
+              const sent = await thread.sendFiles(images, caption, replyTarget ? replyReferenceFor(replyTarget, replyTarget.senderId === currentUserId ? "Vous" : (active?.counterpartName ?? null)) : null);
+              if (sent) {
+                setReplyTarget(null);
+                playChatSound("send");
+                void list.reload();
+              }
+              return;
+            }
+
+            /* Vidéo : limite 60 s / 25 Mo vérifiée dans le tunnel média. */
+            if (videos.length > 0) await sendRecordedVideo(videos[0], caption);
+          })();
+        }}
+      />
 
       {/* Menu d'actions : clic droit / appui long sur un message. */}
       <ChatMessageMenu

@@ -604,19 +604,38 @@ export async function listMessages(
   const parsedAfter = options.after ? new Date(options.after) : null;
   const afterIso =
     parsedAfter && !Number.isNaN(parsedAfter.getTime()) ? parsedAfter.toISOString() : null;
-  const parsedBefore = options.before ? new Date(options.before) : null;
-  const beforeIso =
-    parsedBefore && !Number.isNaN(parsedBefore.getTime()) ? parsedBefore.toISOString() : null;
+
+  /*
+   * CURSEUR « plus anciens » : le client renvoie `created_at|id` (forme opaque
+   * produite par `encodeMessageCursor`). L'ancien code faisait `new Date(curseur)`
+   * — impossible à analyser → la borne était ignorée et le serveur renvoyait la
+   * DERNIÈRE page : « Messages plus anciens » semblait ne rien faire.
+   * On accepte aussi une date ISO nue (compatibilité).
+   */
+  const parsedCursor = parseCursor(options.before ?? null);
+  const beforeIso = parsedCursor
+    ? parsedCursor.at
+    : (() => {
+        const legacy = options.before ? new Date(options.before) : null;
+        return legacy && !Number.isNaN(legacy.getTime()) ? legacy.toISOString() : null;
+      })();
 
   // Pagination vers le haut (P4) : les messages plus ANCIENS que le curseur,
   // du plus récent au plus ancien, puis remis dans l'ordre de lecture.
+  // Départage stable sur `created_at|id` : deux messages à la même milliseconde
+  // ne peuvent être ni sautés ni renvoyés deux fois.
   if (beforeIso) {
+    const filter = parsedCursor
+      ? `created_at.lt.${beforeIso},and(created_at.eq.${beforeIso},id.lt.${parsedCursor.id})`
+      : `created_at.lt.${beforeIso}`;
+
     const { data, error } = await supabase
       .from("messages")
       .select("*")
       .eq("conversation_id", conversationId)
-      .lt("created_at", beforeIso)
+      .or(filter)
       .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
       .limit(limit);
 
     if (error) throw new HttpError(500, `Messages illisibles : ${error.message}`);

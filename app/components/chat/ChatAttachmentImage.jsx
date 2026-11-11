@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import ChatAudioPlayer from "./ChatAudioPlayer";
 import { fetchAttachmentUrl } from "../../lib/chat/client";
 
 /**
@@ -18,7 +19,7 @@ import { fetchAttachmentUrl } from "../../lib/chat/client";
  * Composant défini au niveau du module (jamais dans le corps d'un autre
  * composant) : il ne doit pas être remonté à chaque rendu du fil.
  */
-export default function ChatAttachmentImage({ attachment, onOpen }) {
+export default function ChatAttachmentImage({ attachment, onOpen, mine = false }) {
   const [url, setUrl] = useState(null);
   const [failed, setFailed] = useState(false);
 
@@ -95,15 +96,13 @@ export default function ChatAttachmentImage({ attachment, onOpen }) {
     );
   }
 
-  /* ── Message vocal : lecteur natif, contrôles standards ────────────────── */
+  /* ── Message vocal : lecteur IBXpress (un seul à la fois, barre déplaçable) ── */
   if (isAudio) {
     return (
-      <audio
-        src={url}
-        controls
-        preload="metadata"
-        className="w-[220px] max-w-full"
-        aria-label="Message vocal"
+      <ChatAudioPlayer
+        url={url}
+        mine={mine}
+        durationSeconds={attachment.durationSeconds ?? null}
       />
     );
   }
@@ -117,7 +116,7 @@ export default function ChatAttachmentImage({ attachment, onOpen }) {
         muted
         playsInline
         preload="metadata"
-        className="max-h-[220px] w-[240px] rounded-xl bg-black"
+        className="max-h-[260px] w-[240px] rounded-xl bg-black/90"
         aria-label="Vidéo"
       />
     );

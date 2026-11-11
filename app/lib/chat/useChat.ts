@@ -358,12 +358,17 @@ export function useChatThread(
 
   const addFiles = useCallback((files: readonly File[]) => {
     /**
-     * Images ET PDF : demande produit explicite (un acheteur doit pouvoir
-     * envoyer un devis ou une facture). La politique de stockage `chat_attachment`
-     * accepte exactement ces deux familles — le serveur reste seul juge.
+     * Images, VIDÉOS et PDF : demande produit explicite (un acheteur doit
+     * pouvoir envoyer une photo, un court extrait vidéo, un devis ou une
+     * facture). L'ancien filtre ignorait `video/*` : la sélection vidéo ne
+     * produisait rien, en silence. La politique de stockage `chat_attachment`
+     * accepte exactement ces familles — le serveur reste seul juge.
      */
     const allowed = [...files].filter(
-      (file) => file.type.startsWith("image/") || file.type === "application/pdf",
+      (file) =>
+        file.type.startsWith("image/") ||
+        file.type.startsWith("video/") ||
+        file.type === "application/pdf",
     );
     if (allowed.length === 0) return;
 
@@ -457,6 +462,63 @@ export function useChatThread(
   }, []);
 
   /**
+   * Envoi DIRECT d'une sélection de médias + légende.
+   *
+   * Utilisé par la fenêtre de composition (« Aperçu avant envoi ») : l'envoi
+   * doit partir dans la même action que le clic sur « Envoyer », donc les
+   * fichiers sont passés explicitement plutôt que lus dans l'état `pending`
+   * (qui n'est pas encore à jour au moment de l'appel).
+   */
+  const sendFiles = useCallback(
+    async (
+      files: readonly File[],
+      caption: string,
+      replyTo?: { id: string; author: string | null; preview: string; kind?: string } | null,
+    ): Promise<boolean> => {
+      const id = threadRef.current;
+      if (!id || sending) return false;
+      if (files.length === 0 && caption.trim().length === 0) return false;
+
+      setSending(true);
+      setError("");
+
+      try {
+        const attachments: ChatAttachment[] = [];
+        for (const file of files) {
+          const uploaded = await uploadChatImage(id, file);
+          if (!uploaded.ok || !uploaded.attachment) {
+            setError(uploaded.reason ?? "Envoi du média impossible.");
+            return false;
+          }
+          attachments.push(uploaded.attachment);
+        }
+
+        const body = caption.trim();
+        const payload =
+          attachments.length > 0
+            ? { type: "image" as const, attachments, body: body || null, replyTo: replyTo ?? undefined }
+            : { type: "text" as const, body, replyTo: replyTo ?? undefined };
+
+        const sent = await sendChatMessage(id, payload);
+        if (!sent.ok) {
+          setError(sent.error ?? "Envoi impossible.");
+          return false;
+        }
+
+        const message = sent.data?.message;
+        if (message) {
+          lastAtRef.current = message.createdAt;
+          setMessages((current) => mergeMessages(current, [message]));
+        }
+        return true;
+      } finally {
+        setSending(false);
+      }
+    },
+    [sending],
+  );
+
+  /**
    * MODIFIE un de mes messages puis remplace la bulle concernée.
    * Le serveur reste l'autorité (auteur uniquement, texte non supprimé).
    */
@@ -493,6 +555,7 @@ export function useChatThread(
     pending,
     addFiles,
     removePending,
+    sendFiles,
     send,
     /** Rafraîchissement immédiat (utilisé par le temps réel). */
     refresh,
