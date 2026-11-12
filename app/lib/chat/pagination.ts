@@ -3,7 +3,8 @@
  *
  * Règles (voir docs/NOTIFICATIONS_ARCHITECTURE.md §10) :
  *   - liste des conversations : 20 par page, curseur `last_message_at|id` ;
- *   - messages : 50 par page, chargement progressif vers le HAUT (`before`) ;
+ *   - messages : FENÊTRE des dernières 24 h à l'ouverture (borne de 50),
+ *     puis chargement vers le HAUT (`before`), UN JOUR à la fois ;
  *   - une conversation liée à une commande est conservée 365 jours ;
  *   - rien n'est supprimé automatiquement : on ARCHIVE.
  */
@@ -61,6 +62,60 @@ export function parseCursor(cursor: string | null | undefined): ParsedCursor | n
   const stamp = Date.parse(rawAt);
   if (!Number.isFinite(stamp)) return null;
   return { at: new Date(stamp).toISOString(), id: rawId };
+}
+
+/* ─────────────────────── Fenêtre « 1 jour à la fois » ─────────────────────── */
+
+/**
+ * Fenêtre affichée à l'ouverture d'un fil : les DERNIÈRES 24 HEURES.
+ *
+ * Pourquoi une fenêtre et non un simple nombre : un compteur de messages ne dit
+ * rien de l'âge. Un fil très actif chargeait 30 messages d'une heure, un fil
+ * calme chargeait 30 messages de trois semaines — et le premier écran d'un fil
+ * ancien téléchargeait donc tout l'historique d'un coup.
+ *
+ * L'historique n'est ni supprimé ni caché : il se demande, **jour par jour**,
+ * par `before` (voir `previousDayStartIso`).
+ */
+export const MESSAGE_WINDOW_DAYS = 1;
+
+/** Garde-fou : une fenêtre ne peut pas dépasser 30 jours (requête bornée). */
+export const MESSAGE_MAX_WINDOW_DAYS = 30;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Nombre de jours demandé par le client, borné (jamais d'exception). */
+export function clampWindowDays(days: unknown): number {
+  const value = Number(days);
+  if (!Number.isFinite(value) || value <= 0) return MESSAGE_WINDOW_DAYS;
+  return Math.min(Math.max(Math.trunc(value), 1), MESSAGE_MAX_WINDOW_DAYS);
+}
+
+/** Borne basse ISO d'une fenêtre glissante de `days` jours. */
+export function windowStartIso(days: number = MESSAGE_WINDOW_DAYS, now: Date = new Date()): string {
+  return new Date(now.getTime() - clampWindowDays(days) * DAY_MS).toISOString();
+}
+
+/** Début (UTC) du jour d'un horodatage ISO — `null` si la date est illisible. */
+export function dayStartIso(iso: string): string | null {
+  const stamp = Date.parse(iso);
+  if (!Number.isFinite(stamp)) return null;
+  return new Date(Math.floor(stamp / DAY_MS) * DAY_MS).toISOString();
+}
+
+/**
+ * Début du jour PRÉCÉDENT celui du curseur.
+ *
+ * C'est la borne basse du chargement « plus ancien » : on remonte **un jour à la
+ * fois**, jamais tout l'historique. Le curseur (`before`) reste l'autorité pour
+ * l'ordre et la continuité ; cette borne évite seulement une requête géante sur
+ * un fil très ancien.
+ */
+export function previousDayStartIso(iso: string): string | null {
+  const stamp = Date.parse(iso);
+  if (!Number.isFinite(stamp)) return null;
+  const currentDayStart = Math.floor(stamp / DAY_MS) * DAY_MS;
+  return new Date(currentDayStart - DAY_MS).toISOString();
 }
 
 /** Fusionne deux pages en supprimant les doublons (ordre conservé). */

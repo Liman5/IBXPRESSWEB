@@ -544,18 +544,64 @@ export function countUnread(
 }
 
 /**
- * Fusionne des messages reçus dans le fil affiché, SANS DOUBLON.
+ * Ordre de LECTURE d'un fil : `created_at` puis `id` (départage stable).
  *
- * Indispensable depuis le temps réel : un message envoyé par l'utilisateur
- * arrive par deux chemins — la réponse de l'envoi ET l'événement Realtime (ou le
- * rafraîchissement suivant). Sans cette fusion, le même message apparaîtrait
- * deux fois, avec la même clé d'affichage.
+ * Les horodatages de `messages` sont à la milliseconde : deux messages peuvent
+ * partager le même instant (envoi en rafale, deux appareils). Sans départage sur
+ * `id`, l'ordre d'affichage dépendait de celui du tableau — donc de l'ordre
+ * d'arrivée des requêtes : le fil « sautait » d'un rendu à l'autre.
+ */
+export function compareMessages(
+  a: Pick<ChatMessage, "createdAt" | "id">,
+  b: Pick<ChatMessage, "createdAt" | "id">,
+): number {
+  const at = Date.parse(a.createdAt);
+  const bt = Date.parse(b.createdAt);
+  if (Number.isFinite(at) && Number.isFinite(bt) && at !== bt) return at - bt;
+  if (a.id === b.id) return 0;
+  return a.id < b.id ? -1 : 1;
+}
+
+/** Trie une liste de messages dans l'ordre de lecture (copie, jamais en place). */
+export function sortMessages(messages: readonly ChatMessage[]): ChatMessage[] {
+  return [...messages].sort(compareMessages);
+}
+
+/** La liste est-elle déjà dans l'ordre de lecture ? */
+export function isSortedMessages(messages: readonly ChatMessage[]): boolean {
+  for (let index = 1; index < messages.length; index += 1) {
+    if (compareMessages(messages[index - 1], messages[index]) > 0) return false;
+  }
+  return true;
+}
+
+/**
+ * Ordre garanti SANS copie quand c'est déjà le cas.
+ * L'identité de la référence est conservée : un sondage qui n'apporte rien ne
+ * provoque donc aucun rendu supplémentaire.
+ */
+export function orderedMessages(messages: readonly ChatMessage[]): ChatMessage[] {
+  return isSortedMessages(messages) ? (messages as ChatMessage[]) : sortMessages(messages);
+}
+
+/**
+ * Fusionne des messages reçus dans le fil affiché, SANS DOUBLON **et dans
+ * l'ordre de lecture**.
+ *
+ * Deux raisons, l'une et l'autre constatées en production :
+ *
+ *  1. TEMPS RÉEL — un message envoyé arrive par deux chemins (réponse de l'envoi
+ *     et événement Realtime) : sans fusion, il s'afficherait deux fois.
+ *  2. POSITION — l'ancienne version ajoutait `incoming` à la FIN du tableau.
+ *     Modifier ou supprimer un message ancien le renvoyait donc à la dernière
+ *     position : un ancien message « prenait la place » des nouveaux. Le tri
+ *     rend la position dépendante de l'horodatage, jamais de l'ordre d'appel.
  */
 export function mergeMessages(
   current: readonly ChatMessage[],
   incoming: readonly ChatMessage[],
 ): ChatMessage[] {
-  if (incoming.length === 0) return current as ChatMessage[];
+  if (incoming.length === 0) return orderedMessages(current);
 
   // Les doublons internes à `incoming` sont filtrés aussi : une liste déjà
   // abîmée est réparée au passage, pas propagée.
@@ -568,8 +614,12 @@ export function mergeMessages(
     fresh.push(message);
   }
 
-  return fresh.length > 0 ? [...current, ...fresh] : (current as ChatMessage[]);
+  /* Rien de neuf : on rend la MÊME référence (aucun rendu inutile). */
+  if (fresh.length === 0) return orderedMessages(current);
+
+  return sortMessages([...current, ...fresh]);
 }
+
 
 /**
  * Total des messages non lus, tous fils confondus.

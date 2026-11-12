@@ -17,9 +17,13 @@ import { after } from "next/server";
 
 import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../../../../lib/http";
 import { createServiceClient, requireUser } from "../../../../../lib/supabaseServer";
-import { listMessages, sendMessage } from "../../../../../lib/chat/service";
+import { listMessagesPage, sendMessage } from "../../../../../lib/chat/service";
 import { validateMessageInput, buildMessagePreview } from "../../../../../lib/chat/validation";
-import { clampMessageLimit, encodeMessageCursor } from "../../../../../lib/chat/pagination";
+import {
+  clampMessageLimit,
+  clampWindowDays,
+  encodeMessageCursor,
+} from "../../../../../lib/chat/pagination";
 import { notifyChatMessage } from "../../../../../lib/notifications/integrations";
 
 export const dynamic = "force-dynamic";
@@ -38,21 +42,34 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
     const after = url.searchParams.get("after");
     const before = url.searchParams.get("before");
     const limit = clampMessageLimit(url.searchParams.get("limit"));
+    /* Fenêtre demandée à l'ouverture (défaut 1 jour = dernières 24 h, bornée). */
+    const days = clampWindowDays(url.searchParams.get("days"));
 
-    const messages = await listMessages(supabase, conversationId, user.id, {
+    const page = await listMessagesPage(supabase, conversationId, user.id, {
       after,
       before,
       limit,
+      days,
     });
 
-    /* Curseur pour « charger plus ancien » : le message le plus ancien reçu. */
-    const oldest = messages[0];
+    /*
+     * Curseur « plus ancien » : uniquement s'il existe réellement de
+     * l'historique. Un curseur sans historique ferait afficher un bouton qui ne
+     * mène nulle part.
+     */
+    const oldest = page.messages[0];
     const nextCursor =
-      messages.length >= limit && oldest
+      page.hasOlder && oldest
         ? encodeMessageCursor(String(oldest.createdAt), String(oldest.id))
         : null;
 
-    return jsonOk({ messages, nextCursor, hasMore: nextCursor !== null });
+    return jsonOk({
+      messages: page.messages,
+      nextCursor,
+      hasMore: page.hasOlder,
+      oldestAt: oldest ? String(oldest.createdAt) : null,
+      windowDays: page.windowDays,
+    });
   } catch (error) {
     return handleApiError(error);
   }

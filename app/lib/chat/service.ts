@@ -36,7 +36,13 @@ import { buildConversationPreview, buildMessagePreview, CHAT_MEDIA_LIMITS, MAX_A
 import { messageRights } from "./permissions";
 import { isRecipientActive, notifyChat } from "./notify";
 import { cancelDue } from "../notifications/outbox";
-import { clampConversationLimit, parseCursor } from "./pagination";
+import {
+  clampConversationLimit,
+  clampWindowDays,
+  parseCursor,
+  previousDayStartIso,
+  windowStartIso,
+} from "./pagination";
 import { dispatchToExternalChannel } from "./channels";
 import type { ChatChannelName } from "./channels";
 
@@ -590,17 +596,67 @@ export interface ListMessagesOptions {
   /** Ne renvoyer que les messages ANTÉRIEURS (chargement vers le haut, P4). */
   before?: string | null;
   limit?: number;
+  /** Fenêtre initiale, en JOURS (défaut 1 = dernières 24 h, bornée à 30). */
+  days?: number;
 }
 
-export async function listMessages(
+export interface MessagesPage {
+  messages: ChatMessage[];
+  /** Existe-t-il des messages PLUS ANCIENS que le plus ancien renvoyé ? */
+  hasOlder: boolean;
+  /** Fenêtre effectivement appliquée (jours). */
+  windowDays: number;
+}
+
+/**
+ * Filtre PostgREST « strictement plus ancien que ce message ».
+ * Le départage sur `id` évite de sauter un message à la même milliseconde.
+ */
+function olderThanFilter(at: string, id: string | null): string {
+  return id
+    ? `created_at.lt.${at},and(created_at.eq.${at},id.lt.${id})`
+    : `created_at.lt.${at}`;
+}
+
+/**
+ * Existe-t-il un message plus ancien que `oldest` ?
+ *
+ * Pourquoi une requête dédiée : avec une fenêtre de 24 h, « la page est pleine »
+ * ne signifie plus « il existe de l'historique » (un fil calme peut n'avoir que
+ * 3 messages dans la journée alors que des mois d'archives existent). Sans cette
+ * vérification, le bouton « Messages plus anciens » disparaissait — l'historique
+ * devenait inaccessible.
+ *
+ * Jamais bloquant : une erreur renvoie `false` (on n'affiche pas un bouton qui
+ * ne mènerait nulle part).
+ */
+async function hasMessagesOlderThan(
+  supabase: ServiceClient,
+  conversationId: string,
+  oldest: ChatMessage,
+): Promise<boolean> {
+  const { data, error } = await supabase
+    .from("messages")
+    .select("id")
+    .eq("conversation_id", conversationId)
+    .or(olderThanFilter(String(oldest.createdAt), String(oldest.id)))
+    .limit(1);
+
+  if (error) return false;
+  return (data ?? []).length > 0;
+}
+
+
+export async function listMessagesPage(
   supabase: ServiceClient,
   conversationId: string,
   userId: string,
   options: ListMessagesOptions = {},
-): Promise<ChatMessage[]> {
+): Promise<MessagesPage> {
   await loadConversationAccess(supabase, conversationId, userId);
 
   const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
+  const windowDays = clampWindowDays(options.days);
   const parsedAfter = options.after ? new Date(options.after) : null;
   const afterIso =
     parsedAfter && !Number.isNaN(parsedAfter.getTime()) ? parsedAfter.toISOString() : null;
@@ -620,30 +676,43 @@ export async function listMessages(
         return legacy && !Number.isNaN(legacy.getTime()) ? legacy.toISOString() : null;
       })();
 
-  // Pagination vers le haut (P4) : les messages plus ANCIENS que le curseur,
-  // du plus récent au plus ancien, puis remis dans l'ordre de lecture.
-  // Départage stable sur `created_at|id` : deux messages à la même milliseconde
-  // ne peuvent être ni sautés ni renvoyés deux fois.
+  /*
+   * Chargement vers le haut : le jour PRÉCÉDENT celui du curseur, du plus récent
+   * au plus ancien, puis remis dans l'ordre de lecture. La borne basse
+   * (`previousDayStartIso`) garantit « un jour à la fois » : remonter un mois
+   * d'historique se fait par demandes successives, jamais d'un bloc.
+   */
   if (beforeIso) {
-    const filter = parsedCursor
-      ? `created_at.lt.${beforeIso},and(created_at.eq.${beforeIso},id.lt.${parsedCursor.id})`
-      : `created_at.lt.${beforeIso}`;
+    // Départage stable sur `created_at|id` : deux messages à la même milliseconde
+    // ne peuvent être ni sautés ni renvoyés deux fois.
+    const filter = olderThanFilter(beforeIso, parsedCursor ? parsedCursor.id : null);
+    const floorIso = previousDayStartIso(beforeIso) ?? beforeIso;
+    const descending = { ascending: false as const };
 
     const { data, error } = await supabase
       .from("messages")
       .select("*")
       .eq("conversation_id", conversationId)
       .or(filter)
-      .order("created_at", { ascending: false })
-      .order("id", { ascending: false })
+      .gte("created_at", floorIso)
+      .order("created_at", descending)
+      .order("id", descending)
       .limit(limit);
 
     if (error) throw new HttpError(500, `Messages illisibles : ${error.message}`);
-    return ((data ?? []) as DbRow[]).reverse().map(mapMessageRow);
+
+    const messages = ((data ?? []) as DbRow[]).reverse().map(mapMessageRow);
+    const oldest = messages[0];
+    /* Une erreur d'existence ne doit jamais casser le fil : repli à `false`. */
+    const hasOlder = oldest
+      ? await hasMessagesOlderThan(supabase, conversationId, oldest)
+      : false;
+
+    return { messages, hasOlder, windowDays };
   }
 
   // Rafraîchissement incrémental : uniquement ce qui est plus récent, dans
-  // l'ordre de lecture.
+  // l'ordre de lecture. Aucun historique n'est concerné ici.
   if (afterIso) {
     const { data, error } = await supabase
       .from("messages")
@@ -651,26 +720,52 @@ export async function listMessages(
       .eq("conversation_id", conversationId)
       .gt("created_at", afterIso)
       .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
       .limit(limit);
 
     if (error) throw new HttpError(500, `Messages illisibles : ${error.message}`);
-    return ((data ?? []) as DbRow[]).map(mapMessageRow);
+    return { messages: ((data ?? []) as DbRow[]).map(mapMessageRow), hasOlder: false, windowDays };
   }
 
-  // Ouverture du fil : les DERNIERS messages (et non les plus anciens), remis
-  // dans l'ordre de lecture — sur un fil long, la fin doit être visible tout de
-  // suite, sans attendre un premier rafraîchissement.
+  /*
+   * Ouverture du fil : FENÊTRE GLISSANTE (24 h par défaut) et non « N derniers
+   * messages ». Un fil ancien ne télécharge donc plus des semaines d'historique
+   * au premier affichage : les jours précédents se demandent par `before`.
+   */
   const { data, error } = await supabase
     .from("messages")
     .select("*")
     .eq("conversation_id", conversationId)
+    .gte("created_at", windowStartIso(windowDays))
     .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
     .limit(limit);
 
   if (error) throw new HttpError(500, `Messages illisibles : ${error.message}`);
 
-  return ((data ?? []) as DbRow[]).reverse().map(mapMessageRow);
+  const messages = ((data ?? []) as DbRow[]).reverse().map(mapMessageRow);
+  const oldest = messages[0];
+  const hasOlder = oldest
+    ? await hasMessagesOlderThan(supabase, conversationId, oldest)
+    : false;
+
+  return { messages, hasOlder, windowDays };
 }
+
+/**
+ * Compatibilité : les appelants qui n'exploitent que la liste (recherche,
+ * exports, tests) continuent de recevoir un tableau.
+ */
+export async function listMessages(
+  supabase: ServiceClient,
+  conversationId: string,
+  userId: string,
+  options: ListMessagesOptions = {},
+): Promise<ChatMessage[]> {
+  const page = await listMessagesPage(supabase, conversationId, userId, options);
+  return page.messages;
+}
+
 
 /* ───────────────────────── Envoi d'un message ───────────────────────── */
 

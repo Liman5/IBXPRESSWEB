@@ -58,10 +58,21 @@ import type {
 export const CHAT_POLL_INTERVAL_MS = 15000;
 
 /**
- * Messages chargés à l'ouverture d'un fil (≈ deux jours d'activité).
- * L'historique complet n'est plus téléchargé d'office : il se demande.
+ * Fenêtre affichée à l'ouverture d'un fil : les DERNIÈRES 24 HEURES.
+ *
+ * Avant, c'était « les 30 derniers messages », quel que soit leur âge : sur un
+ * fil ancien, le premier écran téléchargeait donc des semaines d'historique, et
+ * les anciens messages se retrouvaient mêlés aux nouveaux. Les jours précédents
+ * se chargent désormais **un par un**, à la demande.
  */
-export const INITIAL_PAGE = 30;
+export const CHAT_WINDOW_DAYS = 1;
+
+/**
+ * Messages chargés au maximum dans la fenêtre d'ouverture.
+ * Borne de sécurité pour un fil exceptionnellement bavard : le reste du jour
+ * arrive par « Messages plus anciens ».
+ */
+export const INITIAL_PAGE = 50;
 
 /**
  * Cadence des pastilles d'en-tête : bien plus lente que le fil. Le bandeau est
@@ -281,10 +292,14 @@ export function useChatThread(
 
     void (async () => {
       /*
-       * OUVERTURE ALLÉGÉE : les messages récents seulement (≈ deux jours
-       * d'activité). L'historique se charge par « Messages plus anciens ».
+       * OUVERTURE ALLÉGÉE : la fenêtre des dernières 24 h uniquement.
+       * Un fil ancien ne télécharge plus des semaines d'historique ; les jours
+       * précédents se chargent un par un (« Messages plus anciens »).
        */
-      const result = await fetchMessages(conversationId, { limit: INITIAL_PAGE });
+      const result = await fetchMessages(conversationId, {
+        limit: INITIAL_PAGE,
+        days: CHAT_WINDOW_DAYS,
+      });
       if (!active || threadRef.current !== conversationId) return;
 
       if (!result.ok) {
@@ -297,7 +312,8 @@ export function useChatThread(
       const received = result.data?.messages ?? [];
       setMessages(received);
       olderCursorRef.current = result.data?.nextCursor ?? null;
-      setHasOlder(Boolean(result.data?.nextCursor));
+      /* Le serveur sait s'il existe réellement de l'historique (pas la taille). */
+      setHasOlder(result.data?.hasMore === true);
       lastAtRef.current = received.length > 0 ? received[received.length - 1].createdAt : null;
       setError("");
       setLoading(false);
@@ -445,20 +461,25 @@ export function useChatThread(
   );
 
   /**
-   * Charge UNE page de messages plus anciens (curseur `before`) et l'insère en
-   * tête. Ouvrir une conversation ne télécharge donc plus tout l'historique.
+   * Charge UN jour de messages plus anciens (curseur `before`) et l'insère en
+   * tête. L'ancien et le nouveau ne se mélangent jamais : la fusion TRIE sur
+   * `created_at` puis `id`, donc la position d'un message ne dépend plus de
+   * l'ordre d'arrivée des requêtes.
    */
   const loadOlder = useCallback(async () => {
     const id = threadRef.current;
     if (!id || !olderCursorRef.current) return;
 
-    const result = await fetchMessages(id, { limit: INITIAL_PAGE, before: olderCursorRef.current });
+    const result = await fetchMessages(id, {
+      limit: INITIAL_PAGE,
+      before: olderCursorRef.current,
+    });
     if (!result.ok || threadRef.current !== id) return;
 
     const received = result.data?.messages ?? [];
     setMessages((current) => mergeMessages(received, current));
     olderCursorRef.current = result.data?.nextCursor ?? null;
-    setHasOlder(Boolean(result.data?.nextCursor));
+    setHasOlder(result.data?.hasMore === true);
   }, []);
 
   /**

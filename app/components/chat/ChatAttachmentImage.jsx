@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 import ChatAudioPlayer from "./ChatAudioPlayer";
-import { fetchAttachmentUrl } from "../../lib/chat/client";
+import { resolveAttachmentUrl } from "../../lib/chat/mediaCache";
 
 /**
  * Pièce jointe d'une conversation : image OU document PDF.
@@ -31,10 +31,14 @@ export default function ChatAttachmentImage({ attachment, onOpen, mine = false }
   // Le composant est monté par clé d'objet (`key={attachment.objectKey}`) : son
   // état repart donc de zéro à chaque nouvelle image, sans remise à zéro dans
   // l'effet (et sans risque d'état intermédiaire affiché).
+  //
+  // CACHE : `resolveAttachmentUrl` réutilise la dernière URL signée (4 min) et
+  // déduplique les demandes concurrentes. Défiler dans un fil ne redemande donc
+  // plus une signature — ni le fichier — à chaque passage.
   useEffect(() => {
     let active = true;
 
-    void fetchAttachmentUrl(attachment.objectKey).then((signed) => {
+    void resolveAttachmentUrl(attachment.objectKey).then((signed) => {
       if (!active) return;
       if (signed) setUrl(signed);
       else setFailed(true);

@@ -133,6 +133,36 @@ export default function ChatWorkspace({
     return element.scrollHeight - element.scrollTop - element.clientHeight < 120;
   }
 
+  /** Chargement de l'historique : indicateur + ANCRAGE du défilement. */
+  const [loadingOlder, setLoadingOlder] = useState(false);
+
+  /**
+   * Charge le jour précédent en gardant les yeux au même endroit.
+   *
+   * Les messages anciens s'ajoutent AU-DESSUS de la liste. Sans recalage, le
+   * navigateur conserve le même `scrollTop` : la vue saute brutalement et la
+   * personne se retrouve au milieu de l'historique — d'où l'impression que « les
+   * anciens messages remplacent les nouveaux ». On rend donc au défilement le
+   * décalage exact de hauteur ajoutée.
+   */
+  async function loadOlderAnchored() {
+    const element = scrollRef.current;
+    const before = element ? { height: element.scrollHeight, top: element.scrollTop } : null;
+
+    setLoadingOlder(true);
+    try {
+      await thread.loadOlder();
+    } finally {
+      setLoadingOlder(false);
+    }
+
+    if (element && before) {
+      requestAnimationFrame(() => {
+        element.scrollTop = element.scrollHeight - before.height + before.top;
+      });
+    }
+  }
+
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
     if (needle.length === 0) return list.conversations;
@@ -570,22 +600,25 @@ export default function ChatWorkspace({
                   {thread.error}
                 </div>
               )}
-              {/* Historique : chargé uniquement si la personne le demande. */}
+              {/* Historique : chargé uniquement si la personne le demande (1 jour à la fois). */}
               {thread.hasOlder && (
                 <div className="flex justify-center">
                   <button
                     type="button"
-                    onClick={() => void thread.loadOlder()}
-                    className="text-[11px] font-semibold text-orange-600 bg-white border border-gray-100 rounded-full px-3 py-1.5"
+                    onClick={() => void loadOlderAnchored()}
+                    disabled={loadingOlder}
+                    className="text-[11px] font-semibold text-orange-600 bg-white border border-gray-100 rounded-full px-3 py-1.5 disabled:opacity-60"
                   >
-                    Messages plus anciens
+                    {loadingOlder ? "Chargement…" : "Messages plus anciens"}
                   </button>
                 </div>
               )}
 
               {!thread.loading && thread.messages.length === 0 && (
                 <p className="text-center text-xs text-gray-400 py-8">
-                  Aucun message pour l&apos;instant. Écrivez le premier.
+                  {thread.hasOlder
+                    ? "Aucun message dans les dernières 24 h. Utilisez « Messages plus anciens »."
+                    : "Aucun message pour l'instant. Écrivez le premier."}
                 </p>
               )}
 
