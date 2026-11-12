@@ -56,18 +56,25 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
      * Curseur « plus ancien » : uniquement s'il existe réellement de
      * l'historique. Un curseur sans historique ferait afficher un bouton qui ne
      * mène nulle part.
+     *
+     * Fenêtre VIDE (fil calme depuis plus d'un jour) : le curseur est la borne
+     * de la fenêtre (date ISO nue, acceptée par le serveur) — sans lui, la
+     * personne resterait devant un fil apparemment vide, sans accès à
+     * l'historique.
      */
     const oldest = page.messages[0];
     const nextCursor =
-      page.hasOlder && oldest
-        ? encodeMessageCursor(String(oldest.createdAt), String(oldest.id))
+      page.hasOlder && page.oldestAt
+        ? oldest
+          ? encodeMessageCursor(String(oldest.createdAt), String(oldest.id))
+          : page.oldestAt
         : null;
 
     return jsonOk({
       messages: page.messages,
       nextCursor,
       hasMore: page.hasOlder,
-      oldestAt: oldest ? String(oldest.createdAt) : null,
+      oldestAt: page.oldestAt,
       windowDays: page.windowDays,
     });
   } catch (error) {

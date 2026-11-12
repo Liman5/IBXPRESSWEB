@@ -602,8 +602,10 @@ export interface ListMessagesOptions {
 
 export interface MessagesPage {
   messages: ChatMessage[];
-  /** Existe-t-il des messages PLUS ANCIENS que le plus ancien renvoyé ? */
+  /** Existe-t-il des messages PLUS ANCIENS que ce qui est renvoyé ? */
   hasOlder: boolean;
+  /** Horodatage à utiliser comme curseur `before` pour le chargement suivant. */
+  oldestAt: string | null;
   /** Fenêtre effectivement appliquée (jours). */
   windowDays: number;
 }
@@ -619,13 +621,12 @@ function olderThanFilter(at: string, id: string | null): string {
 }
 
 /**
- * Existe-t-il un message plus ancien que `oldest` ?
+ * Existe-t-il un message plus ancien que `at` ?
  *
  * Pourquoi une requête dédiée : avec une fenêtre de 24 h, « la page est pleine »
- * ne signifie plus « il existe de l'historique » (un fil calme peut n'avoir que
- * 3 messages dans la journée alors que des mois d'archives existent). Sans cette
- * vérification, le bouton « Messages plus anciens » disparaissait — l'historique
- * devenait inaccessible.
+ * ne signifie plus « il existe de l'historique » — et une fenêtre VIDE peut
+ * cacher des mois d'archives. Sans cette vérification, une conversation calme
+ * depuis deux jours n'avait plus aucun accès à son historique.
  *
  * Jamais bloquant : une erreur renvoie `false` (on n'affiche pas un bouton qui
  * ne mènerait nulle part).
@@ -633,13 +634,14 @@ function olderThanFilter(at: string, id: string | null): string {
 async function hasMessagesOlderThan(
   supabase: ServiceClient,
   conversationId: string,
-  oldest: ChatMessage,
+  at: string,
+  id: string | null,
 ): Promise<boolean> {
   const { data, error } = await supabase
     .from("messages")
     .select("id")
     .eq("conversation_id", conversationId)
-    .or(olderThanFilter(String(oldest.createdAt), String(oldest.id)))
+    .or(olderThanFilter(at, id))
     .limit(1);
 
   if (error) return false;
@@ -702,13 +704,28 @@ export async function listMessagesPage(
     if (error) throw new HttpError(500, `Messages illisibles : ${error.message}`);
 
     const messages = ((data ?? []) as DbRow[]).reverse().map(mapMessageRow);
-    const oldest = messages[0];
-    /* Une erreur d'existence ne doit jamais casser le fil : repli à `false`. */
-    const hasOlder = oldest
-      ? await hasMessagesOlderThan(supabase, conversationId, oldest)
-      : false;
 
-    return { messages, hasOlder, windowDays };
+    /*
+     * Cas VIDE : le jour demandé n'a aucun message, mais il peut en exister
+     * avant. On renvoie alors la borne basse (`floorIso`) comme curseur pour que
+     * le clic suivant remonte encore d'un jour, au lieu de laisser la personne
+     * bloquée sur une conversation apparemment vide.
+     */
+    if (messages.length > 0) {
+      const oldest = messages[0];
+      const oldestAt = String(oldest.createdAt);
+      const hasOlder = await hasMessagesOlderThan(
+        supabase,
+        conversationId,
+        oldestAt,
+        String(oldest.id),
+      );
+      return { messages, hasOlder, oldestAt, windowDays };
+    }
+
+    const reference = floorIso;
+    const hasOlder = await hasMessagesOlderThan(supabase, conversationId, reference, null);
+    return { messages, hasOlder, oldestAt: hasOlder ? reference : null, windowDays };
   }
 
   // Rafraîchissement incrémental : uniquement ce qui est plus récent, dans
@@ -724,7 +741,12 @@ export async function listMessagesPage(
       .limit(limit);
 
     if (error) throw new HttpError(500, `Messages illisibles : ${error.message}`);
-    return { messages: ((data ?? []) as DbRow[]).map(mapMessageRow), hasOlder: false, windowDays };
+    return {
+      messages: ((data ?? []) as DbRow[]).map(mapMessageRow),
+      hasOlder: false,
+      oldestAt: null,
+      windowDays,
+    };
   }
 
   /*
@@ -732,11 +754,13 @@ export async function listMessagesPage(
    * messages ». Un fil ancien ne télécharge donc plus des semaines d'historique
    * au premier affichage : les jours précédents se demandent par `before`.
    */
+  const windowStart = windowStartIso(windowDays);
+
   const { data, error } = await supabase
     .from("messages")
     .select("*")
     .eq("conversation_id", conversationId)
-    .gte("created_at", windowStartIso(windowDays))
+    .gte("created_at", windowStart)
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(limit);
@@ -744,12 +768,27 @@ export async function listMessagesPage(
   if (error) throw new HttpError(500, `Messages illisibles : ${error.message}`);
 
   const messages = ((data ?? []) as DbRow[]).reverse().map(mapMessageRow);
-  const oldest = messages[0];
-  const hasOlder = oldest
-    ? await hasMessagesOlderThan(supabase, conversationId, oldest)
-    : false;
 
-  return { messages, hasOlder, windowDays };
+  if (messages.length > 0) {
+    const oldest = messages[0];
+    const oldestAt = String(oldest.createdAt);
+    const hasOlder = await hasMessagesOlderThan(
+      supabase,
+      conversationId,
+      oldestAt,
+      String(oldest.id),
+    );
+    return { messages, hasOlder, oldestAt, windowDays };
+  }
+
+  /*
+   * Fenêtre VIDE (conversation calme depuis plus de 24 h) : on ne laisse pas la
+   * personne devant un fil apparemment vide. On indique s'il existe de
+   * l'historique et on donne la borne de la fenêtre comme curseur : le clic
+   * suivant charge le jour précédent.
+   */
+  const hasOlder = await hasMessagesOlderThan(supabase, conversationId, windowStart, null);
+  return { messages, hasOlder, oldestAt: hasOlder ? windowStart : null, windowDays };
 }
 
 /**
