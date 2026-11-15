@@ -24,6 +24,7 @@ import { describeMapsStatus, getMapsProvider } from "../../../../../lib/delivery
 import { decodePolylineSampled } from "../../../../../lib/delivery/maps/polyline";
 import { cachedRoutePath } from "../../../../../lib/delivery/maps/routeCache";
 import { buildMissionRoutePlan, fallbackLegGeometry } from "../../../../../lib/delivery/maps/routePlan";
+import { buildStraightLineRoute } from "../../../../../lib/delivery/maps/fallbackRoute";
 import type { GeoPoint } from "../../../../../lib/delivery/maps/types";
 import type { DeliveryPlace } from "../../../../../lib/delivery/types";
 
@@ -159,17 +160,27 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
 
     /*
      * Repli (§14) : sans itinéraire réel disponible, l'interface doit pouvoir
-     * afficher quelque chose d'HONNÊTE — le droit entre les deux points, étiqueté
-     * « estimation à vol d'oiseau » — et jamais bloquer la livraison.
+     * afficher quelque chose d'HONNÊTE — le trait droit entre le départ et
+     * l'arrivée, étiqueté « estimation à vol d'oiseau » — et jamais bloquer.
+     *
+     * E-ROUTE : le repli ne dépend PLUS de `plan.legs` (souvent vide sur les
+     * anciennes missions, ce qui laissait la carte SANS AUCUN tracé). Il est
+     * construit directement depuis `origin` et `destination`, puis complété par
+     * la géométrie du plan quand elle existe et qu'elle est plus riche.
      */
     const fallback = (() => {
       if (route || !DELIVERY_CONFIG.maps.allowStraightLineEstimate) return null;
+
       const plan_leg =
         leg === "pickup"
           ? plan.legs.find((item) => item.to === "pickup")
           : plan.legs.find((item) => item.to === "dropoff");
-      if (!plan_leg) return null;
-      return fallbackLegGeometry(plan_leg);
+      const fromPlan = plan_leg ? fallbackLegGeometry(plan_leg) : null;
+      if (fromPlan && Array.isArray(fromPlan.points) && fromPlan.points.length >= 2) {
+        return fromPlan;
+      }
+
+      return buildStraightLineRoute(origin, destination, leg);
     })();
 
     return jsonOk({

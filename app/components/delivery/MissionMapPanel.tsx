@@ -177,7 +177,21 @@ export default function MissionMapPanel({ missionId, status = "", leg, className
 
   // Positions des SEULS marqueurs connus (aucune coordonnée inventée).
   const markers = useMemo(() => (view ? buildMarkers(view) : []), [view]);
-  const path = useMemo(() => view?.route?.points ?? view?.fallback?.points ?? [], [view]);
+
+  /*
+   * E-ROUTE — deux tracés possibles, VISUELLEMENT distincts :
+   *   * itinéraire routier réel (Routes API) → trait plein ;
+   *   * repli « à vol d'oiseau » (clé refusée, API désactivée, quota) → POINTILLÉS.
+   * Sans cela, la carte restait parfois sans aucun trait.
+   */
+  const realRoute = view?.route && view.route.points.length >= 2 ? view.route : null;
+  const fallbackRoute =
+    !realRoute && view?.fallback && view.fallback.points.length >= 2 ? view.fallback : null;
+  const path = useMemo(
+    () => realRoute?.points ?? fallbackRoute?.points ?? [],
+    [realRoute, fallbackRoute],
+  );
+  const pathIsEstimate = realRoute === null && fallbackRoute !== null;
 
   // Création de la carte : une seule fois, dès qu'une coordonnée et une clé existent.
   useEffect(() => {
@@ -238,19 +252,35 @@ export default function MissionMapPanel({ missionId, status = "", leg, className
     path.forEach((point) => bounds.extend(point));
 
     if (path.length > 1) {
+      /*
+       * E-ROUTE : le tracé de repli est en POINTILLÉS. Sur Google Maps, cela se
+       * fait avec `icons` (un motif répété) et `strokeOpacity: 0` pour masquer
+       * la ligne pleine. Un itinéraire routier réel reste un trait plein.
+       */
       const routeLine = new maps.Polyline({
         path,
         geodesic: true,
-        strokeColor: "#F97316",
-        strokeOpacity: 0.9,
+        strokeColor: pathIsEstimate ? "#9CA3AF" : "#F97316",
+        strokeOpacity: pathIsEstimate ? 0 : 0.9,
         strokeWeight: 5,
+        ...(pathIsEstimate
+          ? {
+              icons: [
+                {
+                  icon: { path: "M 0,-1 0,1", strokeOpacity: 1, scale: 4, strokeColor: "#6B7280" },
+                  offset: "0",
+                  repeat: "16px",
+                },
+              ],
+            }
+          : {}),
       });
       routeLine.setMap(map);
       overlayRef.current.push(routeLine);
     }
 
     if (markers.length > 0) map.fitBounds(bounds, 48);
-  }, [markers, path, fitToken]);
+  }, [markers, path, fitToken, pathIsEstimate]);
 
   const driverSeenAt = view?.driver ? formatSince(view.driver.recordedAt) : "";
 

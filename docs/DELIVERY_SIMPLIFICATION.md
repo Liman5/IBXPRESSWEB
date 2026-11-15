@@ -838,3 +838,59 @@ PostgreSQL ne sait pas retirer une valeur d'enum sans **recréer le type** (ce q
 ### Migration SQL
 `prisma/sql/107_drop_orders_delivery_status.sql` (voir §1).
 
+
+---
+
+## E-ROUTE — Tracé d'itinéraire sur la carte
+
+**Statut** : ✅ terminé (web + mobile). **Aucun commit, aucun push, aucune OTA** au moment de la rédaction.
+
+### Cause réelle trouvée (mesurée, pas supposée)
+Appel direct à Google avec la clé serveur :
+
+```
+POST https://routes.googleapis.com/directions/v2:computeRoutes  →  HTTP 403
+{ "status": "PERMISSION_DENIED",
+  "reason": "ACCESS_DENIED",
+  "metadata": { "service": "routes.googleapis.com" } }
+```
+
+→ **Routes API non autorisée pour cette clé** : le serveur ne renvoyait **aucun**
+itinéraire. Et côté **mobile**, le tracé de repli était **complètement ignoré**
+(`MissionRouteView` n'exposait même pas `fallback`) : la carte affichait deux
+points, sans aucun trait.
+
+### Ce qui a été corrigé
+| Point | Correction |
+|---|---|
+| Repli dépendant de `plan.legs` (souvent vide) | **`buildStraightLineRoute(origin, destination, leg)`** (module PUR, 5 tests) : le repli ne dépend plus que des deux coordonnées |
+| Mobile sans tracé | `fallback` exposé dans `MissionRouteView` et **dessiné** (`Polyline`) |
+| Repli indistinguable d'un vrai itinéraire | **pointillés** (mobile `lineDashPattern`, web `icons` + `strokeOpacity: 0`), libellé « **Tracé direct vers le client (itinéraire routier indisponible)** · estimation à vol d'oiseau » |
+| Durée inventée pour un vol d'oiseau | `durationMinutes: null` — jamais de « X min » sur une estimation |
+| Distance | haversine, arrondie (`distanceKm`) |
+
+### Ce qui ne peut PAS être corrigé côté code
+Un **vrai** itinéraire routier (rues, sens uniques, temps de trajet) exige que
+Google autorise l'appel. Action côté Google Cloud (2 min) :
+1. **APIs & Services → Library → « Routes API » → Enable** ;
+2. **APIs & Services → Credentials →** la clé `GOOGLE_MAPS_API_KEY` → *API restrictions* →
+   ajouter **Routes API** (et **Geocoding API** si les adresses sont géocodées) ;
+3. vérifier que la facturation est active sur le projet (Routes API est payante, avec
+   un quota gratuit mensuel).
+
+Tant que ce n'est pas fait : la carte affiche le **tracé direct en pointillés**, ce
+qui donne au livreur une direction exploitable au lieu de rien.
+
+### Fichiers
+`app/lib/delivery/maps/fallbackRoute.ts` *(nouveau, pur)* ·
+`app/api/delivery/missions/[missionId]/route/route.ts` (repli robuste) ·
+`app/components/delivery/MissionMapPanel.tsx` (tracé pointillé + libellé) ·
+`src/api/delivery.ts` (type `MissionRouteFallback`) ·
+`src/features/delivery/useMissionMap.ts` (repli utilisé) ·
+`src/components/delivery/MissionMap.tsx` (pointillés) ·
+`tests/delivery/fallbackRoute.test.ts` *(nouveau, 5 tests)*
+
+### Tests
+`tests/delivery` **+5** · `typecheck` web **0** · `check:refs` **0** · `next build` **compiled successfully** ·
+mobile `tsc` **0** · `expo lint` **0**.
+
