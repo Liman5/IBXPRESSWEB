@@ -70,15 +70,87 @@ Mobile ──► /api/maps/places?client=mobile  ──► Places API (New)     
   Aucune adresse n'est inventée, et une panne de base ne prive pas des
   suggestions Google (les deux sources sont indépendantes).
 
-**À activer dans Google Cloud (projet 535975545472)** pour des suggestions
+**À activer dans Google Cloud (projet `535975545472`)** pour des suggestions
 au niveau rue — sans cela, seules les suggestions IBXpress s'affichent :
 
-| API | Pour qui | État constaté le 2026-09-26 | Action |
+| API | Pour qui | État constaté | Action |
 |---|---|---|---|
-| Places API | web | activée mais refus `You must enable Billing` | activer la **facturation** du projet |
+| Places API | web | `REQUEST_DENIED` (non autorisée sur la clé) | activer + **autoriser sur la clé** |
 | Places API (New) | mobile | `has not been used … or it is disabled` | **activer** l'API, puis l'autoriser sur la clé serveur |
 
-Contrôle en lecture seule : `npx tsx scripts/_smoke-places.mts "Quartier Bè Lomé"`.
+**Procédure de remplacement des clés (état 2026-11) → voir §9 ci-dessous.**
+
+## 9. Remplacer les clés Google Maps — procédure complète
+
+### 9.1 Le projet Google Cloud
+
+| Élément | Valeur |
+|---|---|
+| Projet (numéro) | **`535975545472`** |
+| Clé serveur actuelle | `AIzaSyC7fw…` — **Geocoding/Places refusés** (`REQUEST_DENIED`), **Routes désactivée** |
+| Console | `https://console.cloud.google.com/apis/dashboard?project=535975545472` |
+
+Si la console affiche « accès refusé », c'est un **autre compte Google** : utiliser le
+sélecteur de compte. À défaut, créer un **nouveau projet** et suivre la même grille.
+
+### 9.2 APIs à activer (6) — et celles à NE PAS activer
+
+| À activer | Pour qui |
+|---|---|
+| **Routes API** (`routes.googleapis.com`) | serveur — itinéraire, distance, durée |
+| **Geocoding API** (`geocoding-backend.googleapis.com`) | serveur — géocodage / inverse |
+| **Places API** (`places-backend.googleapis.com`, legacy) | serveur — autocomplétion **web** |
+| **Places API (New)** (`places.googleapis.com`) | serveur — autocomplétion **mobile** |
+| **Maps JavaScript API** | web — affichage de la carte |
+| **Maps SDK for Android** | mobile Android — carte native |
+| **Maps SDK for iOS** *(optionnel : sans clé iOS, l'app utilise Apple Maps)* | mobile iOS |
+
+❌ **Ne pas activer** (aucun code ne les appelle, elles coûteraient pour rien) :
+Geolocation API, Directions API (legacy), Distance Matrix API, Maps Static API,
+Maps Embed API, Elevation API, Roads API.
+
+➕ **Facturation obligatoire** : `Billing → Associer un compte de facturation`.
+Sans elle, Places répond `You must enable Billing` et Routes refuse l'appel.
+Chaque API dispose d'un quota gratuit mensuel ; au-delà, c'est facturé.
+
+### 9.3 Les 4 clés à créer, avec leurs restrictions exactes
+
+| Clé | Restrictions d'application | APIs autorisées |
+|---|---|---|
+| **1. Serveur** `GOOGLE_MAPS_API_KEY` | **Aucune** (serveur ; IP Vercel dynamiques → une restriction IP casserait tout) | Routes API · Geocoding API · Places API · Places API (New) |
+| **2. Web** `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | **Sites web** : `https://ibxpressweb.vercel.app/*` + `http://localhost:3000/*` | Maps JavaScript API |
+| **3. Android** `EXPO_PUBLIC_GOOGLE_MAPS_API_KEY_ANDROID` | **Applications Android** : `com.ibxpress.mobile` + SHA-1 du certificat EAS `8B:9D:35:86:8D:FC:0C:2A:9D:E3:08:81:08:9D:09:43:88:B2:5A:2D` | Maps SDK for Android |
+| **4. iOS** `EXPO_PUBLIC_GOOGLE_MAPS_API_KEY_IOS` *(optionnel)* | **Applications iOS** : bundle `com.ibxpress.mobile` | Maps SDK for iOS |
+
+*(Pour revérifier le SHA-1 : `cd C:\\IBXpressMobile` puis `npx eas credentials` →
+Android → Keystore.)*
+
+### 9.4 Où coller chaque clé
+
+| Clé | Web local | Vercel | Mobile |
+|---|---|---|---|
+| 1. Serveur | `C:\IBXPRESSWEB\.env.local` : `GOOGLE_MAPS_API_KEY=` **et** `DELIVERY_MAPS_PROVIDER=google` | *Environment Variables* (Production + Preview) → puis **Redeploy** | ❌ jamais |
+| 2. Web | `.env.local` : `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=` | idem → **Redeploy** (valeur figée au build) | ❌ jamais |
+| 3. Android | ❌ | ❌ | `C:\IBXpressMobile\eas.json` (profils `preview` **et** `production`) + `.env` local → **nouveau build EAS** |
+| 4. iOS | ❌ | ❌ | `eas.json` + `.env` → **nouveau build iOS** |
+
+`GOOGLE_MAPS_API_KEY_FOR_ANDROID` (présente dans `.env.local`) n'est **utilisée nulle part** :
+elle peut être supprimée.
+
+### 9.5 Délais et vérifications
+
+1. Après activation/enregistrement des restrictions : **1 à 5 min** de propagation.
+2. Contrôle serveur (lecture seule) : appel direct à `computeRoutes` → **HTTP 200** + distance.
+3. Web : `/deliveries` → tracé **plein** (et non plus pointillé).
+4. Mobile : carte + tracé **plein** après le **nouveau build** (OTA insuffisante : la clé
+   Android est écrite dans le manifeste natif).
+
+### 9.6 Nettoyage des anciennes clés
+
+Après vérification : dans Credentials, **supprimer** `AIzaSyC7fw…` (serveur) et toute clé
+de test, puis **régénérer** les clés Google **AI** si elles partagent le même projet.
+
+### 9.7 Ajout de la clé iOS (plus tard)
 
 ## 4. Position GPS du coursier
 

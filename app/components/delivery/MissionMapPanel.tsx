@@ -29,6 +29,8 @@ import type {
   MapsBrowserNamespace,
   MapsBrowserPolyline,
 } from "../../lib/delivery/maps/browserClient";
+import MapLibreMissionMap from "./MapLibreMissionMap";
+import { mapLinkLabel, resolveMapLink, type MapLinkAudience } from "../../lib/maps/deepLink";
 
 /* ─────────── Types minimaux de l'API Maps JavaScript ───────────
  * Ils vivent dans `lib/delivery/maps/browserClient.ts` : c'est **le seul** module
@@ -127,6 +129,16 @@ export default function MissionMapPanel({ missionId, status = "", leg, className
   const [mapError, setMapError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  /*
+   * MOTEUR DE DESSIN (`MAP_PROVIDER`), déclaré AVANT l'effet de création de la
+   * carte : en mode `osm`, aucun script Google n'est chargé du tout.
+   *   * `osm` (défaut) → MapLibre + tuiles OpenFreeMap, aucune clé.
+   *   * `google` → ancien rendu Google Maps conservé.
+   * Une réponse sans `engine` (ancienne version en cache) vaut `google`.
+   */
+  const engine = view?.maps.engine ?? "google";
+  const useMapLibre = engine === "osm";
+
   // Tant que le colis n'est pas collecté, l'itinéraire utile mène au vendeur.
   const resolvedLeg = useMemo<"pickup" | "dropoff">(() => {
     if (leg) return leg;
@@ -193,8 +205,9 @@ export default function MissionMapPanel({ missionId, status = "", leg, className
   );
   const pathIsEstimate = realRoute === null && fallbackRoute !== null;
 
-  // Création de la carte : une seule fois, dès qu'une coordonnée et une clé existent.
+  // Création de la carte Google : JAMAIS en mode OSM (aucun appel Google).
   useEffect(() => {
+    if (useMapLibre) return;
     if (!hasKey || mapError || mapRef.current) return;
     if (markers.length === 0) return;
     const element = containerRef.current;
@@ -280,9 +293,50 @@ export default function MissionMapPanel({ missionId, status = "", leg, className
     }
 
     if (markers.length > 0) map.fitBounds(bounds, 48);
-  }, [markers, path, fitToken, pathIsEstimate]);
+  }, [markers, path, fitToken, pathIsEstimate, useMapLibre]);
+
 
   const driverSeenAt = view?.driver ? formatSince(view.driver.recordedAt) : "";
+
+  /* Lien Google Maps EXTERNE (aucun appel API, aucune clé) : la règle « vers
+     où pointer » est décidée par `resolveMapLink`, pas ici. */
+  const externalLink = useMemo(() => {
+    if (!view) return null;
+    const shop =
+      view.pickup.lat !== null && view.pickup.lng !== null
+        ? { lat: view.pickup.lat, lng: view.pickup.lng }
+        : null;
+    const customer =
+      view.dropoff.lat !== null && view.dropoff.lng !== null
+        ? { lat: view.dropoff.lat, lng: view.dropoff.lng }
+        : null;
+    const driverPoint = view.driver ? { lat: view.driver.lat, lng: view.driver.lng } : null;
+
+    const audience: MapLinkAudience =
+      view.viewerRole === "driver"
+        ? resolvedLeg === "pickup"
+          ? "driver_pickup"
+          : "driver_delivery"
+        : view.viewerRole === "buyer"
+          ? driverPoint
+            ? "customer_tracking"
+            : "customer_to_shop"
+          : "customer_to_shop";
+
+    return resolveMapLink({ audience, shop, customer, driver: driverPoint });
+  }, [view, resolvedLeg]);
+
+  const [copyState, setCopyState] = useState<"idle" | "copied">("idle");
+
+  async function copyExternalLink(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopyState("copied");
+      setTimeout(() => setCopyState("idle"), 2000);
+    } catch {
+      setCopyState("idle");
+    }
+  }
 
   return (
     <section
@@ -325,11 +379,64 @@ export default function MissionMapPanel({ missionId, status = "", leg, className
         </p>
       )}
 
-      {markers.length > 0 && (
+      {markers.length > 0 && useMapLibre && (
+        <MapLibreMissionMap
+          path={path}
+          pathIsEstimate={pathIsEstimate}
+          pickup={
+            view && view.pickup.lat !== null && view.pickup.lng !== null
+              ? { lat: view.pickup.lat, lng: view.pickup.lng }
+              : null
+          }
+          dropoff={
+            view && view.dropoff.lat !== null && view.dropoff.lng !== null
+              ? { lat: view.dropoff.lat, lng: view.dropoff.lng }
+              : null
+          }
+          driver={view?.driver ? { lat: view.driver.lat, lng: view.driver.lng } : null}
+          styleUrl={view?.maps.styleUrl ?? "https://tiles.openfreemap.org/styles/liberty"}
+          attribution={view?.maps.attribution ?? "OpenFreeMap © OpenMapTiles · Données © OpenStreetMap"}
+          className="w-full rounded-xl overflow-hidden border border-gray-100"
+        />
+      )}
+
+      {markers.length > 0 && !useMapLibre && (
         <div
           ref={containerRef}
           className="w-full h-64 rounded-xl overflow-hidden border border-gray-100 bg-gray-50"
         />
+      )}
+
+      {/* Lien Google Maps EXTERNE : gratuit, sans clé, sans appel API. */}
+      {externalLink?.url && (
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href={externalLink.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[11px] font-bold text-gray-700 border border-gray-200 rounded-full px-3 py-1 hover:bg-gray-50"
+          >
+            {mapLinkLabel(
+              view?.viewerRole === "driver"
+                ? resolvedLeg === "pickup"
+                  ? "driver_pickup"
+                  : "driver_delivery"
+                : view?.viewerRole === "buyer" && view?.driver
+                  ? "customer_tracking"
+                  : "customer_to_shop",
+            )}
+          </a>
+          <button
+            type="button"
+            onClick={() => void copyExternalLink(externalLink.url as string)}
+            className="text-[11px] font-bold text-gray-700 border border-gray-200 rounded-full px-3 py-1 hover:bg-gray-50"
+          >
+            {copyState === "copied" ? "Lien copié" : "Copier le lien"}
+          </button>
+          {externalLink.disclaimer && (
+            <span className="text-[11px] text-gray-500">{externalLink.disclaimer}</span>
+          )}
+        </div>
       )}
 
       {view?.route && (

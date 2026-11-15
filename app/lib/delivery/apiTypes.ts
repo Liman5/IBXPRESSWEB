@@ -654,6 +654,16 @@ export interface MissionRouteView {
     provider: string;
     configured: boolean;
     message: string;
+    /**
+     * Moteur cartographique actif (`MAP_PROVIDER`) : c'est LUI qui décide si
+     * l'interface dessine avec MapLibre (osm) ou Google Maps (google).
+     * Absent sur les anciennes réponses → traité comme « google » côté UI.
+     */
+    engine?: "osm" | "google" | "none";
+    /** URL du style vectoriel (OpenFreeMap) — publique, sans clé. */
+    styleUrl?: string;
+    /** Attribution à afficher (OpenStreetMap / OpenFreeMap). */
+    attribution?: string;
   };
 }
 

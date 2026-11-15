@@ -21,6 +21,9 @@ import { DELIVERY_CONFIG } from "../../../../../lib/delivery/config";
 import { loadMissionTracking } from "../../../../../lib/delivery/locationService";
 import { loadMissionBundle, loadSellerIdForUser } from "../../../../../lib/delivery/missionService";
 import { describeMapsStatus, getMapsProvider } from "../../../../../lib/delivery/maps";
+/* BASCULE FOURNISSEUR (MAP_PROVIDER) : service cartes unique. */
+import { MapServiceError, getRoute } from "../../../../../lib/maps";
+import { resolveProviderId, getMapsConfig } from "../../../../../lib/maps/config";
 import { decodePolylineSampled } from "../../../../../lib/delivery/maps/polyline";
 import { cachedRoutePath } from "../../../../../lib/delivery/maps/routeCache";
 import { buildMissionRoutePlan, fallbackLegGeometry } from "../../../../../lib/delivery/maps/routePlan";
@@ -106,6 +109,9 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
     const dropoff = place(mission.dropoff);
 
     const maps = describeMapsStatus();
+    /* Moteur actif + style vectoriel (public) : l'interface choisit son rendu. */
+    const mapsEngine = resolveProviderId();
+    const mapsStyle = getMapsConfig().style;
 
     const plan = buildMissionRoutePlan({
       pickup,
@@ -136,25 +142,49 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
 
     if (
       withRoute &&
-      provider.configured &&
       origin &&
       destination &&
       (origin.lat !== destination.lat || origin.lng !== destination.lng)
     ) {
-      // Cache court (§13) : un rafraîchissement de position ne doit pas
-      // déclencher un appel facturé à Routes API à chaque battement d'interface.
-      const path = await cachedRoutePath(provider, origin, destination);
-      if (path) {
-        route = {
-          leg,
-          encodedPolyline: path.encodedPolyline,
-          // Tracé DÉJÀ décodé côté serveur (§4) : le Web et le mobile dessinent
-          // la route sans décodeur ni bibliothèque Google supplémentaire.
-          points: decodePolylineSampled(path.encodedPolyline),
-          distanceKm: path.distanceKm,
-          durationMinutes: path.durationMinutes,
-          provider: path.provider,
-        };
+      /*
+       * BASCULE FOURNISSEUR (`MAP_PROVIDER`) :
+       *   * `osm` (défaut) → OpenRouteService, via le service `/lib/maps`
+       *     (cache PARTAGÉ + quota). AUCUN appel Google n'est émis.
+       *   * `google` → ancien chemin conservé (Routes API + cache court).
+       * En cas de quota atteint ou de service indisponible, on retombe sur le
+       * repli honnête (trait droit étiqueté) : jamais d'écran bloqué.
+       */
+      if (resolveProviderId() === "osm") {
+        try {
+          const osm = await getRoute({ origin, destination, leg });
+          route = {
+            leg,
+            encodedPolyline: "",
+            points: osm.points,
+            distanceKm: osm.distanceKm,
+            durationMinutes: osm.durationMin,
+            provider: `osm:${osm.profile}`,
+          };
+        } catch (osmError) {
+          const code = osmError instanceof MapServiceError ? osmError.code : "upstream";
+          console.warn(`[maps] itinéraire OSM indisponible (${code}) : repli géométrique`);
+        }
+      } else if (provider.configured) {
+        // Cache court (§13) : un rafraîchissement de position ne doit pas
+        // déclencher un appel facturé à Routes API à chaque battement d'interface.
+        const path = await cachedRoutePath(provider, origin, destination);
+        if (path) {
+          route = {
+            leg,
+            encodedPolyline: path.encodedPolyline,
+            // Tracé DÉJÀ décodé côté serveur (§4) : le Web et le mobile dessinent
+            // la route sans décodeur ni bibliothèque Google supplémentaire.
+            points: decodePolylineSampled(path.encodedPolyline),
+            distanceKm: path.distanceKm,
+            durationMinutes: path.durationMinutes,
+            provider: path.provider,
+          };
+        }
       }
     }
 
@@ -207,6 +237,10 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
           provider: maps.provider,
           configured: maps.configured,
           message: maps.message,
+          /* `MAP_PROVIDER` : décide du moteur de dessin côté interface. */
+          engine: mapsEngine,
+          styleUrl: mapsStyle.url,
+          attribution: mapsStyle.attribution,
         },
       },
     });
