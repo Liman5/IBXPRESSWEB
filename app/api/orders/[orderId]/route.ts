@@ -45,6 +45,8 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
 
     return jsonOk({
       order,
+      /* E7 — récapitulatif commun web/mobile (calculé côté serveur). */
+      summary: bundle.summary,
       viewerRole: isAdmin ? "admin" : isBuyer ? "buyer" : "seller",
     });
   } catch (error) {

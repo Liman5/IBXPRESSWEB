@@ -4,16 +4,21 @@
  * Appel protégé par `CRON_SECRET` :
  *   Authorization: Bearer <CRON_SECRET>
  *
- * - nettoie les fichiers R2 orphelins de plus de 24 h (SEULEMENT si
- *   `R2_ORPHAN_CLEANUP_MODE=apply` ; sinon la tâche ne fait qu'un rapport) ;
- * - purge les compteurs de limitation de débit expirés.
+ * E9 — DEUX FAMILLES DE TÂCHES, dans un seul cron (plan Hobby : 1 exécution/jour) :
  *
- * `?dryRun=1` permet de vérifier le résultat sans rien supprimer.
+ *  A. STOCKAGE : fichiers R2 orphelins de plus de 24 h (SEULEMENT si
+ *     `R2_ORPHAN_CLEANUP_MODE=apply` ; sinon rapport) + compteurs de débit expirés.
+ *  B. LIVRAISON : missions jamais confirmées (72 h), rémunérations livreur dues
+ *     (après le délai de sécurité, sans dossier ouvert), positions GPS au-delà de
+ *     la rétention (90 j), codes expirés non utilisés.
+ *
+ * `?dryRun=1` permet de vérifier le résultat sans rien modifier.
  */
 
 import { handleApiError, jsonError, jsonOk } from "../../../lib/http";
 import { createServiceClient } from "../../../lib/supabaseServer";
 import { runStorageMaintenance } from "../../../lib/storage/maintenance";
+import { runDeliveryMaintenance } from "../../../lib/ops/deliveryMaintenance";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -43,9 +48,26 @@ async function run(request: Request): Promise<Response> {
 
     const dryRun = new URL(request.url).searchParams.get("dryRun") === "1";
     const supabase = createServiceClient();
-    const report = await runStorageMaintenance(supabase, { apply: !dryRun });
 
-    return jsonOk({ report, dryRun });
+    /*
+     * Les deux familles sont indépendantes : un échec de stockage ne doit pas
+     * empêcher l'exploitation livraison (et inversement). Chacune capture ses
+     * erreurs dans son propre rapport.
+     */
+    const storage = await runStorageMaintenance(supabase, { apply: !dryRun }).catch((error) => ({
+      error: error instanceof Error ? error.message : "Maintenance du stockage impossible.",
+    }));
+
+    /*
+     * SÉCURITÉ (E9) : l'exploitation livraison reste en SIMULATION tant que
+     * `DELIVERY_AUTOMATION_MODE` ne vaut pas `apply`. Elle annule des missions et
+     * libère des rémunérations : ce n'est pas une tâche qui doit démarrer sans une
+     * décision explicite du propriétaire. Le rapport `dryRun` le dit toujours.
+     */
+    const automationEnabled = (process.env.DELIVERY_AUTOMATION_MODE ?? "").trim() === "apply";
+    const delivery = await runDeliveryMaintenance(supabase, { apply: automationEnabled && !dryRun });
+
+    return jsonOk({ storage, delivery, dryRun, automationEnabled });
   } catch (error) {
     return handleApiError(error);
   }

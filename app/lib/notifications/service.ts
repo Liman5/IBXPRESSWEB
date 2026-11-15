@@ -19,6 +19,7 @@ import { NOTIFICATION_CHANNELS } from "../delivery/notificationPolicy";
 import { findNotificationEvent, type NotificationAudience, type NotificationChannel } from "./catalog";
 
 import { planNotifications, type PlanResult, type RecipientInput } from "./dispatchPlan";
+import { loadCategoryGate } from "./categoryService";
 import { buildGroupedCopy } from "./grouping";
 import { loadQuietHoursSettings } from "./preferences";
 import { DEFAULT_QUIET_HOURS } from "./quietHours";
@@ -351,11 +352,17 @@ export async function notifyEvent(
     if (input.recipients.length === 0) return result;
 
     const userIds = [...new Set(input.recipients.map((item) => item.userId))];
-    const [overrides, preferences, quotas, quietHours] = await Promise.all([
+    const [overrides, preferences, quotas, quietHours, categoryGate] = await Promise.all([
       loadRuleOverrides(supabase, input.eventKey),
       loadCategoryPreferences(supabase, userIds, spec.category),
       loadQuotaStates(supabase, userIds, now),
       loadQuietHoursSettings(supabase, userIds),
+      /*
+       * E11 — réglages GLOBAUX de l'administration (catégorie × canal). Une seule
+       * requête pour tout l'événement. Absents (migration 106 non exécutée) =
+       * aucune restriction : comportement historique conservé.
+       */
+      loadCategoryGate(supabase),
     ]);
 
     const recipients: Array<NotifyRecipient & { muted?: boolean }> = input.recipients
@@ -383,6 +390,7 @@ export async function notifyEvent(
       recipients,
       params: input.params ?? {},
       ruleOverrides: overrides,
+      categorySettings: categoryGate,
       occurrences: input.occurrences ?? 1,
       now,
     });

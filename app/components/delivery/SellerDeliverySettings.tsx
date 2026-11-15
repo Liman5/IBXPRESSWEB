@@ -301,22 +301,38 @@ export default function SellerDeliverySettings() {
             <div className="flex flex-col gap-2">
               {Object.values(DELIVERY_MODES).map((deliveryMode) => {
                 const checked = settings.enabledModes.includes(deliveryMode);
+                /*
+                 * E5 — le transporteur externe n'est pas encore opérationnel :
+                 * il reste VISIBLE (architecture future) mais ne peut pas être
+                 * activé. Un mode activable sans exécution possible produisait des
+                 * expéditions fantômes.
+                 */
+                const unavailable = deliveryMode === DELIVERY_MODES.EXTERNAL_CARRIER;
                 return (
                   <label
                     key={deliveryMode}
-                    className={`flex items-center gap-3 border rounded-xl px-4 py-3 cursor-pointer transition-colors ${
-                      checked ? "border-orange-400 bg-orange-50" : "border-gray-100 hover:bg-gray-50"
+                    className={`flex items-center gap-3 border rounded-xl px-4 py-3 transition-colors ${
+                      unavailable
+                        ? "border-dashed border-gray-200 bg-gray-50 opacity-70 cursor-not-allowed"
+                        : checked
+                          ? "border-orange-400 bg-orange-50 cursor-pointer"
+                          : "border-gray-100 hover:bg-gray-50 cursor-pointer"
                     }`}
                   >
                     <input
                       type="checkbox"
                       checked={checked}
-                      disabled={busy}
+                      disabled={busy || unavailable}
                       onChange={() => toggleMode(deliveryMode)}
                       className="w-4 h-4 accent-orange-500"
                     />
                     <span className="text-sm font-semibold text-gray-800">
                       {DELIVERY_MODE_LABELS[deliveryMode]}
+                      {unavailable && (
+                        <span className="ml-2 rounded-full bg-gray-200 px-2 py-0.5 text-[10px] font-bold text-gray-600">
+                          Indisponible pour le moment
+                        </span>
+                      )}
                     </span>
                   </label>
                 );

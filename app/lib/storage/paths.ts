@@ -128,6 +128,9 @@ export function buildObjectKey(parts: PathParts, fileId: string, mimeType: strin
       return `banners/${requireUuid(id, "utilisateur")}/${fileId}.${ext}`;
     case STORAGE_SCOPES.ADMIN_FILE:
       return `admin/${fileId}.${ext}`;
+    case STORAGE_SCOPES.BLOG_IMAGE:
+      /* Visuel d'article : dossier `blog/` du bucket PUBLIC, un fichier par image. */
+      return `blog/${fileId}.${ext}`;
     default:
       throw new Error("Type de fichier non géré.");
   }
@@ -173,6 +176,8 @@ export function expectedPrefix(parts: {
       return `banners/${id}/`;
     case STORAGE_SCOPES.ADMIN_FILE:
       return "admin/";
+    case STORAGE_SCOPES.BLOG_IMAGE:
+      return "blog/";
     default:
       return null;
   }

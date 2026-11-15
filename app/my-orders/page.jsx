@@ -44,7 +44,36 @@ STATUS_CONFIG.picked_up = {
   color: "bg-green-100 text-green-800",
 };
 
-const STEPS = ["pending", "confirmed", "shipped", "delivered"];
+/*
+ * E6 — Deux chronologies distinctes, parce que ce sont deux parcours distincts.
+ * Une commande en RETRAIT n'est jamais « expédiée » : afficher « Expédiée » à un
+ * client qui vient chercher son colis était faux (et la barre restait à 0 %).
+ */
+const DELIVERY_STEPS = ["pending", "confirmed", "shipped", "delivered"];
+const PICKUP_STEPS = ["pending", "confirmed", "ready_for_pickup", "picked_up"];
+
+/** Le client a-t-il choisi le retrait chez le vendeur pour cette commande ? */
+function isPickupOrder(order) {
+  return (order.deliveries || []).some((delivery) => delivery.mode === "seller_pickup");
+}
+
+/**
+ * E6 — Filtres de la liste. « À retirer » manquait : une commande prête au
+ * retrait (ou déjà récupérée) n'apparaissait dans AUCUN filtre, donc devenait
+ * introuvable dès qu'on quittait « Toutes ».
+ */
+const FILTERS = [
+  { key: "all", label: "Toutes", match: () => true },
+  { key: "pending", label: "En attente", match: (status) => status === "pending" },
+  { key: "confirmed", label: "Confirmées", match: (status) => status === "confirmed" },
+  { key: "shipped", label: "Expédiées", match: (status) => status === "shipped" },
+  { key: "pickup", label: "À retirer", match: (status) => status === "ready_for_pickup" },
+  {
+    key: "delivered",
+    label: "Livrées",
+    match: (status) => status === "delivered" || status === "picked_up",
+  },
+];
 
 function formatAmount(amount, currency) {
   const value = Number.isFinite(amount) ? amount : 0;
@@ -173,7 +202,8 @@ export default function MyOrdersPage() {
     await load();
   }
 
-  const filtered = orders.filter((order) => filter === "all" || order.status === filter);
+  const activeFilter = FILTERS.find((entry) => entry.key === filter) ?? FILTERS[0];
+  const filtered = orders.filter((order) => activeFilter.match(order.status));
   const totalItems = orders.reduce(
     (sum, order) => sum + (order.items || []).reduce((s, item) => s + item.quantity, 0),
     0,
@@ -194,13 +224,7 @@ export default function MyOrdersPage() {
         </div>
 
         <div className="flex gap-2 overflow-x-auto pb-1 mb-6">
-          {[
-            { key: "all", label: "Toutes" },
-            { key: "pending", label: "En attente" },
-            { key: "confirmed", label: "Confirmées" },
-            { key: "shipped", label: "Expédiées" },
-            { key: "delivered", label: "Livrées" },
-          ].map((f) => (
+          {FILTERS.map((f) => (
             <button
               key={f.key}
               onClick={() => setFilter(f.key)}
@@ -273,7 +297,8 @@ export default function MyOrdersPage() {
             {filtered.map((order) => {
               const cfg = STATUS_CONFIG[order.status] || STATUS_CONFIG.pending;
               const isExpanded = expanded === order.id;
-              const stepIdx = STEPS.indexOf(order.status);
+              const steps = isPickupOrder(order) ? PICKUP_STEPS : DELIVERY_STEPS;
+              const stepIdx = steps.indexOf(order.status);
 
               return (
                 <div
@@ -331,7 +356,7 @@ export default function MyOrdersPage() {
                       {stepIdx >= 0 && (
                         <div className="mb-6">
                           <div className="flex items-center justify-between text-xs text-gray-500 mb-2 px-1">
-                            {STEPS.map((s, i) => (
+                            {steps.map((s, i) => (
                               <span
                                 key={s}
                                 className={`font-medium ${i <= stepIdx ? "text-orange-500" : ""}`}
@@ -343,7 +368,7 @@ export default function MyOrdersPage() {
                           <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
                             <div
                               className="h-full bg-orange-500 rounded-full transition-all duration-500"
-                              style={{ width: `${((stepIdx + 1) / STEPS.length) * 100}%` }}
+                              style={{ width: `${((stepIdx + 1) / steps.length) * 100}%` }}
                             />
                           </div>
                         </div>
@@ -394,6 +419,50 @@ export default function MyOrdersPage() {
                             Présentez-vous chez le vendeur : il vous donnera un code à saisir ici pour
                             confirmer que vous avez récupéré votre colis.
                           </p>
+
+                          {/*
+                            E6 — OÙ SE PRÉSENTER. Sans cette information, le client devait
+                            demander l'adresse dans la messagerie. Elle vient du point de
+                            retrait déclaré par le vendeur (aucune donnée inventée).
+                          */}
+                          {order.pickup && (order.pickup.addressLine || order.pickup.shopName) && (
+                            <div className="mb-3 rounded-lg bg-white/70 border border-orange-100 p-2.5">
+                              {order.pickup.shopName && (
+                                <p className="text-[11px] font-bold text-orange-900">
+                                  {order.pickup.shopName}
+                                </p>
+                              )}
+                              <p className="text-[11px] text-gray-700 flex items-start gap-1 mt-0.5">
+                                <span className="material-icons text-sm text-orange-500" aria-hidden="true">
+                                  place
+                                </span>
+                                <span>
+                                  {[order.pickup.label, order.pickup.addressLine, order.pickup.city]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </span>
+                              </p>
+                              {order.pickup.instructions && (
+                                <p className="text-[10px] text-gray-500 mt-1">{order.pickup.instructions}</p>
+                              )}
+                              {order.pickup.contactPhone && (
+                                <p className="text-[11px] text-gray-700 flex items-center gap-1 mt-1">
+                                  <span className="material-icons text-sm text-orange-500" aria-hidden="true">
+                                    call
+                                  </span>
+                                  <a
+                                    href={`tel:${order.pickup.contactPhone}`}
+                                    className="font-semibold underline decoration-orange-300"
+                                  >
+                                    {order.pickup.contactPhone}
+                                  </a>
+                                  {order.pickup.contactName ? (
+                                    <span className="text-gray-500">· {order.pickup.contactName}</span>
+                                  ) : null}
+                                </p>
+                              )}
+                            </div>
+                          )}
                           <div className="flex items-center gap-2">
                             <input
                               value={pickupCodes[order.id] ?? ""}

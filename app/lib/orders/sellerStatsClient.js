@@ -118,6 +118,11 @@ export async function fetchSellerOrders() {
           delivery: deliveriesByOrder.get(orderId) ?? null,
           date: order.created_at ?? null,
           paymentMethod: order.payment_method ?? null,
+          /**
+           * DEVISE de la commande : un montant ne doit JAMAIS s'afficher nu.
+           * On lit `orders.currency` ; à défaut, FCFA (devise de référence).
+           */
+          currency: String(order.currency ?? "XOF"),
         };
       })
       .filter(Boolean)
@@ -167,11 +172,22 @@ export async function fetchSellerStats(orders) {
   const list = orders ?? [];
   const paidOrders = list.filter((order) => REVENUE_STATUSES.includes(order.status));
 
+  /*
+   * DEVISE des totaux : un chiffre d'affaires n'a pas de sens sans sa devise.
+   * Si toutes les commandes payées partagent la même devise, on l'annonce ;
+   * sinon `mixedCurrency` est levé et l'interface l'indique explicitement au
+   * lieu d'additionner des devises différentes comme si elles étaient égales.
+   */
+  const currencies = [...new Set(paidOrders.map((order) => order.currency ?? "XOF"))];
+  const currency = currencies.length === 1 ? currencies[0] : "XOF";
+
   return {
     ordersCount: list.length,
     pendingOrders: list.filter((order) => ["pending", "confirmed"].includes(order.status)).length,
     unitsSold: paidOrders.reduce((sum, order) => sum + order.quantity, 0),
     revenue: paidOrders.reduce((sum, order) => sum + order.total, 0),
+    currency,
+    mixedCurrency: currencies.length > 1,
     monthly: buildMonthlyRevenue(paidOrders, 6),
   };
 }

@@ -368,7 +368,7 @@ export default function CartPage() {
         setDeliveryChoices({});
         setZoneChoices({});
         setDeliveryNotice(
-          `Livraison : ${result.error}. Vous pouvez commander, le vendeur confirmera le prix.`,
+          `Livraison : ${result.error}. Impossible de payer sans moyen de réception : réessayez dans un instant.`,
         );
         return;
       }
@@ -379,14 +379,19 @@ export default function CartPage() {
       setDeliveryNotice("");
 
       // Les choix déjà faits sont CONSERVÉS tant que la méthode existe encore
-      // pour ce vendeur : un rechargement (pays, adresse) ne doit pas effacer la
-      // décision du client.
+      // pour ce vendeur : un rechargement (pays, adresse) ne doit pas effacer
+      // la décision du client.
       setDeliveryChoices((current) => {
         const next = {};
         for (const seller of sellers) {
-          const mode = current[seller.sellerId];
+          const kind = current[seller.sellerId];
+          if (kind !== "delivery" && kind !== "pickup") continue;
           const usable = (seller.options ?? []).filter((option) => option.available);
-          if (mode && usable.some((option) => option.mode === mode)) next[seller.sellerId] = mode;
+          const stillOffered =
+            kind === "pickup"
+              ? usable.some((option) => option.kind === "pickup")
+              : usable.some((option) => option.kind === "delivery" || option.kind === "zone");
+          if (stillOffered) next[seller.sellerId] = kind;
         }
         return next;
       });
@@ -506,6 +511,28 @@ export default function CartPage() {
     }
 
     /**
+     * SOLUTION DE RÉCEPTION EXIGÉE (E3) : aucun paiement si un vendeur du panier
+     * n'a pas de méthode résolue (aucun tarif applicable, zone non choisie) ou si
+     * le calcul de livraison a échoué. Le serveur refuse ces cas de toute façon
+     * (`createCheckout`) : on évite simplement un aller-retour inutile.
+     */
+    if (deliveryNotice.length > 0) {
+      setCheckoutError(deliveryNotice);
+      return;
+    }
+    if (deliveryNeedsZone) {
+      setCheckoutError("Choisissez votre zone de livraison chez chaque vendeur concerné.");
+      return;
+    }
+    if (deliveryMissingChoice) {
+      setCheckoutError(
+        "Choisissez comment recevoir chaque commande (Livraison ou Retrait chez le vendeur). "
+          + "Si aucun tarif ne couvre votre adresse, demandez un devis au vendeur.",
+      );
+      return;
+    }
+
+    /**
      * PAIMENT PAR LE SOLDE : on bloque AVANT d'appeler le serveur. Le serveur
      * revérifie de toute façon (le solde peut changer entre l'affichage et l'envoi),
      * mais autant ne pas créer une commande qu'on sait impossible à régler.
@@ -544,11 +571,11 @@ export default function CartPage() {
       deliveries: chosenDeliveries.map((entry) => ({
         sellerId: entry.sellerId,
         mode: entry.option.mode,
-        // Méthode de réception choisie (zone, retrait, devis…) et zone le cas échéant.
+        // Méthode de réception choisie (livraison / retrait) : le serveur s'en sert
+        // pour retrouver l'option, jamais pour deviner un prix.
         kind: entry.option.kind ?? null,
-        // Une zone n'est transmise que si la méthode « par zone » est choisie :
-        // sinon une zone mémorisée s'appliquerait à une autre méthode.
-        zoneId: entry.option.kind === "zone" ? zoneChoices[entry.sellerId] ?? null : null,
+        // Zone uniquement pour une LIVRAISON réellement tarifée par zone.
+        zoneId: entry.zone ? entry.zone.id : null,
         // Pays de livraison choisi : enregistré avec la destination (spec §6).
         countryCode: sellerCountries[entry.sellerId] ?? destination?.countryCode ?? null,
       })),
@@ -637,21 +664,49 @@ export default function CartPage() {
   /**
    * LIVRAISON RÉELLE, vendeur par vendeur.
    *
-   * `amount` est le prix du vendeur pour la méthode choisie ; `firm` dit s'il
-   * s'agit d'un prix ferme (ajouté au total) ou d'une estimation IBspress
-   * (affichée à part, jamais facturée silencieusement).
+   * Le client a choisi une MÉTHODE (`delivery` ou `pickup`) ; la zone n'est
+   * qu'un sous-choix de « Livraison ». `amount` est alors le tarif APPLICABLE
+   * (zone choisie, sinon forfait du vendeur) ; `firm` dit s'il entre dans le
+   * total. Le retrait est gratuit et n'a jamais de prix de livraison.
+   *
+   * Aucun prix n'est inventé : un vendeur sans tarif exploitable ne produit
+   * aucune ligne, donc aucune commande (voir `deliveryMissingChoice`).
    */
   const chosenDeliveries = deliverySellers
     .map((seller) => {
-      const mode = deliveryChoices[seller.sellerId];
-      const option = (seller.options ?? []).find((entry) => entry.mode === mode) ?? null;
-      if (!option) return null;
+      const kind = deliveryChoices[seller.sellerId] ?? null;
+      if (kind !== "delivery" && kind !== "pickup") return null;
 
-      // Méthode « par zone » : le montant est celui de la zone choisie.
+      const usable = (seller.options ?? []).filter((entry) => entry.available);
+
+      /* RETRAIT : gratuit, aucun tarif de livraison (le code de retrait suffit). */
+      if (kind === "pickup") {
+        const pickup = usable.find((entry) => entry.kind === "pickup") ?? null;
+        if (!pickup) return null;
+        return {
+          sellerId: seller.sellerId,
+          shopName: seller.shopName,
+          option: pickup,
+          zone: null,
+          amount: 0,
+          currency: pickup.currency,
+          firm: true,
+          needsZone: false,
+        };
+      }
+
+      /* LIVRAISON : la zone choisie fait le prix ; sinon le tarif général. */
       const zone =
-        option.kind === "zone"
-          ? (seller.zones ?? []).find((entry) => entry.id === zoneChoices[seller.sellerId]) ?? null
-          : null;
+        (seller.zones ?? []).find((entry) => entry.id === zoneChoices[seller.sellerId]) ?? null;
+
+      const option =
+        (zone
+          ? usable.find((entry) => entry.kind === "zone" && entry.zoneId === zone.id) ?? null
+          : null) ??
+        usable.find((entry) => entry.kind === "delivery") ??
+        null;
+
+      if (!option) return null;
 
       const amount = zone ? zone.amount : option.amount;
       const currency = zone ? zone.currency : option.currency;
@@ -665,7 +720,7 @@ export default function CartPage() {
         amount,
         currency,
         firm,
-        // Une méthode par zone sans zone choisie n'a pas encore de prix.
+        // Vendeur à zones : sans zone choisie, aucun tarif ne peut s'appliquer.
         needsZone: option.kind === "zone" && !zone,
       };
     })
@@ -705,13 +760,24 @@ export default function CartPage() {
   const deliveryNeedsZone = chosenDeliveries.some((entry) => entry.needsZone);
 
   /**
-   * Une méthode proposée mais AUCUNE choisie : on ne peut pas commander sans
-   * savoir comment la commande parvient au client. Aucune méthode n'est cochée
-   * d'avance : c'est son choix, pas une décision prise pour lui.
+   * Une méthode proposée mais AUCUNE résolue — OU aucune méthode possible.
+   *
+   * Le contrôle porte sur le RÉSULTAT (`chosenDeliveries`), pas sur un simple
+   * drapeau : un choix « Livraison » sans zone (ou sans tarif applicable) ne
+   * produit aucune entrée, donc la commande est bloquée. Aucune commande ne peut
+   * partir sans livraison définie.
    */
-  const deliveryMissingChoice = deliverySellers.some(
-    (seller) => (seller.options ?? []).length > 0 && !deliveryChoices[seller.sellerId],
-  );
+  const deliveryMissingChoice = deliverySellers.some((seller) => {
+    if ((seller.productIds ?? []).length === 0) return false;
+
+    const usable = (seller.options ?? []).filter((option) => option.available);
+    const canChoose = usable.some(
+      (option) => option.kind === "delivery" || option.kind === "zone" || option.kind === "pickup",
+    );
+    if (!canChoose) return true;
+
+    return !chosenDeliveries.some((entry) => entry.sellerId === seller.sellerId);
+  });
 
   /**
    * Peut-on commander ? Adresse complète, méthode de réception choisie chez
@@ -719,12 +785,22 @@ export default function CartPage() {
    * (Déclaré APRÈS le calcul de livraison : ces valeurs n'existent pas avant, et
    * une référence trop tôt lèverait une erreur d'exécution.)
    */
+  /**
+   * Peut-on commander ? Adresse complète, méthode de réception choisie chez
+   * chaque vendeur, aucune zone en attente de choix — et un calcul de livraison
+   * qui a bien abouti.
+   *
+   * Si le calcul des options a échoué, le client ne VERRAIT aucune méthode : on
+   * l'empêche de payer, au lieu de créer une commande sans solution (le serveur
+   * refuse de toute façon : voir `createCheckout`).
+   */
   const canOrder =
     items.length > 0 &&
     demoItems.length === 0 &&
     addressProblem === null &&
     !deliveryNeedsZone &&
-    !deliveryMissingChoice;
+    !deliveryMissingChoice &&
+    deliveryNotice.length === 0;
 
   /** Message pré-rempli quand le client veut convenir du prix avec un vendeur. */
   function deliveryRequestMessage(seller, group) {
@@ -846,25 +922,43 @@ export default function CartPage() {
                   : null;
 
                 /**
-                 * Méthodes proposées par CE vendeur, dans l'ordre où le client
-                 * les comprend :
-                 *
-                 *   * contacter le vendeur pour la livraison (discuter du prix) ;
-                 *   * livraison par zone, si le vendeur en a configuré ;
-                 *   * retrait chez le vendeur, gratuit.
-                 *
-                 * « Livraison à mon adresse » n'est pas une ligne : un tarif
-                 * général se convient avec le vendeur, dans la messagerie.
+                 * Méthode de réception retenue pour ce vendeur : `"delivery"` ou
+                 * `"pickup"`. La ZONE n'est pas une méthode : c'est un sous-choix
+                 * de « Livraison » (stocké à part dans `zoneChoices`).
                  */
-                const rows = seller
-                  ? (seller.options ?? [])
-                      .filter((option) => option.available)
-                      .filter((option) => {
-                        if (option.kind === "quote" || option.kind === "pickup") return true;
-                        if (option.kind === "zone") return hasZones;
-                        return false;
-                      })
+                const deliveryChoice = seller ? deliveryChoices[seller.sellerId] ?? null : null;
+
+                /**
+                 * MÉTHODES DE RÉCEPTION PROPOSÉES — DEUX, et rien d'autre.
+                 *
+                 *   * « Livraison »  → tarif applicable du vendeur (zone ou forfait) ;
+                 *   * « Retrait chez le vendeur » → gratuit, sans livreur.
+                 *
+                 * La zone n'est PAS une méthode concurrente : c'est une règle de
+                 * tarification de « Livraison » (le client choisit sa zone à
+                 * l'intérieur de cette méthode).
+                 *
+                 * Le DEVIS n'est pas une méthode non plus : c'est un bouton qui
+                 * ouvre la messagerie. Il ne crée aucune commande et ne s'enregistre
+                 * jamais comme mode d'expédition.
+                 */
+                const usableOptions = seller
+                  ? (seller.options ?? []).filter((option) => option.available)
                   : [];
+                const deliveryRow =
+                  usableOptions.find((option) => option.kind === "zone") ??
+                  usableOptions.find((option) => option.kind === "delivery") ??
+                  null;
+                const pickupRow = usableOptions.find((option) => option.kind === "pickup") ?? null;
+
+                /**
+                 * Un TARIF APPLICABLE existe-t-il ? Le serveur tranche
+                 * (`hasApplicableTariff`) ; on ne devine pas un prix à sa place.
+                 */
+                const hasApplicableTariff =
+                  seller?.hasApplicableTariff === true &&
+                  deliveryRow !== null &&
+                  deliveryRow.amount !== null;
 
                 /**
                  * ESTIMATION IBSPRESS (spec §4) : un tarif au kilomètre donne un
@@ -957,119 +1051,160 @@ export default function CartPage() {
                           </p>
                         )}
 
-                        {rows.map((option) => {
-                          const active = deliveryChoices[seller.sellerId] === option.mode;
-                          const isZone = option.kind === "zone";
-                          const shownAmount = isZone ? (chosenZone?.amount ?? null) : option.amount;
-                          const shownCurrency = isZone
-                            ? (chosenZone?.currency ?? option.currency)
-                            : option.currency;
-                          const estimated = isProvisionalPrice(option);
-
-                          const value = (() => {
-                            if (option.kind === "pickup") return "Gratuit";
-                            if (isZone && !chosenZone) return "Choisir ma zone";
-                            if (shownAmount === null || option.priceKind === "quote") return "Prix à convenir";
-                            if (shownAmount === 0) return "Gratuit";
-                            return `${estimated ? "≈ " : ""}${amountLabel(shownAmount, shownCurrency)}`;
-                          })();
-
-                          return (
-                            <label
-                              key={`${option.kind}-${option.mode}`}
-                              className={`flex items-start gap-2 border rounded-xl px-3 py-2 mb-1.5 cursor-pointer transition-colors ${
-                                active ? "border-orange-400 bg-orange-50" : "border-gray-200 hover:bg-gray-50"
-                              }`}
-                            >
-                              <input
-                                type="radio"
-                                name={`delivery-${seller.sellerId}`}
-                                checked={active}
-                                onChange={() => {
-                                  setDeliveryChoices((current) => ({
-                                    ...current,
-                                    [seller.sellerId]: option.mode,
-                                  }));
-                                  // « Livraison par zone » ouvre la liste des zones du vendeur.
-                                  if (isZone) setZonePicker({ sellerId: seller.sellerId });
-                                  /**
-                                   * « Contacter le vendeur pour le prix de livraison » :
-                                   * la messagerie s'ouvre DIRECTEMENT, avec un message
-                                   * pré-rempli lié à cette demande. Le client négocie,
-                                   * le vendeur répond puis envoie son devis.
-                                   */
-                                  if (option.kind === "quote") {
-                                    setChatTarget({
-                                      sellerId: seller.sellerId,
-                                      shopName: seller.shopName,
-                                      kind: "quote",
-                                    });
-                                  }
-                                }}
-                                className="mt-1 accent-orange-500"
-                              />
-                              <span className="min-w-0 flex-1">
-                                <span className="flex items-center justify-between gap-2">
-                                  <span className="text-sm font-semibold text-gray-800">
-                                    {option.customerLabel ?? option.label}
-                                  </span>
-                                  <span
-                                    className={`text-sm font-extrabold shrink-0 ${
-                                      shownAmount === null && option.kind !== "pickup"
-                                        ? "text-gray-400"
-                                        : "text-orange-500"
-                                    }`}
-                                  >
-                                    {value}
-                                  </span>
+                        {/* ── 1. LIVRAISON : tarif applicable, sinon devis obligatoire ── */}
+                        {hasApplicableTariff && deliveryRow ? (
+                          <label
+                            className={`flex items-start gap-2 border rounded-xl px-3 py-2 mb-1.5 cursor-pointer transition-colors ${
+                              deliveryChoice === "delivery"
+                                ? "border-orange-400 bg-orange-50"
+                                : "border-gray-200 hover:bg-gray-50"
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name={`reception-${seller.sellerId}`}
+                              checked={deliveryChoice === "delivery"}
+                              onChange={() => {
+                                setDeliveryChoices((current) => ({
+                                  ...current,
+                                  [seller.sellerId]: "delivery",
+                                }));
+                                // Une zone reste à choisir : on ouvre la liste tout de suite.
+                                if (hasZones && !chosenZone) {
+                                  setZonePicker({ sellerId: seller.sellerId });
+                                }
+                              }}
+                              className="mt-1 accent-orange-500"
+                            />
+                            <span className="min-w-0 flex-1">
+                              <span className="flex items-center justify-between gap-2">
+                                <span className="text-sm font-semibold text-gray-800">Livraison</span>
+                                <span className="text-sm font-extrabold shrink-0 text-orange-500">
+                                  {chosenZone
+                                    ? amountLabel(chosenZone.amount ?? 0, chosenZone.currency)
+                                    : hasZones
+                                      ? /* Sans zone choisie, aucun tarif n'est présenté : on ne
+                                           montre pas le prix d'une AUTRE zone. */
+                                        "Choisir ma zone"
+                                      : amountLabel(deliveryRow.amount ?? 0, deliveryRow.currency)}
                                 </span>
-
-                                <span className="block text-[11px] text-gray-500">
-                                  {option.kind === "quote"
-                                    ? "La messagerie s'ouvre : vous convenez du prix avec le vendeur, il vous envoie son devis, vous acceptez puis vous payez."
-                                    : option.customerHint ?? option.details}
-                                </span>
-
-                                {/* Choix de la zone : le tarif du vendeur s'ajoute au total. */}
-                                {isZone && active && (
-                                  <button
-                                    type="button"
-                                    onClick={(event) => {
-                                      event.preventDefault();
-                                      setZonePicker({ sellerId: seller.sellerId });
-                                    }}
-                                    className="mt-1 text-[11px] font-bold text-orange-600 underline"
-                                  >
-                                    {chosenZone
-                                      ? `Zone choisie : ${chosenZone.name} — ${amountLabel(chosenZone.amount ?? 0, chosenZone.currency)}. Modifier`
-                                      : "Choisir ma zone"}
-                                  </button>
-                                )}
                               </span>
-                            </label>
-                          );
-                        })}
 
-                        {/* Le vendeur n'a pas de zones : le client sait pourquoi la
-                            livraison par zone ne lui est pas proposée. */}
-                        {!hasZones && (
-                          <p className="text-[11px] text-gray-400">
-                            Le vendeur n&apos;a pas configuré la livraison par zone.
-                          </p>
+                              <span className="block text-[11px] text-gray-500">
+                                Tarif applicable du vendeur
+                                {hasZones ? " selon la zone de destination" : ""}.
+                              </span>
+
+                              {/* LA ZONE EST UN SOUS-CHOIX DE « LIVRAISON », pas une méthode. */}
+                              {deliveryChoice === "delivery" && hasZones && (
+                                <button
+                                  type="button"
+                                  onClick={(event) => {
+                                    event.preventDefault();
+                                    setZonePicker({ sellerId: seller.sellerId });
+                                  }}
+                                  className="mt-1 text-[11px] font-bold text-orange-600 underline"
+                                >
+                                  {chosenZone
+                                    ? `Zone : ${chosenZone.name} — ${amountLabel(chosenZone.amount ?? 0, chosenZone.currency)}. Modifier`
+                                    : "Choisir ma zone"}
+                                </button>
+                              )}
+
+                              {deliveryChoice === "delivery" && hasZones && !chosenZone && (
+                                <span className="mt-1 block text-[11px] font-semibold text-amber-700">
+                                  Choisissez votre zone : sans zone, aucun tarif ne peut s&apos;appliquer.
+                                </span>
+                              )}
+                            </span>
+                          </label>
+                        ) : (
+                          /* AUCUN TARIF APPLICABLE : jamais un faux prix, jamais une commande sans livraison. */
+                          <div className="mb-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
+                            <p className="text-sm font-semibold text-amber-800">
+                              Aucun tarif applicable pour votre adresse
+                            </p>
+                            <p className="text-[11px] text-amber-700">
+                              {seller.servesDestination
+                                ? "Ce vendeur n'a pas configuré de tarif pour cette destination."
+                                : (seller.reason ?? "Ce vendeur ne livre pas vers cette destination.")}{" "}
+                              Demandez-lui un devis : il vous proposera un prix que vous pourrez accepter.
+                            </p>
+                          </div>
                         )}
 
-                        {seller.servesDestination && rows.length === 0 && (
-                          <p className="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
-                            Ce vendeur n&apos;a pas encore configuré ses méthodes de livraison.
-                          </p>
-                        )}
+                        {/* ── 2. RETRAIT CHEZ LE VENDEUR (aucun livreur) ── */}
+                        {pickupRow ? (
+                          <label
+                            className={`flex items-start gap-2 border rounded-xl px-3 py-2 mb-1.5 cursor-pointer transition-colors ${
+                              deliveryChoice === "pickup"
+                                ? "border-orange-400 bg-orange-50"
+                                : "border-gray-200 hover:bg-gray-50"
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name={`reception-${seller.sellerId}`}
+                              checked={deliveryChoice === "pickup"}
+                              onChange={() =>
+                                setDeliveryChoices((current) => ({
+                                  ...current,
+                                  [seller.sellerId]: "pickup",
+                                }))
+                              }
+                              className="mt-1 accent-orange-500"
+                            />
+                            <span className="min-w-0 flex-1">
+                              <span className="flex items-center justify-between gap-2">
+                                <span className="text-sm font-semibold text-gray-800">
+                                  Retrait chez le vendeur
+                                </span>
+                                <span className="text-sm font-extrabold shrink-0 text-orange-500">
+                                  Gratuit
+                                </span>
+                              </span>
+                              <span className="block text-[11px] text-gray-500">
+                                Vous récupérez votre colis sur place, avec le code de retrait que le
+                                vendeur vous communiquera.
+                              </span>
+                            </span>
+                          </label>
+                        ) : null}
 
-                        {/* ── Estimation IBspress : indicative, JAMAIS dans le total ── */}
+                        {/* ── 3. DEVIS : une conversation, PAS une méthode de livraison ── */}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setChatTarget({
+                              sellerId: seller.sellerId,
+                              shopName: seller.shopName,
+                              kind: "quote",
+                            })
+                          }
+                          className="mt-1 flex w-full items-start gap-2 rounded-xl border border-dashed border-orange-300 bg-orange-50/60 px-3 py-2 text-left transition-colors hover:bg-orange-50"
+                        >
+                          <span className="material-icons text-base text-orange-500" aria-hidden="true">
+                            forum
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block text-[12px] font-bold text-orange-700">
+                              Demander un devis au vendeur
+                            </span>
+                            <span className="block text-[11px] text-gray-600">
+                              Ouvre la messagerie : vous convenez du prix, le vendeur vous
+                              l&apos;envoie, et vous payez une fois d&apos;accord. Aucune commande
+                              n&apos;est créée maintenant.
+                            </span>
+                          </span>
+                        </button>
+
+                        {/* ── ESTIMATION IBXpress : strictement INDICATIVE, JAMAIS dans le total ── */}
                         {estimateAmount !== null || distanceKm !== null ? (
                           <div className="mt-2 rounded-xl border border-dashed border-gray-300 bg-gray-50 px-3 py-2">
                             {estimateAmount !== null && (
                               <p className="text-[12px] font-semibold text-gray-700">
-                                Estimation IBspress : ≈ {amountLabel(estimateAmount, estimateCurrency)}
+                                Estimation IBXpress (indicative) : ≈{" "}
+                                {amountLabel(estimateAmount, estimateCurrency)}
                               </p>
                             )}
                             {distanceKm !== null && (
@@ -1079,7 +1214,8 @@ export default function CartPage() {
                               </p>
                             )}
                             <p className="text-[10px] italic text-gray-500">
-                              *Cette estimation n&apos;est pas le prix final de livraison.*
+                              Estimation calculée par IBXpress : elle n&apos;est ni un tarif
+                              applicable, ni le prix payé. Seul le tarif du vendeur est facturé.
                             </p>
                           </div>
                         ) : null}
@@ -1115,17 +1251,20 @@ export default function CartPage() {
                         {seller.acceptsCod && (
                           <p className="mt-2 text-[11px] text-gray-500">
                             Vous préférez ne régler que les <span className="font-semibold">frais de
-                            livraison</span> à la réception ? Demandez-le au vendeur avec « Contacter le
-                            vendeur » ci-dessus : il vous enverra une facture avec ces frais, que le
-                            livreur encaissera à la remise — le prix du produit se règle sur IBXpress.
+                            livraison</span> à la réception ? Demandez-le au vendeur avec
+                            « Demander un devis » ci-dessus : il vous enverra une facture avec ces
+                            frais, que le livreur encaissera à la remise — le prix du produit se
+                            règle sur IBXpress.
                           </p>
                         )}
 
                         {chosen && !chosen.needsZone && (
                           <p className="mt-2 text-[11px] text-gray-500">
-                            {chosen.firm && chosen.amount !== null
-                              ? `Livraison retenue : ${amountLabel(chosen.amount, chosen.currency)}.`
-                              : "Montant estimé : le serveur applique le tarif du vendeur au moment de la commande."}
+                            {chosen.option?.kind === "pickup"
+                              ? "Réception retenue : retrait chez le vendeur (gratuit)."
+                              : chosen.firm && chosen.amount !== null
+                                ? `Tarif applicable retenu : ${amountLabel(chosen.amount, chosen.currency)}.`
+                                : "Ce montant est une estimation : seul le tarif du vendeur est facturé."}
                           </p>
                         )}
 
@@ -1133,7 +1272,7 @@ export default function CartPage() {
                         <p className="mt-2 text-[11px] font-semibold text-gray-600">
                           Total {seller.shopName ?? "vendeur"} :{" "}
                           {formatPrice(convertPrice(groupProductsBase, BASE_CURRENCY, currency), currency)}
-                          {chosen?.firm && chosen.amount !== null
+                          {chosen?.firm && chosen.amount !== null && chosen.amount > 0
                             ? ` + ${amountLabel(chosen.amount, chosen.currency)} de livraison`
                             : ""}
                         </p>
@@ -1218,7 +1357,9 @@ export default function CartPage() {
                       <span className="text-gray-400">Calcul…</span>
                     ) : firmDeliveries.length === 0 ? (
                       <span className="text-gray-400">
-                        {deliveryHasUnconfirmed ? "Hors estimation" : "Selon votre choix"}
+                        {chosenDeliveries.some((entry) => entry.option?.kind === "pickup")
+                          ? "Retrait (gratuit)"
+                          : "Aucun tarif applicable"}
                       </span>
                     ) : deliveryFixed === 0 ? (
                       <span className="text-green-600 font-semibold">Offerte</span>
@@ -1226,10 +1367,10 @@ export default function CartPage() {
                       <span>{amountLabel(deliveryFixed, deliveryCurrency)}</span>
                     )}
                   </div>
-                  {/* L'estimation IBspress n'est PAS ajoutée : elle est annoncée à part. */}
+                  {/* L'estimation IBXpress n'est PAS ajoutée : elle est annoncée à part. */}
                   {chosenDeliveries.some((entry) => !entry.firm && !entry.needsZone && entry.amount !== null) && (
                     <div className="flex justify-between text-gray-400 text-xs">
-                      <span>Estimation IBspress</span>
+                      <span>Estimation IBXpress (indicative)</span>
                       <span>
                         ≈{" "}
                         {amountLabel(
@@ -1302,8 +1443,19 @@ export default function CartPage() {
 
                 {deliveryMissingChoice && (
                   <p className="mt-3 text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
-                    Dites comment vous souhaitez recevoir chaque commande (une méthode par vendeur)
-                    pour continuer.
+                    {deliverySellers.some(
+                      (seller) =>
+                        (seller.productIds ?? []).length > 0 &&
+                        !(seller.options ?? []).some(
+                          (option) =>
+                            option.available &&
+                            (option.kind === "delivery" ||
+                              option.kind === "zone" ||
+                              option.kind === "pickup"),
+                        ),
+                    )
+                      ? "Aucun tarif ne couvre votre adresse pour l'un des vendeurs : demandez-lui un devis (bouton « Demander un devis »). Aucune commande ne sera créée tant que le prix n'est pas convenu."
+                      : "Choisissez comment recevoir chaque commande (Livraison ou Retrait chez le vendeur) pour continuer."}
                   </p>
                 )}
 
@@ -1318,11 +1470,13 @@ export default function CartPage() {
                   <span className="text-orange-500">{formatPrice(total, currency)}</span>
                 </div>
                 <p className="text-[11px] text-gray-400 mt-1">
-                  {firmDeliveries.length > 0
+                  {firmDeliveries.length > 0 && deliveryFixed > 0
                     ? `Livraison ajoutée : ${amountLabel(deliveryFixed, deliveryCurrency)}.`
-                    : deliveryHasUnconfirmed
-                      ? "La livraison estimée n'est pas comprise dans ce total : son montant définitif est calculé à la commande."
-                      : "Le total ci-dessus ne comprend pas encore la livraison."}
+                    : firmDeliveries.length > 0
+                      ? "Aucun frais de livraison (retrait ou livraison offerte)."
+                      : deliveryHasUnconfirmed
+                        ? "La livraison estimée n'est pas comprise dans ce total : seul un tarif applicable est facturé."
+                        : "Le total ci-dessus ne comprend pas encore la livraison."}
                 </p>
 
                 {orderResult && (
@@ -1602,7 +1756,14 @@ export default function CartPage() {
       {zonePicker && (() => {
         const seller = deliverySellers.find((entry) => entry.sellerId === zonePicker.sellerId);
         if (!seller) return null;
-        const zones = seller.zones ?? [];
+        /**
+         * Seules les zones à TARIF APPLICABLE sont sélectionnables : une zone
+         * « sur devis » (ou estimée au kilomètre) ne peut pas être payée — elle
+         * relève de la conversation avec le vendeur.
+         */
+        const zones = (seller.zones ?? []).filter(
+          (zone) => zone.priceKind === "fixed" && zone.amount !== null,
+        );
         const needle = normalizeSearch(zoneQuery);
         const visibleZones =
           needle.length === 0
@@ -1621,8 +1782,8 @@ export default function CartPage() {
                 <div>
                   <p className="font-bold text-gray-900 text-sm">Où se trouve votre livraison ?</p>
                   <p className="text-[11px] text-gray-500">
-                    Zones de {seller.shopName ?? "ce vendeur"} — le tarif affiché est celui qu&apos;il a
-                    défini : il s&apos;ajoute au total.
+                    Zones de {seller.shopName ?? "ce vendeur"} — le tarif affiché est un tarif
+                    APPLICABLE défini par le vendeur : il s&apos;ajoute au total.
                   </p>
                 </div>
                 <button

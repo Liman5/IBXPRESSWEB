@@ -84,6 +84,8 @@ export interface DeliveryOrderInsertValues {
   buyerId: string;
   mode: DeliveryMode;
   status: DeliveryStatus;
+  /** E5 : « je livre moi-même » (aucun membre d'équipe). */
+  sellerSelfDelivery?: boolean;
   countryCode: string;
   coverageLevel: CoverageLevel;
   zoneId: string | null;
@@ -103,6 +105,8 @@ export function toDeliveryOrderInsertRow(values: DeliveryOrderInsertValues): DbR
     buyer_id: values.buyerId,
     mode: values.mode,
     status: values.status,
+    /* E5 : marqueur « le vendeur livre lui-même » (colonne de la migration 104). */
+    seller_self_delivery: values.sellerSelfDelivery === true,
     country_code: values.countryCode,
     coverage_level: values.coverageLevel,
     zone_id: values.zoneId,
@@ -213,6 +217,8 @@ export function mapDeliveryOrderRow(row: DbRow): DeliveryOrder {
     pricing,
     driverId: asNullableString(row.driver_id),
     sellerDriverId: asNullableString(row.seller_driver_id),
+  /* E5 : colonne de la migration 104 ; absente = false (base non migrée). */
+  sellerSelfDelivery: row.seller_self_delivery === true,
     assignedAt: asNullableString(row.assigned_at),
     pickedUpAt: asNullableString(row.picked_up_at),
     deliveredAt: asNullableString(row.delivered_at),

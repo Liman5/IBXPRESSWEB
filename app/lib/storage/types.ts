@@ -32,6 +32,12 @@ export const STORAGE_SCOPES = {
    * signée demandée au serveur — jamais un lien public devinable.
    */
   CHAT_ATTACHMENT: "chat_attachment",
+  /**
+   * Visuel d'un ARTICLE du blog IBXpress. Bucket PUBLIC : l'image s'affiche dans
+   * la page publique `/blog`. Dossier `blog/` — un fichier par visuel, déposé par
+   * l'administration seule (le blog n'est pas ouvert aux vendeurs).
+   */
+  BLOG_IMAGE: "blog_image",
 } as const;
 
 export type StorageScope = (typeof STORAGE_SCOPES)[keyof typeof STORAGE_SCOPES];

@@ -23,6 +23,9 @@ import AdminLiveClustersPanel from "../components/admin/AdminLiveClustersPanel";
 import AdminLiveClustersSummary from "../components/admin/AdminLiveClustersSummary";
 import AdminNotificationRulesPanel from "../components/admin/AdminNotificationRulesPanel";
 import AdminNotificationActivityPanel from "../components/admin/AdminNotificationActivityPanel";
+import AdminNotificationCategoryPanel from "../components/admin/AdminNotificationCategoryPanel";
+import AdminBlogPanel from "../components/admin/AdminBlogPanel";
+import AdminOrderHealthPanel from "../components/admin/AdminOrderHealthPanel";
 import AdminOverviewStats from "../components/admin/AdminOverviewStats";
 import AdminUsersPanel from "../components/admin/AdminUsersPanel";
 import AdminSellerApplicationsPanel from "../components/admin/AdminSellerApplicationsPanel";
@@ -36,6 +39,7 @@ const ADMIN_SECTIONS = [
   { id: "users", icon: "people", label: "Utilisateurs" },
   { id: "products", icon: "inventory_2", label: "Produits" },
   { id: "orders", icon: "receipt_long", label: "Commandes" },
+  { id: "order-health", icon: "report_problem", label: "Commandes à vérifier" },
   { id: "payments", icon: "payments", label: "Paiements" },
   { id: "currency", icon: "currency_exchange", label: "Devises & taux" },
   { id: "wallet", icon: "account_balance_wallet", label: "Portefeuilles & registre" },
@@ -46,6 +50,7 @@ const ADMIN_SECTIONS = [
   { id: "cases", icon: "report", label: "Incidents & litiges" },
   { id: "promotion", icon: "campaign", label: "Bannières & pub" },
   { id: "layout", icon: "view_quilt", label: "Organisation des pages" },
+  { id: "blog", icon: "rss_feed", label: "Blog" },
   { id: "partners", icon: "local_shipping", label: "Transporteurs" },
   { id: "relay", icon: "store", label: "Points relais" },
   { id: "team", icon: "admin_panel_settings", label: "Administrateurs" },
@@ -251,6 +256,9 @@ export default function AdminPage() {
                 si une push est partie, acceptée ou refusée par Google/Apple. */}
             {section === "notifications" && (
               <div className="flex flex-col gap-6">
+                {/* E11 — réglage GLOBAL par catégorie × canal (distinct des préférences
+                    personnelles) : l'administration ne peut que restreindre. */}
+                <AdminNotificationCategoryPanel />
                 <AdminNotificationActivityPanel />
                 <AdminNotificationRulesPanel />
               </div>
@@ -258,6 +266,14 @@ export default function AdminPage() {
 
             {/* INCIDENTS & LITIGES – §23 à §26 */}
             {section === "cases" && <AdminCasesPanel />}
+
+            {/* COMMANDES À VÉRIFIER (E8) : réception absente, total incohérent,
+                expédition manquante/bloquée, impayée ancienne. Suppression
+                manuelle uniquement, et jamais si de l'argent ou une mission existe. */}
+            {section === "order-health" && <AdminOrderHealthPanel />}
+
+            {/* BLOG – articles en base (migration 105) + visuel R2 (dossier `blog/`). */}
+            {section === "blog" && <AdminBlogPanel />}
 
             {/* BANNIÈRES & PUBLICITÉ DU MARKETPLACE – migration 42 */}
             {section === "promotion" && (
@@ -361,7 +377,7 @@ export default function AdminPage() {
               </div>
             )}
 
-            {!['overview', 'users', 'sellers', 'drivers', 'payouts', 'cases', 'partners', 'relay', 'team', 'promotion', 'orders', 'currency', 'wallet', 'ai', 'lives', 'live-clusters', 'notifications', 'layout', 'products'].includes(section) && (
+            {!['overview', 'users', 'sellers', 'drivers', 'payouts', 'cases', 'partners', 'relay', 'team', 'promotion', 'orders', 'order-health', 'currency', 'wallet', 'ai', 'lives', 'live-clusters', 'notifications', 'layout', 'products', 'blog'].includes(section) && (
               <div className="flex flex-col items-center justify-center py-24 gap-4 bg-white rounded-2xl border border-gray-100">
                 <span className="material-icons text-5xl text-gray-300" aria-hidden="true">
                   {ADMIN_SECTIONS.find((s) => s.id === section)?.icon || "settings"}

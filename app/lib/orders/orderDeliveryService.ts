@@ -23,6 +23,7 @@ import { DELIVERY_MODE_LABELS } from "../delivery/constants";
 import { notifyChat } from "../chat/notify";
 import { formatOrderReference } from "./orderReference";
 import type { DeliverySelection } from "./orderDeliveryValidation";
+import { QUOTE_ONLY_MODES } from "./orderDeliveryValidation";
 
 type DbRow = Record<string, unknown>;
 
@@ -77,6 +78,24 @@ export async function applyDeliverySelections(
   const wanted = selections.filter((selection) =>
     Object.prototype.hasOwnProperty.call(params.productAmountBySeller, selection.sellerId),
   );
+
+  /*
+   * DEVIS ≠ LIVRAISON (défense en profondeur).
+   *
+   * La validation du corps de requête refuse déjà `contact_seller` ; on le
+   * refuse aussi ici, au moment d'écrire : une ligne `order_deliveries` ne doit
+   * jamais représenter une simple conversation, et la table l'interdit par
+   * contrainte (ce qui faisait échouer le paiement avant correction).
+   */
+  const quoteOnly = wanted.find((selection) =>
+    (QUOTE_ONLY_MODES as readonly string[]).includes(selection.mode),
+  );
+  if (quoteOnly) {
+    throw new HttpError(
+      409,
+      "La demande de devis se fait dans la messagerie avec le vendeur : ce n'est pas un mode de livraison.",
+    );
+  }
 
   if (wanted.length === 0) {
     throw new HttpError(
@@ -167,6 +186,21 @@ export async function applyDeliverySelections(
       throw new HttpError(
         409,
         `Ce vendeur ne propose pas « ${DELIVERY_MODE_LABELS[selection.mode] ?? selection.mode} » pour votre adresse.`,
+      );
+    }
+
+    /*
+     * TARIF APPLICABLE UNIQUEMENT (E3).
+     *
+     * `estimated` (calcul au kilomètre) et `quote` (sur devis) ne sont PAS des
+     * montants applicables : les facturer reviendrait à faire payer une
+     * estimation. Le client doit obtenir un devis du vendeur.
+     */
+    if (option.priceKind !== "fixed") {
+      throw new HttpError(
+        409,
+        "Le prix de cette livraison n'est pas un tarif applicable (estimation ou devis) : demandez un devis au vendeur avant de payer.",
+        { sellerId: selection.sellerId, priceKind: option.priceKind },
       );
     }
 

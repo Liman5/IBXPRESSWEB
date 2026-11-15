@@ -27,7 +27,15 @@ import {
   type DeliveryStatus,
 } from "./constants";
 import { DELIVERY_CONFIG } from "./config";
+import {
+  checkModeConsistency,
+  describeMissingModeReason,
+  describePickupOnlyOrder,
+  isPickupMode,
+  modeLabel,
+} from "./modeConsistency";
 import { mapRateRow } from "./mappers";
+import { asNullableString } from "./mappers";
 import {
   completeDropoffFromAddress,
   mapDeliveryEventRow,
@@ -47,6 +55,8 @@ import { applyFreeDeliveryThreshold, computeDeliveryFee, splitDeliveryAmounts } 
 import { estimateTrip } from "./tripDistance";
 import type { DeliveryEvent, DeliveryOrder, DeliveryPlace } from "./types";
 import type { MissionCreateValue } from "./validation";
+import { notifyChat } from "../chat/notify";
+import { formatOrderReference } from "../orders/orderReference";
 import type { DbRow } from "./mappers";
 
 export type ServiceClient = ReturnType<typeof createServiceClient>;
@@ -246,7 +256,7 @@ export async function createMission(
   /* 1. La commande doit exister et l'appelant doit y être autorisé. */
   const orderRes = await supabase
     .from("orders")
-    .select("id, user_id, status, address_id, payment_status, payment_method")
+    .select("id, user_id, status, address_id, payment_status, payment_method, delivery_method")
     .eq("id", input.orderId)
     .maybeSingle();
   assertDbOk(orderRes.error, "orders");
@@ -371,6 +381,112 @@ export async function createMission(
   if (!enabledModes.includes(input.mode)) {
     throw new HttpError(409, "Ce mode de livraison n'est pas proposé par ce vendeur.");
   }
+
+  /*
+   * ═══ E5 — OPTIONS D'EXÉCUTION ════════════════════════════════════════════════
+   *
+   *   * transporteur externe : REFUSÉ tant que l'intégration et le suivi réels ne
+   *     sont pas prêts. Aucune fausse expédition ne doit pouvoir être créée ;
+   *   * « je livre moi-même » : seulement avec le mode `seller_driver` (le
+   *     vendeur est l'exécutant, aucun membre d'équipe n'est créé).
+   */
+  if (input.mode === DELIVERY_MODES.EXTERNAL_CARRIER) {
+    throw new HttpError(
+      409,
+      "Le transporteur externe est indisponible pour le moment : choisissez le réseau IBXpress, votre équipe, ou livrez vous-même.",
+      { mode: input.mode, unavailable: true },
+    );
+  }
+
+  if (input.selfDelivery && input.mode !== DELIVERY_MODES.SELLER_DRIVER) {
+    throw new HttpError(
+      400,
+      "« Je livre moi-même » ne s'applique qu'à une livraison exécutée par le vendeur.",
+      { mode: input.mode, selfDelivery: true },
+    );
+  }
+
+  /*
+   * ═══ E4 — UNE SEULE VÉRITÉ DU MODE ═══════════════════════════════════════════
+   *
+   * Le mode de référence est celui du CLIENT : `order_deliveries.mode` (ce qu'il
+   * a choisi et payé au panier). Sans ce contrôle, le vendeur choisissait
+   * librement un autre mode dans son écran d'expédition : mesuré en base, des
+   * missions étaient exécutées dans un mode différent de celui payé, sans aucune
+   * trace ni information de l'acheteur.
+   *
+   * Un changement reste POSSIBLE (livreur indisponible, adresse particulière…)
+   * mais il exige un MOTIF, il est journalisé (`MODE_OVERRIDDEN`) et annoncé au
+   * client. Un changement silencieux est refusé.
+   */
+  const choiceRes = await supabase
+    .from("order_deliveries")
+    .select("mode, amount, currency, price_kind, status, selected_zone_id")
+    .eq("order_id", input.orderId)
+    .eq("seller_id", sellerId)
+    .maybeSingle();
+
+  /* Base non migrée (table absente) : on conserve le comportement historique. */
+  const choiceTableMissing =
+    choiceRes.error !== null && /order_deliveries|does not exist|schema cache/i.test(choiceRes.error.message ?? "");
+
+  const clientChoice = choiceTableMissing ? null : ((choiceRes.data ?? null) as DbRow | null);
+  const clientMode = clientChoice?.mode ? String(clientChoice.mode) : null;
+
+  /*
+   * ═══ E6 — RETRAIT CHEZ LE VENDEUR : AUCUNE EXPÉDITION ═══════════════════════
+   *
+   * Le retrait est un workflow distinct : le client vient chercher son colis et
+   * la remise est prouvée par un CODE DE RETRAIT émis sur la COMMANDE
+   * (`orderPickupService`). Aucun livreur n'intervient, donc aucune mission ne
+   * doit pouvoir être créée — même « pour rendre service ».
+   *
+   * Sans ce refus, E4 laissait passer la création MOYENNANT UN MOTIF (le mode
+   * diffère de celui payé) : un vendeur pouvait donc expédier une commande que
+   * le client avait choisie en retrait. Le motif n'est pas une autorisation de
+   * changer la nature de la réception.
+   */
+  if (isPickupMode(clientMode)) {
+    throw new HttpError(409, describePickupOnlyOrder(), {
+      clientMode,
+      pickupOnly: true,
+    });
+  }
+
+  /*
+   * Défense en profondeur : les commandes ANTÉRIEURES n'ont pas toujours de ligne
+   * `order_deliveries` (10 missions sur 12 mesurées sans choix client). Le mode
+   * enregistré sur la commande fait alors référence : s'il vaut « retrait », la
+   * création est refusée pour la même raison.
+   */
+  if (clientMode === null && isPickupMode(asNullableString(order.delivery_method))) {
+    throw new HttpError(409, describePickupOnlyOrder(), {
+      clientMode: "seller_pickup",
+      pickupOnly: true,
+      source: "orders.delivery_method",
+    });
+  }
+
+  /*
+   * Décision déléguée au module PUR `modeConsistency` : même règle testée
+   * unitairement, aucune divergence possible entre le service et les tests.
+   */
+  const consistency = checkModeConsistency({
+    clientMode,
+    requestedMode: input.mode,
+    reason: input.modeOverrideReason,
+  });
+  const modeChanged = consistency.modeChanged;
+  const overrideReason = consistency.reason;
+
+  if (consistency.needsReason) {
+    throw new HttpError(409, describeMissingModeReason(clientMode ?? "", input.mode), {
+      clientMode,
+      requestedMode: input.mode,
+      needsOverrideReason: true,
+    });
+  }
+
   const sellerCurrency = String(settings.currency ?? DELIVERY_CONFIG.defaultCurrency);
   const sellerCountry = String(settings.country_code ?? DELIVERY_CONFIG.defaultCountryCode);
 
@@ -571,6 +687,8 @@ export async function createMission(
     buyerId: orderOwnerId,
     mode: input.mode,
     status: DELIVERY_STATUS.CREATED,
+    /* E5 : « je livre moi-même » — marqueur explicite, aucun faux membre d'équipe. */
+    sellerSelfDelivery: input.selfDelivery === true,
     countryCode: sellerCountry,
     coverageLevel,
     zoneId: zoneRow ? String(zoneRow.id) : null,
@@ -620,11 +738,28 @@ export async function createMission(
     .maybeSingle();
 
   if (inserted.error && isMissingColumnError(inserted.error)) {
+    /*
+     * E5 — « Je livre moi-même » exige la colonne de la migration 104. Sans
+     * elle, l'expédition serait ambiguë (mode seller_driver sans membre ni
+     * marqueur) : on refuse clairement au lieu de créer une mission bancale.
+     */
+    if (input.selfDelivery === true && /seller_self_delivery/i.test(inserted.error.message ?? "")) {
+      throw new HttpError(
+        503,
+        "La livraison par vous-même n'est pas encore activée : exécutez prisma/sql/104_seller_self_delivery.sql.",
+        { migration: "104_seller_self_delivery" },
+      );
+    }
+
     console.warn(
-      "[delivery-api] migration 50 absente : expédition créée sans adresse reconnue ni précision GPS.",
+      "[delivery-api] migration 50 ou 104 absente : expédition créée sans les colonnes optionnelles.",
     );
-    const { dropoff_formatted_address: _formatted, dropoff_accuracy_m: _accuracy, ...withoutOptional } =
-      insertRow;
+    const {
+      dropoff_formatted_address: _formatted,
+      dropoff_accuracy_m: _accuracy,
+      seller_self_delivery: _selfDelivery,
+      ...withoutOptional
+    } = insertRow;
     inserted = await supabase
       .from("delivery_orders")
       .insert(withoutOptional)
@@ -656,8 +791,27 @@ export async function createMission(
       deliveryFee,
       driverAmount: split ? split.driverAmount : null,
       requiresQuote,
+      /* E5 : trace lisible de « qui exécute » dès la création. */
+      selfDelivery: mission.sellerSelfDelivery === true,
     },
   });
+
+  /*
+   * E5 — Le vendeur livre lui-même : on l'inscrit au journal comme une
+   * assignation d'exécutant, distincte d'une assignation d'équipe.
+   */
+  if (mission.sellerSelfDelivery) {
+    await recordDeliveryEvent(supabase, {
+      deliveryId: mission.id,
+      orderId: mission.orderId,
+      eventType: DELIVERY_EVENT_TYPES.SELLER_SELF_ASSIGNED,
+      actorType,
+      actorId,
+      statusFrom: DELIVERY_STATUS.CREATED,
+      statusTo: DELIVERY_STATUS.CREATED,
+      metadata: { executor: "seller", sellerId },
+    });
+  }
 
   if (requiresQuote) {
     await recordDeliveryEvent(supabase, {
@@ -672,11 +826,124 @@ export async function createMission(
     });
   }
 
+  /*
+   * E4 — TRACE + INFORMATION DU CLIENT quand le mode exécuté diffère du mode payé.
+   *
+   * L'expédition est déjà créée : cette annonce ne doit JAMAIS la faire échouer
+   * (le journal en base reste la garantie). Le client reçoit un message système
+   * dans son fil vendeur + une notification.
+   */
+  if (modeChanged) {
+    await recordDeliveryEvent(supabase, {
+      deliveryId: mission.id,
+      orderId: mission.orderId,
+      eventType: DELIVERY_EVENT_TYPES.MODE_OVERRIDDEN,
+      actorType,
+      actorId,
+      statusFrom: DELIVERY_STATUS.CREATED,
+      statusTo: DELIVERY_STATUS.CREATED,
+      metadata: {
+        clientMode,
+        missionMode: input.mode,
+        reason: overrideReason,
+        clientAmount: clientChoice?.amount ?? null,
+        clientCurrency: clientChoice?.currency ?? null,
+        clientPriceKind: clientChoice?.price_kind ?? null,
+      },
+    });
+
+    await announceModeOverride(supabase, {
+      orderId: mission.orderId,
+      buyerId: orderOwnerId,
+      sellerId,
+      clientMode: clientMode ?? input.mode,
+      missionMode: input.mode,
+      reason: overrideReason,
+    });
+  }
+
   return mission;
 }
 
 
 
+
+/**
+ * E4 — Annonce au CLIENT d'un changement de mode de livraison.
+ *
+ * Écrit un message SYSTÈME dans le fil acheteur ↔ vendeur (s'il existe) puis
+ * notifie le client. Ne lève jamais : l'expédition est déjà créée, et le journal
+ * `delivery_events` porte déjà la trace du changement.
+ */
+async function announceModeOverride(
+  supabase: ServiceClient,
+  params: {
+    orderId: string;
+    buyerId: string;
+    sellerId: string;
+    clientMode: string;
+    missionMode: string;
+    reason: string;
+  },
+): Promise<void> {
+  try {
+    const label = modeLabel;
+    const reference = formatOrderReference(params.orderId);
+
+    const { data: conversation } = await supabase
+      .from("conversations")
+      .select("id")
+      .eq("buyer_id", params.buyerId)
+      .eq("seller_id", params.sellerId)
+      .eq("status", "open")
+      .maybeSingle();
+
+    /* Pas de fil ouvert : la trace reste le journal + la fiche de la mission. */
+    if (!conversation?.id) return;
+    const conversationId = String(conversation.id);
+
+    const body =
+      `Commande ${reference} : la livraison sera assurée par « ${label(params.missionMode)} » `
+      + `au lieu de « ${label(params.clientMode)} ». Motif du vendeur : ${params.reason}`;
+
+    const { error } = await supabase.from("messages").insert({
+      conversation_id: conversationId,
+      sender_id: null,
+      sender_role: "system",
+      type: "system",
+      body,
+      metadata: {
+        order: { order_id: params.orderId, reference },
+        delivery: {
+          clientMode: params.clientMode,
+          missionMode: params.missionMode,
+          reason: params.reason,
+        },
+      },
+    });
+
+    if (error) {
+      console.warn(`[delivery] changement de mode non publié dans le fil : ${error.message}`);
+      return;
+    }
+
+    await notifyChat(supabase, {
+      userId: params.buyerId,
+      audience: "buyer",
+      type: "chat_order",
+      title: "Mode de livraison modifié",
+      body,
+      conversationId,
+      orderId: params.orderId,
+    });
+  } catch (error) {
+    console.warn(
+      `[delivery] annonce du changement de mode impossible : ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+}
 
 /** Identifiant de la boutique de l'utilisateur (ou null). */
 export async function loadSellerIdForUser(

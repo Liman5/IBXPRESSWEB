@@ -32,14 +32,6 @@ import {
 
 const PRODUCT_CATEGORIES = CATEGORIES.filter((c) => c.value !== "All").map((c) => c.value);
 
-const MOCK_STATS = [];
-
-const MONTHLY_REVENUE = [];
-
-const INITIAL_PRODUCTS = [];
-
-const INITIAL_ORDERS = [];
-
 const DELIVERY_TRANSITIONS = {
   paid:        { next: "preparing",   label: "Commencer preparation", icon: "inventory_2",     color: "bg-yellow-500" },
   preparing:   { next: "shipped",     label: "Marquer Expedie",       icon: "local_shipping",  color: "bg-purple-500" },
@@ -601,8 +593,12 @@ export default function SellerDashboardPage() {
 
   const maxRevenue = Math.max(1, ...(sellerStats?.monthly ?? []).map((m) => m.value));
 
-  const formatAmount = (value) =>
-    typeof value === "number" ? `${value.toLocaleString("fr-FR")}` : "—";
+  /**
+   * DEVISE : plus aucun montant nu dans ce tableau de bord.
+   * `money(montant, deviseSource)` convertit vers la devise d'affichage choisie
+   * par l'utilisateur et inclut toujours le symbole/le code de la devise.
+   */
+  const revenueCurrency = sellerStats?.currency ?? "XOF";
 
   const OrdersTable = ({ compact = false }) => (
     <div className="overflow-x-auto">
@@ -624,7 +620,7 @@ export default function SellerDashboardPage() {
               <td className="py-3 pr-3 text-sm font-mono text-gray-500">{o.id}</td>
               <td className="py-3 pr-3 text-sm font-medium text-gray-800 max-w-[140px] truncate">{o.product}</td>
               {!compact && <td className="py-3 pr-3 text-sm text-gray-600">{o.customer}</td>}
-              <td className="py-3 pr-3 text-sm font-bold text-orange-500">{o.total.toLocaleString("fr-FR")}</td>
+              <td className="py-3 pr-3 text-sm font-bold text-orange-500">{money(o.total, o.currency)}</td>
               {!compact && <td className="py-3 pr-3 text-sm text-gray-400">{o.date}</td>}
               <td className="py-3 pr-3">
                 <span className={`text-xs font-bold px-2.5 py-1 rounded-full whitespace-nowrap ${STATUS_BADGES[o.status] || "bg-gray-100 text-gray-600"}`}>
@@ -656,19 +652,27 @@ export default function SellerDashboardPage() {
                     </button>
                   )}
 
-                  {/* Retrait chez le vendeur : préparer et dicter le code au client. */}
+                  {/* Retrait chez le vendeur : préparer, puis pouvoir RELECTURE du code. */}
                   {!compact &&
                     o.delivery?.mode === "seller_pickup" &&
-                    !["picked_up", "delivered", "cancelled", "refunded", "ready_for_pickup"].includes(o.status) && (
+                    !["picked_up", "delivered", "cancelled", "refunded"].includes(o.status) && (
                       <button
                         type="button"
                         onClick={() => void markReadyForPickup(o)}
                         disabled={pickupBusyId === o.id}
                         className="flex items-center gap-1 px-3 py-1.5 bg-orange-50 text-orange-600 text-xs font-bold rounded-xl hover:bg-orange-100 disabled:opacity-50 whitespace-nowrap"
-                        title="Le client viendra chercher sa commande"
+                        title={
+                          o.status === "ready_for_pickup"
+                            ? "Réafficher le code de retrait à dicter au client"
+                            : "Le client viendra chercher sa commande"
+                        }
                       >
                         <span className="material-icons text-sm" aria-hidden="true">storefront</span>
-                        {pickupBusyId === o.id ? "…" : "Prêt pour retrait"}
+                        {pickupBusyId === o.id
+                          ? "…"
+                          : o.status === "ready_for_pickup"
+                            ? "Revoir le code"
+                            : "Prêt pour retrait"}
                       </button>
                     )}
 
@@ -723,7 +727,10 @@ export default function SellerDashboardPage() {
                       >
                         <span className="material-icons text-sm" aria-hidden="true">request_quote</span>
                         {o.delivery.status === "quote_proposed"
-                          ? `Proposé : ${Number(o.delivery.quoteAmount ?? 0).toLocaleString("fr-FR")}`
+                          ? `Proposé : ${money(
+                              Number(o.delivery.quoteAmount ?? 0),
+                              o.delivery.currency ?? o.currency,
+                            )}`
                           : "Prix de livraison"}
                       </button>
                     ))}
@@ -1140,8 +1147,10 @@ export default function SellerDashboardPage() {
                     {
                       icon: "payments",
                       label: "Revenus",
-                      value: sellerStats ? `${sellerStats.revenue.toLocaleString("fr-FR")}` : "—",
-                      change: "Somme de vos lignes de commande",
+                      value: sellerStats ? money(sellerStats.revenue, revenueCurrency) : "—",
+                      change: sellerStats?.mixedCurrency
+                        ? "Devises multiples : total non additionnable"
+                        : "Somme de vos lignes de commande",
                       positive: true,
                     },
                     {
@@ -1327,8 +1336,8 @@ export default function SellerDashboardPage() {
                       const pct = Math.round((m.value / maxRevenue) * 100);
                       return (
                         <div key={`${m.month}-${m.year}`} className="flex-1 flex flex-col items-center gap-1 h-full justify-end">
-                          <span className="text-xs font-bold text-gray-700">
-                            {m.value > 0 ? m.value.toLocaleString("fr-FR") : "—"}
+                          <span className="text-[10px] font-bold text-gray-700 text-center leading-tight">
+                            {m.value > 0 ? money(m.value, revenueCurrency) : "—"}
                           </span>
                           <div className="w-full bg-orange-400 rounded-t-lg" style={{ height: `${pct}%`, minHeight: "8px" }} />
                           <span className="text-xs text-gray-400">{m.month}</span>

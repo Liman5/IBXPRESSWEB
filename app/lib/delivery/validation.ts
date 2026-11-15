@@ -611,6 +611,20 @@ export interface MissionCreateValue {
   /** Optionnel : déduit de la commande si elle n'a qu'un seul vendeur. */
   sellerId: string | null;
   mode: DeliveryMode;
+  /**
+   * E5 — « Je livre moi-même » : le VENDEUR exécute la livraison.
+   * N'a de sens qu'avec le mode `seller_driver` ; aucun membre d'équipe n'est
+   * créé (le serveur refuse l'option avec un autre mode).
+   */
+  selfDelivery: boolean;
+  /**
+   * E4 — Motif du CHANGEMENT de mode par rapport au choix du client.
+   *
+   * N'est utile que si `mode` diffère de `order_deliveries.mode` : le serveur
+   * refuse alors un changement sans motif, et l'annonce à l'acheteur. Le mode de
+   * référence reste celui que le client a payé.
+   */
+  modeOverrideReason: string | null;
   zoneId: string | null;
   rateId: string | null;
   pickupPointId: string | null;
@@ -728,6 +742,8 @@ export function validateMissionCreateInput(payload: unknown): ValidationResult<M
       orderId,
       sellerId,
       mode,
+      selfDelivery: payload.selfDelivery === true,
+      modeOverrideReason: str(payload.modeOverrideReason, 300),
       zoneId: uuidOrNull(payload.zoneId),
       rateId: uuidOrNull(payload.rateId),
       pickupPointId: uuidOrNull(payload.pickupPointId),

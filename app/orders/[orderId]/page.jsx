@@ -1,284 +1,500 @@
 "use client";
-import { useState } from "react";
+
+/**
+ * IBXpress – Détail d'une commande (données RÉELLES).
+ *
+ * AVANT : cette page affichait une commande FICTIVE codée en dur (`MOCK_ORDERS`),
+ * quel que soit l'identifiant demandé — prix, date, adresse et suivi inventés.
+ * MAINTENANT : elle lit `GET /api/orders/{id}`, qui vérifie l'appartenance côté
+ * serveur (acheteur, vendeur concerné ou administration).
+ *
+ * E6 : une commande en RETRAIT affiche ici le lieu de remise (boutique + point de
+ * retrait) et, quand elle est prête, la saisie du code de retrait.
+ */
+
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import MainLayout from "../../components/layout/MainLayout";
-import { useDisplayCurrency } from "../../lib/useDisplayCurrency";
+import { deliveryApiFetch, formatApiDetails } from "../../lib/delivery/clientApi";
+import { DELIVERY_MODE_LABELS } from "../../lib/delivery/constants";
 
-// Full order status flow
-const ALL_STATUSES = [
-  { key: "pending",     label: "En attente",       icon: "hourglass_empty" },
-  { key: "paid",        label: "Payé",              icon: "payments" },
-  { key: "preparing",   label: "En préparation",    icon: "inventory_2" },
-  { key: "shipped",     label: "Expédié",           icon: "local_shipping" },
-  { key: "in_delivery", label: "En livraison",      icon: "delivery_dining" },
-  { key: "delivered",   label: "Livré",             icon: "inventory" },
-  { key: "confirmed",   label: "Reçu confirmé",     icon: "check_circle" },
-];
-
-const STATUS_COLOR = {
-  pending:     "bg-gray-100 text-gray-700",
-  paid:        "bg-blue-100 text-blue-700",
-  preparing:   "bg-yellow-100 text-yellow-700",
-  shipped:     "bg-purple-100 text-purple-700",
-  in_delivery: "bg-cyan-100 text-cyan-700",
-  in_transit:  "bg-cyan-100 text-cyan-700",
-  delivered:   "bg-green-100 text-green-700",
-  confirmed:   "bg-emerald-100 text-emerald-700",
-  cancelled:   "bg-red-100 text-red-700",
-  processing:  "bg-orange-100 text-orange-700",
+const STATUS_CONFIG = {
+  pending: { label: "En attente", icon: "hourglass_empty", color: "bg-yellow-100 text-yellow-800" },
+  confirmed: { label: "Confirmée", icon: "check_circle", color: "bg-blue-100 text-blue-800" },
+  paid: { label: "Payée", icon: "payments", color: "bg-blue-100 text-blue-800" },
+  preparing: { label: "En préparation", icon: "inventory_2", color: "bg-amber-100 text-amber-800" },
+  shipped: { label: "Expédiée", icon: "local_shipping", color: "bg-purple-100 text-purple-800" },
+  in_delivery: { label: "En livraison", icon: "delivery_dining", color: "bg-indigo-100 text-indigo-800" },
+  delivered: { label: "Livrée", icon: "inventory", color: "bg-green-100 text-green-800" },
+  ready_for_pickup: { label: "Prête à retirer", icon: "storefront", color: "bg-orange-100 text-orange-800" },
+  picked_up: { label: "Récupérée", icon: "inventory_2", color: "bg-green-100 text-green-800" },
+  cancelled: { label: "Annulée", icon: "cancel", color: "bg-red-100 text-red-800" },
+  refunded: { label: "Remboursée", icon: "replay", color: "bg-gray-200 text-gray-700" },
 };
 
-const MOCK_ORDERS = [
-  {
-    id: "ORDER001",
-    date: "2025-10-15T14:30:00Z",
-    total: 40000,
-    currency: "XOF",
-    status: "in_delivery",
-    sellerId: "s1",
-    sellerName: "TechHub Pro",
-    address: { name: "Ahmed Benali", street: "12 Rue des Roses", city: "Casablanca", country: "Maroc", zip: "20000" },
-    items: [
-      {
-        title: "Montre connectée intelligente",
-        image: "https://fakestoreapi.com/img/71li-ujtlUL._AC_UX679_.jpg",
-        quantity: 1,
-        price: 59.99,
-        productId: "p1",
-      },
-    ],
-    timeline: [
-      { status: "pending",     date: "2025-10-12", label: "Commande reçue" },
-      { status: "paid",        date: "2025-10-12", label: "Paiement confirmé" },
-      { status: "preparing",   date: "2025-10-13", label: "Vendeur prépare la commande" },
-      { status: "shipped",     date: "2025-10-14", label: "Colis expédié" },
-      { status: "in_delivery", date: "2025-10-15", label: "En cours de livraison" },
-    ],
-  },
-];
+/** Deux parcours, deux chronologies : une commande en retrait n'est jamais « expédiée ». */
+const DELIVERY_STEPS = ["pending", "confirmed", "shipped", "delivered"];
+const PICKUP_STEPS = ["pending", "confirmed", "ready_for_pickup", "picked_up"];
 
-function StatusTimeline({ order }) {
-  const currentIdx = ALL_STATUSES.findIndex((s) => s.key === order.status);
-  return (
-    <div className="bg-white rounded-2xl border border-gray-100 p-6 mb-6">
-      <h2 className="font-bold text-gray-900 mb-6 flex items-center gap-2">
-        <span className="material-icons text-orange-500" aria-hidden="true">timeline</span>
-        Suivi de commande
-      </h2>
-
-      {/* Step strip */}
-      <div className="flex items-center overflow-x-auto gap-0 mb-6 scrollbar-none">
-        {ALL_STATUSES.filter((s) => s.key !== "confirmed").map((s, i, arr) => {
-          const done = currentIdx >= i;
-          const active = currentIdx === i;
-          return (
-            <div key={s.key} className="flex items-center shrink-0">
-              <div className="flex flex-col items-center min-w-[64px]">
-                <div
-                  className={`w-9 h-9 rounded-full flex items-center justify-center border-2 transition-all ${
-                    done
-                      ? "bg-orange-500 border-orange-500 text-white"
-                      : "bg-white border-gray-200 text-gray-300"
-                  } ${active ? "ring-2 ring-orange-300 ring-offset-1" : ""}`}
-                >
-                  <span className="material-icons text-base" aria-hidden="true">{s.icon}</span>
-                </div>
-                <span
-                  className={`text-[10px] font-semibold mt-1 text-center leading-tight max-w-[64px] ${
-                    done ? "text-orange-600" : "text-gray-400"
-                  }`}
-                >
-                  {s.label}
-                </span>
-              </div>
-              {i < arr.length - 1 && (
-                <div
-                  className={`h-0.5 flex-1 min-w-[20px] mx-1 rounded-full transition-all ${
-                    currentIdx > i ? "bg-orange-500" : "bg-gray-200"
-                  }`}
-                />
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Timeline log */}
-      <div className="relative pl-6 border-t border-gray-50 pt-4">
-        <div className="absolute left-2 top-4 bottom-0 w-0.5 bg-gray-200" />
-        {order.timeline.map((step, i) => (
-          <div key={i} className="relative mb-4 last:mb-0">
-            <div
-              className={`absolute -left-4 w-4 h-4 rounded-full border-2 border-white ${
-                i === order.timeline.length - 1 ? "bg-orange-500" : "bg-green-400"
-              }`}
-            />
-            <div className={`text-sm ${i === order.timeline.length - 1 ? "text-gray-900 font-bold" : "text-gray-600"}`}>
-              {step.label}
-            </div>
-            <div className="text-xs text-gray-400 mt-0.5">
-              {new Date(step.date).toLocaleDateString("fr-FR", {
-                day: "numeric", month: "long", year: "numeric",
-              })}
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
+function money(amount, currency) {
+  const value = Number.isFinite(Number(amount)) ? Number(amount) : 0;
+  return `${value.toLocaleString("fr-FR")} ${currency || "XOF"}`;
 }
 
-export default function OrderDetailsPage() {
-  const { orderId } = useParams();
-  /** Commandes enregistrées en FCFA : affichées dans la devise choisie. */
-  const { money } = useDisplayCurrency();
-  const [orders, setOrders] = useState(MOCK_ORDERS);
-  const [confirming, setConfirming] = useState(false);
-  const [confirmed, setConfirmed] = useState(false);
+function formatDate(value) {
+  if (!value) return "date inconnue";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "date inconnue";
+  return date.toLocaleString("fr-FR", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
-  const order = orders.find((o) => o.id === orderId) || orders[0];
-  const statusColor = STATUS_COLOR[order.status] || "bg-gray-100 text-gray-700";
-  const statusLabel = ALL_STATUSES.find((s) => s.key === order.status)?.label || order.status;
-  const statusIcon = ALL_STATUSES.find((s) => s.key === order.status)?.icon || "info";
+export default function OrderDetailPage() {
+  const params = useParams();
+  const orderId = typeof params?.orderId === "string" ? params.orderId : "";
 
-  const handleConfirmReceipt = async () => {
-    setConfirming(true);
-    // In production: call API to update order status + trigger payment release
-    await new Promise((r) => setTimeout(r, 800));
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === order.id
-          ? {
-              ...o,
-              status: "confirmed",
-              timeline: [
-                ...o.timeline,
-                {
-                  status: "confirmed",
-                  date: new Date().toISOString().slice(0, 10),
-                  label: "Réception confirmée par l'acheteur",
-                },
-              ],
-            }
-          : o
-      )
-    );
-    setConfirming(false);
-    setConfirmed(true);
-  };
+  const [order, setOrder] = useState(null);
+  /**
+   * E7 — récapitulatif calculé par le SERVEUR (`GET /api/orders/{id}` → `summary`).
+   * Aucun recalcul local : web et mobile affichent les mêmes montants.
+   */
+  const [summary, setSummary] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [needsSignIn, setNeedsSignIn] = useState(false);
+  /* E6 — retrait : le client saisit le code remis par le vendeur. */
+  const [pickupCode, setPickupCode] = useState("");
+  const [pickupBusy, setPickupBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+
+  const load = useCallback(async () => {
+    if (!orderId) {
+      setError("Commande introuvable.");
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    setError("");
+    const result = await deliveryApiFetch(`/api/orders/${encodeURIComponent(orderId)}`);
+    setLoading(false);
+
+    if (!result.ok) {
+      if (result.status === 401) {
+        setNeedsSignIn(true);
+        setOrder(null);
+        setSummary(null);
+        return;
+      }
+      setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
+      setOrder(null);
+      setSummary(null);
+      return;
+    }
+
+    setNeedsSignIn(false);
+    setOrder(result.data?.order ?? null);
+    setSummary(result.data?.summary ?? null);
+  }, [orderId]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function confirmPickup() {
+    if (!order) return;
+    setPickupBusy(true);
+    setNotice("");
+    const result = await deliveryApiFetch(`/api/orders/${order.id}/pickup`, {
+      method: "POST",
+      body: JSON.stringify({ action: "confirm", code: pickupCode.trim() }),
+    });
+    setPickupBusy(false);
+
+    if (!result.ok) {
+      setNotice(`${result.error} ${formatApiDetails(result.details)}`.trim());
+      return;
+    }
+
+    setPickupCode("");
+    setNotice("Retrait confirmé : votre commande est récupérée.");
+    await load();
+  }
+
+  const isPickup = Boolean(
+    (order?.deliveries || []).some((delivery) => delivery.mode === "seller_pickup"),
+  );
+  const steps = isPickup ? PICKUP_STEPS : DELIVERY_STEPS;
+  const stepIdx = order ? steps.indexOf(order.status) : -1;
+  const cfg = order ? STATUS_CONFIG[order.status] || STATUS_CONFIG.pending : STATUS_CONFIG.pending;
+
 
   return (
     <MainLayout>
       <div className="max-w-3xl mx-auto px-4 py-8">
-        {/* Breadcrumb */}
-        <nav className="flex items-center gap-2 text-sm text-gray-500 mb-6 flex-wrap">
-          <Link href="/my-orders" className="hover:text-orange-500">Mes commandes</Link>
-          <span className="material-icons text-base" aria-hidden="true">chevron_right</span>
-          <span className="text-gray-800 font-medium">#{order.id}</span>
-        </nav>
+        <Link
+          href="/my-orders"
+          className="inline-flex items-center gap-1 text-sm font-semibold text-gray-600 hover:text-orange-500 mb-4"
+        >
+          <span className="material-icons text-base" aria-hidden="true">arrow_back</span>
+          Mes commandes
+        </Link>
 
-        <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
-          <h1 className="text-2xl font-extrabold text-gray-900">Commande #{order.id}</h1>
-          <span className={`inline-flex items-center gap-1.5 font-bold text-sm px-4 py-2 rounded-full ${statusColor}`}>
-            <span className="material-icons text-base" aria-hidden="true">{statusIcon}</span>
-            {statusLabel}
-          </span>
-        </div>
+        {loading && (
+          <div className="bg-white rounded-2xl border border-gray-100 p-8 text-center text-gray-500">
+            Chargement de la commande…
+          </div>
+        )}
 
-        {/* Full status timeline */}
-        <StatusTimeline order={order} />
-
-        {/* Confirm receipt banner */}
-        {order.status === "delivered" && !confirmed && (
-          <div className="bg-green-50 border border-green-200 rounded-2xl p-5 mb-6 flex flex-col sm:flex-row items-start sm:items-center gap-4">
-            <div className="flex-1">
-              <p className="font-bold text-green-800 mb-1 flex items-center gap-2">
-                <span className="material-icons text-base" aria-hidden="true">check_circle</span>
-                Avez-vous reçu votre commande ?
-              </p>
-              <p className="text-sm text-green-700">
-                En confirmant, le paiement sera libéré au vendeur. Sans réponse, la confirmation automatique se fera dans 3 jours.
-              </p>
-            </div>
-            <button
-              onClick={handleConfirmReceipt}
-              disabled={confirming}
-              className="shrink-0 flex items-center gap-2 px-5 py-2.5 bg-green-600 text-white font-bold rounded-xl hover:bg-green-700 transition-colors disabled:opacity-70"
+        {!loading && needsSignIn && (
+          <div className="bg-white rounded-2xl border border-gray-100 p-8 text-center">
+            <p className="font-bold text-gray-900 mb-1">Connexion requise</p>
+            <p className="text-sm text-gray-500 mb-4">Connectez-vous pour voir cette commande.</p>
+            <Link
+              href="/login"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-orange-500 text-white text-sm font-bold"
             >
-              {confirming ? (
-                <span className="material-icons text-base animate-spin" aria-hidden="true">refresh</span>
-              ) : (
-                <span className="material-icons text-base" aria-hidden="true">thumb_up</span>
-              )}
-              {confirming ? "Confirmation…" : "Confirmer la réception"}
-            </button>
+              Se connecter
+            </Link>
           </div>
         )}
 
-        {(order.status === "confirmed" || confirmed) && (
-          <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 mb-6 flex items-center gap-3">
-            <span className="material-icons text-emerald-600 text-2xl" aria-hidden="true">verified</span>
-            <div>
-              <p className="font-bold text-emerald-800">Réception confirmée</p>
-              <p className="text-sm text-emerald-700">Le paiement a été libéré au vendeur. Merci pour votre achat !</p>
-            </div>
+        {!loading && !needsSignIn && error.length > 0 && (
+          <div className="bg-red-50 border border-red-200 rounded-2xl p-4 flex items-start gap-2">
+            <span className="material-icons text-red-600" aria-hidden="true">error_outline</span>
+            <p className="text-sm text-red-700">{error}</p>
           </div>
         )}
 
-        {/* Items */}
-        <div className="bg-white rounded-2xl border border-gray-100 p-6 mb-6">
-          <h2 className="font-bold text-gray-900 mb-4">Articles commandés</h2>
-          <div className="flex flex-col gap-4">
-            {order.items.map((item, i) => (
-              <div key={i} className="flex items-center gap-4">
-                <img
-                  src={item.image}
-                  alt={item.title}
-                  className="w-16 h-16 rounded-xl object-cover bg-gray-50 flex-shrink-0"
-                />
-                <div className="flex-1 min-w-0">
-                  <Link
-                    href={`/marketplace/product/${item.productId}`}
-                    className="font-semibold text-sm text-gray-800 hover:text-orange-500 line-clamp-2"
-                  >
-                    {item.title}
-                  </Link>
-                  <div className="text-xs text-gray-500 mt-0.5">Quantité : {item.quantity}</div>
+
+        {!loading && order && (
+          <div className="flex flex-col gap-5">
+            <div className="bg-white rounded-2xl border border-gray-100 p-5">
+              <div className="flex items-start justify-between gap-3 flex-wrap">
+                <div>
+                  <p className="font-extrabold text-gray-900 text-lg">
+                    Commande #{String(order.id).slice(0, 8)}
+                  </p>
+                  <p className="text-xs text-gray-500 mt-0.5">{formatDate(order.createdAt)}</p>
                 </div>
-                <span className="font-extrabold text-orange-500 shrink-0">{money(item.price, order.currency)}</span>
+                <span
+                  className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full ${cfg.color}`}
+                >
+                  <span className="material-icons text-sm" aria-hidden="true">{cfg.icon}</span>
+                  {cfg.label}
+                </span>
               </div>
-            ))}
-          </div>
-          <div className="border-t border-gray-100 mt-5 pt-4 flex justify-between font-extrabold text-gray-900">
-            <span>Total</span>
-            <span className="text-orange-500">{money(order.total, order.currency)}</span>
-          </div>
-        </div>
 
-        {/* Address */}
-        <div className="bg-white rounded-2xl border border-gray-100 p-6 mb-6">
-          <h2 className="font-bold text-gray-900 mb-4 flex items-center gap-2">
-            <span className="material-icons text-orange-500" aria-hidden="true">location_on</span>
-            Adresse de livraison
-          </h2>
-          <div className="text-sm text-gray-600 space-y-1">
-            <div className="font-semibold text-gray-800">{order.address.name}</div>
-            <div>{order.address.street}</div>
-            <div>{order.address.zip} {order.address.city}</div>
-            <div>{order.address.country}</div>
-          </div>
-        </div>
+              <div className="border-t border-gray-100 mt-4 pt-3 flex items-center justify-between">
+                <span className="text-sm font-bold text-gray-600">Total</span>
+                <span className="text-xl font-extrabold text-orange-500">
+                  {money(order.totalAmount, order.currency)}
+                </span>
+              </div>
+            </div>
 
-        <div className="mt-2">
-          <Link
-            href="/my-orders"
-            className="inline-flex items-center gap-2 text-orange-500 font-semibold hover:underline"
-          >
-            <span className="material-icons text-base" aria-hidden="true">arrow_back</span>
-            Retour aux commandes
-          </Link>
-        </div>
+            {stepIdx >= 0 && (
+              <div className="bg-white rounded-2xl border border-gray-100 p-5">
+                <p className="text-sm font-bold text-gray-900 mb-3">
+                  {isPickup ? "Retrait chez le vendeur" : "Suivi de la commande"}
+                </p>
+                <div className="flex items-center justify-between text-[11px] text-gray-500 mb-2">
+                  {steps.map((step, index) => (
+                    <span
+                      key={step}
+                      className={`font-semibold ${index <= stepIdx ? "text-orange-500" : ""}`}
+                    >
+                      {STATUS_CONFIG[step]?.label ?? step}
+                    </span>
+                  ))}
+                </div>
+                <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-orange-500 rounded-full transition-all duration-500"
+                    style={{ width: `${((stepIdx + 1) / steps.length) * 100}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+
+            {/* E6 — RETRAIT : où se présenter, puis le code de remise. */}
+            {isPickup && (
+              <div className="bg-orange-50 rounded-2xl border border-orange-200 p-5">
+                <p className="text-sm font-bold text-orange-800 flex items-center gap-1.5 mb-2">
+                  <span className="material-icons text-base" aria-hidden="true">storefront</span>
+                  Retrait chez le vendeur
+                </p>
+
+                {order.pickup && (order.pickup.addressLine || order.pickup.shopName) ? (
+                  <div className="bg-white/70 rounded-xl border border-orange-100 p-3 mb-3">
+                    {order.pickup.shopName && (
+                      <p className="text-xs font-bold text-orange-900">{order.pickup.shopName}</p>
+                    )}
+                    <p className="text-xs text-gray-700 mt-0.5">
+                      {[order.pickup.label, order.pickup.addressLine, order.pickup.city]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                    {order.pickup.instructions && (
+                      <p className="text-[11px] text-gray-500 mt-1">{order.pickup.instructions}</p>
+                    )}
+                    {order.pickup.contactPhone && (
+                      <p className="text-xs text-gray-700 mt-1">
+                        <a
+                          href={`tel:${order.pickup.contactPhone}`}
+                          className="font-semibold underline decoration-orange-300"
+                        >
+                          {order.pickup.contactPhone}
+                        </a>
+                        {order.pickup.contactName ? ` · ${order.pickup.contactName}` : ""}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-xs text-orange-700 mb-3">
+                    Le vendeur n&apos;a pas encore renseigné son point de retrait : contactez-le
+                    depuis la messagerie.
+                  </p>
+                )}
+
+                {order.status === "ready_for_pickup" ? (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <input
+                      value={pickupCode}
+                      onChange={(event) => setPickupCode(event.target.value)}
+                      placeholder="Code de retrait"
+                      inputMode="numeric"
+                      maxLength={10}
+                      className="w-36 border border-orange-200 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-orange-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void confirmPickup()}
+                      disabled={pickupBusy}
+                      className="px-3 py-1.5 rounded-lg bg-orange-500 text-white text-[11px] font-bold hover:bg-orange-600 disabled:opacity-50"
+                    >
+                      {pickupBusy ? "…" : "J'ai récupéré ma commande"}
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-orange-700">
+                    Aucun livreur n&apos;intervient : la remise se fait en main propre, chez le
+                    vendeur, et la confirmation se fait avec son code.
+                  </p>
+                )}
+
+                {notice.length > 0 && (
+                  <p className="text-[11px] font-semibold text-orange-800 mt-2">{notice}</p>
+                )}
+              </div>
+            )}
+
+
+            <div className="bg-white rounded-2xl border border-gray-100 p-5">
+              <p className="text-sm font-bold text-gray-900 mb-3">
+                {order.items.length} article{order.items.length > 1 ? "s" : ""}
+              </p>
+              <div className="flex flex-col gap-3">
+                {order.items.map((item) => (
+                  <div key={item.id} className="flex items-center gap-3">
+                    <div className="w-14 h-14 rounded-xl bg-gray-50 overflow-hidden shrink-0">
+                      {item.imageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={item.imageUrl}
+                          alt={item.productName}
+                          className="w-full h-full object-cover"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center">
+                          <span className="material-icons text-gray-300" aria-hidden="true">
+                            image
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="font-semibold text-sm text-gray-800 line-clamp-2">
+                        {item.productName}
+                      </p>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        {item.quantity} × {money(item.unitPrice, item.currency)}
+                      </p>
+                    </div>
+                    <span className="font-extrabold text-orange-500 shrink-0 text-sm">
+                      {money(item.lineTotal, item.currency)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/*
+              E7 — RÉCAPITULATIF. Une seule lecture : ce qui a été commandé, la
+              remise, la livraison réglée en ligne, puis ce qui est réellement
+              payé et ce qui reste à régler à la remise. Si le total recalculé
+              diffère du total enregistré, l'écart est affiché (jamais masqué).
+            */}
+            {summary && (
+              <div className="bg-white rounded-2xl border border-gray-100 p-5">
+                <p className="text-sm font-bold text-gray-900 mb-3 flex items-center gap-2">
+                  <span className="material-icons text-orange-500" aria-hidden="true">
+                    receipt_long
+                  </span>
+                  Récapitulatif
+                </p>
+
+                <div className="flex flex-col gap-1.5 text-sm">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-gray-600">Articles</span>
+                    <span className="font-semibold text-gray-800">
+                      {money(summary.productsAmount, summary.currency)}
+                    </span>
+                  </div>
+
+                  {summary.discountAmount > 0 && (
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-gray-600">
+                        Remise{order.promoCode ? ` (${order.promoCode})` : ""}
+                      </span>
+                      <span className="font-semibold text-emerald-600">
+                        −{money(summary.discountAmount, summary.currency)}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-gray-600">Livraison réglée en ligne</span>
+                    <span className="font-semibold text-gray-800">
+                      {summary.deliveryPendingQuote
+                        ? "Sur devis — non facturé"
+                        : money(summary.deliveryOnlineAmount, summary.currency)}
+                    </span>
+                  </div>
+
+                  {summary.reception.length > 0 && (
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="text-gray-600">Mode de réception</span>
+                      <span className="text-right font-semibold text-gray-800">
+                        {summary.reception
+                          .map((line) =>
+                            line.amount !== null && line.amount > 0
+                              ? `${line.label} · ${money(line.amount, line.currency)}`
+                              : line.label,
+                          )
+                          .join(" + ")}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="border-t border-gray-100 mt-2 pt-2 flex items-center justify-between gap-3">
+                    <span className="font-bold text-gray-700">Total commandé</span>
+                    <span className="font-extrabold text-orange-500">
+                      {money(summary.totalComputed, summary.currency)}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-gray-600">Payé sur IBXpress</span>
+                    <span className="font-semibold text-gray-800">
+                      {money(summary.payment.paidOnline, summary.currency)}
+                    </span>
+                  </div>
+
+                  {summary.payment.dueOnDelivery > 0 && (
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-amber-700">À régler à la réception</span>
+                      <span className="font-bold text-amber-700">
+                        {money(summary.payment.dueOnDelivery, summary.currency)}
+                      </span>
+                    </div>
+                  )}
+
+                  {summary.payment.collectedOnDelivery > 0 && (
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-emerald-700">Encaissé à la livraison</span>
+                      <span className="font-bold text-emerald-700">
+                        {money(summary.payment.collectedOnDelivery, summary.currency)}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-gray-600">Statut du paiement</span>
+                    <span className="font-semibold text-gray-800">{summary.payment.label}</span>
+                  </div>
+                </div>
+
+                {!summary.reconciles && (
+                  <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-800">
+                    Écart de {money(Math.abs(summary.difference), summary.currency)} entre le total
+                    enregistré ({money(summary.totalStored, summary.currency)}) et le détail ci-dessus.
+                    Le support IBXpress peut le vérifier depuis le journal de la commande.
+                  </p>
+                )}
+              </div>
+            )}
+
+
+            {(order.deliveries || []).length > 0 && (
+              <div className="bg-white rounded-2xl border border-gray-100 p-5">
+                <p className="text-sm font-bold text-gray-900 mb-3">Réception choisie</p>
+                <div className="flex flex-col gap-2">
+                  {(order.deliveries || []).map((delivery) => (
+                    <div
+                      key={delivery.id}
+                      className="flex items-center justify-between gap-3 text-sm"
+                    >
+                      <span className="text-gray-700">
+                        {DELIVERY_MODE_LABELS[delivery.mode] ?? delivery.mode}
+                      </span>
+                      <span
+                        className={
+                          delivery.amount === null ? "text-gray-400" : "font-bold text-gray-800"
+                        }
+                      >
+                        {delivery.amount === null
+                          ? "Sur devis"
+                          : `${delivery.priceKind === "estimated" ? "≈ " : ""}${money(
+                              delivery.amount,
+                              delivery.currency,
+                            )}`}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {order.paymentStatus && (
+                  <p className="text-xs text-gray-500 mt-3">Paiement : {order.paymentStatus}</p>
+                )}
+              </div>
+            )}
+
+            {!isPickup && (
+              <div className="bg-white rounded-2xl border border-gray-100 p-5">
+                <p className="text-sm font-bold text-gray-900 mb-2">Livraison</p>
+                <p className="text-xs text-gray-500 mb-3">
+                  Le suivi (livreur, codes de collecte et de livraison, journal) se trouve dans
+                  « Mes livraisons ».
+                </p>
+                <Link
+                  href="/deliveries"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-orange-500 text-white text-sm font-bold"
+                >
+                  <span className="material-icons text-base" aria-hidden="true">local_shipping</span>
+                  Voir mes livraisons
+                </Link>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </MainLayout>
   );

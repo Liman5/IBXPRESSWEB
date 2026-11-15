@@ -24,6 +24,7 @@ import {
   type CodeFailureReason,
 } from "../delivery/codePolicy";
 import {
+  decryptDeliveryCode,
   encryptDeliveryCode,
   generateDeliveryCode,
   hashDeliveryCode,
@@ -32,7 +33,9 @@ import {
 } from "../delivery/deliveryCodeCrypto";
 import type { ServiceClient } from "../delivery/missionService";
 import { notifyChat } from "../chat/notify";
+import { notifyOrderProgress } from "../notifications/integrations";
 import { formatOrderReference } from "./orderReference";
+import { buildPickupInstructions, type PickupInstructions } from "./pickupInstructions";
 
 type DbRow = Record<string, unknown>;
 
@@ -174,7 +177,8 @@ export async function markReadyForPickup(
       new Date(),
     );
     if (availability.available) {
-      // Déjà prêt : on renvoie le même code (jamais réémis sans raison).
+      // Déjà prêt : le vendeur peut RELIRE le code existant (il l'a peut-être
+      // perdu), sans qu'un nouveau code soit émis — le client garde le même.
       const { error: statusError } = await supabase
         .from("orders")
         .update({ status: "ready_for_pickup", ready_for_pickup_at: new Date().toISOString() })
@@ -187,7 +191,11 @@ export async function markReadyForPickup(
         status: "ready_for_pickup",
         readyForPickupAt: new Date().toISOString(),
         pickedUpAt: null,
-        code: null,
+        code: decryptDeliveryCode(
+          existing.code_cipher === null || existing.code_cipher === undefined
+            ? null
+            : String(existing.code_cipher),
+        ),
         expiresAt: String(existing.expires_at),
         method: "seller_pickup",
       };
@@ -232,6 +240,9 @@ export async function markReadyForPickup(
     notifyTitle: "Commande prête à retirer",
     notifyBody: `Commande ${formatOrderReference(params.orderId)} : présentez-vous chez le vendeur.`,
   });
+
+  /* E10 — notification du moteur (cloche + push) à l'acheteur. */
+  await notifyOrderProgress(supabase, { orderId: params.orderId, status: "ready_for_pickup" });
 
   return {
     orderId: params.orderId,
@@ -330,6 +341,9 @@ export async function confirmOrderPickup(
     notifySeller: true,
   });
 
+  /* E10 — notification du moteur (cloche + push) : acheteur ET vendeur. */
+  await notifyOrderProgress(supabase, { orderId: params.orderId, status: "picked_up" });
+
   return {
     orderId: params.orderId,
     status: "picked_up",
@@ -401,4 +415,56 @@ async function tracePickup(
     conversationId,
     orderId: params.orderId,
   });
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════════
+ * E6 — OÙ LE CLIENT DOIT SE PRÉSENTER
+ *
+ * Le code de retrait prouvait la remise, mais le client ne savait pas OÙ aller :
+ * l'écran affichait seulement « présentez-vous chez le vendeur ». On expose donc
+ * le nom de la boutique et le point de retrait déclaré par le vendeur.
+ *
+ * Lecture TOLÉRANTE : une table ou une colonne absente ne doit jamais faire
+ * échouer l'affichage des commandes — on renvoie alors simplement `null`.
+ * ═══════════════════════════════════════════════════════════════════════════════ */
+
+export async function loadPickupInstructions(
+  supabase: ServiceClient,
+  sellerIds: string[],
+): Promise<Map<string, PickupInstructions>> {
+  const map = new Map<string, PickupInstructions>();
+  const ids = [...new Set(sellerIds.filter((id) => id.length > 0))];
+  if (ids.length === 0) return map;
+
+  const profiles = new Map<string, DbRow>();
+  const profilesRes = await supabase
+    .from("seller_profiles")
+    .select("id, shop_name, contact_phone")
+    .in("id", ids);
+  if (!profilesRes.error) {
+    for (const row of (profilesRes.data ?? []) as DbRow[]) {
+      profiles.set(asString(row.id), row);
+    }
+  }
+
+  /** Le point de retrait de référence : le point par défaut, sinon le premier. */
+  const points = new Map<string, DbRow>();
+  const pointsRes = await supabase
+    .from("seller_pickup_points")
+    .select("*")
+    .in("seller_id", ids)
+    .eq("is_active", true)
+    .order("is_default", { ascending: false })
+    .order("created_at", { ascending: true });
+  if (!pointsRes.error) {
+    for (const row of (pointsRes.data ?? []) as DbRow[]) {
+      const sellerId = asString(row.seller_id);
+      if (!points.has(sellerId)) points.set(sellerId, row);
+    }
+  }
+
+  for (const id of ids) {
+    map.set(id, buildPickupInstructions(profiles.get(id) ?? null, points.get(id) ?? null));
+  }
+  return map;
 }

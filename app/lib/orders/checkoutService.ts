@@ -33,6 +33,10 @@ import { applyDeliverySelections, type AppliedDelivery } from "./orderDeliverySe
 import { createOrder } from "./orderService";
 import { payOrdersWithWallet } from "../wallet/orderWalletService";
 import type { DeliverySelection } from "./orderDeliveryValidation";
+import {
+  describeReceptionGap,
+  findReceptionChoiceGaps,
+} from "./orderDeliveryValidation";
 import type { OrderCreateValue, OrderPaymentMethod } from "./orderValidation";
 import type { OrderView } from "./orderMappers";
 
@@ -158,6 +162,32 @@ export async function createCheckout(
     const list = itemsBySeller.get(sellerId) ?? [];
     list.push(item);
     itemsBySeller.set(sellerId, list);
+  }
+
+  /*
+   * ═══ AUCUNE COMMANDE SANS SOLUTION DE RÉCEPTION (E3) ═══════════════════════
+   *
+   * Chaque vendeur du panier doit avoir SON choix : Livraison avec un tarif
+   * applicable, ou Retrait chez le vendeur. Avant ce contrôle, un vendeur hors
+   * zone (donc sans aucune option) était simplement ignoré par
+   * `applyDeliverySelections` : la commande partait SANS livraison ni frais.
+   *
+   * Le contrôle est fait AVANT toute écriture : aucun groupe de paiement, aucune
+   * commande, aucun débit ne doit exister pour un panier incomplet.
+   */
+  const gap = findReceptionChoiceGaps([...itemsBySeller.keys()], input.selections);
+
+  if (gap.unknownSellerIds.length > 0) {
+    throw new HttpError(
+      400,
+      "Un choix de réception ne correspond à aucun article de votre panier : rechargez votre panier.",
+    );
+  }
+
+  if (gap.missingSellerIds.length > 0) {
+    throw new HttpError(409, describeReceptionGap(gap), {
+      missingSellerIds: gap.missingSellerIds,
+    });
   }
 
   // 3. Code promo : validé UNE fois pour tout le panier (jamais par commande).

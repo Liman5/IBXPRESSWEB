@@ -193,6 +193,17 @@ export async function assignMissionToSellerDriver(
     throw new HttpError(404, "Ce livreur n'appartient pas à votre équipe.");
   }
 
+  /*
+   * E5 — une expédition « je livre moi-même » ne peut pas recevoir de membre
+   * d'équipe : deux exécutants rendraient le suivi et l'audit ambigus.
+   */
+  if (params.mission.sellerSelfDelivery) {
+    throw new HttpError(
+      409,
+      "Cette expédition est assurée par vous-même. Créez-en une nouvelle pour la confier à votre équipe.",
+    );
+  }
+
   const decision = canAssignSellerDriver({
     missionMode: params.mission.mode,
     missionStatus: params.mission.status,
@@ -277,9 +288,25 @@ export async function runSellerOperatorAction(
   if (params.mission.mode !== "seller_driver") {
     throw new HttpError(409, "Cette expédition n'est pas confiée à votre équipe.");
   }
-  if (!params.mission.sellerDriverId) {
-    throw new HttpError(409, "Aucun livreur de votre équipe n'est assigné à cette expédition.");
+
+  /*
+   * E5 — deux exécutants possibles pour un mode `seller_driver` :
+   *   * un MEMBRE D'ÉQUIPE assigné (comportement historique) ;
+   *   * le VENDEUR LUI-MÊME (`sellerSelfDelivery`), sans aucun faux membre.
+   * Toute autre combinaison est refusée : c'est la garantie qu'on sait toujours
+   * qui a conduit le colis.
+   */
+  const selfDelivery = params.mission.sellerSelfDelivery === true;
+  if (!params.mission.sellerDriverId && !selfDelivery) {
+    throw new HttpError(
+      409,
+      "Aucun livreur de votre équipe n'est assigné à cette expédition. Choisissez un membre, ou indiquez que vous livrez vous-même.",
+    );
   }
+  if (params.mission.sellerDriverId && selfDelivery) {
+    throw new HttpError(409, "Cette expédition a déjà un exécutant : un seul est autorisé.");
+  }
+
   if (!definition.from.includes(params.mission.status)) {
     throw new HttpError(
       409,
@@ -299,10 +326,10 @@ export async function runSellerOperatorAction(
     actorType: "seller",
     actorId: params.actorId,
     metadata: {
-      kind: "seller_team",
+      kind: selfDelivery ? "seller_self" : "seller_team",
       sellerDriverId: params.mission.sellerDriverId,
       operatorAction: params.action,
-      operatedBy: "seller",
+      operatedBy: selfDelivery ? "seller_self" : "seller",
     },
   });
 }

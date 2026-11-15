@@ -5,6 +5,8 @@
  * officiels restent faits par le serveur (fonction `public.create_order`).
  */
 
+import type { PickupInstructions } from "./pickupInstructions";
+
 export interface OrderItemView {
   id: string;
   orderId: string;
@@ -52,6 +54,14 @@ export interface OrderView {
    * Vide tant que la migration n'est pas exécutée — aucune donnée inventée.
    */
   deliveries: OrderDeliveryView[];
+  /**
+   * E6 — Retrait chez le vendeur : où se présenter.
+   *
+   * Renseigné UNIQUEMENT quand le client a choisi le retrait (`seller_pickup`) :
+   * nom de la boutique, point de retrait du vendeur, contact et consignes.
+   * `null` pour toute commande livrée (aucun lieu à afficher).
+   */
+  pickup?: PickupInstructions | null;
 }
 
 /** Livraison retenue pour un vendeur, telle qu'enregistrée par le serveur. */

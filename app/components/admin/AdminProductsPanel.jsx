@@ -186,7 +186,7 @@ export default function AdminProductsPanel() {
                     </span>
                   ) : null}
                   <p className="text-[11px] font-bold text-orange-600">
-                    {Number(product.price).toLocaleString("fr-FR")} FCFA
+                    {Number(product.price).toLocaleString("fr-FR")} {product.currency ?? "XOF"}
                   </p>
                   <p className="text-[11px] text-zinc-500">{product.stock} en stock</p>
                   <Link

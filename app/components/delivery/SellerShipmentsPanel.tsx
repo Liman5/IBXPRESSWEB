@@ -21,10 +21,17 @@ import { deliveryApiFetch, formatApiDetails } from "../../lib/delivery/clientApi
 import {
   DELIVERY_MODE_LABELS,
   DELIVERY_STATUS_LABELS,
-  MISSION_MODES,
+  MIN_MODE_OVERRIDE_REASON,
   type DeliveryMode,
   type DeliveryStatus,
 } from "../../lib/delivery/constants";
+import {
+  SHIPMENT_EXECUTIONS,
+  SHIPMENT_EXECUTION_OPTIONS,
+  executionOption,
+  executionToMode,
+  type ShipmentExecution,
+} from "../../lib/delivery/shipmentOptions";
 import type {
   MissionActionResponse,
   MissionsListResponse,
@@ -41,7 +48,13 @@ const STATUS_STYLES: Record<string, string> = {
 
 const EMPTY_FORM = {
   orderId: "",
-  mode: "ibxpress_driver" as DeliveryMode,
+  /**
+   * E5 — mode d'EXÉCUTION choisi (network / team / self / external).
+   * `mode` en est déduit : l'écran ne expose plus de vocabulaire interne.
+   */
+  execution: "network" as ShipmentExecution,
+  /** E4 : motif exigé si le mode diffère de celui choisi par le client. */
+  modeOverrideReason: "",
   description: "",
   value: "",
   weightKg: "",
@@ -123,6 +136,33 @@ export default function SellerShipmentsPanel() {
     : null;
 
   /**
+   * E4 — Écart entre le mode PAYÉ par le client et le mode que le vendeur
+   * s'apprête à exécuter. Un écart est permis, mais il exige un motif : il sera
+   * journalisé et annoncé à l'acheteur.
+   */
+  /**
+   * E5 — EXÉCUTION choisie par le vendeur, traduite en mode serveur.
+   *
+   * L'écran ne parle plus de « modes » internes : le vendeur choisit
+   * « Réseau IBXpress », « Mon équipe », « Je livre moi-même » ou voit
+   * « Transporteur externe — indisponible ». `chosenExecution` vaut `null`
+   * pour une option indisponible : aucune expédition ne peut alors partir.
+   */
+  const executionChoice = executionOption(form.execution);
+  const chosenExecution = executionToMode(form.execution);
+  const mode: DeliveryMode = chosenExecution?.mode ?? "ibxpress_driver";
+
+  const clientMode = clientDelivery?.mode ?? null;
+  const modeChanged = clientMode !== null && mode !== clientMode;
+  const overrideReason = form.modeOverrideReason.trim();
+  const needsOverrideReason =
+    modeChanged && overrideReason.length < MIN_MODE_OVERRIDE_REASON;
+  /** Le client a choisi le retrait : aucune expédition ne doit être créée. */
+  const pickupChosen = clientMode === "seller_pickup";
+  /** Option choisie mais indisponible (transporteur externe). */
+  const executionUnavailable = executionChoice !== null && !executionChoice.available;
+
+  /**
    * §6 : choisir la commande remplit l'adresse de livraison, le contenu et la
    * valeur du colis depuis la commande elle-même. Le vendeur n'a plus rien à
    * recopier — et le bouton de création n'est plus inactif sans explication.
@@ -137,6 +177,21 @@ export default function SellerShipmentsPanel() {
     setForm({
       ...form,
       orderId: order.orderId,
+      /*
+       * E4 — LE MODE VIENT DU CLIENT.
+       * Le formulaire reprend le mode payé au panier : le vendeur n'a plus à le
+       * redécider à chaque expédition (c'était la source des écarts entre le mode
+       * payé et le mode exécuté). Sans choix enregistré (commande ancienne), on
+       * conserve l'option courante.
+       */
+      execution: order.deliveryMode
+        ? order.deliveryMode === "seller_driver"
+          ? SHIPMENT_EXECUTIONS.TEAM
+          : order.deliveryMode === "ibxpress_driver"
+            ? SHIPMENT_EXECUTIONS.NETWORK
+            : form.execution
+        : form.execution,
+      modeOverrideReason: "",
       description: order.parcelDescription ?? form.description,
       value: order.sellerAmount > 0 ? String(order.sellerAmount) : form.value,
       address: order.dropoff.address,
@@ -151,11 +206,27 @@ export default function SellerShipmentsPanel() {
     setError("");
     setInfo("");
 
+    /*
+     * E5 — garde d'écran : une option indisponible (transporteur externe) ne
+     * doit jamais produire de requête. Le serveur refuse aussi (409).
+     */
+    if (!chosenExecution) {
+      setCreating(false);
+      setError(
+        `« ${executionChoice?.label ?? "Cette option"} » est indisponible pour le moment : choisissez le réseau IBXpress, votre équipe, ou livrez vous-même.`,
+      );
+      return;
+    }
+
     const result = await deliveryApiFetch<{ mission: DeliveryOrder }>("/api/delivery/missions", {
       method: "POST",
       body: JSON.stringify({
         orderId: form.orderId.trim(),
-        mode: form.mode,
+        mode: chosenExecution.mode,
+        /* E5 : le vendeur exécute lui-même (aucun membre d'équipe). */
+        selfDelivery: chosenExecution.selfDelivery,
+        /* E4 : motif seulement quand le mode diffère du choix du client. */
+        modeOverrideReason: modeChanged ? overrideReason : null,
         parcel: {
           description: form.description.trim() || null,
           value: form.value.trim() === "" ? 0 : Number(form.value),
@@ -273,20 +344,60 @@ export default function SellerShipmentsPanel() {
             placeholder="Identifiant de la commande (UUID)"
             className="sm:col-span-2 w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
           />
-          <select
-            value={form.mode}
-            onChange={(event) => setForm({ ...form, mode: event.target.value as DeliveryMode })}
-            className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
-          >
-            {MISSION_MODES.map((mode) => (
-              <option key={mode} value={mode}>
-                {DELIVERY_MODE_LABELS[mode]}
-              </option>
-            ))}
-          </select>
 
-          {/* Mode retenu par le client au panier : rappelé ici pour éviter les
-              allers-retours. Le vendeur reste libre de le changer. */}
+          {/*
+            E5 — COMMENT EXÉCUTER LA LIVRAISON.
+            Quatre options lisibles, sans vocabulaire interne. « Transporteur
+            externe » est visible mais DÉSACTIVÉ : aucune fausse expédition.
+          */}
+          <div className="sm:col-span-2">
+            <p className="text-xs font-bold text-gray-700 mb-1.5">
+              Comment allez-vous livrer cette commande ?
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {SHIPMENT_EXECUTION_OPTIONS.map((option) => {
+                const active = form.execution === option.value;
+                return (
+                  <label
+                    key={option.value}
+                    className={`flex items-start gap-2 rounded-xl border px-3 py-2 transition-colors ${
+                      option.available
+                        ? "cursor-pointer"
+                        : "cursor-not-allowed bg-gray-50 opacity-70"
+                    } ${
+                      active
+                        ? "border-orange-400 bg-orange-50"
+                        : "border-gray-200 hover:bg-gray-50"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="shipment-execution"
+                      checked={active}
+                      disabled={!option.available}
+                      onChange={() =>
+                        setForm({ ...form, execution: option.value as ShipmentExecution })
+                      }
+                      className="mt-1 accent-orange-500"
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-xs font-bold text-gray-800">
+                        {option.label}
+                        {!option.available && (
+                          <span className="ml-2 rounded-full bg-gray-200 px-2 py-0.5 text-[10px] font-bold text-gray-600">
+                            {option.unavailableReason}
+                          </span>
+                        )}
+                      </span>
+                      <span className="block text-[11px] text-gray-500">{option.hint}</span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Mode retenu par le client au panier : c'est la RÉFÉRENCE (E4). */}
           {clientDelivery ? (
             <p className="sm:col-span-2 text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
               Le client a choisi «{" "}
@@ -295,8 +406,39 @@ export default function SellerShipmentsPanel() {
               {clientDelivery.amount !== null
                 ? ` (${clientDelivery.amount.toLocaleString("fr-FR")} ${clientDelivery.currency})`
                 : " (prix à confirmer)"}
-              . Vous pouvez le modifier ci-dessus.
+              . Cette expédition doit suivre ce mode ; tout changement demande un motif et sera
+              communiqué au client.
             </p>
+          ) : null}
+
+          {pickupChosen ? (
+            <p className="sm:col-span-2 text-xs text-green-700 bg-green-50 border border-green-100 rounded-xl px-3 py-2">
+              Retrait chez le vendeur : <strong>aucune expédition à créer</strong>. Préparez la
+              commande puis remettez le code de retrait au client (voir « Commandes »).
+            </p>
+          ) : null}
+
+          {/* E4 — Motif OBLIGATOIRE si le vendeur exécute autrement. */}
+          {modeChanged ? (
+            <div className="sm:col-span-2 space-y-1">
+              <textarea
+                value={form.modeOverrideReason}
+                onChange={(event) =>
+                  setForm({ ...form, modeOverrideReason: event.target.value })
+                }
+                placeholder="Motif du changement de mode (communiqué au client)"
+                rows={2}
+                className="w-full border border-amber-300 bg-amber-50/40 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+              />
+              <p className="text-[11px] text-amber-700">
+                Vous exécutez la livraison autrement que le mode payé : le client reçoit une
+                notification et un message dans votre conversation. Motif :{" "}
+                {MIN_MODE_OVERRIDE_REASON} caractères minimum
+                {needsOverrideReason
+                  ? ` (${overrideReason.length}/${MIN_MODE_OVERRIDE_REASON}).`
+                  : " — enregistré."}
+              </p>
+            </div>
           ) : null}
 
           <input
@@ -368,7 +510,13 @@ export default function SellerShipmentsPanel() {
             type="button"
             onClick={createShipment}
             disabled={
-              creating || form.orderId.trim().length === 0 || form.address.trim().length === 0
+              creating ||
+              form.orderId.trim().length === 0 ||
+              form.address.trim().length === 0 ||
+              /* E4/E5 : retrait client, option indisponible, ou écart sans motif. */
+              pickupChosen ||
+              executionUnavailable ||
+              needsOverrideReason
             }
             className="px-5 py-2.5 bg-orange-500 text-white font-bold rounded-xl hover:bg-orange-600 transition-colors text-sm disabled:opacity-50"
           >
@@ -378,6 +526,12 @@ export default function SellerShipmentsPanel() {
             <span className="text-xs text-gray-500">
               Choisissez une commande (ou saisissez son identifiant) et une adresse de livraison :
               la création s&apos;active ensuite.
+            </span>
+          )}
+          {needsOverrideReason && (
+            <span className="text-xs text-amber-700">
+              Indiquez le motif du changement de mode ({MIN_MODE_OVERRIDE_REASON} caractères
+              minimum) pour créer l&apos;expédition.
             </span>
           )}
         </div>

@@ -23,6 +23,8 @@ import {
   type OrderView,
 } from "./orderMappers";
 import type { OrderCreateValue } from "./orderValidation";
+import { loadPickupInstructions } from "./orderPickupService";
+import { buildOrderSummary, type OrderSummary } from "./orderSummary";
 
 function assertDbOk(error: { message: string } | null, table: string): void {
   if (error) {
@@ -191,6 +193,12 @@ async function loadDeliveries(
 
 export interface OrderBundle {
   order: OrderView;
+  /**
+   * E7 — Récapitulatif calculé CÔTÉ SERVEUR : le web et le mobile lisent le même
+   * résultat (montant des articles, remise, livraison réglée en ligne, reste à
+   * payer à la réception, réconciliation avec le total enregistré).
+   */
+  summary: OrderSummary;
 }
 
 export async function loadOrderBundle(
@@ -206,13 +214,67 @@ export async function loadOrderBundle(
     loadDeliveries(supabase, [orderId]),
   ]);
 
-  return {
-    order: mapOrderRow(
+  const [order] = await attachPickupInstructions(supabase, [
+    mapOrderRow(
       data as Record<string, unknown>,
       itemsByOrder.get(orderId) ?? [],
       deliveriesByOrder.get(orderId) ?? [],
     ),
+  ]);
+
+  return {
+    order,
+    /* Construit depuis la vue déjà mappée : une seule source de vérité. */
+    summary: buildOrderSummary({
+      currency: order.currency,
+      totalAmount: order.totalAmount,
+      discountAmount: order.discountAmount,
+      paymentStatus: order.paymentStatus,
+      codExpectedAmount: order.codExpectedAmount,
+      items: order.items.map((item) => ({ lineTotal: item.lineTotal, sellerId: item.sellerId })),
+      deliveries: order.deliveries.map((delivery) => ({
+        mode: delivery.mode,
+        priceKind: delivery.priceKind,
+        status: delivery.status,
+        amount: delivery.amount,
+        currency: delivery.currency,
+        sellerId: delivery.sellerId,
+      })),
+    }),
   };
+}
+
+/**
+ * E6 — Ajoute « où se présenter » aux commandes en RETRAIT.
+ *
+ * Une seule requête supplémentaire, et uniquement s'il existe un retrait : les
+ * commandes livrées ne paient rien. En cas d'échec (table absente, colonne
+ * manquante), `pickup` reste `null` et l'affichage retombe sur le texte générique
+ * — jamais d'erreur pour une information complémentaire.
+ */
+async function attachPickupInstructions(
+  supabase: ServiceClient,
+  views: OrderView[],
+): Promise<OrderView[]> {
+  const pickupSellerIds = [
+    ...new Set(
+      views.flatMap((view) =>
+        view.deliveries
+          .filter((delivery) => delivery.mode === "seller_pickup")
+          .map((delivery) => delivery.sellerId),
+      ),
+    ),
+  ];
+
+  if (pickupSellerIds.length === 0) return views;
+
+  const instructions = await loadPickupInstructions(supabase, pickupSellerIds);
+
+  return views.map((view) => {
+    const pickup = view.deliveries.find((delivery) => delivery.mode === "seller_pickup");
+    if (!pickup) return view;
+    return { ...view, pickup: instructions.get(pickup.sellerId) ?? null };
+  });
 }
 
 export async function listOrdersForUser(
@@ -240,13 +302,16 @@ export async function listOrdersForUser(
     rows.map((row) => String(row.id)),
   );
 
-  return rows.map((row) =>
+  const views = rows.map((row) =>
     mapOrderRow(
       row,
       itemsByOrder.get(String(row.id)) ?? [],
       deliveriesByOrder.get(String(row.id)) ?? [],
     ),
   );
+
+  /* E6 — « où se présenter » pour les commandes en retrait (aucune requête sinon). */
+  return attachPickupInstructions(supabase, views);
 }
 
 /*

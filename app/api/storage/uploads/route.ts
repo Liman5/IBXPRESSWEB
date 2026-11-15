@@ -218,6 +218,22 @@ export async function POST(request: Request): Promise<Response> {
        */
       const user = await requireUser(request);
       resourceId = user.id;
+    } else if (scope === STORAGE_SCOPES.BLOG_IMAGE) {
+      /**
+       * Visuel d'un ARTICLE DU BLOG : réservé à l'administration. Le fichier part
+       * dans `blog/` du bucket PUBLIC (il s'affiche sur `/blog`), mais personne
+       * d'autre qu'un administrateur ne peut en déposer.
+       */
+      const user = await requireUser(request);
+      const admin = await supabase
+        .from("admins")
+        .select("id, is_active")
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (!admin.data || admin.data.is_active !== true) {
+        throw new HttpError(403, "Le blog est réservé à l'administration IBXpress.");
+      }
+      resourceId = user.id;
     } else {
       // `admin_file` : réservé à l'administration.
       const user = await requireUser(request);

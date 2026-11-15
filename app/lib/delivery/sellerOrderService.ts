@@ -20,6 +20,7 @@ import { assertDbOk } from "../supabaseServer";
 import { ORDER_STATUSES_ALLOWING_DELIVERY, type ServiceClient } from "./missionService";
 import { asNullableString, asNumber, asString, type DbRow } from "./mappers";
 import type { DeliveryStatus } from "./constants";
+import { DELIVERY_MODES } from "./constants";
 import type { ShippableOrder, ShippableOrderItem } from "./types";
 
 /** Nombre maximal de commandes renvoyées (les plus récentes d'abord). */
@@ -66,7 +67,7 @@ export async function listSellerShippableOrders(
   // 2. Les commandes encore expédiables.
   const ordersRes = await supabase
     .from("orders")
-    .select("id, status, total_amount, currency, address_id, created_at")
+    .select("id, status, total_amount, currency, address_id, created_at, delivery_method")
     .in("id", orderIds)
     .in("status", [...ORDER_STATUSES_ALLOWING_DELIVERY])
     .order("created_at", { ascending: false })
@@ -112,10 +113,29 @@ export async function listSellerShippableOrders(
     }
   }
 
+  /*
+   * ═══ E6 — LE RETRAIT N'EST PAS UNE EXPÉDITION ═══════════════════════════════
+   *
+   * Une commande en retrait chez le vendeur se prépare dans la liste des
+   * commandes (code de retrait), jamais dans la file « à expédier ». Elle est
+   * écartée ici, côté serveur : le vendeur ne peut donc pas la voir dans son
+   * écran d'expédition, même si son statut (`pending` / `confirmed`) la rendait
+   * techniquement « expédiable ».
+   *
+   * Deux sources sont vérifiées : `orders.delivery_method` (legacy, rempli à la
+   * création) et `order_deliveries.mode` (choix courant du client).
+   */
+  const shippableOrders = orders.filter((row) => {
+    if (asString(row.delivery_method, "") === DELIVERY_MODES.SELLER_PICKUP) return false;
+    const mode = asNullableString(deliveryByOrder.get(asString(row.id))?.mode ?? null);
+    return mode !== DELIVERY_MODES.SELLER_PICKUP;
+  });
+  if (shippableOrders.length === 0) return [];
+
   // 4. Les adresses de livraison (lecture serveur uniquement).
   const addressIds = [
     ...new Set(
-      orders
+      shippableOrders
         .map((row) => asNullableString(row.address_id))
         .filter((id): id is string => id !== null && id.length > 0),
     ),
@@ -128,7 +148,7 @@ export async function listSellerShippableOrders(
     for (const row of (addressesRes.data ?? []) as DbRow[]) addresses.set(asString(row.id), row);
   }
 
-  return orders.map((row) => {
+  return shippableOrders.map((row) => {
     const orderId = asString(row.id);
     const items = itemsByOrder.get(orderId) ?? [];
     const address = addresses.get(asNullableString(row.address_id) ?? "") ?? null;

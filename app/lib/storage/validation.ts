@@ -241,6 +241,20 @@ export const SCOPE_POLICIES: Record<StorageScope, ScopePolicy> = {
     maxPerResource: 20,
     extension: (mime) => extFromMap(DOC_EXT, mime),
   },
+  /*
+   * Visuel d'article du blog : PUBLIC (il s'affiche sur `/blog`), 5 Mo maximum,
+   * images seulement. Le fichier est déposé par l'administration seule — le
+   * contrôle d'accès se fait dans la route d'upload, pas ici.
+   */
+  [STORAGE_SCOPES.BLOG_IMAGE]: {
+    kind: "image",
+    folder: "blog",
+    bucket: "public",
+    mimeTypes: IMAGE_MIME,
+    maxSizeBytes: 5 * MB,
+    maxPerResource: 1,
+    extension: (mime) => extFromMap(IMAGE_EXT, mime),
+  },
 };
 
 export function getScopePolicy(scope: StorageScope): ScopePolicy {

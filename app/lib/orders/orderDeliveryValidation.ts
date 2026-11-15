@@ -16,6 +16,17 @@ export const MAX_DELIVERY_SELECTIONS = 10;
 
 const KNOWN_MODES = new Set<string>(Object.values(DELIVERY_MODES));
 
+/**
+ * Le DEVIS n'est PAS un mode d'expédition.
+ *
+ * `contact_seller` décrit une conversation avec le vendeur, pas une livraison :
+ * il ne doit jamais être enregistré dans `order_deliveries` (la table l'interdit
+ * d'ailleurs par contrainte, ce qui faisait échouer le paiement). Le client qui
+ * demande un devis passe par la messagerie ; la commande n'est créée qu'une fois
+ * le prix convenu.
+ */
+export const QUOTE_ONLY_MODES: readonly string[] = [DELIVERY_MODES.CONTACT_SELLER];
+
 /** Méthodes de réception connues (miroir de `DeliveryOptionKind`). */
 const DELIVERY_OPTION_KINDS = ["zone", "delivery", "relay", "pickup", "quote"] as const;
 
@@ -42,6 +53,43 @@ export interface DeliverySelection {
    * destination : c'est lui qui détermine les options proposées.
    */
   countryCode: string | null;
+}
+
+/**
+ * Contrôle de COMPLÉTUDE des choix de réception (E3).
+ *
+ * Chaque vendeur dont un article est dans le panier doit avoir SON choix. Avant
+ * ce contrôle, un vendeur sans option (hors zone, aucun tarif) était simplement
+ * ignoré : la commande partait **sans livraison ni frais**.
+ *
+ * Renvoie aussi les choix qui ne correspondent à aucun vendeur du panier (requête
+ * forgée, panier modifié dans un autre onglet).
+ *
+ * Fonction PURE : testable sans base de données.
+ */
+export function findReceptionChoiceGaps(
+  sellerIds: readonly string[],
+  selections: readonly Pick<DeliverySelection, "sellerId">[],
+): { missingSellerIds: string[]; unknownSellerIds: string[] } {
+  const cartSellers = new Set(sellerIds);
+  const chosen = new Set(selections.map((selection) => selection.sellerId));
+
+  const missingSellerIds = [...cartSellers].filter((sellerId) => !chosen.has(sellerId));
+  const unknownSellerIds = [...chosen].filter((sellerId) => !cartSellers.has(sellerId));
+
+  return { missingSellerIds, unknownSellerIds };
+}
+
+/** Message client d'un panier sans solution de réception (jamais technique). */
+export function describeReceptionGap(gap: { missingSellerIds: readonly string[] }): string {
+  const plural = gap.missingSellerIds.length > 1;
+  return (
+    (plural
+      ? "Choisissez comment recevoir chaque commande"
+      : "Choisissez comment recevoir cette commande") +
+    " (Livraison avec tarif applicable, ou Retrait chez le vendeur) avant de payer." +
+    " Si aucun tarif ne couvre votre adresse, demandez un devis au vendeur depuis le panier."
+  );
 }
 
 export interface DeliverySelectionResult {
@@ -95,6 +143,17 @@ export function validateDeliverySelections(payload: unknown): DeliverySelectionR
     }
     if (!KNOWN_MODES.has(mode)) {
       errors.push("Mode de livraison inconnu.");
+      continue;
+    }
+    if (QUOTE_ONLY_MODES.includes(mode)) {
+      /*
+       * Le devis se demande dans la messagerie : il ne peut pas être payé comme
+       * une livraison. Refuser ici évite une commande sans livraison définie — et
+       * l'échec d'insertion que provoquait `contact_seller` en base.
+       */
+      errors.push(
+        "La demande de devis se fait dans la messagerie avec le vendeur : ce n'est pas un mode de livraison.",
+      );
       continue;
     }
     if (rateId !== null && !UUID_RE.test(rateId)) {

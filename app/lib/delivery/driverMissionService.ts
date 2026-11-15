@@ -10,6 +10,7 @@
  */
 
 import { HttpError } from "../http";
+import { notifyMissionAccepted } from "../notifications/integrations";
 import { assertDbOk } from "../supabaseServer";
 import { DELIVERY_STATUS, type DeliveryStatus } from "./constants";
 import {
@@ -366,6 +367,14 @@ export async function acceptDriverMission(
 
   const row = firstRow(data);
   if (!row) throw new HttpError(500, "L'acceptation de la mission n'a pas abouti.");
+
+  /*
+   * E10 — le VENDEUR est prévenu qu'un livreur a accepté la mission : sans cela
+   * il n'avait aucun signal entre « expédition créée » et « livrée ». Best-effort :
+   * un échec de notification ne remet pas en cause l'acceptation.
+   */
+  await notifyMissionAccepted(supabase, { missionId: params.missionId });
+
   return mapDeliveryOrderRow(row);
 }
 

@@ -46,6 +46,19 @@ export const NOTIFICATION_TEMPLATES: Record<string, Template> = {
   "order.delivered": { title: "Commande livrée", body: "Votre commande a été livrée. Merci de votre confiance.", image: true },
   "order.dispute_opened": { title: "Litige enregistré", body: "Un litige a été ouvert. Le support IBXpress l'examine." },
   "order.dispute_updated": { title: "Litige mis à jour", body: "Le litige de cette commande a été mis à jour." },
+  /* E10 — retrait chez le vendeur + mission acceptée */
+  "order.ready_for_pickup": {
+    title: "Commande prête à retirer",
+    body: "Votre commande vous attend chez le vendeur : présentez-vous avec le code de retrait.",
+  },
+  "order.picked_up": {
+    title: "Commande récupérée",
+    body: "La remise a été confirmée. Merci de votre confiance.",
+  },
+  "delivery.mission_accepted": {
+    title: "Un livreur a accepté la mission",
+    body: "Votre colis peut être préparé : le livreur vient le récupérer.",
+  },
 
   /* Paiement : statut uniquement */
   "payment.pending": { title: "Paiement en attente", body: "Votre paiement est en cours de vérification." },

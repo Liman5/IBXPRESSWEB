@@ -21,6 +21,7 @@ import { applyQuietHours, type QuietHoursSettings } from "./quietHours";
 import { decideChatAlert, type ChatAlertInput } from "./burst";
 import { renderNotification } from "./render";
 import { resolveNotificationRule, type NotificationRuleOverride } from "./rules";
+import { applyCategoryGate, type CategorySettingsMap } from "./categorySettings";
 import { computeExpireAt } from "./expiry";
 import type { NotificationCategory, NotificationPriority, NotificationRuleLevel } from "./catalog";
 
@@ -49,6 +50,12 @@ export interface PlanInput {
   ruleOverrides?: readonly NotificationRuleOverride[];
   /** Nombre d'occurrences à regrouper (défaut : 1 = pas de regroupement). */
   occurrences?: number;
+  /**
+   * E11 — réglages GLOBAUX de l'administration (catégorie → canaux autorisés).
+   * Absent = aucune restriction. Ne peut que RESTREINDRE : les préférences
+   * personnelles s'appliquent ensuite, jamais l'inverse.
+   */
+  categorySettings?: CategorySettingsMap | null;
   now?: Date;
 }
 
@@ -142,7 +149,23 @@ export function planNotifications(input: PlanInput): PlanResult {
       /* action === "send" : comportement normal (messages 1 → 7). */
     }
 
-    const allowed = rule.channels.filter((channel) => isChannelSupported(channel));
+    /*
+     * E11 — FILTRE GLOBAL DE L'ADMINISTRATION (catégorie × canal).
+     * Il s'applique AVANT les préférences personnelles : une catégorie coupée
+     * globalement ne peut pas être réactivée par un utilisateur. Les catégories
+     * `payment` et `security` gardent toujours la cloche et la push.
+     */
+    const allowed = applyCategoryGate(
+      rule.category,
+      rule.channels.filter((channel) => isChannelSupported(channel)),
+      input.categorySettings ?? null,
+    );
+
+    if (allowed.length === 0) {
+      result.skipped.push({ userId: recipient.userId, reason: "category_disabled" });
+      continue;
+    }
+
     const preferred = applyUserChannelPreferences(
       rule.level,
       allowed,

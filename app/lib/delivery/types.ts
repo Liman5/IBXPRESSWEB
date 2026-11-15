@@ -317,6 +317,12 @@ export interface DeliveryOrder {
   driverId: string | null;
   /** §22 : livreur de l'équipe du vendeur (mode `seller_driver` uniquement). */
   sellerDriverId: string | null;
+  /**
+   * E5 : le VENDEUR exécute lui-même la livraison.
+   * Toujours `false` quand `sellerDriverId` est renseigné (contrainte en base) :
+   * un seul exécutant, jamais deux — et aucun faux membre d'équipe.
+   */
+  sellerSelfDelivery: boolean;
   assignedAt: string | null;
   /** Horodatages de collecte et de livraison (§13, §18). */
   pickedUpAt: string | null;

@@ -67,6 +67,8 @@ function mission(overrides: Partial<DeliveryOrder> = {}): DeliveryOrder {
     driverId: null,
     assignedAt: null,
     sellerDriverId: null,
+    /* E5 : aucun exécutant vendeur par défaut dans les fixtures. */
+    sellerSelfDelivery: false,
     pickedUpAt: null,
     deliveredAt: null,
     confirmedAt: null,

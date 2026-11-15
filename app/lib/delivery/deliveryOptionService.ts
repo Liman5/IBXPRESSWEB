@@ -90,8 +90,21 @@ export interface SellerDeliveryOptions {
   reason: string | null;
   /** Le vendeur accepte-t-il le paiement à la livraison ? (spec §21) */
   acceptsCod: boolean;
-  /** Le vendeur préfère-t-il donner son prix lui-même ? (spec §15) */
+  /**
+   * Aucun TARIF APPLICABLE pour cette destination (hors zone couverte, aucun
+   * tarif configuré, ou tarif inutilisable).
+   *
+   * Ce n'est PAS une méthode de réception : le client ne peut pas commander une
+   * livraison à un prix qui n'existe pas. Il lui reste le **devis** (messagerie)
+   * ou le retrait chez le vendeur.
+   */
   requiresQuote: boolean;
+  /**
+   * Un tarif FERME existe-t-il pour « Livraison » ? C'est ce qui autorise le
+   * client à payer une livraison. `false` ⇒ seule la demande de devis est
+   * possible (jamais un faux prix, jamais une commande sans livraison définie).
+   */
+  hasApplicableTariff: boolean;
   /**
    * Produits du panier appartenant à CE vendeur : le panier regroupe l'affichage
    * par vendeur (« Comment souhaitez-vous recevoir ce produit ? »).
@@ -392,42 +405,44 @@ export async function listDeliveryOptions(
     const relayOption = enabledModes.includes(DELIVERY_MODES.PICKUP_POINT)
       ? buildOption(DELIVERY_MODES.PICKUP_POINT, null)
       : null;
+    /* Le point relais reste calculé mais n'est PROPOSÉ au client que si un relais
+       est réellement opérationnel — aucun ne l'est aujourd'hui. Il n'entre donc
+       pas dans `options` (voir E12 : réseau de relais à activer ou à masquer). */
+    void relayOption;
 
     /**
-     * « Contacter le vendeur pour la livraison » est TOUJOURS proposé.
+     * MÉTHODES PROPOSÉES AU CLIENT — deux seulement.
      *
-     * Ce n'est pas un mode de transport : c'est la possibilité, pour l'acheteur,
-     * de demander son prix au vendeur. La retirer enfermerait le client dans un
-     * tarif qu'il n'a pas choisi — et le vendeur reste libre d'accepter, de
-     * refuser ou de proposer autre chose (spec §3, §15).
+     *   * « Livraison » (le tarif vient du vendeur : zone ou forfait) ;
+     *   * « Retrait chez le vendeur » (gratuit).
+     *
+     * Le DEVIS n'est plus une méthode : c'est une conversation avec le vendeur,
+     * ouverte par un bouton dédié (`contact_seller` n'est jamais enregistré comme
+     * mode d'expédition — l'ancien comportement violait la contrainte SQL de
+     * `order_deliveries` et créait des commandes sans livraison définie).
+     *
+     * Le point relais n'est pas proposé non plus tant qu'aucun relais
+     * n'est réellement opérationnel (voir migration et panneau d'administration).
      */
-    const quoteOption = buildOption(DELIVERY_MODES.CONTACT_SELLER, null, "quote");
-
     const options: DeliveryOption[] = [
       ...(deliveryOption ? [deliveryOption] : []),
-      ...(relayOption && relayOption.amount !== null ? [relayOption] : []),
       ...(pickupOption ? [pickupOption] : []),
-      ...(quoteOption ? [quoteOption] : []),
     ];
+
     /**
-     * Rien à filtrer ici : la construction ci-dessus ne produit QUE des méthodes
-     * réellement proposées — une livraison seulement si un tarif existe (zone ou
-     * général), le retrait s'il est activé, un point relais tarifé, et le contact
-     * vendeur dès qu'il est activé ou qu'aucun prix n'est disponible.
-     */
-    /**
-     * Y a-t-il un prix à montrer ?
+     * Y a-t-il un TARIF APPLICABLE pour « Livraison » ?
      *
-     * Aucune zone tarifée ET au moins un mode de livraison actif : le client ne
-     * peut pas connaître le prix, il doit donc le demander au vendeur (devis).
-     * Le montant ne vient jamais d'un réglage global : il vient des zones.
+     * Applicable = un VRAI montant que le vendeur a défini (zone ou forfait),
+     * donc `priceKind === "fixed"`. Un montant calculé au kilomètre reste une
+     * **estimation IBXpress** : il est affiché à part, il n'autorise pas le
+     * paiement. Sans tarif applicable, le client demande un devis.
      */
-    const requiresQuote =
-      zoneOptions.length === 0 &&
-      enabledModes.some(
-        (mode) =>
-          mode !== DELIVERY_MODES.SELLER_PICKUP && mode !== DELIVERY_MODES.CONTACT_SELLER,
-      );
+    const hasApplicableTariff =
+      deliveryOption !== null &&
+      deliveryOption.amount !== null &&
+      deliveryOption.priceKind === "fixed";
+
+    const requiresQuote = !hasApplicableTariff;
 
     sellers.push({
       sellerId,
@@ -441,6 +456,7 @@ export async function listDeliveryOptions(
       reason: servesDestination ? null : `Ce vendeur ne livre pas vers ${effectiveCountry}.`,
       acceptsCod: settings?.accepts_cod === true,
       requiresQuote,
+      hasApplicableTariff,
       zones: zoneOptions.map((entry) => ({
         id: String(entry.zone.id),
         name: asString(entry.zone.name, "Zone"),

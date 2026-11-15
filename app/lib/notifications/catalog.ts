@@ -115,6 +115,45 @@ export const NOTIFICATION_EVENTS: readonly NotificationEventSpec[] = [
     retentionDays: 180,
     audiences: BUYER,
   },
+  /*
+   * E10 — RETRAIT CHEZ LE VENDEUR : deux étapes qui n'existaient dans AUCUN
+   * événement. `order.ready` ne convenait pas (« colis prêt à être expédié »
+   * n'a aucun sens pour un retrait), et le client n'était jamais prévenu de la
+   * remise effective.
+   */
+  {
+    key: "order.ready_for_pickup",
+    category: "commerce",
+    level: "transactional",
+    priority: "high",
+    channels: ["in_app", "push"],
+    retentionDays: 180,
+    audiences: BUYER,
+  },
+  {
+    key: "order.picked_up",
+    category: "commerce",
+    level: "transactional",
+    priority: "high",
+    channels: ["in_app", "push"],
+    retentionDays: 180,
+    audiences: BUYER_SELLER,
+  },
+  /*
+   * E10 — MISSION ACCEPTÉE PAR UN LIVREUR : le vendeur n'avait aucun signal
+   * entre « expédition créée » et « livrée ». Un livreur peut mettre une heure
+   * à accepter : le vendeur doit le savoir pour préparer son colis.
+   */
+  {
+    key: "delivery.mission_accepted",
+    category: "delivery",
+    level: "transactional",
+    priority: "high",
+    channels: ["in_app", "push"],
+    retentionDays: 90,
+    groupKey: "delivery-mission",
+    audiences: SELLER,
+  },
   {
     key: "order.shipped",
     category: "commerce",

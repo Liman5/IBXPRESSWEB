@@ -11,6 +11,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { notifyEvent, notifyPushOnly } from "./service";
+import { findNotificationEvent } from "./catalog";
 import {
   BURST_WINDOW_MS,
   DIGEST_TTL_MS,
@@ -182,6 +183,9 @@ export const ORDER_STATUS_EVENTS: Record<string, string> = {
   cancelled: "order.cancelled",
   canceled: "order.cancelled",
   ready: "order.ready",
+  /* E10 — retrait chez le vendeur : deux étapes propres, sans expédition. */
+  ready_for_pickup: "order.ready_for_pickup",
+  picked_up: "order.picked_up",
   shipped: "order.shipped",
   in_transit: "order.in_transit",
   delivering: "order.in_transit",
@@ -263,6 +267,129 @@ export async function notifyOrderCreated(
     logFailure(`commande ${input.orderId}`, result.error);
   } catch (error) {
     logFailure(`commande ${input.orderId}`, error instanceof Error ? error.message : undefined);
+  }
+}
+
+/**
+ * E10 — PROGRESSION D'UNE COMMANDE : notifie l'acheteur ET le vendeur selon les
+ * publics déclarés par l'événement dans le catalogue.
+ *
+ * POURQUOI : `notifyOrderStatus` existait mais n'était appelé nulle part. Le
+ * client n'était donc jamais prévenu qu'une commande était acceptée, expédiée,
+ * livrée, prête au retrait ou récupérée (il l'apprenait en ouvrant la cloche).
+ *
+ * Aucun identifiant ne vient du client : la commande donne l'acheteur, et les
+ * lignes de commande donnent le vendeur.
+ */
+export async function notifyOrderProgress(
+  supabase: ServiceClient,
+  input: { orderId: string; status: string; params?: Record<string, unknown> },
+): Promise<void> {
+  const eventKey = eventForOrderStatus(input.status);
+  if (!eventKey) return;
+
+  const spec = findNotificationEvent(eventKey);
+  if (!spec) return;
+
+  try {
+    const orderRes = await supabase
+      .from("orders")
+      .select("id, user_id")
+      .eq("id", input.orderId)
+      .maybeSingle();
+    if (orderRes.error || !orderRes.data) {
+      logFailure(`commande ${input.orderId}`, orderRes.error?.message);
+      return;
+    }
+
+    const buyerId = String((orderRes.data as { user_id?: string | null }).user_id ?? "");
+    const recipients: Array<{ userId: string; audience: "buyer" | "seller" }> = [];
+
+    if (buyerId && spec.audiences.includes("buyer")) {
+      recipients.push({ userId: buyerId, audience: "buyer" });
+    }
+
+    if (spec.audiences.includes("seller")) {
+      /* Une commande = un vendeur : la première ligne suffit (requête bornée). */
+      const itemRes = await supabase
+        .from("order_items")
+        .select("seller_id")
+        .eq("order_id", input.orderId)
+        .limit(1)
+        .maybeSingle();
+
+      const sellerId = itemRes.data ? String((itemRes.data as { seller_id?: string }).seller_id ?? "") : "";
+      if (sellerId) {
+        const sellerRes = await supabase
+          .from("seller_profiles")
+          .select("user_id")
+          .eq("id", sellerId)
+          .maybeSingle();
+        const sellerUserId = sellerRes.data
+          ? String((sellerRes.data as { user_id?: string | null }).user_id ?? "")
+          : "";
+        if (sellerUserId && sellerUserId !== buyerId) {
+          recipients.push({ userId: sellerUserId, audience: "seller" });
+        }
+      }
+    }
+
+    if (recipients.length === 0) return;
+
+    const result = await notifyEvent(supabase, {
+      eventKey,
+      recipients,
+      params: { ...(input.params ?? {}), orderShort: input.orderId.slice(0, 8) },
+    });
+    logFailure(`commande ${input.orderId} (${eventKey})`, result.error);
+  } catch (error) {
+    logFailure(`commande ${input.orderId}`, error instanceof Error ? error.message : undefined);
+  }
+}
+
+/**
+ * E10 — Un LIVREUR a accepté la mission : le vendeur doit le savoir pour
+ * préparer le colis (jusqu'ici il n'avait aucun signal entre « expédition
+ * créée » et « livrée »).
+ */
+export async function notifyMissionAccepted(
+  supabase: ServiceClient,
+  input: { missionId: string },
+): Promise<void> {
+  try {
+    const missionRes = await supabase
+      .from("delivery_orders")
+      .select("id, order_id, seller_id")
+      .eq("id", input.missionId)
+      .maybeSingle();
+    if (missionRes.error || !missionRes.data) {
+      logFailure(`mission ${input.missionId}`, missionRes.error?.message);
+      return;
+    }
+
+    const mission = missionRes.data as { order_id?: string; seller_id?: string };
+    const sellerId = String(mission.seller_id ?? "");
+    if (!sellerId) return;
+
+    const sellerRes = await supabase
+      .from("seller_profiles")
+      .select("user_id")
+      .eq("id", sellerId)
+      .maybeSingle();
+    const sellerUserId = sellerRes.data
+      ? String((sellerRes.data as { user_id?: string | null }).user_id ?? "")
+      : "";
+    if (!sellerUserId) return;
+
+    const orderId = String(mission.order_id ?? "");
+    const result = await notifyEvent(supabase, {
+      eventKey: "delivery.mission_accepted",
+      recipients: [{ userId: sellerUserId, audience: "seller" }],
+      params: { orderShort: orderId.slice(0, 8), deepLink: "/seller?tab=shipments" },
+    });
+    logFailure(`mission ${input.missionId}`, result.error);
+  } catch (error) {
+    logFailure(`mission ${input.missionId}`, error instanceof Error ? error.message : undefined);
   }
 }
 

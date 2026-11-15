@@ -67,11 +67,19 @@ export default function SellerTeamAssignment({ mission, onChanged }: Props) {
     }
   }
 
-  const assigned = mission.sellerDriverId !== null;
+  const selfDelivery = mission.sellerSelfDelivery === true;
+  /*
+   * E5 — deux exécutants possibles : un membre d'équipe assigné, OU le vendeur
+   * lui-même. Dans les deux cas les étapes sont les mêmes et les codes restent
+   * obligatoires ; seule l'identité de l'exécutant change.
+   */
+  const assigned = mission.sellerDriverId !== null || selfDelivery;
 
   return (
     <div className="mt-3 border-t border-gray-100 pt-3">
-      <p className="text-[11px] font-bold text-gray-700 mb-2">Mon équipe de livraison</p>
+      <p className="text-[11px] font-bold text-gray-700 mb-2">
+        {selfDelivery ? "Vous livrez vous-même" : "Mon équipe de livraison"}
+      </p>
 
       {error && <p className="text-[11px] text-red-600 mb-2">{error}</p>}
       {info && <p className="text-[11px] text-green-700 mb-2">{info}</p>}
@@ -102,7 +110,9 @@ export default function SellerTeamAssignment({ mission, onChanged }: Props) {
       {assigned && (
         <>
           <p className="text-[11px] text-gray-600 mb-2">
-            Expédition confiée à un livreur de votre équipe. Les codes restent obligatoires.
+            {selfDelivery
+              ? "Vous êtes l'exécutant de cette livraison. Les codes de collecte et de livraison restent obligatoires."
+              : "Expédition confiée à un livreur de votre équipe. Les codes restent obligatoires."}
           </p>
           <div className="flex flex-wrap gap-2">
             {STEPS.map((step) => (

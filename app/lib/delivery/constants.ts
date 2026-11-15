@@ -203,7 +203,12 @@ export const DELIVERY_RATE_MODEL_LABELS: Record<DeliveryRateModel, string> = {
 };
 
 /* ─────────────────────────── Statuts de livreur (§8) ─────────────────────── */
-
+/**
+ * E4 — Longueur minimale du motif exigé quand le vendeur exécute la livraison
+ * autrement que selon le mode choisi (et payé) par le client. Un changement sans
+ * motif serait invisible pour l'acheteur : il est refusé.
+ */
+export const MIN_MODE_OVERRIDE_REASON = 10;
 export const DRIVER_STATUS = {
   PENDING: "pending",
   UNDER_REVIEW: "under_review",
@@ -295,6 +300,20 @@ export const DELIVERY_EVENT_TYPES = {
   /** Devis demandé / validé (§3, modèle 5). */
   QUOTE_REQUESTED: "QUOTE_REQUESTED",
   QUOTE_VALIDATED: "QUOTE_VALIDATED",
+  /**
+   * E4 — l'expédition ne suit pas le mode payé par le client.
+   *
+   * Le mode de référence est celui de `order_deliveries` (ce que le client a
+   * choisi et payé). Un changement reste possible côté vendeur, mais il est
+   * TRACÉ ici et ANNONCÉ au client (message dans le fil + notification).
+   */
+  MODE_OVERRIDDEN: "MODE_OVERRIDDEN",
+  /**
+   * E5 — le vendeur exécute lui-même la livraison (aucun membre d'équipe).
+   * Distinct d'une assignation d'équipe : l'audit doit pouvoir répondre à
+   * « qui a conduit ce colis ? » sans ambiguïté.
+   */
+  SELLER_SELF_ASSIGNED: "SELLER_SELF_ASSIGNED",
   LOCATION_PURGED: "LOCATION_PURGED",
 } as const;
 
