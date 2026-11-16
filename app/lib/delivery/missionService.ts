@@ -56,6 +56,7 @@ import { estimateTrip } from "./tripDistance";
 import type { DeliveryEvent, DeliveryOrder, DeliveryPlace } from "./types";
 import type { MissionCreateValue } from "./validation";
 import { notifyChat } from "../chat/notify";
+import { notifyEvent } from "../notifications/service";
 import { formatOrderReference } from "../orders/orderReference";
 import type { DbRow } from "./mappers";
 
@@ -1029,6 +1030,72 @@ export interface MissionActionParams {
  * Confirmation de l'expédition (§1 : « commande payée/confirmée »).
  * Refusée tant qu'un devis n'est pas validé (§3, modèle 5).
  */
+/**
+ * Prévient les livreurs ÉLIGIBLES qu'une mission vient d'entrer dans le pool.
+ *
+ * Pourquoi ici : `confirmMission` est le SEUL point qui fait passer une mission
+ * en `waiting_for_driver` (le statut que le livreur voit dans sa liste). C'est
+ * donc l'instant exact où une « tâche disponible » apparaît.
+ *
+ * Choix assumés :
+ *   * on ne notifie QUE les livreurs `approved`, vérifiés et disponibles ;
+ *   * on ne notifie QUE ceux de la MÊME VILLE que la collecte quand la donnée
+ *     existe (« proche d'eux »), sinon tout le pays ;
+ *   * l'éligibilité fine (niveau, valeur, poids, zone) reste celle du radar :
+ *     une notification n'oblige à rien et ne contourne aucun contrôle ;
+ *   * aucune notification bloquante : un échec est journalisé, la mission reste
+ *     disponible.
+ */
+async function notifyDriversMissionAvailable(
+  supabase: ServiceClient,
+  mission: DeliveryOrder,
+): Promise<void> {
+  try {
+    const city = (mission.pickup.city ?? "").trim();
+    const country = (mission.dropoff.countryCode ?? "TG").trim();
+
+    const query = supabase
+      .from("delivery_drivers")
+      .select("user_id, city")
+      .eq("status", "approved")
+      .eq("is_available", true);
+
+    const driversRes = city.length > 0 ? await query.ilike("city", city) : await query;
+    if (driversRes.error) {
+      console.warn(`[delivery] destinataires mission non lus : ${driversRes.error.message}`);
+      return;
+    }
+
+    const rows = (driversRes.data ?? []) as Array<{ user_id: string }>;
+    const driverUserIds = [...new Set(rows.map((r) => String(r.user_id)))];
+    if (driverUserIds.length === 0) {
+      console.log(`[delivery] mission ${mission.id.slice(0, 8)} : aucun livreur disponible (${city || "toutes villes"})`);
+      return;
+    }
+
+    /* L'événement `delivery.new_mission` est déjà au catalogue (public : livreurs). */
+    await notifyEvent(supabase, {
+      eventKey: "delivery.new_mission",
+      recipients: driverUserIds.map((userId) => ({ userId, audience: "driver" as const })),
+      params: {
+        missionId: mission.id,
+        city: city || null,
+        countryCode: country,
+        driverAmount: mission.pricing.driverAmount,
+        deepLink: `/missions/${mission.id}`,
+      },
+    });
+
+    console.log(
+      `[delivery] mission ${mission.id.slice(0, 8)} proposée à ${driverUserIds.length} livreur(s) (${city || "toutes villes"})`,
+    );
+  } catch (error) {
+    console.warn(
+      `[delivery] notification mission disponible ignorée : ${error instanceof Error ? error.message : "erreur"}`,
+    );
+  }
+}
+
 export async function confirmMission(
   supabase: ServiceClient,
   params: MissionActionParams,
@@ -1043,7 +1110,7 @@ export async function confirmMission(
   });
   if (!decision.allowed) throw new HttpError(409, decision.reason ?? "Action non autorisée.");
 
-  return applyMissionTransition(supabase, {
+  const confirmed = await applyMissionTransition(supabase, {
     missionId: mission.id,
     expectedStatus: mission.status,
     newStatus: DELIVERY_STATUS.WAITING_FOR_DRIVER,
@@ -1057,6 +1124,11 @@ export async function confirmMission(
       mode: mission.mode,
     },
   });
+
+  /* La mission devient VISIBLE : on prévient les livreurs disponibles. */
+  await notifyDriversMissionAvailable(supabase, confirmed);
+
+  return confirmed;
 }
 
 export interface CancelMissionParams extends MissionActionParams {

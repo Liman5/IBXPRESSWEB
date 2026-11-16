@@ -34,6 +34,12 @@ export function mapDriverRow(row: DbRow): DriverProfile {
     city: asNullableString(row.city),
     verificationLevel: asInt(row.verification_level, 0),
     isAvailable: asBool(row.is_available, false),
+    /**
+     * Note moyenne reçue des acheteurs (migration 110). `null` tant qu'aucune
+     * note n'existe : on n'affiche jamais « 0/5 » à un nouveau livreur.
+     */
+    ratingAvg: row.rating_avg === null || row.rating_avg === undefined ? null : Number(row.rating_avg),
+    ratingCount: asInt(row.rating_count, 0),
     activeDeliveries: asInt(row.active_deliveries, 0),
     termsAcceptedAt: asTimestamp(row.terms_accepted_at),
     approvedAt: asTimestamp(row.approved_at),

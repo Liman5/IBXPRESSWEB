@@ -202,6 +202,9 @@ export interface DriverProfile {
   verificationLevel: number;
   isAvailable: boolean;
   activeDeliveries: number;
+  /** Note moyenne des acheteurs (migration 110) ; `null` = aucune note encore. */
+  ratingAvg: number | null;
+  ratingCount: number;
   termsAcceptedAt: string | null;
   approvedAt: string | null;
   suspendedAt: string | null;

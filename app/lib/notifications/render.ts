@@ -59,6 +59,10 @@ export const NOTIFICATION_TEMPLATES: Record<string, Template> = {
     title: "Un livreur a accepté la mission",
     body: "Votre colis peut être préparé : le livreur vient le récupérer.",
   },
+  "delivery.new_mission": {
+    title: "Nouvelle livraison disponible",
+    body: "Une mission attend un livreur. Ouvrez le radar pour la voir et l'accepter.",
+  },
 
   /* Paiement : statut uniquement */
   "payment.pending": { title: "Paiement en attente", body: "Votre paiement est en cours de vérification." },

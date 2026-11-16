@@ -62,6 +62,7 @@ export const RETENTION_CEILING_DAYS = 3650;
 const BUYER_SELLER = ["buyer", "seller"] as const;
 const BUYER = ["buyer"] as const;
 const SELLER = ["seller"] as const;
+const DRIVER = ["driver"] as const;
 const BOTH_AND_ADMIN = ["buyer", "seller", "admin"] as const;
 
 /**

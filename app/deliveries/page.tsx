@@ -19,6 +19,7 @@ import MissionTrackingIndicator from "../components/delivery/MissionTrackingIndi
 import BuyerDeliveryCodePanel from "../components/delivery/BuyerDeliveryCodePanel";
 import MissionIssuePanel from "../components/delivery/MissionIssuePanel";
 import MissionMapPanel from "../components/delivery/MissionMapPanel";
+import DriverRatingCard from "../components/delivery/DriverRatingCard";
 import { deliveryApiFetch, formatApiDetails } from "../lib/delivery/clientApi";
 import {
   DELIVERY_MODE_LABELS,
@@ -187,6 +188,12 @@ export default function DeliveriesPage() {
                     />
                     <MissionTrackingIndicator missionId={mission.id} status={mission.status} />
                     <BuyerDeliveryCodePanel missionId={mission.id} status={mission.status} />
+                    {/* Notation du livreur : seulement après livraison, une fois. */}
+                    {mission.status === "delivered" && (
+                      <div className="my-4">
+                        <DriverRatingCard missionId={mission.id} />
+                      </div>
+                    )}
                     <MissionIssuePanel missionId={mission.id} />
                     <MissionTimeline events={events} />
                   </div>
