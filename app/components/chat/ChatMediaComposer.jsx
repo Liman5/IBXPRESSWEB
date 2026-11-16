@@ -151,8 +151,12 @@ export default function ChatMediaComposer({ open, files = [], onCancel, onConfir
               <video
                 src={previewUrl}
                 controls
-                muted
                 playsInline
+                onPlay={(event) => {
+                  document.querySelectorAll("video").forEach((video) => {
+                    if (video !== event.currentTarget) video.pause();
+                  });
+                }}
                 className="h-full w-full object-contain"
               />
             ) : (

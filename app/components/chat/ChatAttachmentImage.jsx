@@ -1,5 +1,30 @@
 "use client";
 
+/**
+ * IBXpress – Vignette d'une pièce jointe dans le fil (image / PDF / vidéo).
+ *
+ * VIDÉO : lecteur natif AVEC SON (l'utilisateur a cliqué sur lecture ; les
+ * contrôles permettent de couper). Une seule vidéo joue à la fois : `pauseOtherVideos`
+ * met en pause les autres lecteurs montés — sinon deux bandes-son se superposent
+ * et une vidéo semble « entrer » dans une autre.
+ */
+
+/**
+ * Met en pause toutes les AUTRES vidéos de la page (une seule bande-son à la fois).
+ * Approche DOM volontairement simple : aucune instance partagée entre bulles.
+ * Fichier `.jsx` → pas d'annotation TypeScript ici.
+ */
+export function pauseOtherVideos(current) {
+  document.querySelectorAll("video").forEach((video) => {
+    if (video === current) return;
+    try {
+      video.pause();
+    } catch {
+      /* lecteur déjà démonté */
+    }
+  });
+}
+
 import { useEffect, useState } from "react";
 
 import ChatAudioPlayer from "./ChatAudioPlayer";
@@ -111,15 +136,15 @@ export default function ChatAttachmentImage({ attachment, onOpen, mine = false }
     );
   }
 
-  /* ── Extrait vidéo : lecteur natif, muet au départ ─────────────────────── */
+  /* ── Extrait vidéo : lecteur natif, AVEC SON (les contrôles permettent de couper) ── */
   if (isVideo) {
     return (
       <video
         src={url}
         controls
-        muted
         playsInline
         preload="metadata"
+        onPlay={(event) => pauseOtherVideos(event.currentTarget)}
         className="max-h-[260px] w-[240px] rounded-xl bg-black/90"
         aria-label="Vidéo"
       />
