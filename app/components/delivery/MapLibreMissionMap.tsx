@@ -112,11 +112,13 @@ function addConnectorLayer(map: MapLibreMap, segments: Array<[number, number][]>
 }
 
 
-/** Fonds de carte proposés (tous OpenFreeMap, sans clé). */
+/** Fonds de carte proposés (tous OpenFreeMap, sans clé). Les 5 styles publics. */
 const MAP_STYLES: Array<{ id: string; label: string; url: string }> = [
-  { id: "liberty", label: "Plan", url: "https://tiles.openfreemap.org/styles/liberty" },
-  { id: "positron", label: "Clair", url: "https://tiles.openfreemap.org/styles/positron" },
-  { id: "dark", label: "Sombre", url: "https://tiles.openfreemap.org/styles/dark" },
+  { id: "positron", label: "Positron", url: "https://tiles.openfreemap.org/styles/positron" },
+  { id: "bright", label: "Bright", url: "https://tiles.openfreemap.org/styles/bright" },
+  { id: "liberty", label: "Liberty", url: "https://tiles.openfreemap.org/styles/liberty" },
+  { id: "dark", label: "Dark", url: "https://tiles.openfreemap.org/styles/dark" },
+  { id: "fiord", label: "Fiord", url: "https://tiles.openfreemap.org/styles/fiord" },
 ];
 
 function markerElement(color: string, label: string, caption: string): HTMLElement {
@@ -348,14 +350,14 @@ export default function MapLibreMissionMap({
 
   return (
     <div className={className} style={{ position: "relative" }}>
-      {/* Sélecteur de plan : même choix que le mobile. */}
-      <div className="absolute left-2 top-2 z-10 flex gap-1 rounded-full bg-white/90 p-1 shadow">
+      {/* Sélecteur de plan : les 5 styles OpenFreeMap, identiques au mobile. */}
+      <div className="absolute left-2 top-2 z-10 flex max-w-[calc(100%-16px)] gap-1 overflow-x-auto rounded-full bg-white/90 p-1 shadow">
         {MAP_STYLES.map((style) => (
           <button
             key={style.id}
             type="button"
             onClick={() => setActiveStyle(style.id)}
-            className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+            className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-bold ${
               activeStyle === style.id ? "bg-orange-500 text-white" : "text-gray-700 hover:bg-gray-100"
             }`}
           >
