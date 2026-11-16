@@ -38,6 +38,79 @@ interface Props {
 }
 
 const LINE_SOURCE = "ibx-route";
+const CONNECTOR_SOURCE = "ibx-connector";
+
+/** Seuil sous lequel on considère le point « sur la route » (pas de trait jaune). */
+const CONNECTOR_MIN_METERS = 12;
+
+function metersBetween(a: GeoPoint, b: GeoPoint): number {
+  const R = 6371000;
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/**
+ * LIGNES DE RACCORDEMENT (pointillés JAUNES).
+ *
+ * L'itinéraire routier ne peut démarrer/arriver que SUR une route : le
+ * fournisseur « accroche » les points à la voirie la plus proche. Si la position
+ * réelle du livreur (ou l'adresse du client) est hors chaussée, un trait jaune
+ * pointillé relie le point précis au tracé — comme sur Google Maps.
+ */
+function buildConnectors(path: GeoPoint[], start: GeoPoint | null, end: GeoPoint | null): Array<[number, number][]> {
+  if (path.length < 2) return [];
+
+  const first = path[0];
+  const last = path[path.length - 1];
+  const segments: Array<[number, number][]> = [];
+
+  if (start && metersBetween(start, first) > CONNECTOR_MIN_METERS) {
+    segments.push([
+      [start.lng, start.lat],
+      [first.lng, first.lat],
+    ]);
+  }
+
+  if (end && metersBetween(end, last) > CONNECTOR_MIN_METERS) {
+    segments.push([
+      [last.lng, last.lat],
+      [end.lng, end.lat],
+    ]);
+  }
+
+  return segments;
+}
+
+function addConnectorLayer(map: MapLibreMap, segments: Array<[number, number][]>) {
+  const data = {
+    type: "FeatureCollection" as const,
+    features: segments.map((line) => ({
+      type: "Feature" as const,
+      properties: {},
+      geometry: { type: "LineString" as const, coordinates: line },
+    })),
+  };
+
+  if (map.getSource(CONNECTOR_SOURCE)) {
+    (map.getSource(CONNECTOR_SOURCE) as maplibregl.GeoJSONSource).setData(data as never);
+    return;
+  }
+
+  map.addSource(CONNECTOR_SOURCE, { type: "geojson", data: data as never });
+  map.addLayer({
+    id: `${CONNECTOR_SOURCE}-line`,
+    type: "line",
+    source: CONNECTOR_SOURCE,
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-color": "#FACC15", "line-width": 3, "line-dasharray": [1.6, 1.6], "line-opacity": 1 },
+  });
+}
+
 
 /** Fonds de carte proposés (tous OpenFreeMap, sans clé). */
 const MAP_STYLES: Array<{ id: string; label: string; url: string }> = [
@@ -219,6 +292,26 @@ export default function MapLibreMissionMap({
       map.setPaintProperty(`${LINE_SOURCE}-line`, "line-color", pathIsEstimate ? "#6B7280" : "#F97316");
     }
   }, [geojson, pathIsEstimate]);
+
+  /* Raccords jaunes : position réelle → route, et route → cible réelle. */
+  const connectorsKey = useMemo(() => {
+    const start = driver ?? pickup;
+    /* Cible = l'extrémité du tracé la plus proche de l'un des deux points connus. */
+    const last = path.length >= 2 ? path[path.length - 1] : null;
+    const end =
+      last && pickup && dropoff
+        ? metersBetween(last, dropoff) <= metersBetween(last, pickup)
+          ? dropoff
+          : pickup
+        : (dropoff ?? pickup);
+    return buildConnectors(path, start, end);
+  }, [path, driver, pickup, dropoff]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !loadedRef.current) return;
+    addConnectorLayer(map, connectorsKey);
+  }, [connectorsKey, activeStyle]);
 
   /* Marqueurs ÉTIQUETÉS : boutique, client, livreur. */
   useEffect(() => {
