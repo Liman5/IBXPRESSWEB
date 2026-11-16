@@ -53,9 +53,17 @@ function read(name: string): string {
 }
 
 function readInt(name: string, fallback: number, min: number, max: number): number {
-  const raw = Number(read(name));
-  if (!Number.isFinite(raw)) return fallback;
-  return Math.min(Math.max(Math.trunc(raw), min), max);
+  const raw = read(name);
+  /*
+   * BUG corrigé : une variable DÉFINIE MAIS VIDE (ex. `ORS_DIRECTIONS_PER_DAY=`
+   * copiée depuis .env.example dans Vercel) donnait `Number("") = 0`, donc la
+   * limite tombait au minimum (1) et le quota était refusé après un seul appel.
+   * Une valeur vide ou non numérique vaut désormais « non définie ».
+   */
+  if (raw === "") return fallback;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(Math.max(Math.trunc(parsed), min), max);
 }
 
 /**

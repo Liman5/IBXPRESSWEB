@@ -15,6 +15,7 @@
  */
 import { NextResponse } from "next/server";
 import { mapsStatus, getRoute } from "@/app/lib/maps";
+import { getMapsConfig } from "@/app/lib/maps/config";
 import { MapServiceError } from "@/app/lib/maps";
 
 export const runtime = "nodejs";
@@ -28,8 +29,19 @@ export async function GET(request: Request) {
   const status = mapsStatus();
   const url = new URL(request.url);
 
+  /* Limites EFFECTIVES (jamais un secret) : permet de diagnostiquer un quota
+     refusé sans accéder aux variables d'environnement. */
+  const mapsConfig = getMapsConfig();
+  const limits = {
+    directionsPerMinute: mapsConfig.ors.directionsPerMinute,
+    directionsPerDay: mapsConfig.ors.directionsPerDay,
+    geocodePerMinute: mapsConfig.ors.geocodePerMinute,
+    geocodePerDay: mapsConfig.ors.geocodePerDay,
+    orsKeyLength: mapsConfig.ors.apiKey.length,
+  };
+
   if (url.searchParams.get("probe") !== "1") {
-    return NextResponse.json({ ...status, checkedAt: new Date().toISOString() }, { status: 200 });
+    return NextResponse.json({ ...status, limits, checkedAt: new Date().toISOString() }, { status: 200 });
   }
 
   try {
@@ -37,6 +49,7 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         ...status,
+        limits,
         checkedAt: new Date().toISOString(),
         probe: {
           ok: true,
@@ -52,7 +65,7 @@ export async function GET(request: Request) {
     const code = error instanceof MapServiceError ? error.code : "upstream";
     const message = error instanceof Error ? error.message : "Erreur inconnue";
     return NextResponse.json(
-      { ...status, checkedAt: new Date().toISOString(), probe: { ok: false, code, message } },
+      { ...status, limits, checkedAt: new Date().toISOString(), probe: { ok: false, code, message } },
       { status: 200 },
     );
   }
