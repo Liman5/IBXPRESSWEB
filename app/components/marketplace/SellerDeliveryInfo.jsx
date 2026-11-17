@@ -76,7 +76,7 @@ export default function SellerDeliveryInfo({ sellerId }) {
           </p>
         </div>
         <div className="bg-gray-50 rounded-xl p-3">
-          <p className="text-gray-500 mb-0.5">Expédition depuis</p>
+          <p className="text-gray-500 mb-0.5">Livraison depuis</p>
           <p className="font-semibold text-gray-800">{info.pickupCountryName ?? "Non précisé"}</p>
         </div>
         <div className="bg-gray-50 rounded-xl p-3">

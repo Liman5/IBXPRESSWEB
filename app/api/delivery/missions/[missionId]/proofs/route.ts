@@ -31,7 +31,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
 
     const supabase = createServiceClient();
     const mission = await loadMission(supabase, missionId);
-    if (!mission) return jsonError(404, "Expédition introuvable.");
+    if (!mission) return jsonError(404, "Livraison introuvable.");
 
     const isBuyer = mission.buyerId === user.id;
     const isSeller = (await loadSellerIdForUser(supabase, user.id)) === mission.sellerId;

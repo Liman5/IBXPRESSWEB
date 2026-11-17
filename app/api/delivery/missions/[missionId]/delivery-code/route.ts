@@ -46,7 +46,7 @@ async function assertBuyerOrAdmin(request: Request, missionId: string) {
 
 function mapAccessError(error: unknown): Response | null {
   if (error instanceof Error && error.message === "MISSION_NOT_FOUND") {
-    return jsonError(404, "Expédition introuvable.");
+    return jsonError(404, "Livraison introuvable.");
   }
   if (error instanceof Error && error.message === "NOT_ALLOWED") {
     return jsonError(403, "Seul l'acheteur de cette commande peut consulter ce code.");

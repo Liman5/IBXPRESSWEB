@@ -131,7 +131,7 @@ function translatePayoutError(message: string, fallback: string): HttpError {
     return new HttpError(400, "Un motif écrit est obligatoire.", { reason: "reason_required" });
   }
   if (text.includes("DELIVERY_NOT_FOUND")) {
-    return new HttpError(404, "Expédition introuvable.");
+    return new HttpError(404, "Livraison introuvable.");
   }
 
   console.error("[delivery-api] payout:", text);

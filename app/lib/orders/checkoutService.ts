@@ -32,6 +32,7 @@ import {
 import { applyDeliverySelections, type AppliedDelivery } from "./orderDeliveryService";
 import { createOrder } from "./orderService";
 import { payOrdersWithWallet } from "../wallet/orderWalletService";
+import { notifyOrderCreated } from "../notifications/integrations";
 import type { DeliverySelection } from "./orderDeliveryValidation";
 import {
   describeReceptionGap,
@@ -236,6 +237,8 @@ export async function createCheckout(
 
   // 5. Une commande PAR VENDEUR, avec sa propre livraison.
   const orders: CheckoutOrderView[] = [];
+  /** Vendeur de chaque commande créée (même index que `orders`). */
+  const sellerIdsByOrder: string[] = [];
   const subtotals: number[] = [];
   let deliveryQuotePending = false;
 
@@ -282,6 +285,7 @@ export async function createCheckout(
     const total = round(order.totalAmount + knownTotal);
     subtotals.push(total);
     orders.push({ ...order, totalAmount: total, delivery });
+    sellerIdsByOrder.push(sellerId);
   }
 
   /**
@@ -379,6 +383,29 @@ export async function createCheckout(
   }
 
   const finalPaymentStatus = walletResult?.paid === true ? "paid" : paymentStatus;
+
+  /*
+   * NOTIFICATION VENDEUR — « un produit a été acheté, préparez l'expédition ».
+   *
+   * `notifyOrderCreated` existait dans les intégrations mais n'était appelé
+   * NULLE PART : le vendeur n'apprenait une commande qu'en ouvrant sa cloche.
+   *
+   * Ici, chaque commande créée notifie SON vendeur (un panier multi-vendeurs
+   * produit donc une notification par vendeur, pas une seule). Aucun échec
+   * bloquant : la commande est déjà écrite, la notification est un plus.
+   */
+  for (let index = 0; index < orders.length; index += 1) {
+    const sellerId = sellerIdsByOrder[index];
+    if (!sellerId) continue;
+    await notifyOrderCreated(supabase, {
+      orderId: orders[index].id,
+      sellerId,
+      buyerId: input.userId,
+    });
+    console.log(
+      `[checkout] commande ${orders[index].id.slice(0, 8)} notifiée au vendeur ${sellerId.slice(0, 8)} (paiement: ${finalPaymentStatus})`,
+    );
+  }
 
   return {
     group: {

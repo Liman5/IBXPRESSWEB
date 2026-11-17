@@ -60,7 +60,7 @@ export async function POST(request: Request): Promise<Response> {
     const deliveryId = asText(payload.deliveryId);
 
     if (!deliveryId || !UUID_RE.test(deliveryId)) {
-      return jsonError(400, "Identifiant d'expédition invalide.");
+      return jsonError(400, "Identifiant de livraison invalide.");
     }
 
     if (action === "release") {

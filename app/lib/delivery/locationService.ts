@@ -92,7 +92,7 @@ export async function loadMissionTracking(
     .maybeSingle();
 
   assertDbOk(missionRes.error, "delivery_orders");
-  if (!missionRes.data) throw new HttpError(404, "Expédition introuvable.");
+  if (!missionRes.data) throw new HttpError(404, "Livraison introuvable.");
 
   const row = missionRes.data as DbRow;
   const driverId = row.driver_id ? String(row.driver_id) : null;
@@ -198,7 +198,7 @@ export async function recordDriverLocation(
     // Ces motifs ne sont pas des erreurs serveur : le client s'y adapte.
     switch (reason) {
       case "mission_not_found":
-        throw new HttpError(404, "Expédition introuvable.");
+        throw new HttpError(404, "Livraison introuvable.");
       case "not_your_mission":
         throw new HttpError(403, "Cette mission n'est pas la vôtre.");
       case "mission_not_active":
@@ -242,7 +242,7 @@ export async function declareLocationUnavailable(
 
   if (row.recorded !== true) {
     const reason = asNullableText(row.reason);
-    if (reason === "mission_not_found") throw new HttpError(404, "Expédition introuvable.");
+    if (reason === "mission_not_found") throw new HttpError(404, "Livraison introuvable.");
     if (reason === "not_your_mission") throw new HttpError(403, "Cette mission n'est pas la vôtre.");
     throw new HttpError(409, "La mission n'est plus active : la déclaration est sans objet.");
   }

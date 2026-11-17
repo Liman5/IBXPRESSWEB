@@ -36,12 +36,19 @@ interface Template {
  */
 export const NOTIFICATION_TEMPLATES: Record<string, Template> = {
   /* Commandes */
-  "order.created": { title: "Commande enregistrée", body: "Votre commande est enregistrée. Le vendeur va la confirmer." },
+  "order.created": {
+    title: "Nouvelle commande reçue",
+    body: "Un client a acheté vos produits : préparez la livraison.",
+  },
   "order.accepted": { title: "Commande acceptée", body: "Le vendeur a accepté votre commande et la prépare." },
   "order.rejected": { title: "Commande refusée", body: "Le vendeur n'a pas pu accepter votre commande." },
   "order.cancelled": { title: "Commande annulée", body: "La commande a été annulée." },
-  "order.ready": { title: "Colis prêt", body: "Votre commande est prête à être expédiée." },
-  "order.shipped": { title: "Commande expédiée", body: "Votre commande a été expédiée. Suivez sa livraison.", image: true },
+  "order.ready": { title: "Colis prêt", body: "Votre commande est prête à être livrée." },
+  "order.shipped": {
+    title: "Commande en livraison",
+    body: "Votre commande est en cours de livraison. Suivez-la dans l'application.",
+    image: true,
+  },
   "order.in_transit": { title: "Commande en route", body: "Votre colis est en cours de livraison." },
   "order.delivered": { title: "Commande livrée", body: "Votre commande a été livrée. Merci de votre confiance.", image: true },
   "order.dispute_opened": { title: "Litige enregistré", body: "Un litige a été ouvert. Le support IBXpress l'examine." },

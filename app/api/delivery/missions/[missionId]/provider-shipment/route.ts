@@ -42,7 +42,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
     const supabase = createServiceClient();
 
     const mission = await loadMission(supabase, missionId);
-    if (!mission) return jsonError(404, "Expédition introuvable.");
+    if (!mission) return jsonError(404, "Livraison introuvable.");
 
     const isAdmin = await isAdminUser(request);
     const sellerId = await loadSellerIdForUser(supabase, user.id);
@@ -65,7 +65,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
 
     const supabase = createServiceClient();
     const mission = await loadMission(supabase, missionId);
-    if (!mission) return jsonError(404, "Expédition introuvable.");
+    if (!mission) return jsonError(404, "Livraison introuvable.");
 
     const isAdmin = await isAdminUser(request);
     const sellerId = await loadSellerIdForUser(supabase, user.id);

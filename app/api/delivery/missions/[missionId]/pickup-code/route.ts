@@ -57,7 +57,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
       contextData = await assertSellerOrAdmin(request, missionId);
     } catch (error) {
       if (error instanceof Error && error.message === "MISSION_NOT_FOUND") {
-        return jsonError(404, "Expédition introuvable.");
+        return jsonError(404, "Livraison introuvable.");
       }
       if (error instanceof Error && error.message === "NOT_ALLOWED") {
         return jsonError(403, "Vous n'êtes pas le vendeur de cette expédition.");
@@ -66,7 +66,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
     }
 
     const { supabase, mission, userId } = contextData;
-    if (!mission) return jsonError(404, "Expédition introuvable.");
+    if (!mission) return jsonError(404, "Livraison introuvable.");
 
     const existing = await loadPickupCode(supabase, mission.id, true);
     if (existing) return jsonOk({ code: existing });
@@ -93,7 +93,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       contextData = await assertSellerOrAdmin(request, missionId);
     } catch (error) {
       if (error instanceof Error && error.message === "MISSION_NOT_FOUND") {
-        return jsonError(404, "Expédition introuvable.");
+        return jsonError(404, "Livraison introuvable.");
       }
       if (error instanceof Error && error.message === "NOT_ALLOWED") {
         return jsonError(403, "Vous n'êtes pas le vendeur de cette expédition.");
@@ -102,7 +102,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     }
 
     const { supabase, mission } = contextData;
-    if (!mission) return jsonError(404, "Expédition introuvable.");
+    if (!mission) return jsonError(404, "Livraison introuvable.");
 
     const user = await requireUser(request);
     const code = await issuePickupCode(supabase, {

@@ -113,11 +113,11 @@ export async function POST(request: Request): Promise<Response> {
     if (action === "create_return") {
       const deliveryId = asText(payload.deliveryId);
       if (!deliveryId || !UUID_RE.test(deliveryId)) {
-        return jsonError(400, "Identifiant d'expédition invalide.");
+        return jsonError(400, "Identifiant de livraison invalide.");
       }
 
       const mission = await loadMission(supabase, deliveryId);
-      if (!mission) return jsonError(404, "Expédition introuvable.");
+      if (!mission) return jsonError(404, "Livraison introuvable.");
 
       const created = await createReturn(supabase, {
         mission,

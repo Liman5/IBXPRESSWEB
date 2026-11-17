@@ -65,7 +65,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
 
     const supabase = createServiceClient();
     const mission = await loadMission(supabase, missionId);
-    if (!mission) return jsonError(404, "Expédition introuvable.");
+    if (!mission) return jsonError(404, "Livraison introuvable.");
     if (mission.driverId !== driverId) {
       return jsonError(403, "Cette mission n'est pas la vôtre.");
     }

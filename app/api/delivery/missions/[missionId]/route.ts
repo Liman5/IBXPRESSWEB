@@ -23,7 +23,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
 
     const supabase = createServiceClient();
     const bundle = await loadMissionBundle(supabase, missionId);
-    if (!bundle) return jsonError(404, "Expédition introuvable.");
+    if (!bundle) return jsonError(404, "Livraison introuvable.");
 
     const mission = bundle.mission;
 
