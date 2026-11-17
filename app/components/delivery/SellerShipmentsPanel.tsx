@@ -21,7 +21,6 @@ import { deliveryApiFetch, formatApiDetails } from "../../lib/delivery/clientApi
 import {
   DELIVERY_MODE_LABELS,
   DELIVERY_STATUS_LABELS,
-  MIN_MODE_OVERRIDE_REASON,
   type DeliveryMode,
   type DeliveryStatus,
 } from "../../lib/delivery/constants";
@@ -31,13 +30,15 @@ import {
   executionOption,
   executionToMode,
   type ShipmentExecution,
+  type ShipmentExecutionOption,
 } from "../../lib/delivery/shipmentOptions";
+import { buildSellerPriceSummary, findModePrice } from "../../lib/delivery/sellerPriceSummary";
 import type {
   MissionActionResponse,
   MissionsListResponse,
   SellerShippableOrdersResponse,
 } from "../../lib/delivery/apiTypes";
-import type { DeliveryOrder, ShippableOrder } from "../../lib/delivery/types";
+import type { DeliveryOrder, SellerOrderPricing, ShippableOrder } from "../../lib/delivery/types";
 
 const STATUS_STYLES: Record<string, string> = {
   created: "bg-gray-100 text-gray-700",
@@ -53,8 +54,6 @@ const EMPTY_FORM = {
    * `mode` en est déduit : l'écran ne expose plus de vocabulaire interne.
    */
   execution: "network" as ShipmentExecution,
-  /** E4 : motif exigé si le mode diffère de celui choisi par le client. */
-  modeOverrideReason: "",
   description: "",
   value: "",
   weightKg: "",
@@ -80,13 +79,26 @@ export default function SellerShipmentsPanel() {
   const [info, setInfo] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [quotingId, setQuotingId] = useState<string | null>(null);
-  const [quoteAmount, setQuoteAmount] = useState("");
+  /**
+   * Prix de livraison de la commande choisie : calculé PAR LE SERVEUR à partir
+   * de la grille du vendeur (`GET /api/delivery/seller/orders/{id}/options`).
+   * Le vendeur ne saisit plus aucun montant.
+   */
+  const [orderPricing, setOrderPricing] = useState<SellerOrderPricing | null>(null);
+  const [pricingLoading, setPricingLoading] = useState(false);
   const [cancelReasons, setCancelReasons] = useState<Record<string, string>>({});
   const [form, setForm] = useState({ ...EMPTY_FORM });
   const [creating, setCreating] = useState(false);
+  /**
+   * « Aucun livreur dans le pool » : le vendeur peut changer le mode d'exécution
+   * d'une expédition déjà créée. On affiche le prix de chaque mode (grille du
+   * vendeur) sans rien lui faire ressaisir.
+   */
+  const [changeModeMissionId, setChangeModeMissionId] = useState<string | null>(null);
+  const [changeModePricing, setChangeModePricing] = useState<SellerOrderPricing | null>(null);
+  const [changeModeLoading, setChangeModeLoading] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<ShippableOrder[]> => {
     setError("");
 
     const [missionsResult, ordersResult] = await Promise.all([
@@ -107,9 +119,12 @@ export default function SellerShipmentsPanel() {
      * Les commandes à expédier ne sont pas bloquantes : si ce périmètre est
      * refusé, la saisie manuelle de l'identifiant de commande reste possible.
      */
-    setOrders(ordersResult.ok ? ordersResult.data.orders : []);
+    const nextOrders = ordersResult.ok ? ordersResult.data.orders : [];
+    setOrders(nextOrders);
 
     setLoading(false);
+    /* Renvoyées aussi à l'appelant : le « changer de mode » a besoin du frais. */
+    return nextOrders;
   }, []);
 
   useEffect(() => {
@@ -154,11 +169,42 @@ export default function SellerShipmentsPanel() {
 
   const clientMode = clientDelivery?.mode ?? null;
   const modeChanged = clientMode !== null && mode !== clientMode;
-  const overrideReason = form.modeOverrideReason.trim();
-  const needsOverrideReason =
-    modeChanged && overrideReason.length < MIN_MODE_OVERRIDE_REASON;
+  /**
+   * E4 — le vendeur exécute parfois autrement que ce que le client a payé
+   * (aucun livreur dans le pool IBXpress, par exemple). La règle l'autorise,
+   * mais elle exige une TRACE. Le vendeur ne la rédige plus : elle est
+   * construite ici, et reste journalisée + communiquée à l'acheteur.
+   */
+  const autoOverrideReason = modeChanged
+    ? `Exécution en « ${executionChoice?.label ?? mode} » au lieu du mode choisi par le client (${clientMode ?? "inconnu"}) : indisponibilité du mode payé.`
+    : null;
   /** Le client a choisi le retrait : aucune expédition ne doit être créée. */
   const pickupChosen = clientMode === "seller_pickup";
+
+  /**
+   * RÉCAPITULATIF DE PRIX de la commande choisie.
+   *
+   * Le mode affiché est celui que le vendeur s'apprête à exécuter : changer de
+   * mode met donc le prix ET le total à jour (le tarif vient de SA grille, via
+   * `delivery_rates`). Une commande déjà payée reste figée sur le montant réglé
+   * par le client — le vendeur ne peut plus le modifier.
+   */
+  const pricingForSelection =
+    orderPricing && orderPricing.orderId === form.orderId.trim() ? orderPricing : null;
+  /** Commande sélectionnée : porte le NOM et le lieu du client à afficher. */
+  const selectedOrder =
+    shippableOrders.find((order) => order.orderId === form.orderId.trim()) ?? null;
+  const selectedMode = chosenExecution?.mode ?? pricingForSelection?.clientMode ?? null;
+  const priceSummary = pricingForSelection
+    ? buildSellerPriceSummary({
+        productAmount: pricingForSelection.productAmount,
+        currency: pricingForSelection.currency,
+        mode: selectedMode,
+        prices: pricingForSelection.prices,
+        paid: pricingForSelection.paid,
+        locked: pricingForSelection.locked,
+      })
+    : null;
   /** Option choisie mais indisponible (transporteur externe). */
   const executionUnavailable = executionChoice !== null && !executionChoice.available;
 
@@ -167,8 +213,18 @@ export default function SellerShipmentsPanel() {
    * valeur du colis depuis la commande elle-même. Le vendeur n'a plus rien à
    * recopier — et le bouton de création n'est plus inactif sans explication.
    */
-  function selectOrder(orderId: string) {
-    const order = shippableOrders.find((item) => item.orderId === orderId);
+  /**
+   * Sélection d'une commande : le formulaire se remplit (mode, colis, adresse) et
+   * le SERVEUR calcule le prix de CHAQUE mode à partir de la grille du vendeur.
+   * Aucun montant de livraison n'est saisi sur cet écran.
+   */
+  async function selectOrder(
+    orderId: string,
+    options: { execution?: ShipmentExecution; order?: ShippableOrder } = {},
+  ) {
+    setOrderPricing(null);
+
+    const order = options.order ?? shippableOrders.find((item) => item.orderId === orderId);
     if (!order) {
       setForm({ ...form, orderId });
       return;
@@ -182,16 +238,18 @@ export default function SellerShipmentsPanel() {
        * Le formulaire reprend le mode payé au panier : le vendeur n'a plus à le
        * redécider à chaque expédition (c'était la source des écarts entre le mode
        * payé et le mode exécuté). Sans choix enregistré (commande ancienne), on
-       * conserve l'option courante.
+       * conserve l'option courante. `options.execution` sert au « changer de
+       * mode » (aucun livreur disponible).
        */
-      execution: order.deliveryMode
-        ? order.deliveryMode === "seller_driver"
-          ? SHIPMENT_EXECUTIONS.TEAM
-          : order.deliveryMode === "ibxpress_driver"
-            ? SHIPMENT_EXECUTIONS.NETWORK
-            : form.execution
-        : form.execution,
-      modeOverrideReason: "",
+      execution:
+        options.execution ??
+        (order.deliveryMode
+          ? order.deliveryMode === "seller_driver"
+            ? SHIPMENT_EXECUTIONS.TEAM
+            : order.deliveryMode === "ibxpress_driver"
+              ? SHIPMENT_EXECUTIONS.NETWORK
+              : form.execution
+          : form.execution),
       description: order.parcelDescription ?? form.description,
       value: order.sellerAmount > 0 ? String(order.sellerAmount) : form.value,
       address: order.dropoff.address,
@@ -199,9 +257,36 @@ export default function SellerShipmentsPanel() {
       contactName: order.dropoff.contactName ?? "",
       contactPhone: order.dropoff.contactPhone ?? "",
     });
+
+    /* Prix par mode : le serveur seul connaît la grille (et le poids du colis). */
+    const cleanId = order.orderId.trim();
+    if (cleanId.length === 0) return;
+
+    setPricingLoading(true);
+    const pricing = await deliveryApiFetch<SellerOrderPricing>(
+      `/api/delivery/seller/orders/${encodeURIComponent(cleanId)}/options`,
+    );
+    setPricingLoading(false);
+
+    if (!pricing.ok) {
+      /* Le calcul en échec est annoncé ; il n'empêche pas de préparer le colis. */
+      setError(`${pricing.error} ${formatApiDetails(pricing.details)}`.trim());
+      return;
+    }
+
+    setOrderPricing(pricing.data);
   }
 
-  async function createShipment() {
+  /**
+   * UN SEUL BLOC : créer ET confirmer la livraison.
+   *
+   * Le vendeur a tout sous les yeux (client, colis, mode, prix déjà défini) ;
+   * il confirme une fois, et la recherche de livreur démarre. Plus d'aller-retour
+   * « créer l'expédition, puis revenir confirmer ».
+   *
+   * Aucun montant n'est envoyé : le serveur recalcule avec la grille du vendeur.
+   */
+  async function confirmDelivery() {
     setCreating(true);
     setError("");
     setInfo("");
@@ -218,15 +303,24 @@ export default function SellerShipmentsPanel() {
       return;
     }
 
-    const result = await deliveryApiFetch<{ mission: DeliveryOrder }>("/api/delivery/missions", {
+    /* Pas de prix certain = rien à confirmer : la définition se fait au chat. */
+    if (!priceSummary?.deliveryDefined) {
+      setCreating(false);
+      setError(
+        "Frais de livraison à définir dans la facture du chat avant de confirmer la livraison.",
+      );
+      return;
+    }
+
+    const created = await deliveryApiFetch<{ mission: DeliveryOrder }>("/api/delivery/missions", {
       method: "POST",
       body: JSON.stringify({
         orderId: form.orderId.trim(),
         mode: chosenExecution.mode,
         /* E5 : le vendeur exécute lui-même (aucun membre d'équipe). */
         selfDelivery: chosenExecution.selfDelivery,
-        /* E4 : motif seulement quand le mode diffère du choix du client. */
-        modeOverrideReason: modeChanged ? overrideReason : null,
+        /* E4 : trace AUTOMATIQUE quand le mode diffère de celui payé. */
+        modeOverrideReason: autoOverrideReason,
         parcel: {
           description: form.description.trim() || null,
           value: form.value.trim() === "" ? 0 : Number(form.value),
@@ -243,25 +337,149 @@ export default function SellerShipmentsPanel() {
       }),
     });
 
+    if (!created.ok) {
+      setCreating(false);
+      setError(`${created.error} ${formatApiDetails(created.details)}`.trim());
+      return;
+    }
+
+    /* Confirmation IMMÉDIATE : c'est elle qui déclenche la recherche de livreur. */
+    const confirmed = await deliveryApiFetch<MissionActionResponse>(
+      `/api/delivery/missions/${created.data.mission.id}/actions`,
+      { method: "POST", body: JSON.stringify({ action: "confirm" }) },
+    );
+
     setCreating(false);
+
+    if (!confirmed.ok) {
+      setError(
+        `${confirmed.error} ${formatApiDetails(confirmed.details)}`.trim() +
+          " L'expédition est créée : confirmez-la depuis la liste ci-dessous.",
+      );
+      await load();
+      return;
+    }
+
+    setInfo("Livraison confirmée. Les livreurs éligibles sont prévenus.");
+    setForm({ ...EMPTY_FORM });
+    setOrderPricing(null);
+    await load();
+  }
+
+  /**
+   * « AUCUN LIVREUR DANS LE POOL » : changer le mode d'exécution.
+   *
+   * Le vendeur a d'abord choisi le réseau IBXpress ; aucun livreur n'accepte.
+   * Il peut basculer sur son équipe ou livrer lui-même. Rien n'est ressaisi et
+   * le PRIX PAYÉ PAR LE CLIENT NE CHANGE PAS : on annule l'expédition en cours,
+   * puis on recrée + confirme avec le nouveau mode. Le motif E4 est construit
+   * automatiquement et reste journalisé + communiqué à l'acheteur.
+   */
+  async function applyModeChange(mission: DeliveryOrder, option: ShipmentExecutionOption) {
+    if (!option.available || !option.mode) return;
+
+    setBusyId(mission.id);
+    setError("");
+    setInfo("");
+
+    /* 1. Libérer la commande : une expédition active bloque le changement. */
+    const cancellable = ["created", "waiting_for_driver", "driver_assigned"].includes(
+      mission.status,
+    );
+    if (cancellable) {
+      const cancelled = await deliveryApiFetch<MissionActionResponse>(
+        `/api/delivery/missions/${mission.id}/actions`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            action: "cancel",
+            reason: "Aucun livreur disponible : changement de mode de livraison.",
+          }),
+        },
+      );
+
+      if (!cancelled.ok) {
+        setBusyId(null);
+        setError(`${cancelled.error} ${formatApiDetails(cancelled.details)}`.trim());
+        return;
+      }
+    }
+
+    /* 2. Recréer + confirmer avec le nouveau mode (données de la commande). */
+    const recreated = await deliveryApiFetch<{ mission: DeliveryOrder }>("/api/delivery/missions", {
+      method: "POST",
+      body: JSON.stringify({
+        orderId: mission.orderId,
+        mode: option.mode,
+        selfDelivery: option.selfDelivery,
+        modeOverrideReason: `Aucun livreur disponible en « ${
+          DELIVERY_MODE_LABELS[mission.mode] ?? mission.mode
+        } » : livraison assurée par « ${option.label} ».`,
+        parcel: mission.parcel,
+        dropoff: {
+          address: mission.dropoff.address,
+          city: mission.dropoff.city,
+          contactName: mission.dropoff.contactName ?? null,
+          contactPhone: mission.dropoff.contactPhone ?? null,
+          instructions: mission.dropoff.instructions ?? null,
+        },
+      }),
+    });
+
+    if (!recreated.ok) {
+      setBusyId(null);
+      setError(`${recreated.error} ${formatApiDetails(recreated.details)}`.trim());
+      await load();
+      return;
+    }
+
+    const confirmed = await deliveryApiFetch<MissionActionResponse>(
+      `/api/delivery/missions/${recreated.data.mission.id}/actions`,
+      { method: "POST", body: JSON.stringify({ action: "confirm" }) },
+    );
+
+    setBusyId(null);
+    setChangeModeMissionId(null);
+    setChangeModePricing(null);
+
+    if (!confirmed.ok) {
+      setError(
+        `${confirmed.error} ${formatApiDetails(confirmed.details)}`.trim() +
+          " La nouvelle expédition est créée : confirmez-la depuis la liste.",
+      );
+      await load();
+      return;
+    }
+
+    setInfo(`Mode changé : ${option.label}. La livraison est confirmée.`);
+    await load();
+  }
+
+  /** Ouvre le sélecteur de mode d'une mission (prix de chaque mode). */
+  async function openModeChange(mission: DeliveryOrder) {
+    setChangeModeMissionId(mission.id);
+    setChangeModePricing(null);
+    setError("");
+    setInfo("");
+    setChangeModeLoading(true);
+
+    const result = await deliveryApiFetch<SellerOrderPricing>(
+      `/api/delivery/seller/orders/${encodeURIComponent(mission.orderId)}/options`,
+    );
+
+    setChangeModeLoading(false);
 
     if (!result.ok) {
       setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
       return;
     }
 
-    setInfo(
-      result.data.mission.pricing.requiresQuote
-        ? "Expédition créée. Le tarif doit être validé avant confirmation."
-        : "Expédition créée. Confirmez-la pour déclencher la recherche d'un livreur.",
-    );
-    setForm({ ...EMPTY_FORM });
-    await load();
+    setChangeModePricing(result.data);
   }
 
   async function runAction(
     mission: DeliveryOrder,
-    action: "confirm" | "cancel" | "validate_quote",
+    action: "confirm" | "cancel",
     payload: Record<string, unknown> = {},
   ) {
     setBusyId(mission.id);
@@ -276,8 +494,6 @@ export default function SellerShipmentsPanel() {
       setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
       return;
     }
-    setQuotingId(null);
-    setQuoteAmount("");
     await load();
   }
 
@@ -292,8 +508,9 @@ export default function SellerShipmentsPanel() {
           Préparer une expédition
         </h2>
         <p className="text-xs text-gray-400 mb-5">
-          Indiquez la commande à expédier et l&apos;adresse de livraison. Le tarif est calculé par
-          IBXpress à partir de votre grille&nbsp;: aucun montant n&apos;est saisi ici.
+          Choisissez la commande, vérifiez le client et le prix déjà défini, puis confirmez :
+          l&apos;expédition est créée et confirmée en un seul geste. Aucun montant n&apos;est saisi
+          ici.
         </p>
 
         {error && (
@@ -315,7 +532,7 @@ export default function SellerShipmentsPanel() {
                   ? form.orderId
                   : ""
               }
-              onChange={(event) => selectOrder(event.target.value)}
+              onChange={(event) => void selectOrder(event.target.value)}
               className="sm:col-span-2 w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
             >
               <option value="">Choisir une commande à expédier…</option>
@@ -340,10 +557,94 @@ export default function SellerShipmentsPanel() {
 
           <input
             value={form.orderId}
-            onChange={(event) => setForm({ ...form, orderId: event.target.value })}
+            onChange={(event) => {
+              /* Saisie libre : le prix n'est plus rattaché à la commande choisie. */
+              setOrderPricing(null);
+              setForm({ ...form, orderId: event.target.value });
+            }}
             placeholder="Identifiant de la commande (UUID)"
             className="sm:col-span-2 w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
           />
+
+          {/* ── RÉCAPITULATIF : tout est déjà connu, rien n'est ressaisi ───── */}
+          {pricingForSelection && priceSummary && (
+            <div className="sm:col-span-2 rounded-xl border border-gray-200 bg-gray-50 px-4 py-3">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-gray-500 mb-2">
+                Récapitulatif de la commande
+              </p>
+              <dl className="grid grid-cols-2 gap-y-1 text-xs">
+                {selectedOrder && (
+                  <>
+                    <dt className="text-gray-500">Client</dt>
+                    <dd className="text-right font-bold text-gray-900">
+                      {selectedOrder.dropoff.contactName ?? "Nom non renseigné"}
+                    </dd>
+
+                    <dt className="text-gray-500">Téléphone</dt>
+                    <dd className="text-right font-semibold text-gray-800">
+                      {selectedOrder.dropoff.contactPhone ?? "—"}
+                    </dd>
+
+                    <dt className="text-gray-500">Livraison à</dt>
+                    <dd className="text-right font-semibold text-gray-800">
+                      {[selectedOrder.dropoff.address, selectedOrder.dropoff.city]
+                        .filter(Boolean)
+                        .join(", ") || "—"}
+                    </dd>
+                  </>
+                )}
+
+                <dt className="text-gray-500">Mode de commande</dt>
+                <dd className="text-right font-semibold text-gray-800">
+                  {priceSummary.modeLabel ?? "—"}
+                </dd>
+
+                <dt className="text-gray-500">Prix du produit</dt>
+                <dd className="text-right font-semibold text-gray-800">
+                  {formatAmount(priceSummary.productAmount, priceSummary.currency)}
+                </dd>
+
+                <dt className="text-gray-500">Frais de livraison</dt>
+                <dd
+                  className={`text-right font-semibold ${
+                    priceSummary.deliveryDefined ? "text-gray-800" : "text-amber-700"
+                  }`}
+                >
+                  {priceSummary.deliveryLabel}
+                </dd>
+
+                <dt className="text-gray-500">Total</dt>
+                <dd className="text-right font-bold text-gray-900">
+                  {priceSummary.total === null
+                    ? "—"
+                    : formatAmount(priceSummary.total, priceSummary.currency)}
+                </dd>
+              </dl>
+
+              {priceSummary.note && (
+                <p
+                  className={`mt-2 text-[11px] ${
+                    priceSummary.locked ? "text-blue-700" : "text-amber-700"
+                  }`}
+                >
+                  {priceSummary.note}
+                </p>
+              )}
+
+              {!priceSummary.deliveryDefined && !priceSummary.locked && (
+                <p className="mt-1 text-[11px] font-semibold text-amber-700">
+                  Frais de livraison à définir dans le chat. Aucun montant n&apos;est saisi sur cet
+                  écran.
+                </p>
+              )}
+            </div>
+          )}
+
+          {pricingLoading && (
+            <p className="sm:col-span-2 text-[11px] text-gray-400">
+              Calcul des tarifs de livraison à partir de votre grille…
+            </p>
+          )}
 
           {/*
             E5 — COMMENT EXÉCUTER LA LIVRAISON.
@@ -357,6 +658,21 @@ export default function SellerShipmentsPanel() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {SHIPMENT_EXECUTION_OPTIONS.map((option) => {
                 const active = form.execution === option.value;
+                /*
+                 * Prix du mode dans la GRILLE DU VENDEUR (calculé par le serveur).
+                 * Une commande payée n'affiche plus d'autre prix : il est figé.
+                 */
+                const modePrice = option.mode
+                  ? findModePrice(pricingForSelection?.prices ?? [], option.mode)
+                  : null;
+                const modePriceText =
+                  !priceSummary || priceSummary.locked || !modePrice
+                    ? null
+                    : modePrice.amount === null
+                      ? "à définir"
+                      : modePrice.priceKind === "fixed"
+                        ? formatAmount(modePrice.amount, modePrice.currency)
+                        : `≈ ${formatAmount(modePrice.amount, modePrice.currency)}`;
                 return (
                   <label
                     key={option.value}
@@ -383,6 +699,11 @@ export default function SellerShipmentsPanel() {
                     <span className="min-w-0">
                       <span className="block text-xs font-bold text-gray-800">
                         {option.label}
+                        {modePriceText && (
+                          <span className="ml-2 rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-bold text-orange-700">
+                            {modePriceText}
+                          </span>
+                        )}
                         {!option.available && (
                           <span className="ml-2 rounded-full bg-gray-200 px-2 py-0.5 text-[10px] font-bold text-gray-600">
                             {option.unavailableReason}
@@ -406,8 +727,7 @@ export default function SellerShipmentsPanel() {
               {clientDelivery.amount !== null
                 ? ` (${clientDelivery.amount.toLocaleString("fr-FR")} ${clientDelivery.currency})`
                 : " (prix à confirmer)"}
-              . Cette expédition doit suivre ce mode ; tout changement demande un motif et sera
-              communiqué au client.
+              . Ce montant ne change pas ; le mode d&apos;exécution peut être adapté.
             </p>
           ) : null}
 
@@ -418,27 +738,17 @@ export default function SellerShipmentsPanel() {
             </p>
           ) : null}
 
-          {/* E4 — Motif OBLIGATOIRE si le vendeur exécute autrement. */}
+          {/*
+            E4 — aucun motif à rédiger : il est construit automatiquement et reste
+            journalisé + communiqué à l'acheteur.
+          */}
           {modeChanged ? (
-            <div className="sm:col-span-2 space-y-1">
-              <textarea
-                value={form.modeOverrideReason}
-                onChange={(event) =>
-                  setForm({ ...form, modeOverrideReason: event.target.value })
-                }
-                placeholder="Motif du changement de mode (communiqué au client)"
-                rows={2}
-                className="w-full border border-amber-300 bg-amber-50/40 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
-              />
-              <p className="text-[11px] text-amber-700">
-                Vous exécutez la livraison autrement que le mode payé : le client reçoit une
-                notification et un message dans votre conversation. Motif :{" "}
-                {MIN_MODE_OVERRIDE_REASON} caractères minimum
-                {needsOverrideReason
-                  ? ` (${overrideReason.length}/${MIN_MODE_OVERRIDE_REASON}).`
-                  : " — enregistré."}
-              </p>
-            </div>
+            <p className="sm:col-span-2 text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
+              Vous exécutez la livraison en «{" "}
+              <strong>{executionChoice?.label ?? mode}</strong> » au lieu du mode choisi par le
+              client. L&apos;écart est enregistré automatiquement et le client en est informé :
+              aucun motif à saisir.
+            </p>
           ) : null}
 
           <input
@@ -508,30 +818,30 @@ export default function SellerShipmentsPanel() {
           </label>
           <button
             type="button"
-            onClick={createShipment}
+            onClick={confirmDelivery}
             disabled={
               creating ||
               form.orderId.trim().length === 0 ||
               form.address.trim().length === 0 ||
-              /* E4/E5 : retrait client, option indisponible, ou écart sans motif. */
+              /* E4/E5 : retrait client, option indisponible, prix non défini. */
               pickupChosen ||
               executionUnavailable ||
-              needsOverrideReason
+              !priceSummary?.deliveryDefined
             }
             className="px-5 py-2.5 bg-orange-500 text-white font-bold rounded-xl hover:bg-orange-600 transition-colors text-sm disabled:opacity-50"
           >
-            {creating ? "Création…" : "Créer l'expédition"}
+            {creating ? "Confirmation…" : "Confirmer la livraison"}
           </button>
           {(form.orderId.trim().length === 0 || form.address.trim().length === 0) && (
             <span className="text-xs text-gray-500">
               Choisissez une commande (ou saisissez son identifiant) et une adresse de livraison :
-              la création s&apos;active ensuite.
+              la confirmation s&apos;active ensuite.
             </span>
           )}
-          {needsOverrideReason && (
+          {priceSummary && !priceSummary.deliveryDefined && (
             <span className="text-xs text-amber-700">
-              Indiquez le motif du changement de mode ({MIN_MODE_OVERRIDE_REASON} caractères
-              minimum) pour créer l&apos;expédition.
+              Frais de livraison à définir dans la facture du chat : la confirmation s&apos;active
+              dès qu&apos;un tarif certain existe.
             </span>
           )}
         </div>
@@ -546,12 +856,16 @@ export default function SellerShipmentsPanel() {
       {!loading &&
         missions.map(({ mission, events }) => {
           const open = expandedId === mission.id;
-          const canQuote = mission.status === "created" && mission.pricing.requiresQuote;
+          /* Prix déjà défini (grille du vendeur) : on confirme tout de suite. */
           const canConfirm = mission.status === "created" && !mission.pricing.requiresQuote;
+          /* Aucun tarif certain : la définition se fait dans la facture du chat. */
+          const needsDeliveryPrice = mission.status === "created" && mission.pricing.requiresQuote;
           const canCancel =
             mission.status === "created" ||
             mission.status === "waiting_for_driver" ||
             mission.status === "driver_assigned";
+          /* Aucun livreur ? Le vendeur peut basculer de mode (rien à ressaisir). */
+          const canChangeMode = canCancel;
 
           return (
             <div key={mission.id} className="bg-white rounded-2xl border border-gray-100 p-5">
@@ -575,8 +889,18 @@ export default function SellerShipmentsPanel() {
                   <p className="text-xs text-gray-400 mt-1">
                     Produit {mission.pricing.productAmount.toLocaleString("fr-FR")}{" "}
                     {mission.pricing.currency} · livraison{" "}
-                    {formatAmount(mission.pricing.deliveryFee, mission.pricing.currency)} · vous
-                    recevez{" "}
+                    {formatAmount(mission.pricing.deliveryFee, mission.pricing.currency)}
+                    {mission.pricing.deliveryFee !== null && (
+                      <>
+                        {" "}
+                        · total{" "}
+                        {(
+                          mission.pricing.productAmount + mission.pricing.deliveryFee
+                        ).toLocaleString("fr-FR")}{" "}
+                        {mission.pricing.currency}
+                      </>
+                    )}{" "}
+                    · vous recevez{" "}
                     {mission.pricing.sellerAmount === null
                       ? "—"
                       : `${mission.pricing.sellerAmount.toLocaleString("fr-FR")} ${
@@ -636,30 +960,17 @@ export default function SellerShipmentsPanel() {
               )}
 
               <div className="mt-4 flex flex-wrap items-center gap-2">
-                {canQuote && (
-                  <>
-                    <input
-                      value={quotingId === mission.id ? quoteAmount : ""}
-                      onFocus={() => {
-                        setQuotingId(mission.id);
-                        setQuoteAmount("");
-                      }}
-                      onChange={(event) => setQuoteAmount(event.target.value)}
-                      placeholder="Montant du devis (FCFA)"
-                      inputMode="numeric"
-                      className="w-48 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-orange-400"
-                    />
-                    <button
-                      type="button"
-                      disabled={busyId === mission.id || Number(quoteAmount) <= 0}
-                      onClick={() =>
-                        runAction(mission, "validate_quote", { quoteAmount: Number(quoteAmount) })
-                      }
-                      className="text-xs font-bold px-4 py-2 rounded-xl bg-blue-50 text-blue-700 hover:bg-blue-100 disabled:opacity-50"
-                    >
-                      Valider le tarif
-                    </button>
-                  </>
+                {/*
+                  Plus AUCUNE saisie de prix ici : quand aucun tarif certain ne
+                  couvre le mode, le montant se définit dans la facture du chat
+                  (une seule source, un seul document pour le client).
+                */}
+                {needsDeliveryPrice && (
+                  <p className="w-full text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                    <strong>Frais de livraison à définir dans le chat.</strong> Envoyez une facture
+                    depuis la messagerie : le prix y sera fixé, puis vous pourrez confirmer
+                    l&apos;expédition.
+                  </p>
                 )}
 
                 {canConfirm && (
@@ -672,6 +983,83 @@ export default function SellerShipmentsPanel() {
                     Confirmer l&apos;expédition
                   </button>
                 )}
+
+                {/*
+                  AUCUN LIVREUR DANS LE POOL : le vendeur bascule de mode sans
+                  rien ressaisir. Le prix payé par le client ne change pas.
+                */}
+                {canChangeMode &&
+                  (changeModeMissionId === mission.id ? (
+                    <div className="w-full rounded-xl border border-amber-200 bg-amber-50 p-3">
+                      <p className="text-xs font-bold text-amber-900 mb-2">
+                        Changer le mode de livraison
+                      </p>
+
+                      {changeModeLoading && (
+                        <p className="text-[11px] text-amber-800">Calcul des tarifs…</p>
+                      )}
+
+                      {!changeModeLoading && changeModePricing && (
+                        <div className="flex flex-wrap gap-2">
+                          {SHIPMENT_EXECUTION_OPTIONS.filter(
+                            (option) => option.available && option.mode,
+                          ).map((option) => {
+                            const modePrice = findModePrice(
+                              changeModePricing.prices,
+                              option.mode,
+                            );
+                            const priceText =
+                              modePrice?.priceKind === "fixed" && modePrice.amount !== null
+                                ? formatAmount(modePrice.amount, modePrice.currency)
+                                : "à définir";
+                            const disabled =
+                              busyId === mission.id ||
+                              !modePrice ||
+                              modePrice.priceKind !== "fixed" ||
+                              modePrice.amount === null;
+
+                            return (
+                              <button
+                                key={option.value}
+                                type="button"
+                                disabled={disabled}
+                                onClick={() => void applyModeChange(mission, option)}
+                                className="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                              >
+                                {option.label} · {priceText}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <p className="mt-2 text-[11px] text-amber-800">
+                        L&apos;expédition en cours est annulée puis relancée avec le mode choisi.
+                        Le montant payé par le client reste inchangé ; le changement lui est
+                        communiqué.
+                      </p>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setChangeModeMissionId(null);
+                          setChangeModePricing(null);
+                        }}
+                        className="mt-2 text-[11px] font-bold text-gray-600 underline"
+                      >
+                        Fermer
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busyId === mission.id}
+                      onClick={() => void openModeChange(mission)}
+                      className="text-xs font-bold px-4 py-2 rounded-xl bg-amber-50 text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                    >
+                      Changer de mode
+                    </button>
+                  ))}
 
                 {canCancel && (
                   <>

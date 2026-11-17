@@ -407,3 +407,47 @@ export interface ShippableOrder {
   deliveryAmount: number | null;
   deliveryCurrency: string | null;
 }
+
+/* ─────────────────── Prix de livraison vus par le VENDEUR ─────────────────── */
+
+/**
+ * Prix d'un MODE de livraison pour une commande, calculé par le serveur à partir
+ * de la GRILLE DU VENDEUR (`delivery_rates`) — jamais d'un barème IBXpress.
+ *
+ * `priceKind` :
+ *   * `fixed`     → montant certain : affichable et confirmable tel quel ;
+ *   * `estimated` → estimation (distance) : ne vaut pas engagement ;
+ *   * `quote`     → aucun tarif ne couvre ce mode : à définir dans le chat.
+ */
+export interface SellerModePrice {
+  mode: string;
+  label: string;
+  amount: number | null;
+  currency: string;
+  priceKind: "fixed" | "estimated" | "quote";
+  available: boolean;
+  details: string;
+}
+
+/** Ce que le CLIENT a déjà réglé pour la livraison (table `order_deliveries`). */
+export interface SellerPaidDelivery {
+  mode: string | null;
+  amount: number | null;
+  currency: string | null;
+  status: string | null;
+}
+
+/** Réponse de `GET /api/delivery/seller/orders/{orderId}/options`. */
+export interface SellerOrderPricing {
+  orderId: string;
+  currency: string;
+  productAmount: number;
+  /** Mode choisi par le client au panier (référence E4), s'il existe. */
+  clientMode: string | null;
+  paid: SellerPaidDelivery | null;
+  /** Un prix par mode, dans l'ordre proposé par la grille du vendeur. */
+  prices: SellerModePrice[];
+  /** Le client a payé : le prix de livraison est verrouillé. */
+  locked: boolean;
+}
+

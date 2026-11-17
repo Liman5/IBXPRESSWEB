@@ -153,18 +153,83 @@ function markerElement(color: string, label: string, caption: string): HTMLEleme
   return wrapper;
 }
 
-function addRouteLayers(map: MapLibreMap, geojson: unknown, estimate: boolean) {
-  if (map.getSource(LINE_SOURCE)) return;
-  map.addSource(LINE_SOURCE, { type: "geojson", data: geojson as never });
+/**
+ * DÉTAILS DE QUARTIER (z16+).
+ *
+ * Les tuiles OpenFreeMap sont plafonnées à **z14** : au-delà, MapLibre agrandit
+ * la géométrie mais n'ajoute AUCUN libellé — d'où l'impression de « carte vide »
+ * quand on zoome sur un quartier. Or les couches `housenumber` et `poi` EXISTENT
+ * dans la tuile z14 : on les affiche à partir de z16 (numéros + commerces), ce
+ * qui rend le zoom quartier lisible, comme sur openstreetmap.org.
+ *
+ * Une erreur ici ne doit JAMAIS empêcher l'itinéraire de s'afficher.
+ */
+const DETAIL_SOURCE = "openmaptiles";
 
-  /* Liseré blanc : le tracé reste lisible sur tous les fonds. */
-  map.addLayer({
-    id: `${LINE_SOURCE}-casing`,
-    type: "line",
-    source: LINE_SOURCE,
-    layout: { "line-cap": "round", "line-join": "round" },
-    paint: { "line-color": "#FFFFFF", "line-width": 9, "line-opacity": 0.9 },
-  });
+function addDetailLayers(map: MapLibreMap) {
+  if (!map.getSource(DETAIL_SOURCE)) return;
+
+  try {
+    if (!map.getLayer("ibx-housenumber")) {
+      map.addLayer({
+        id: "ibx-housenumber",
+        type: "symbol",
+        source: DETAIL_SOURCE,
+        "source-layer": "housenumber",
+        minzoom: 16,
+        layout: {
+          "text-field": ["get", "housenumber"],
+          "text-font": ["Noto Sans Regular"],
+          "text-size": 10,
+          "text-offset": [0, 0.45],
+          "text-anchor": "top",
+          "text-allow-overlap": false,
+        },
+        paint: {
+          "text-color": "#374151",
+          "text-halo-color": "#FFFFFF",
+          "text-halo-width": 1.2,
+        },
+      });
+    }
+
+    if (!map.getLayer("ibx-poi")) {
+      map.addLayer({
+        id: "ibx-poi",
+        type: "symbol",
+        source: DETAIL_SOURCE,
+        "source-layer": "poi",
+        minzoom: 16,
+        layout: {
+          "text-field": ["coalesce", ["get", "name:fr"], ["get", "name"]],
+          "text-font": ["Noto Sans Regular"],
+          "text-size": 10,
+          "text-offset": [0, 1.1],
+          "text-anchor": "top",
+          "text-allow-overlap": false,
+        },
+        paint: {
+          "text-color": "#111827",
+          "text-halo-color": "#FFFFFF",
+          "text-halo-width": 1.2,
+        },
+      });
+    }
+  } catch (error) {
+    console.warn("[map] couches de détail indisponibles :", error);
+  }
+}
+
+/**
+ * LIGNE D'ITINÉRAIRE — recréée à chaque changement de nature.
+ *
+ * POURQUOI ON LA RECRÉE : l'ancienne version posait `line-dasharray: []` pour un
+ * tracé PLEIN. Une longueur nulle est INVALIDE (la spécification exige au moins
+ * deux nombres) : le tracé pouvait disparaître. Ici, la propriété n'existe que
+ * pour le tracé estimé — jamais de valeur vide.
+ */
+function addRouteLineLayer(map: MapLibreMap, estimate: boolean) {
+  if (map.getLayer(`${LINE_SOURCE}-line`)) return;
 
   map.addLayer({
     id: `${LINE_SOURCE}-line`,
@@ -178,6 +243,28 @@ function addRouteLayers(map: MapLibreMap, geojson: unknown, estimate: boolean) {
       ...(estimate ? { "line-dasharray": [2, 2] } : {}),
     },
   });
+}
+
+function addRouteLayers(map: MapLibreMap, geojson: unknown, estimate: boolean) {
+  /* Détails (numéros, commerces) SOUS l'itinéraire : le tracé reste au-dessus. */
+  addDetailLayers(map);
+
+  if (!map.getSource(LINE_SOURCE)) {
+    map.addSource(LINE_SOURCE, { type: "geojson", data: geojson as never });
+  }
+
+  /* Liseré blanc : le tracé reste lisible sur tous les fonds. */
+  if (!map.getLayer(`${LINE_SOURCE}-casing`)) {
+    map.addLayer({
+      id: `${LINE_SOURCE}-casing`,
+      type: "line",
+      source: LINE_SOURCE,
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": "#FFFFFF", "line-width": 9, "line-opacity": 0.9 },
+    });
+  }
+
+  addRouteLineLayer(map, estimate);
 }
 
 export default function MapLibreMissionMap({
@@ -224,6 +311,11 @@ export default function MapLibreMissionMap({
       style: MAP_STYLES.find((s) => s.url === styleUrl)?.url ?? MAP_STYLES[0].url,
       center: [1.2228, 6.1319], /* Lomé, avant le cadrage. */
       zoom: 12,
+      /* Les tuiles OpenFreeMap sont plafonnées à z14 : au-delà MapLibre agrandit
+         la géométrie (overzoom). On autorise le zoom quartier jusqu'à z19, et les
+         couches `housenumber`/`poi` apportent les libellés à partir de z16. */
+      minZoom: 3,
+      maxZoom: 19,
       attributionControl: false,
     });
 
@@ -289,10 +381,14 @@ export default function MapLibreMissionMap({
     }
 
     source.setData(geojson as never);
-    if (map.getLayer(`${LINE_SOURCE}-line`)) {
-      map.setPaintProperty(`${LINE_SOURCE}-line`, "line-dasharray", pathIsEstimate ? [2, 2] : []);
-      map.setPaintProperty(`${LINE_SOURCE}-line`, "line-color", pathIsEstimate ? "#6B7280" : "#F97316");
-    }
+
+    /*
+     * ⚠️ On RECRÉE la ligne au lieu de poser `line-dasharray: []` : une longueur
+     * nulle est INVALIDE (spécification : au moins deux nombres) et pouvait faire
+     * disparaître le tracé. Le liseré et les détails de quartier ne bougent pas.
+     */
+    if (map.getLayer(`${LINE_SOURCE}-line`)) map.removeLayer(`${LINE_SOURCE}-line`);
+    addRouteLineLayer(map, pathIsEstimate);
   }, [geojson, pathIsEstimate]);
 
   /* Raccords jaunes : position réelle → route, et route → cible réelle. */
@@ -345,7 +441,7 @@ export default function MapLibreMissionMap({
       hasPoint = true;
     }
 
-    if (hasPoint) map.fitBounds(bounds, { padding: 56, maxZoom: 15, duration: 0 });
+    if (hasPoint) map.fitBounds(bounds, { padding: 56, maxZoom: 17, duration: 0 });
   }, [pickup, dropoff, driver, activeStyle]);
 
   return (
