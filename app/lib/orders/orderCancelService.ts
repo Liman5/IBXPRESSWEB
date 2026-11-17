@@ -13,7 +13,9 @@
 import { HttpError } from "../http";
 import type { ServiceClient } from "../delivery/missionService";
 import { notifyChat } from "../chat/notify";
+import { notifyUser } from "../notifications/service";
 import { formatOrderReference } from "./orderReference";
+import { refundOrderIfPaid, type OrderRefundResult } from "./orderRefundService";
 
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
@@ -21,6 +23,10 @@ export interface CancelOrderResult {
   orderId: string;
   status: "cancelled";
   restoredItems: number;
+  /** Remboursement (produit + livraison) effectué sur le portefeuille client. */
+  refund: { refunded: boolean; amount: number; currency: string } | null;
+  /** Remboursement demandé mais refusé (fonds déjà versés…) : à traiter. */
+  refundError: string | null;
 }
 
 function describeCancelError(message: string): { status: number; message: string } {
@@ -83,6 +89,41 @@ export async function cancelOrder(
 
   const reference = formatOrderReference(orderId);
 
+  /**
+   * REMBOURSEMENT — on ne rend que ce qui a réellement été encaissé.
+   *
+   * L'annulation (statut + stock) est déjà faite : un échec de remboursement ne
+   * doit donc pas la cacher, mais il doit être DIT (fonds déjà versés au
+   * vendeur → un humain doit trancher). Le remboursement est idempotent.
+   */
+  const { data: orderRow } = await supabase
+    .from("orders")
+    .select("user_id")
+    .eq("id", orderId)
+    .maybeSingle();
+
+  const buyerId = orderRow?.user_id ? String(orderRow.user_id) : null;
+
+  let refund: OrderRefundResult | null = null;
+  let refundFailure: string | null = null;
+
+  try {
+    refund = await refundOrderIfPaid(supabase, {
+      orderId,
+      actorId: userId,
+      reason: reason && reason.trim().length > 0 ? reason.trim().slice(0, 300) : null,
+    });
+  } catch (error) {
+    refundFailure = error instanceof Error ? error.message : "Remboursement impossible.";
+    console.error(`[orders] remboursement de ${orderId} non effectué :`, refundFailure);
+  }
+
+  const refundSentence = refund?.refunded
+    ? ` Le montant payé (${refund.amount.toLocaleString("fr-FR")} ${refund.currency}) a été remboursé sur le portefeuille du client.`
+    : refundFailure
+      ? ` Remboursement à reprendre : ${refundFailure}`
+      : " Aucun montant n'avait été encaissé en ligne : aucun remboursement n'est nécessaire.";
+
   // Trace dans les conversations liées à cette commande (aujourd'hui : celle du
   // client qui a négocié la vente, s'il y en a une).
   const { data: conversations } = await supabase
@@ -100,8 +141,8 @@ export async function cancelOrder(
       type: "system",
       body:
         reason && reason.trim().length > 0
-          ? `Le vendeur a annulé la commande ${reference} — motif : ${reason.trim()}`
-          : `Le vendeur a annulé la commande ${reference}.`,
+          ? `Le vendeur a annulé la commande ${reference} — motif : ${reason.trim()}.${refundSentence}`
+          : `Le vendeur a annulé la commande ${reference}.${refundSentence}`,
       metadata: { order: { order_id: orderId, reference }, status: "cancelled" },
     });
 
@@ -116,12 +157,39 @@ export async function cancelOrder(
         audience: "buyer",
         type: "chat_order",
         title: "Commande annulée",
-        body: `La commande ${reference} a été annulée par le vendeur.`,
+        body: `La commande ${reference} a été annulée par le vendeur.${refundSentence}`,
         conversationId,
         orderId,
       });
     }
   }
 
-  return { orderId, status: "cancelled", restoredItems };
+  /*
+   * NOTIFICATION DE REMBOURSEMENT (cloche + push) : uniquement si un montant a
+   * réellement été rendu. L'événement `payment.refunded` existe déjà et vise
+   * l'acheteur (critique, 365 jours de rétention).
+   */
+  if (buyerId && refund?.refunded) {
+    await notifyUser(supabase, {
+      eventKey: "payment.refunded",
+      userId: buyerId,
+      audience: "buyer",
+      params: {
+        orderShort: orderId.slice(0, 8),
+        amount: refund.amount,
+        currency: refund.currency,
+        reason: reason && reason.trim().length > 0 ? reason.trim() : "",
+      },
+    });
+  }
+
+  return {
+    orderId,
+    status: "cancelled",
+    restoredItems,
+    refund: refund?.refunded
+      ? { refunded: true, amount: refund.amount, currency: refund.currency }
+      : null,
+    refundError: refundFailure,
+  };
 }

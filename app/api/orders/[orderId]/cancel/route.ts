@@ -14,6 +14,7 @@
 import { handleApiError, jsonOk, readJsonBody } from "../../../../lib/http";
 import { createServiceClient, requireUser } from "../../../../lib/supabaseServer";
 import { cancelOrder } from "../../../../lib/orders/orderCancelService";
+import { resolveCancelReason } from "../../../../lib/orders/cancelReasons";
 
 export const dynamic = "force-dynamic";
 
@@ -28,12 +29,19 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     const payload = await readJsonBody(request);
     const supabase = createServiceClient();
 
-    const result = await cancelOrder(
-      supabase,
-      orderId,
-      user.id,
-      typeof payload.reason === "string" ? payload.reason : null,
-    );
+    /*
+     * MOTIF : le vendeur choisit dans la liste partagée (`reasonCode`) et
+     * précise seulement s'il a choisi « Autre » (`reasonDetail`). Le texte
+     * enregistré est le libellé LISIBLE, jamais un code technique. L'ancien
+     * champ libre `reason` reste accepté (compatibilité).
+     */
+    const reasonCode = typeof payload.reasonCode === "string" ? payload.reasonCode : null;
+    const reasonDetail = typeof payload.reasonDetail === "string" ? payload.reasonDetail : null;
+    const reason =
+      resolveCancelReason(reasonCode, reasonDetail) ??
+      (typeof payload.reason === "string" ? payload.reason : null);
+
+    const result = await cancelOrder(supabase, orderId, user.id, reason);
 
     return jsonOk(result);
   } catch (error) {

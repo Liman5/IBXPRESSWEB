@@ -18,6 +18,9 @@ import SellerCarrierPanel from "./SellerCarrierPanel";
 import MissionIssuePanel from "./MissionIssuePanel";
 import SellerPickupCodePanel from "./SellerPickupCodePanel";
 import { deliveryApiFetch, formatApiDetails } from "../../lib/delivery/clientApi";
+import ConfirmDialog from "../ui/ConfirmDialog";
+import { useToast } from "../ui/Toast";
+import { ORDER_CANCEL_OTHER, ORDER_CANCEL_REASONS, isCancelReasonReady } from "../../lib/orders/cancelReasons";
 import {
   DELIVERY_MODE_LABELS,
   DELIVERY_STATUS_LABELS,
@@ -70,6 +73,35 @@ function formatAmount(amount: number | null, currency: string): string {
   return `${amount.toLocaleString("fr-FR")} ${currency}`;
 }
 
+/**
+ * Lien de CONSULTATION du lieu de livraison, avant d'engager quoi que ce soit.
+ *
+ * Coordonnées d'abord (position exacte) ; sinon recherche par adresse. Aucun
+ * point n'est inventé : sans coordonnée ni adresse, aucun lien n'est proposé.
+ */
+function mapHrefForOrder(order: ShippableOrder | null): string | null {
+  if (!order) return null;
+
+  const { lat, lng, address, city } = order.dropoff;
+  if (typeof lat === "number" && typeof lng === "number") {
+    return `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=17/${lat}/${lng}`;
+  }
+
+  const query = [address, city].filter((part) => typeof part === "string" && part.length > 0).join(", ");
+  return query.length > 0
+    ? `https://www.openstreetmap.org/search?query=${encodeURIComponent(query)}`
+    : null;
+}
+
+/** Types de dialogue : toute action passe par une confirmation explicite. */
+type PanelDialog =
+  | { kind: "confirm_delivery" }
+  | { kind: "change_mode"; mission: DeliveryOrder; option: ShipmentExecutionOption }
+  | { kind: "confirm_mission"; mission: DeliveryOrder }
+  | { kind: "cancel_mission"; mission: DeliveryOrder }
+  | { kind: "cancel_order"; order: ShippableOrder }
+  | null;
+
 export default function SellerShipmentsPanel() {
   const [missions, setMissions] = useState<MissionsListResponse["missions"]>([]);
   /** Commandes du vendeur encore expédiables (§6), proposées au choix. */
@@ -97,6 +129,13 @@ export default function SellerShipmentsPanel() {
   const [changeModeMissionId, setChangeModeMissionId] = useState<string | null>(null);
   const [changeModePricing, setChangeModePricing] = useState<SellerOrderPricing | null>(null);
   const [changeModeLoading, setChangeModeLoading] = useState(false);
+
+  /* Toute action (confirmer / annuler / changer) passe par une confirmation. */
+  const { notify, toasts } = useToast();
+  const [dialog, setDialog] = useState<PanelDialog>(null);
+  const [cancelReasonCode, setCancelReasonCode] = useState(ORDER_CANCEL_REASONS[0].code);
+  const [cancelReasonDetail, setCancelReasonDetail] = useState("");
+  const [cancelOrderBusy, setCancelOrderBusy] = useState(false);
 
   const load = useCallback(async (): Promise<ShippableOrder[]> => {
     setError("");
@@ -477,6 +516,119 @@ export default function SellerShipmentsPanel() {
     setChangeModePricing(result.data);
   }
 
+  /* ── ANNULATION DE LA COMMANDE (remboursement produit + livraison) ───────── */
+
+  function openCancelOrder(order: ShippableOrder) {
+    setCancelReasonCode(ORDER_CANCEL_REASONS[0].code);
+    setCancelReasonDetail("");
+    setError("");
+    setInfo("");
+    setDialog({ kind: "cancel_order", order });
+  }
+
+  /**
+   * Annule la commande ET rembourse le client.
+   *
+   * Le serveur fait tout : `cancel_order` (statut + stock) puis
+   * `wallet_refund_order` (écriture inverse : produit + livraison + commission).
+   * L'écran ne fait qu'afficher ce qui a réellement été rendu.
+   */
+  async function submitCancelOrder(order: ShippableOrder) {
+    setCancelOrderBusy(true);
+    setError("");
+    setInfo("");
+
+    const result = await deliveryApiFetch<{
+      refund: { refunded: boolean; amount: number; currency: string } | null;
+      refundError: string | null;
+    }>(`/api/orders/${order.orderId}/cancel`, {
+      method: "POST",
+      body: JSON.stringify({
+        reasonCode: cancelReasonCode,
+        reasonDetail: cancelReasonDetail,
+      }),
+    });
+
+    setCancelOrderBusy(false);
+
+    if (!result.ok) {
+      setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
+      return;
+    }
+
+    setDialog(null);
+    setForm({ ...EMPTY_FORM });
+    setOrderPricing(null);
+
+    if (result.data.refund) {
+      notify(
+        `Commande annulée. ${result.data.refund.amount.toLocaleString("fr-FR")} ${
+          result.data.refund.currency
+        } remboursés sur le portefeuille du client.`,
+        "success",
+      );
+    } else if (result.data.refundError) {
+      notify(
+        `Commande annulée, mais remboursement à reprendre : ${result.data.refundError}`,
+        "error",
+      );
+    } else {
+      notify("Commande annulée (aucun montant encaissé en ligne).", "info");
+    }
+
+    await load();
+  }
+
+  /** Exécute l'action CONFIRMÉE dans la boîte de dialogue. */
+  function runDialog() {
+    const current = dialog;
+    if (!current) return;
+
+    if (current.kind === "cancel_order") {
+      void submitCancelOrder(current.order);
+      return;
+    }
+
+    setDialog(null);
+
+    if (current.kind === "confirm_delivery") void confirmDelivery();
+    if (current.kind === "change_mode") void applyModeChange(current.mission, current.option);
+    if (current.kind === "confirm_mission") void runAction(current.mission, "confirm");
+    if (current.kind === "cancel_mission") {
+      void runAction(current.mission, "cancel", {
+        reason: cancelReasons[current.mission.id]?.trim() || "Annulation demandée par le vendeur.",
+      });
+    }
+  }
+
+  const dialogTitle =
+    dialog?.kind === "confirm_delivery"
+      ? "Confirmer la livraison ?"
+      : dialog?.kind === "change_mode"
+        ? "Changer le mode de livraison ?"
+        : dialog?.kind === "confirm_mission"
+          ? "Confirmer cette expédition ?"
+          : dialog?.kind === "cancel_mission"
+            ? "Annuler cette expédition ?"
+            : dialog?.kind === "cancel_order"
+              ? "Annuler la commande et rembourser le client ?"
+              : "";
+
+  const dialogMessage =
+    dialog?.kind === "confirm_delivery"
+      ? "L'expédition sera créée et confirmée immédiatement : les livreurs éligibles seront prévenus."
+      : dialog?.kind === "change_mode"
+        ? `« ${dialog.option.label} » : l'expédition en cours est annulée puis relancée avec ce mode. Le montant payé par le client reste inchangé.`
+        : dialog?.kind === "confirm_mission"
+          ? "La recherche d'un livreur démarrera immédiatement."
+          : dialog?.kind === "cancel_mission"
+            ? "L'expédition sera annulée. La commande reste à traiter."
+            : dialog?.kind === "cancel_order"
+              ? "La commande passera à « Annulée ». Le client sera remboursé de ce qu'il a payé (produit + livraison) sur son portefeuille IBX et prévenu par notification."
+              : "";
+
+  const cancelReasonReady = isCancelReasonReady(cancelReasonCode, cancelReasonDetail);
+
   async function runAction(
     mission: DeliveryOrder,
     action: "confirm" | "cancel",
@@ -637,6 +789,50 @@ export default function SellerShipmentsPanel() {
                   écran.
                 </p>
               )}
+
+              {/* État du paiement, lieu à consulter, annulation motivée. */}
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {pricingForSelection.locked ? (
+                  <span className="rounded-full bg-green-100 px-2 py-0.5 text-[10px] font-bold text-green-800">
+                    Payé
+                  </span>
+                ) : pricingForSelection.paid?.status === "cod_pending" ? (
+                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                    À encaisser à la livraison
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-gray-200 px-2 py-0.5 text-[10px] font-bold text-gray-700">
+                    En attente de paiement
+                  </span>
+                )}
+
+                {selectedOrder && mapHrefForOrder(selectedOrder) && (
+                  <a
+                    href={mapHrefForOrder(selectedOrder) as string}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center gap-1 rounded-full border border-gray-200 px-2.5 py-1 text-[10px] font-bold text-gray-700 hover:bg-gray-100"
+                  >
+                    <span className="material-icons text-sm" aria-hidden="true">
+                      place
+                    </span>
+                    Voir le lieu
+                  </a>
+                )}
+
+                {selectedOrder && (
+                  <button
+                    type="button"
+                    onClick={() => openCancelOrder(selectedOrder)}
+                    className="flex items-center gap-1 rounded-full border border-red-200 px-2.5 py-1 text-[10px] font-bold text-red-700 hover:bg-red-50"
+                  >
+                    <span className="material-icons text-sm" aria-hidden="true">
+                      cancel
+                    </span>
+                    Annuler la commande
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -818,7 +1014,7 @@ export default function SellerShipmentsPanel() {
           </label>
           <button
             type="button"
-            onClick={confirmDelivery}
+            onClick={() => setDialog({ kind: "confirm_delivery" })}
             disabled={
               creating ||
               form.orderId.trim().length === 0 ||
@@ -977,7 +1173,7 @@ export default function SellerShipmentsPanel() {
                   <button
                     type="button"
                     disabled={busyId === mission.id}
-                    onClick={() => runAction(mission, "confirm")}
+                    onClick={() => setDialog({ kind: "confirm_mission", mission })}
                     className="text-xs font-bold px-4 py-2 rounded-xl bg-green-500 text-white hover:bg-green-600 disabled:opacity-50"
                   >
                     Confirmer l&apos;expédition
@@ -1023,7 +1219,7 @@ export default function SellerShipmentsPanel() {
                                 key={option.value}
                                 type="button"
                                 disabled={disabled}
-                                onClick={() => void applyModeChange(mission, option)}
+                                onClick={() => setDialog({ kind: "change_mode", mission, option })}
                                 className="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 disabled:opacity-50"
                               >
                                 {option.label} · {priceText}
@@ -1077,11 +1273,7 @@ export default function SellerShipmentsPanel() {
                     <button
                       type="button"
                       disabled={busyId === mission.id}
-                      onClick={() =>
-                        runAction(mission, "cancel", {
-                          reason: cancelReasons[mission.id]?.trim() || null,
-                        })
-                      }
+                      onClick={() => setDialog({ kind: "cancel_mission", mission })}
                       className="text-xs font-bold px-4 py-2 rounded-xl bg-red-50 text-red-600 hover:bg-red-100 disabled:opacity-50"
                     >
                       Annuler
@@ -1098,6 +1290,69 @@ export default function SellerShipmentsPanel() {
             </div>
           );
         })}
+
+      {/*
+        UNE SEULE BOÎTE DE CONFIRMATION pour toutes les actions de cet écran :
+        confirmer la livraison, changer de mode, confirmer/annuler une
+        expédition, annuler la commande (avec motif + remboursement).
+      */}
+      <ConfirmDialog
+        open={dialog !== null}
+        title={dialogTitle}
+        message={dialogMessage}
+        confirmLabel={
+          dialog?.kind === "cancel_order"
+            ? "Annuler et rembourser"
+            : dialog?.kind === "cancel_mission"
+              ? "Annuler l'expédition"
+              : dialog?.kind === "confirm_delivery"
+                ? "Confirmer la livraison"
+                : "Confirmer"
+        }
+        tone={
+          dialog?.kind === "cancel_order" || dialog?.kind === "cancel_mission" ? "danger" : "primary"
+        }
+        busy={cancelOrderBusy}
+        confirmDisabled={dialog?.kind === "cancel_order" ? !cancelReasonReady : false}
+        onClose={() => setDialog(null)}
+        onConfirm={runDialog}
+      >
+        {dialog?.kind === "cancel_order" ? (
+          <div className="space-y-2">
+            <label className="block text-xs font-semibold text-gray-600" htmlFor="cancel-reason">
+              Motif de l&apos;annulation
+            </label>
+            <select
+              id="cancel-reason"
+              value={cancelReasonCode}
+              onChange={(event) => setCancelReasonCode(event.target.value)}
+              className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+            >
+              {ORDER_CANCEL_REASONS.map((reason) => (
+                <option key={reason.code} value={reason.code}>
+                  {reason.label}
+                </option>
+              ))}
+            </select>
+
+            {cancelReasonCode === ORDER_CANCEL_OTHER && (
+              <input
+                value={cancelReasonDetail}
+                onChange={(event) => setCancelReasonDetail(event.target.value)}
+                placeholder="Précisez le motif (communiqué au client)"
+                maxLength={300}
+                className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+              />
+            )}
+
+            <p className="text-[11px] text-gray-500">
+              Le client recevra ce motif et le remboursement sur son portefeuille IBX.
+            </p>
+          </div>
+        ) : null}
+      </ConfirmDialog>
+
+      {toasts}
     </div>
   );
 }
