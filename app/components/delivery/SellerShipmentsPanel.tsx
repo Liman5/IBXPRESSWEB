@@ -1145,6 +1145,11 @@ export default function SellerShipmentsPanel() {
                       {DELIVERY_STATUS_LABELS[mission.status as DeliveryStatus] ?? mission.status}
                     </span>
                   </p>
+                  {/* Le NOM du client est indispensable avant d'engager une livraison. */}
+                  <p className="text-xs font-semibold text-gray-700 mt-1">
+                    Client : {mission.dropoff.contactName ?? "nom non renseigné"}
+                    {mission.dropoff.contactPhone ? ` · ${mission.dropoff.contactPhone}` : ""}
+                  </p>
                   <p className="text-xs text-gray-500 mt-1">
                     {DELIVERY_MODE_LABELS[mission.mode as DeliveryMode] ?? mission.mode} · vers{" "}
                     {mission.dropoff.address}
