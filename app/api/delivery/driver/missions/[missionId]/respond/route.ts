@@ -1,7 +1,12 @@
 /**
  * IBXpress – Livraison : réponse d'un livreur à une mission (§12, §33).
  *
- * POST { action: "accept" | "decline", reason? }
+ * POST { action: "accept" | "decline", reason?, lat?, lng?, accuracy? }
+ *
+ * LOCALISATION OBLIGATOIRE (décision produit) : accepter une mission exige une
+ * position réelle. Le client transmet donc la position obtenue de l'appareil ;
+ * sans elle, l'acceptation est REFUSÉE avec un message explicite. C'est ce qui
+ * garantit qu'une course ne démarre jamais sans suivi.
  *
  * L'acceptation est atomique et revérifiée en base (RPC SQL avec verrou de
  * ligne) : deux livreurs ne peuvent jamais obtenir la même mission, et un
@@ -17,6 +22,8 @@ import {
   listDriverMissions,
 } from "../../../../../../lib/delivery/driverMissionService";
 import { issuePickupCode } from "../../../../../../lib/delivery/pickupService";
+import { recordDriverLocation } from "../../../../../../lib/delivery/locationService";
+import { validateLocationPoint } from "../../../../../../lib/delivery/locationPolicy";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +35,7 @@ const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0
 
 export async function POST(request: Request, context: RouteContext): Promise<Response> {
   try {
-    const { driverId } = await requireDriver(request);
+    const { driverId, user } = await requireDriver(request);
     const { missionId } = await context.params;
 
     if (!UUID_RE.test(missionId)) {
@@ -46,12 +53,52 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       return jsonError(400, "Action inconnue : utilisez « accept » ou « decline ».");
     }
 
+    /*
+     * LOCALISATION OBLIGATOIRE : aucun point valide, aucune acceptation.
+     * Le message dit exactement quoi faire, plutôt que d'échouer plus tard.
+     */
+    let point: unknown = null;
+    if (action === "accept") {
+      const validation = validateLocationPoint({
+        lat: payload.lat,
+        lng: payload.lng,
+        accuracy: payload.accuracy,
+      });
+
+      if (!validation.ok) {
+        return jsonError(
+          409,
+          "Activez votre localisation avant d'accepter la mission : la course ne peut pas être suivie sans position.",
+          { reason: "location_required", detail: validation.error },
+        );
+      }
+      point = validation.point;
+    }
+
     const supabase = createServiceClient();
 
     const mission =
       action === "accept"
         ? await acceptDriverMission(supabase, { missionId, driverId })
         : await declineDriverMission(supabase, { missionId, driverId, reason });
+
+    // Le point de départ est enregistré dès l'acceptation (le suivi existe avant
+    // même le premier déplacement). Un échec n'annule pas l'acceptation.
+    if (action === "accept" && point !== null) {
+      try {
+        await recordDriverLocation(supabase, {
+          missionId,
+          driverId,
+          actorId: user.id,
+          point,
+        });
+      } catch (locationError) {
+        console.warn(
+          "[delivery-api] position d'acceptation non enregistrée :",
+          locationError instanceof Error ? locationError.message : locationError,
+        );
+      }
+    }
 
     // §13 : dès qu'un livreur a accepté, le vendeur doit pouvoir dicter le code
     // de collecte. L'échec de génération n'annule pas l'acceptation.
@@ -75,6 +122,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       mission,
       active: refreshed.active,
       available: refreshed.available,
+      history: refreshed.history,
       actedAs: "driver",
       codeWarning,
     });

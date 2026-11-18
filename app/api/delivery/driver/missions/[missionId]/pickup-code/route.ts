@@ -16,6 +16,7 @@ import { DELIVERY_STATUS, type DeliveryStatus } from "../../../../../../lib/deli
 import { listDriverMissions } from "../../../../../../lib/delivery/driverMissionService";
 import { listProofs, verifyPickupCode } from "../../../../../../lib/delivery/pickupService";
 import { loadMission, loadMissionEvents } from "../../../../../../lib/delivery/missionService";
+import { materializeNotifications } from "../../../../../../lib/delivery/notificationService";
 
 export const dynamic = "force-dynamic";
 
@@ -64,6 +65,21 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       driverUserId: user.id,
       code,
     });
+
+    /*
+     * NOTIFICATIONS DE COLLECTE : sans cet appel, le vendeur et le client
+     * n'apprenaient jamais que le colis était parti (l'événement
+     * `PACKAGE_PICKED_UP` était écrit mais jamais transformé en notification).
+     * La matérialisation est idempotente : rejouer ne duplique rien.
+     */
+    try {
+      await materializeNotifications(supabase, { deliveryId: mission.id, dispatch: true });
+    } catch (notificationError) {
+      console.error(
+        "[delivery-api] notifications de collecte :",
+        notificationError instanceof Error ? notificationError.message : notificationError,
+      );
+    }
 
     const [events, proofs, refreshed] = await Promise.all([
       loadMissionEvents(supabase, updated.id),

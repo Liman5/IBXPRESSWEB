@@ -53,6 +53,18 @@ export const DRIVER_ACTIVE_STATUSES: readonly DeliveryStatus[] = [
   DELIVERY_STATUS.DELIVERY_VERIFICATION,
 ];
 
+/**
+ * Statuts d'une mission TERMINÉE pour le livreur : elles ne sont plus « en
+ * cours », mais elles restent dans son historique (travail et rémunération
+ * conservés, décision produit).
+ */
+export const DRIVER_CLOSED_STATUSES: readonly DeliveryStatus[] = [
+  DELIVERY_STATUS.DELIVERED,
+  DELIVERY_STATUS.CANCELLED,
+  DELIVERY_STATUS.RETURNED_TO_SELLER,
+  DELIVERY_STATUS.FAILED,
+];
+
 export interface DriverMissionView {
   mission: DeliveryOrder;
   events: DeliveryEvent[];
@@ -83,6 +95,12 @@ export interface DriverMissionsResult {
   locationBlockReason: string | null;
   active: DriverMissionView[];
   available: DriverMissionView[];
+  /**
+   * HISTORIQUE : missions TERMINÉES de ce livreur (livrées, annulées, échouées).
+   * Une mission terminée ne disparaît pas : le livreur garde la trace de son
+   * travail et de sa rémunération.
+   */
+  history: DriverMissionView[];
   /** Nombre de missions ouvertes écartées par le contrôle d'éligibilité. */
   rejectedCount: number;
   /**
@@ -350,6 +368,22 @@ export async function listDriverMissions(
 
   const openMissions = ((openRes.data ?? []) as DbRow[]).map((row) => mapDeliveryOrderRow(row));
 
+  /*
+   * HISTORIQUE : les missions terminées restent accessibles (30 dernières).
+   * Sans cela, une mission livrée disparaissait de l'espace du livreur.
+   */
+  const historyRes = await supabase
+    .from("delivery_orders")
+    .select("*")
+    .eq("driver_id", driverId)
+    .in("status", DRIVER_CLOSED_STATUSES as unknown as string[])
+    .order("created_at", { ascending: false })
+    .limit(30);
+
+  const historyMissions = historyRes.error
+    ? []
+    : ((historyRes.data ?? []) as DbRow[]).map((row) => mapDeliveryOrderRow(row));
+
   const zoneCodes = await loadZoneCodes(
     supabase,
     openMissions.map((mission) => mission.zoneId ?? ""),
@@ -367,7 +401,11 @@ export async function listDriverMissions(
    * n'est jamais transmise. Le nombre d'articles vient de `order_items`
    * (données déjà en base : aucune nouvelle table, aucune migration).
    */
-  const itemCounts = await loadOrderItemCounts(supabase, [...activeMissions, ...openMissions]);
+  const itemCounts = await loadOrderItemCounts(supabase, [
+    ...activeMissions,
+    ...openMissions,
+    ...historyMissions,
+  ]);
 
   // §6/§20.5 – missions encore bloquées pour CE livreur (refus ou libération
   // de moins de 24 h). Elles restent visibles ci-dessous.
@@ -445,6 +483,20 @@ export async function listDriverMissions(
       retakeBlockedUntil: null,
     })),
     available,
+    /*
+     * HISTORIQUE : missions terminées, dans l'ordre du plus récent au plus ancien.
+     * Masquage « accepté » (le livreur a bien exécuté ces courses) ; les fins de
+     * course ne portent plus d'événements détaillés pour garder la réponse légère.
+     */
+    history: historyMissions.map((mission) => ({
+      mission: maskMissionForDriver(mission, { accepted: true }),
+      events: [],
+      risk: assessMissionRisk(mission, level),
+      payoutAmount: mission.pricing.driverAmount,
+      parcelSummary: buildMissionParcelSummary(mission, itemCounts),
+      proximityRank: null,
+      retakeBlockedUntil: null,
+    })),
     rejectedCount,
     rejectedReasons,
     requiredVerificationLevel: level?.requiredVerificationLevel ?? null,

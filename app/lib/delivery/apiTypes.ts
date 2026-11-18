@@ -189,6 +189,8 @@ export interface DriverMissionsResponse {
   isAvailable: boolean;
   level: number;
   activeDeliveries: number;
+  /** Missions terminées du livreur : elles ne disparaissent pas. */
+  history?: DriverMissionView[];
   /** §16 : localisation indisponible → aucune nouvelle mission proposée. */
   locationBlocked: boolean;
   locationBlockReason: string | null;

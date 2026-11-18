@@ -16,6 +16,7 @@ import { useEffect, useState } from "react";
 
 import { deliveryApiFetch, deliveryApiUpload } from "../../lib/delivery/clientApi";
 import { DELIVERY_STATUS, type DeliveryStatus } from "../../lib/delivery/constants";
+import CelebrationDialog from "../ui/CelebrationDialog";
 import type {
   DriverMissionView,
   MissionProofsResponse,
@@ -123,6 +124,11 @@ export default function DriverDeliveryControls({ view, onChanged }: Props) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [celebration, setCelebration] = useState<{
+    title: string;
+    message: string;
+    detail: string;
+  } | null>(null);
 
   /**
    * Paiement à la livraison (spec §21) : le livreur déclare ce qu'il encaisse
@@ -226,7 +232,17 @@ export default function DriverDeliveryControls({ view, onChanged }: Props) {
         return;
       }
       setCode("");
-      setMessage("Livraison confirmée par le code du client.");
+      setMessage("");
+      /*
+       * FIN DE MISSION : confirmation VISIBLE (popup + confettis). Le message
+       * dit aussi ce qui est acquis (rémunération déposée) et ce qui suit.
+       */
+      setCelebration({
+        title: "Mission effectuée avec succès 🎉",
+        message:
+          "Le colis a été remis au client. Votre rémunération est déposée dans votre portefeuille.",
+        detail: "Le client et le vendeur ont été prévenus. Vous pouvez accepter d'autres missions.",
+      });
       onChanged();
     } finally {
       setBusy(false);
@@ -377,6 +393,15 @@ export default function DriverDeliveryControls({ view, onChanged }: Props) {
       )}
 
       {showProofForm && <DeliveryProofForm missionId={mission.id} onChanged={onChanged} />}
+
+      {/* POPUP DE RÉUSSITE : mission terminée (avec confettis). */}
+      <CelebrationDialog
+        open={celebration !== null}
+        title={celebration?.title ?? ""}
+        message={celebration?.message ?? ""}
+        detail={celebration?.detail ?? ""}
+        onClose={() => setCelebration(null)}
+      />
     </div>
   );
 }

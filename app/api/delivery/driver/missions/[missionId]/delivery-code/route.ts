@@ -13,7 +13,7 @@ import { verifyDeliveryCode } from "../../../../../../lib/delivery/deliveryServi
 import { assertCodSettledBeforeDelivery } from "../../../../../../lib/orders/codService";
 import { listDriverMissions } from "../../../../../../lib/delivery/driverMissionService";
 import { loadMission } from "../../../../../../lib/delivery/missionService";
-import { syncDriverEarning } from "../../../../../../lib/delivery/payoutService";
+import { syncDriverEarning, releaseEarning } from "../../../../../../lib/delivery/payoutService";
 import { materializeNotifications } from "../../../../../../lib/delivery/notificationService";
 
 export const dynamic = "force-dynamic";
@@ -63,15 +63,24 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       code,
     });
 
-    // §21 : la livraison rend la rémunération ÉLIGIBLE (jamais disponible
-    // immédiatement). L'échec d'initialisation n'annule pas la livraison.
+    // §21 : la livraison rend la rémunération ÉLIGIBLE. Le dépôt dans le
+    // portefeuille du livreur est IMMÉDIAT (holdHours = 0) : la course est
+    // terminée, le livreur doit voir son argent. L'échec n'annule pas la livraison.
     let earningWarning: string | null = null;
     try {
       await syncDriverEarning(supabase, mission.id);
+
+      /* Crédit (portefeuille livreur) puis mise à disposition immédiate. */
+      await releaseEarning(supabase, {
+        deliveryId: mission.id,
+        actorId: user.id,
+        force: false,
+        note: null,
+      });
     } catch (error) {
       earningWarning =
-        error instanceof Error ? error.message : "La rémunération n'a pas pu être initialisée.";
-      console.error("[delivery-api] payout sync:", earningWarning);
+        error instanceof Error ? error.message : "La rémunération n'a pas pu être déposée.";
+      console.error("[delivery-api] payout sync/release:", earningWarning);
     }
 
     // §35 : la livraison déclenche les notifications (in-app immédiatement ;

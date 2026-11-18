@@ -21,6 +21,7 @@ import {
 } from "../../lib/delivery/clientApi";
 import { CODE_FAILURE_MESSAGES, PROOF_KIND_LABELS, type CodeFailureReason } from "../../lib/delivery/codePolicy";
 import { DELIVERY_CONFIG } from "../../lib/delivery/config";
+import CelebrationDialog from "../ui/CelebrationDialog";
 import { DELIVERY_STATUS, type DeliveryStatus } from "../../lib/delivery/constants";
 import type {
   DriverMissionView,
@@ -80,6 +81,11 @@ export default function DriverPickupControls({ view, onChanged }: Props) {
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [busy, setBusy] = useState(false);
+  const [celebration, setCelebration] = useState<{
+    title: string;
+    message: string;
+    detail: string;
+  } | null>(null);
   const [proofs, setProofs] = useState<ProofViewPayload[]>([]);
   const [textKind, setTextKind] = useState<string>("weight");
   const [textValue, setTextValue] = useState("");
@@ -186,7 +192,12 @@ export default function DriverPickupControls({ view, onChanged }: Props) {
     }
 
     setCode("");
-    setInfo("Code validé : colis récupéré.");
+    setCelebration({
+      title: "Colis récupéré chez le vendeur 🎉",
+      message: "Vous pouvez partir vers le client. Le vendeur et le client ont été prévenus.",
+      detail: "Le suivi de position continue pendant toute la course.",
+    });
+    setInfo("");
     await onChanged();
   }
 
@@ -323,6 +334,15 @@ export default function DriverPickupControls({ view, onChanged }: Props) {
           </div>
         </>
       )}
+
+      {/* POPUP DE RÉUSSITE : le colis est récupéré (avec confettis). */}
+      <CelebrationDialog
+        open={celebration !== null}
+        title={celebration?.title ?? ""}
+        message={celebration?.message ?? ""}
+        detail={celebration?.detail ?? ""}
+        onClose={() => setCelebration(null)}
+      />
     </div>
   );
 }

@@ -141,8 +141,14 @@ export const DELIVERY_CONFIG = {
     /** La rémunération n'est éligible qu'après livraison effective. */
     eligibleOnStatus: "delivered" as const,
     releaseBeforeDeliveryAllowed: false,
-    /** Délai de sécurité (litiges) avant disponibilité réelle. */
-    holdHours: 24,
+    /**
+     * DÉCISION PRODUIT : le gain du livreur est déposé **immédiatement** dans son
+     * portefeuille à la livraison (0 h d'attente). C'était 24 h auparavant, ce qui
+     * laissait le livreur sans argent alors que la course était terminée.
+     * Le délai reste configurable : une valeur > 0 rétablit l'ancien comportement,
+     * et le cron de maintenance continue de libérer les gains restés en attente.
+     */
+    holdHours: 0,
   },
 
   /** Livraison sur devis (§3, modèle 5). */

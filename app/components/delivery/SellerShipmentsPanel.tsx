@@ -42,6 +42,7 @@ import type {
   SellerShippableOrdersResponse,
 } from "../../lib/delivery/apiTypes";
 import type { DeliveryOrder, SellerOrderPricing, ShippableOrder } from "../../lib/delivery/types";
+import type { SellerDeliveryHistoryItem } from "../../lib/delivery/sellerHistoryService";
 
 const STATUS_STYLES: Record<string, string> = {
   created: "bg-gray-100 text-gray-700",
@@ -104,6 +105,13 @@ type PanelDialog =
 
 export default function SellerShipmentsPanel() {
   const [missions, setMissions] = useState<MissionsListResponse["missions"]>([]);
+
+  /**
+   * HISTORIQUE des expéditions terminées (livrées, annulées, retournées) : une
+   * livraison terminée ne disparaît pas de l'espace vendeur.
+   */
+  const [history, setHistory] = useState<SellerDeliveryHistoryItem[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
   /** Commandes du vendeur encore expédiables (§6), proposées au choix. */
   const [orders, setOrders] = useState<ShippableOrder[]>([]);
   const [loading, setLoading] = useState(true);
@@ -149,9 +157,11 @@ export default function SellerShipmentsPanel() {
   const load = useCallback(async (): Promise<ShippableOrder[]> => {
     setError("");
 
-    const [missionsResult, ordersResult] = await Promise.all([
+    const [missionsResult, ordersResult, historyResult] = await Promise.all([
       deliveryApiFetch<MissionsListResponse>("/api/delivery/missions?scope=seller"),
       deliveryApiFetch<SellerShippableOrdersResponse>("/api/delivery/seller/orders"),
+      /* Historique : les livraisons terminées ne disparaissent plus de l'écran. */
+      deliveryApiFetch<{ history: SellerDeliveryHistoryItem[] }>("/api/delivery/seller/history"),
     ]);
 
     if (!missionsResult.ok) {
@@ -162,6 +172,8 @@ export default function SellerShipmentsPanel() {
     } else {
       setMissions(missionsResult.data.missions);
     }
+
+    setHistory(historyResult.ok ? historyResult.data.history : []);
 
     /**
      * Les commandes à expédier ne sont pas bloquantes : si ce périmètre est
@@ -1112,6 +1124,58 @@ export default function SellerShipmentsPanel() {
       </div>
 
       {loading && <p className="text-sm text-gray-500">Chargement de vos expéditions…</p>}
+
+      {/* HISTORIQUE : les livraisons terminées restent consultables. */}
+      {!loading && history.length > 0 && (
+        <div className="mb-4">
+          <button
+            type="button"
+            onClick={() => setHistoryOpen((current) => !current)}
+            className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl bg-gray-50 border border-gray-200 text-sm font-bold text-gray-800 hover:bg-gray-100"
+          >
+            <span>Historique des livraisons ({history.length})</span>
+            <span className="material-icons text-base text-gray-500" aria-hidden="true">
+              {historyOpen ? "expand_less" : "expand_more"}
+            </span>
+          </button>
+
+          {historyOpen && (
+            <div className="mt-2 flex flex-col gap-2">
+              {history.map((item) => (
+                <div
+                  key={item.missionId}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-gray-100 px-4 py-2.5"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-gray-800">
+                      Commande #{item.orderId.slice(0, 8)}
+                      <span
+                        className={`ml-2 text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          STATUS_STYLES[item.status] ?? "bg-gray-100 text-gray-600"
+                        }`}
+                      >
+                        {DELIVERY_STATUS_LABELS[item.status as DeliveryStatus] ?? item.status}
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-gray-500 mt-0.5">
+                      {item.modeLabel} · {item.dropoffCity ?? "—"}
+                      {item.customerName ? ` · ${item.customerName}` : ""}
+                      {item.deliveredAt
+                        ? ` · livrée le ${new Date(item.deliveredAt).toLocaleDateString("fr-FR")}`
+                        : item.createdAt
+                          ? ` · créée le ${new Date(item.createdAt).toLocaleDateString("fr-FR")}`
+                          : ""}
+                    </p>
+                  </div>
+                  <p className="text-xs font-bold text-gray-700 shrink-0">
+                    livraison {formatAmount(item.deliveryFee, item.currency)}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {!loading && missions.length === 0 && (
         <p className="text-sm text-gray-500">Aucune expédition enregistrée pour l&apos;instant.</p>

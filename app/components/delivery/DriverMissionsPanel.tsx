@@ -66,6 +66,17 @@ const RISK_STYLES: Record<string, string> = {
   high: "bg-red-100 text-red-700",
 };
 
+/**
+ * Badges de statut pour l'historique (missions terminées).
+ * Couleurs distinctes : un livreur voit d'un coup d'œil ce qui a réussi.
+ */
+const STATUS_STYLES: Record<string, string> = {
+  delivered: "bg-green-100 text-green-700",
+  cancelled: "bg-gray-200 text-gray-700",
+  returned_to_seller: "bg-amber-100 text-amber-800",
+  failed: "bg-red-100 text-red-700",
+};
+
 function formatAmount(amount: number | null, currency: string): string {
   if (amount === null) return "non défini";
   return `${amount.toLocaleString("fr-FR")} ${currency}`;
@@ -91,6 +102,9 @@ export default function DriverMissionsPanel() {
 
   /* Aperçu de trajet (missions du pool) : une seule ouverte à la fois. */
   const [previewId, setPreviewId] = useState<string | null>(null);
+
+  /* Historique (missions terminées) replié par défaut. */
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const load = useCallback(async () => {
     setError("");
@@ -199,10 +213,51 @@ export default function DriverMissionsPanel() {
     await load();
   }
 
+  /**
+   * Position actuelle du livreur (navigateur). `null` = refusée ou indisponible :
+   * l'acceptation est alors bloquée avec un message explicite.
+   */
+  async function readCurrentPosition(): Promise<{
+    lat: number;
+    lng: number;
+    accuracy: number | null;
+  } | null> {
+    if (typeof navigator === "undefined" || !navigator.geolocation) return null;
+    return new Promise((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        (position) =>
+          resolve({
+            lat: position.coords.latitude,
+            lng: position.coords.longitude,
+            accuracy: position.coords.accuracy ?? null,
+          }),
+        () => resolve(null),
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+      );
+    });
+  }
+
   async function respond(missionId: string, action: "accept" | "decline") {
     setBusyId(missionId);
     setError("");
     setInfo("");
+
+    /*
+     * LOCALISATION OBLIGATOIRE AVANT D'ACCEPTER (décision produit).
+     * Le serveur refuse une acceptation sans position ; on demande donc la
+     * position ICI, avec un message qui dit quoi faire — pas une erreur obscure.
+     */
+    let position: { lat: number; lng: number; accuracy: number | null } | null = null;
+    if (action === "accept") {
+      position = await readCurrentPosition();
+      if (!position) {
+        setBusyId(null);
+        setError(
+          "Activez votre localisation avant d'accepter la mission : sans position, la course ne peut pas être suivie. Autorisez la localisation dans votre navigateur, puis réessayez.",
+        );
+        return;
+      }
+    }
 
     const result = await deliveryApiFetch<DriverMissionRespondResponse>(
       `/api/delivery/driver/missions/${missionId}/respond`,
@@ -211,6 +266,9 @@ export default function DriverMissionsPanel() {
         body: JSON.stringify({
           action,
           reason: action === "decline" ? reasons[missionId]?.trim() || null : null,
+          ...(position
+            ? { lat: position.lat, lng: position.lng, accuracy: position.accuracy ?? undefined }
+            : {}),
         }),
       },
     );
@@ -669,6 +727,62 @@ export default function DriverMissionsPanel() {
           await respond(missionId, "decline");
         }}
       />
+
+      {/*
+        HISTORIQUE DU LIVREUR : une mission terminée ne disparaît pas.
+        Le livreur garde la trace de son travail et de sa rémunération.
+      */}
+      {!loading && data && (data.history?.length ?? 0) > 0 && (
+        <div className="mt-6">
+          <button
+            type="button"
+            onClick={() => setHistoryOpen((current) => !current)}
+            className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl bg-gray-50 border border-gray-200 text-sm font-bold text-gray-800 hover:bg-gray-100"
+          >
+            <span>Historique de mes missions ({data.history?.length ?? 0})</span>
+            <span className="material-icons text-base text-gray-500" aria-hidden="true">
+              {historyOpen ? "expand_less" : "expand_more"}
+            </span>
+          </button>
+
+          {historyOpen && (
+            <div className="mt-2 flex flex-col gap-2">
+              {(data.history ?? []).map((view: DriverMissionView) => {
+                const { mission, payoutAmount } = view;
+                return (
+                  <div
+                    key={mission.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-gray-100 px-4 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-gray-800">
+                        Commande #{mission.orderId.slice(0, 8)}
+                        <span
+                          className={`ml-2 text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            STATUS_STYLES[mission.status] ?? "bg-gray-100 text-gray-600"
+                          }`}
+                        >
+                          {DELIVERY_STATUS_LABELS[mission.status as DeliveryStatus] ?? mission.status}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-gray-500 mt-0.5">
+                        {DELIVERY_MODE_LABELS[mission.mode as DeliveryMode] ?? mission.mode} ·{" "}
+                        {mission.dropoff.city ?? mission.dropoff.address}
+                        {mission.deliveredAt
+                          ? ` · terminée le ${new Date(mission.deliveredAt).toLocaleDateString("fr-FR")}`
+                          : ""}
+                      </p>
+                    </div>
+                    <p className="text-xs font-bold text-gray-700 shrink-0">
+                      {formatAmount(payoutAmount, mission.pricing.currency)}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
     </div>
   );

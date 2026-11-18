@@ -283,10 +283,20 @@ export function buildNotificationJobs(input: BuildJobsInput): NotificationJob[] 
         job(
           "seller",
           NOTIFICATION_TYPES.DELIVERED,
-          "Colis livré",
-          "La livraison de cette expédition est confirmée.",
+          "Colis livré — mission terminée",
+          "La livraison de cette expédition est confirmée. Elle est conservée dans votre historique.",
           channels,
-          "normal",
+          "high",
+          eventType,
+        ),
+        /* Le livreur doit savoir que sa course est terminée et payée. */
+        job(
+          "driver",
+          NOTIFICATION_TYPES.DELIVERED,
+          "Mission effectuée avec succès",
+          "Colis livré au client. Votre rémunération est déposée dans votre portefeuille : vous pouvez accepter d'autres missions.",
+          channels,
+          "high",
           eventType,
         ),
       ];

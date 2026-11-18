@@ -59,6 +59,8 @@ export async function GET(request: Request): Promise<Response> {
       locationReminders,
       active: result.active,
       available: result.available,
+      // Les missions terminées ne disparaissent pas (historique du livreur).
+      history: result.history,
       rejectedCount: result.rejectedCount,
       rejectedReasons: result.rejectedReasons,
     });

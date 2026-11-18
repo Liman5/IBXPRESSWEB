@@ -20,6 +20,7 @@ import BuyerDeliveryCodePanel from "../components/delivery/BuyerDeliveryCodePane
 import MissionIssuePanel from "../components/delivery/MissionIssuePanel";
 import MissionMapPanel from "../components/delivery/MissionMapPanel";
 import DriverRatingCard from "../components/delivery/DriverRatingCard";
+import SellerRatingCard from "../components/delivery/SellerRatingCard";
 import { deliveryApiFetch, formatApiDetails } from "../lib/delivery/clientApi";
 import {
   DELIVERY_MODE_LABELS,
@@ -190,8 +191,10 @@ export default function DeliveriesPage() {
                     <BuyerDeliveryCodePanel missionId={mission.id} status={mission.status} />
                     {/* Notation du livreur : seulement après livraison, une fois. */}
                     {mission.status === "delivered" && (
-                      <div className="my-4">
+                      <div className="my-4 flex flex-col gap-3">
                         <DriverRatingCard missionId={mission.id} />
+                        {/* Et le VENDEUR : la livraison est le moment de le noter. */}
+                        <SellerRatingCard sellerId={mission.sellerId} />
                       </div>
                     )}
                     <MissionIssuePanel missionId={mission.id} />
