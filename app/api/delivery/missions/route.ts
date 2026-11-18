@@ -32,6 +32,65 @@ export const dynamic = "force-dynamic";
 
 type ServiceClient = ReturnType<typeof createServiceClient>;
 
+/**
+ * COMMANDE DÉJÀ PAYÉE = PRIX DE LIVRAISON ACQUIS.
+ *
+ * Une mission créée AVANT la correction du calcul peut porter
+ * `requiresQuote = true` alors que le client a réglé la livraison
+ * (`order_deliveries.amount`). L'écran affichait alors « frais à définir dans le
+ * chat » et bloquait la confirmation sur une commande DÉJÀ PAYÉE.
+ *
+ * On aligne donc l'affichage sur l'argent réellement encaissé : le montant payé
+ * devient le montant de la mission, et plus aucun devis n'est demandé.
+ * Aucune somme n'est déplacée ici : c'est un simple alignement de lecture.
+ */
+async function alignPaidMissionPricing(
+  supabase: ServiceClient,
+  missions: DeliveryOrder[],
+): Promise<void> {
+  const orderIds = [...new Set(missions.map((mission) => mission.orderId).filter(Boolean))];
+  if (orderIds.length === 0) return;
+
+  const { data: orderRows, error: ordersError } = await supabase
+    .from("orders")
+    .select("id, payment_status")
+    .in("id", orderIds);
+  if (ordersError) return;
+
+  const paidOrderIds = new Set(
+    ((orderRows ?? []) as Array<Record<string, unknown>>)
+      .filter((row) => String(row.payment_status ?? "") === "paid")
+      .map((row) => String(row.id)),
+  );
+  if (paidOrderIds.size === 0) return;
+
+  const { data: deliveryRows, error: deliveryError } = await supabase
+    .from("order_deliveries")
+    .select("order_id, amount, currency")
+    .in("order_id", [...paidOrderIds]);
+  if (deliveryError) return;
+
+  const paidDelivery = new Map<string, { amount: number; currency: string | null }>();
+  for (const row of (deliveryRows ?? []) as Array<Record<string, unknown>>) {
+    const amount = row.amount === null || row.amount === undefined ? null : Number(row.amount);
+    if (amount === null || !Number.isFinite(amount) || amount <= 0) continue;
+    paidDelivery.set(String(row.order_id), {
+      amount: Math.round(amount * 100) / 100,
+      currency: row.currency === null || row.currency === undefined ? null : String(row.currency),
+    });
+  }
+
+  for (const mission of missions) {
+    if (!paidOrderIds.has(mission.orderId)) continue;
+    const paid = paidDelivery.get(mission.orderId);
+    if (!paid) continue;
+
+    mission.pricing.requiresQuote = false;
+    mission.pricing.deliveryFee = paid.amount;
+    if (paid.currency) mission.pricing.currency = paid.currency;
+  }
+}
+
 /** Contexte de l'appelant : qui il est, et de quel côté il agit. */
 async function resolveActor(
   supabase: ServiceClient,
@@ -92,6 +151,9 @@ export async function GET(request: Request): Promise<Response> {
 
     const missions: DeliveryOrder[] = rows.map((row) => mapDeliveryOrderRow(row));
     const ids = missions.map((mission) => mission.id);
+
+    /* Commande déjà payée : le prix de livraison encaissé est la seule vérité. */
+    await alignPaidMissionPricing(supabase, missions);
 
     const eventsByMission = new Map<string, DeliveryEvent[]>();
     if (ids.length > 0) {
