@@ -19,7 +19,7 @@ import MissionIssuePanel from "./MissionIssuePanel";
 import SellerPickupCodePanel from "./SellerPickupCodePanel";
 import { deliveryApiFetch, formatApiDetails } from "../../lib/delivery/clientApi";
 import ConfirmDialog from "../ui/ConfirmDialog";
-import { useToast } from "../ui/Toast";
+import ResultDialog from "../ui/ResultDialog";
 import { ORDER_CANCEL_OTHER, ORDER_CANCEL_REASONS, isCancelReasonReady } from "../../lib/orders/cancelReasons";
 import {
   DELIVERY_MODE_LABELS,
@@ -131,11 +131,20 @@ export default function SellerShipmentsPanel() {
   const [changeModeLoading, setChangeModeLoading] = useState(false);
 
   /* Toute action (confirmer / annuler / changer) passe par une confirmation. */
-  const { notify, toasts } = useToast();
   const [dialog, setDialog] = useState<PanelDialog>(null);
   const [cancelReasonCode, setCancelReasonCode] = useState(ORDER_CANCEL_REASONS[0].code);
   const [cancelReasonDetail, setCancelReasonDetail] = useState("");
   const [cancelOrderBusy, setCancelOrderBusy] = useState(false);
+
+  /**
+   * RÉSULTAT d'une action : toujours en POPUP (jamais un bandeau en haut).
+   * `title` + `message` décrivent ce qui vient réellement de se passer.
+   */
+  const [result, setResult] = useState<{
+    tone: "success" | "error" | "info";
+    title: string;
+    message: string;
+  } | null>(null);
 
   const load = useCallback(async (): Promise<ShippableOrder[]> => {
     setError("");
@@ -336,18 +345,23 @@ export default function SellerShipmentsPanel() {
      */
     if (!chosenExecution) {
       setCreating(false);
-      setError(
-        `« ${executionChoice?.label ?? "Cette option"} » est indisponible pour le moment : choisissez le réseau IBXpress, votre équipe, ou livrez vous-même.`,
-      );
+      setResult({
+        tone: "error",
+        title: "Livraison impossible",
+        message: `« ${executionChoice?.label ?? "Cette option"} » est indisponible pour le moment : choisissez le réseau IBXpress, votre équipe, ou livrez vous-même.`,
+      });
       return;
     }
 
     /* Pas de prix certain = rien à confirmer : la définition se fait au chat. */
     if (!priceSummary?.deliveryDefined) {
       setCreating(false);
-      setError(
-        "Frais de livraison à définir dans la facture du chat avant de confirmer la livraison.",
-      );
+      setResult({
+        tone: "error",
+        title: "Prix de livraison manquant",
+        message:
+          "Frais de livraison à définir dans la facture du chat avant de confirmer la livraison.",
+      });
       return;
     }
 
@@ -378,7 +392,11 @@ export default function SellerShipmentsPanel() {
 
     if (!created.ok) {
       setCreating(false);
-      setError(`${created.error} ${formatApiDetails(created.details)}`.trim());
+      setResult({
+        tone: "error",
+        title: "Livraison non créée",
+        message: `${created.error} ${formatApiDetails(created.details)}`.trim(),
+      });
       return;
     }
 
@@ -391,15 +409,23 @@ export default function SellerShipmentsPanel() {
     setCreating(false);
 
     if (!confirmed.ok) {
-      setError(
-        `${confirmed.error} ${formatApiDetails(confirmed.details)}`.trim() +
-          " L'expédition est créée : confirmez-la depuis la liste ci-dessous.",
-      );
+      setResult({
+        tone: "error",
+        title: "Expédition créée, non confirmée",
+        message:
+          `${confirmed.error} ${formatApiDetails(confirmed.details)}`.trim() +
+          " La commande est enregistrée : remettez l'expédition dans la pool depuis la liste.",
+      });
       await load();
       return;
     }
 
-    setInfo("Livraison confirmée. Les livreurs éligibles sont prévenus.");
+    setResult({
+      tone: "success",
+      title: "Livraison confirmée",
+      message:
+        "L'expédition est dans la pool : les livreurs éligibles sont prévenus. La commande n'est pas modifiée et aucun remboursement n'est déclenché.",
+    });
     setForm({ ...EMPTY_FORM });
     setOrderPricing(null);
     await load();
@@ -439,7 +465,11 @@ export default function SellerShipmentsPanel() {
 
       if (!cancelled.ok) {
         setBusyId(null);
-        setError(`${cancelled.error} ${formatApiDetails(cancelled.details)}`.trim());
+        setResult({
+          tone: "error",
+          title: "Changement impossible",
+          message: `${cancelled.error} ${formatApiDetails(cancelled.details)}`.trim(),
+        });
         return;
       }
     }
@@ -467,7 +497,13 @@ export default function SellerShipmentsPanel() {
 
     if (!recreated.ok) {
       setBusyId(null);
-      setError(`${recreated.error} ${formatApiDetails(recreated.details)}`.trim());
+      setResult({
+        tone: "error",
+        title: "Changement incomplet",
+        message:
+          `${recreated.error} ${formatApiDetails(recreated.details)}`.trim() +
+          " L'ancienne expédition est retirée de la pool : relancez la livraison depuis la liste.",
+      });
       await load();
       return;
     }
@@ -482,15 +518,22 @@ export default function SellerShipmentsPanel() {
     setChangeModePricing(null);
 
     if (!confirmed.ok) {
-      setError(
-        `${confirmed.error} ${formatApiDetails(confirmed.details)}`.trim() +
-          " La nouvelle expédition est créée : confirmez-la depuis la liste.",
-      );
+      setResult({
+        tone: "error",
+        title: "Mode changé, expédition non confirmée",
+        message:
+          `${confirmed.error} ${formatApiDetails(confirmed.details)}`.trim() +
+          " Remettez l'expédition dans la pool depuis la liste.",
+      });
       await load();
       return;
     }
 
-    setInfo(`Mode changé : ${option.label}. La livraison est confirmée.`);
+    setResult({
+      tone: "success",
+      title: "Mode de livraison changé",
+      message: `« ${option.label} » : la nouvelle expédition est dans la pool. La commande et le paiement du client n'ont pas changé — aucun remboursement.`,
+    });
     await load();
   }
 
@@ -552,7 +595,11 @@ export default function SellerShipmentsPanel() {
     setCancelOrderBusy(false);
 
     if (!result.ok) {
-      setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
+      setResult({
+        tone: "error",
+        title: "Annulation impossible",
+        message: `${result.error} ${formatApiDetails(result.details)}`.trim(),
+      });
       return;
     }
 
@@ -561,19 +608,26 @@ export default function SellerShipmentsPanel() {
     setOrderPricing(null);
 
     if (result.data.refund) {
-      notify(
-        `Commande annulée. ${result.data.refund.amount.toLocaleString("fr-FR")} ${
+      setResult({
+        tone: "success",
+        title: "Commande annulée et remboursée",
+        message: `${result.data.refund.amount.toLocaleString("fr-FR")} ${
           result.data.refund.currency
-        } remboursés sur le portefeuille du client.`,
-        "success",
-      );
+        } remboursés sur le portefeuille du client (produit + livraison). Le client a reçu une notification.`,
+      });
     } else if (result.data.refundError) {
-      notify(
-        `Commande annulée, mais remboursement à reprendre : ${result.data.refundError}`,
-        "error",
-      );
+      setResult({
+        tone: "error",
+        title: "Commande annulée, remboursement à reprendre",
+        message: result.data.refundError,
+      });
     } else {
-      notify("Commande annulée (aucun montant encaissé en ligne).", "info");
+      setResult({
+        tone: "info",
+        title: "Commande annulée",
+        message:
+          "Aucun montant n'avait été encaissé en ligne : aucun remboursement n'est nécessaire.",
+      });
     }
 
     await load();
@@ -618,7 +672,7 @@ export default function SellerShipmentsPanel() {
     dialog?.kind === "confirm_delivery"
       ? "L'expédition sera créée et confirmée immédiatement : les livreurs éligibles seront prévenus."
       : dialog?.kind === "change_mode"
-        ? `« ${dialog.option.label} » : l'expédition en cours est annulée puis relancée avec ce mode. Le montant payé par le client reste inchangé.`
+        ? `« ${dialog.option.label} » : seule l'expédition est retirée de la pool puis relancée. La commande n'est PAS annulée, le paiement du client ne change pas et aucun remboursement n'est déclenché.`
         : dialog?.kind === "confirm_mission"
           ? "La recherche d'un livreur démarrera immédiatement. À utiliser seulement si l'expédition n'est pas partie automatiquement."
           : dialog?.kind === "cancel_mission"
@@ -643,9 +697,23 @@ export default function SellerShipmentsPanel() {
     );
     setBusyId(null);
     if (!result.ok) {
-      setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
+      setResult({
+        tone: "error",
+        title: "Action impossible",
+        message: `${result.error} ${formatApiDetails(result.details)}`.trim(),
+      });
       return;
     }
+
+    setResult({
+      tone: "success",
+      title: action === "confirm" ? "Expédition remise dans la pool" : "Expédition annulée",
+      message:
+        action === "confirm"
+          ? "Les livreurs éligibles sont prévenus."
+          : "L'expédition est retirée de la pool. La commande et le paiement du client restent inchangés.",
+    });
+
     await load();
   }
 
@@ -1204,15 +1272,23 @@ export default function SellerShipmentsPanel() {
                               changeModePricing.prices,
                               option.mode,
                             );
-                            const priceText =
-                              modePrice?.priceKind === "fixed" && modePrice.amount !== null
+                            /*
+                             * Commande PAYÉE : le prix est ACQUIS. Choisir un mode ne
+                             * demande aucun tarif — cela décide seulement QUI reçoit
+                             * la part livraison (réseau / équipe / soi-même).
+                             */
+                            const priceLocked = changeModePricing.locked === true;
+                            const priceText = priceLocked
+                              ? "payé"
+                              : modePrice?.priceKind === "fixed" && modePrice.amount !== null
                                 ? formatAmount(modePrice.amount, modePrice.currency)
                                 : "à définir";
                             const disabled =
                               busyId === mission.id ||
-                              !modePrice ||
-                              modePrice.priceKind !== "fixed" ||
-                              modePrice.amount === null;
+                              (!priceLocked &&
+                                (!modePrice ||
+                                  modePrice.priceKind !== "fixed" ||
+                                  modePrice.amount === null));
 
                             return (
                               <button
@@ -1230,9 +1306,9 @@ export default function SellerShipmentsPanel() {
                       )}
 
                       <p className="mt-2 text-[11px] text-amber-800">
-                        L&apos;expédition en cours est annulée puis relancée avec le mode choisi.
-                        Le montant payé par le client reste inchangé ; le changement lui est
-                        communiqué.
+                        Seule l&apos;expédition en cours est <strong>retirée de la pool</strong> puis
+                        relancée avec le mode choisi. La commande et le paiement du client ne
+                        changent pas : <strong>aucun remboursement</strong> n&apos;est déclenché.
                       </p>
 
                       <button
@@ -1352,7 +1428,14 @@ export default function SellerShipmentsPanel() {
         ) : null}
       </ConfirmDialog>
 
-      {toasts}
+      {/* RÉSULTAT de l'action : toujours en popup, jamais un bandeau en haut. */}
+      <ResultDialog
+        open={result !== null}
+        tone={result?.tone ?? "info"}
+        title={result?.title ?? ""}
+        message={result?.message ?? ""}
+        onClose={() => setResult(null)}
+      />
     </div>
   );
 }
