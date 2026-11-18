@@ -16,6 +16,7 @@
  */
 
 import type { DriverMissionView } from "../../lib/delivery/apiTypes";
+import { describeApproximateZone } from "../../lib/delivery/missionDisplay";
 
 function formatAmount(amount: number | null, currency: string): string {
   if (amount === null) return "non défini";
@@ -127,8 +128,8 @@ export default function MissionRadar({
           >
             <span className="flex-1 min-w-0">
               <span className="block text-sm font-bold text-gray-900 truncate">
-                {view.mission.pickup.city ?? view.mission.pickup.address} →{" "}
-                {view.mission.dropoff.city ?? view.mission.dropoff.address}
+                {describeApproximateZone(view.mission.pickup)} →{" "}
+                {describeApproximateZone(view.mission.dropoff)}
               </span>
               <span className="block text-xs text-gray-500 mt-0.5">
                 {view.mission.pricing.distanceKm !== null

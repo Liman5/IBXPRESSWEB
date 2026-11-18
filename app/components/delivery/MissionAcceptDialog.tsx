@@ -12,9 +12,10 @@
 
 import { DELIVERY_MODE_LABELS, type DeliveryMode } from "../../lib/delivery/constants";
 import { MISSION_RISK_LABELS, type MissionRiskLevel } from "../../lib/delivery/missionVisibility";
-import { describeDropoffDetails } from "../../lib/delivery/missionDisplay";
+import { describeApproximateZone, describeDropoffDetails } from "../../lib/delivery/missionDisplay";
 import { retakeBlockedNotice } from "../../lib/delivery/missionCooldown";
 import type { DriverMissionView } from "../../lib/delivery/apiTypes";
+import DriverParcelCard from "./DriverParcelCard";
 
 function formatAmount(amount: number | null, currency: string): string {
   if (amount === null) return "non défini";
@@ -68,11 +69,11 @@ export default function MissionAcceptDialog({
           <div className="rounded-xl bg-gray-50 p-3 flex flex-col gap-2">
             <p className="flex items-center gap-2 text-sm font-semibold text-gray-800">
               <span className="material-icons text-base text-orange-500" aria-hidden="true">trip_origin</span>
-              {mission.pickup.city ?? mission.pickup.address}
+              Zone de collecte : {describeApproximateZone(mission.pickup)}
             </p>
             <p className="flex items-center gap-2 text-sm font-semibold text-gray-800">
               <span className="material-icons text-base text-green-600" aria-hidden="true">place</span>
-              {mission.dropoff.city ?? mission.dropoff.address}
+              Zone de livraison : {describeApproximateZone(mission.dropoff)}
             </p>
             {describeDropoffDetails(mission.dropoff) && (
               <p className="text-xs text-amber-700 pl-6">
@@ -102,14 +103,9 @@ export default function MissionAcceptDialog({
             </div>
           </div>
 
+          <DriverParcelCard summary={view.parcelSummary} currency={currency} />
+
           <div className="text-xs text-gray-600 flex flex-col gap-1.5">
-            <p className="flex justify-between border-b border-gray-100 pb-1.5">
-              <span className="font-semibold">Colis</span>
-              <span>
-                {mission.parcel.weightKg !== null ? `${mission.parcel.weightKg} kg` : "poids n.c."}
-                {mission.parcel.isFragile ? " · fragile" : ""}
-              </span>
-            </p>
             <p className="flex justify-between border-b border-gray-100 pb-1.5">
               <span className="font-semibold">Valeur déclarée</span>
               <span>{formatAmount(mission.parcel.value, currency)}</span>

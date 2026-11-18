@@ -12,6 +12,7 @@
 import { HttpError } from "../http";
 import { notifyMissionAccepted } from "../notifications/integrations";
 import { assertDbOk } from "../supabaseServer";
+import { DELIVERY_CONFIG } from "./config";
 import { DELIVERY_STATUS, type DeliveryStatus } from "./constants";
 import {
   checkDriverEligibility,
@@ -31,7 +32,13 @@ import {
   type MissionRiskAssessment,
 } from "./missionVisibility";
 import type { DbRow } from "./mappers";
-import type { DeliveryEvent, DeliveryOrder, DriverProfile } from "./types";
+import { asString } from "./mappers";
+import {
+  buildDriverMissionPreview,
+  type DriverMissionPreview,
+} from "./driverPreview";
+import type { DeliveryEvent, DeliveryOrder, DriverParcelSummary, DriverProfile } from "./types";
+import { buildDriverParcelSummary } from "./parcelSummary";
 
 /** Statuts correspondant à une mission « en cours » pour le livreur. */
 export const DRIVER_ACTIVE_STATUSES: readonly DeliveryStatus[] = [
@@ -52,6 +59,11 @@ export interface DriverMissionView {
   risk: MissionRiskAssessment;
   payoutAmount: number | null;
   proximityRank: number | null;
+  /**
+   * Ce que le livreur peut savoir du colis : catégorie générale, taille, poids,
+   * nombre d'articles, fragile, valeur. Jamais le contenu commercial exact.
+   */
+  parcelSummary: DriverParcelSummary;
   /**
    * §6/§20.5 – date limite à partir de laquelle CE livreur peut reprendre cette
    * mission : il l'a refusée ou libérée il y a moins de 24 h (migration 49).
@@ -184,6 +196,115 @@ async function loadRetakeBlocks(
   return map;
 }
 
+/* ───────────────── APERÇU d'une mission NON acceptée (§12) ───────────────── */
+
+/**
+ * Aperçu d'une mission encore dans le pool : trajet + DISTANCES (calculées sur
+ * les positions exactes) mais **coordonnées arrondies** et aucun contact.
+ *
+ * Refusé si la mission est déjà prise, si le livreur n'y est pas éligible, ou si
+ * sa localisation est bloquée : l'aperçu suit exactement les mêmes règles que la
+ * liste des missions.
+ */
+export async function loadDriverMissionPreview(
+  supabase: ServiceClient,
+  params: {
+    driverId: string;
+    missionId: string;
+    driverPosition: { lat: number; lng: number } | null;
+  },
+): Promise<DriverMissionPreview> {
+  const driver = await loadDriverProfile(supabase, params.driverId);
+  if (!driver) throw new HttpError(404, "Aucune fiche livreur pour ce compte.");
+
+  if (isDriverLocationBlocked(driver)) {
+    throw new HttpError(
+      409,
+      "Localisation indisponible : activez votre localisation pour consulter les missions.",
+    );
+  }
+
+  const { data, error } = await supabase
+    .from("delivery_orders")
+    .select("*")
+    .eq("id", params.missionId)
+    .maybeSingle();
+
+  assertDbOk(error, "delivery_orders");
+  if (!data) throw new HttpError(404, "Livraison introuvable.");
+
+  const mission = mapDeliveryOrderRow(data as DbRow);
+
+  if (mission.status !== DELIVERY_STATUS.WAITING_FOR_DRIVER || mission.driverId !== null) {
+    throw new HttpError(
+      409,
+      "Cette mission n'est plus disponible : elle a déjà été acceptée ou retirée.",
+    );
+  }
+
+  const level = getDriverLevelDefinition(driver.level);
+  const zoneCodes = await loadZoneCodes(supabase, [mission.zoneId ?? ""]);
+  const zoneCode = mission.zoneId ? (zoneCodes.get(mission.zoneId) ?? null) : null;
+
+  const eligibility = checkDriverEligibility(
+    {
+      id: driver.id,
+      userId: driver.userId,
+      status: driver.status,
+      level: driver.level,
+      verificationLevel: driver.verificationLevel,
+      isAvailable: driver.isAvailable,
+      activeDeliveries: driver.activeDeliveries,
+      countryCode: driver.countryCode,
+      zones: null,
+    },
+    level,
+    {
+      id: mission.id,
+      countryCode: mission.countryCode,
+      zoneCode,
+      coverageLevel: mission.coverageLevel,
+      parcelValue: mission.parcel.value,
+      weightKg: mission.parcel.weightKg,
+      requiresFragileHandling: mission.parcel.isFragile,
+    },
+  );
+
+  if (!eligibility.eligible) {
+    throw new HttpError(403, "Cette mission ne figure pas dans vos missions disponibles.", {
+      reasons: eligibility.reasons,
+    });
+  }
+
+  const preview = buildDriverMissionPreview({
+    pickup: {
+      address: mission.pickup.address,
+      city: mission.pickup.city,
+      countryCode: mission.pickup.countryCode ?? "",
+      lat: mission.pickup.lat,
+      lng: mission.pickup.lng,
+    },
+    dropoff: {
+      address: mission.dropoff.address,
+      city: mission.dropoff.city,
+      countryCode: mission.dropoff.countryCode ?? "",
+      lat: mission.dropoff.lat,
+      lng: mission.dropoff.lng,
+    },
+    driver: params.driverPosition,
+    precisionDegrees: DELIVERY_CONFIG.location.sharedPrecisionDegrees,
+  });
+
+  if (!preview) {
+    throw new HttpError(
+      409,
+      "Les coordonnées de cette mission ne sont pas encore disponibles : réessayez plus tard.",
+    );
+  }
+
+  return preview;
+}
+
 export async function listDriverMissions(
   supabase: ServiceClient,
   driverId: string,
@@ -239,6 +360,15 @@ export async function listDriverMissions(
     ...openMissions.map((mission) => mission.id),
   ]);
 
+  /*
+   * FICHE COLIS (informations visibles par le livreur) : la nature et les
+   * caractéristiques logistiques viennent de la mission NON masquée ; la
+   * description libre du vendeur n'est utilisée QUE pour déduire la catégorie et
+   * n'est jamais transmise. Le nombre d'articles vient de `order_items`
+   * (données déjà en base : aucune nouvelle table, aucune migration).
+   */
+  const itemCounts = await loadOrderItemCounts(supabase, [...activeMissions, ...openMissions]);
+
   // §6/§20.5 – missions encore bloquées pour CE livreur (refus ou libération
   // de moins de 24 h). Elles restent visibles ci-dessous.
   const retakeBlocks = await loadRetakeBlocks(
@@ -278,6 +408,7 @@ export async function listDriverMissions(
       events: [],
       risk: assessMissionRisk(mission, level),
       payoutAmount: mission.pricing.driverAmount,
+      parcelSummary: buildMissionParcelSummary(mission, itemCounts),
       proximityRank: computeProximityRank({
         driverCity: driver.city,
         driverZone: null,
@@ -308,6 +439,7 @@ export async function listDriverMissions(
       events: eventsMap.get(mission.id) ?? [],
       risk: assessMissionRisk(mission, level),
       payoutAmount: mission.pricing.driverAmount,
+      parcelSummary: buildMissionParcelSummary(mission, itemCounts),
       proximityRank: null,
       // Une mission en cours a été acceptée : aucun délai de reprise en vigueur.
       retakeBlockedUntil: null,
@@ -343,6 +475,78 @@ function firstRow(data: unknown): DbRow | null {
   const rows = Array.isArray(data) ? data : data ? [data] : [];
   const row = rows[0] as DbRow | undefined;
   return row ?? null;
+}
+
+/**
+ * Nombre d'articles du VENDEUR concerné, par commande.
+ *
+ * Source : `order_items` — donnée déjà présente, donc aucune nouvelle table ni
+ * migration. Un échec de lecture n'est jamais bloquant : la fiche colis reste
+ * affichée sans le compteur (jamais un chiffre inventé).
+ */
+async function loadOrderItemCounts(
+  supabase: ServiceClient,
+  missions: DeliveryOrder[],
+): Promise<Map<string, { items: number; products: number }>> {
+  const counts = new Map<string, { items: number; products: number }>();
+  const targets = missions.filter((mission) => mission.orderId && mission.sellerId);
+  if (targets.length === 0) return counts;
+
+  const orderIds = [...new Set(targets.map((mission) => mission.orderId))];
+  const { data, error } = await supabase
+    .from("order_items")
+    .select("order_id, seller_id, product_id, quantity")
+    .in("order_id", orderIds);
+
+  if (error) {
+    console.warn("[delivery-api] comptage des articles indisponible :", error.message);
+    return counts;
+  }
+
+  const wanted = new Set(targets.map((mission) => `${mission.orderId}:${mission.sellerId}`));
+  const productsByKey = new Map<string, Set<string>>();
+
+  for (const row of (data ?? []) as DbRow[]) {
+    const key = `${asString(row.order_id)}:${asString(row.seller_id)}`;
+    if (!wanted.has(key)) continue;
+
+    const quantity = Number(row.quantity ?? 0) || 0;
+    const current = counts.get(key) ?? { items: 0, products: 0 };
+    current.items += quantity;
+    counts.set(key, current);
+
+    const products = productsByKey.get(key) ?? new Set<string>();
+    const productId = asString(row.product_id);
+    if (productId.length > 0) products.add(productId);
+    productsByKey.set(key, products);
+  }
+
+  for (const [key, products] of productsByKey) {
+    const current = counts.get(key);
+    if (current) current.products = products.size;
+  }
+
+  return counts;
+}
+
+/**
+ * Fiche colis d'une mission, construite depuis la mission NON masquée.
+ * C'est le seul endroit où la description du vendeur est lue : elle n'en sort
+ * que sous forme de catégorie générale.
+ */
+function buildMissionParcelSummary(
+  mission: DeliveryOrder,
+  counts: Map<string, { items: number; products: number }>,
+): DriverParcelSummary {
+  const count = counts.get(`${mission.orderId}:${mission.sellerId}`) ?? null;
+  return buildDriverParcelSummary({
+    description: mission.parcel.description,
+    weightKg: mission.parcel.weightKg,
+    isFragile: mission.parcel.isFragile,
+    value: mission.parcel.value,
+    itemCount: count?.items ?? null,
+    productCount: count?.products ?? null,
+  });
 }
 
 export async function acceptDriverMission(

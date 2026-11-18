@@ -18,12 +18,15 @@ import MissionTimeline from "./MissionTimeline";
 import DriverPickupControls from "./DriverPickupControls";
 import DriverLocationTracker from "./DriverLocationTracker";
 import DriverDeliveryControls from "./DriverDeliveryControls";
+import DriverParcelCard from "./DriverParcelCard";
+import DriverRoutePreview from "./DriverRoutePreview";
+import MissionMapPanel from "./MissionMapPanel";
 import MissionIssuePanel from "./MissionIssuePanel";
 import MissionRadar from "./MissionRadar";
 import MissionAcceptDialog from "./MissionAcceptDialog";
 import { startPolling } from "../../lib/client/polling";
-import { deliveryApiFetch, formatApiDetails } from "../../lib/delivery/clientApi";
-import { describeDropoffDetails } from "../../lib/delivery/missionDisplay";
+import { deliveryApiFetch, formatApiDetails, declareDriverLocation } from "../../lib/delivery/clientApi";
+import { describeApproximateZone, describeDropoffDetails } from "../../lib/delivery/missionDisplay";
 import {
   DELIVERY_MODE_LABELS,
   DELIVERY_STATUS_LABELS,
@@ -36,6 +39,7 @@ import {
   type EligibilityReason,
 } from "../../lib/delivery/eligibility";
 import { retakeBlockedNotice } from "../../lib/delivery/missionCooldown";
+import { describeLocationIncoherence } from "../../lib/delivery/locationCoherence";
 import { DELIVERY_STATUS } from "../../lib/delivery/constants";
 import type {
   DriverMissionReleaseResponse,
@@ -80,6 +84,13 @@ export default function DriverMissionsPanel() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   /** Missions apparues lors du dernier rafraîchissement (mise en évidence). */
   const [newIds, setNewIds] = useState<string[]>([]);
+
+  /* Bouton rouge « Activez votre localisation » : état propre à cet écran. */
+  const [locationBusy, setLocationBusy] = useState(false);
+  const [locationMessage, setLocationMessage] = useState("");
+
+  /* Aperçu de trajet (missions du pool) : une seule ouverte à la fois. */
+  const [previewId, setPreviewId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setError("");
@@ -128,6 +139,65 @@ export default function DriverMissionsPanel() {
     const timer = setTimeout(() => setNewIds([]), 2600);
     return () => clearTimeout(timer);
   }, [data?.available]);
+
+  /**
+   * LOCALISATION OBLIGATOIRE — action du bouton rouge.
+   *
+   * Demande la position au navigateur ; si elle arrive, elle est transmise pour
+   * la mission active (ce qui DÉBLOQUE immédiatement les nouvelles missions).
+   * Si elle est refusée, la situation est déclarée au serveur (incident + blocage),
+   * avec un message qui dit exactement ce qui se passe et ce qui ne se passe pas.
+   */
+  async function restoreLocation() {
+    setLocationBusy(true);
+    setLocationMessage("");
+
+    const activeMissionId = data?.active[0]?.mission.id ?? null;
+    if (!activeMissionId) {
+      setLocationBusy(false);
+      setLocationMessage("Aucune mission active : la localisation sera demandée au démarrage d'une mission.");
+      return;
+    }
+
+    const position = await new Promise<GeolocationPosition | null>((resolve) => {
+      if (typeof navigator === "undefined" || !navigator.geolocation) {
+        resolve(null);
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(resolve, () => resolve(null), {
+        enableHighAccuracy: true,
+        timeout: 15000,
+        maximumAge: 0,
+      });
+    });
+
+    if (!position) {
+      const declared = await declareDriverLocation(activeMissionId, {
+        unavailable: true,
+        reason: "Localisation refusée ou désactivée sur l'appareil du livreur.",
+      });
+      setLocationBusy(false);
+      setLocationMessage(
+        declared.ok
+          ? "Localisation toujours indisponible : un rappel vous sera envoyé toutes les 5 minutes (5 maximum)."
+          : `${declared.error} ${formatApiDetails(declared.details)}`.trim(),
+      );
+      return;
+    }
+
+    const restored = await declareDriverLocation(activeMissionId, {
+      unavailable: false,
+      lat: position.coords.latitude,
+      lng: position.coords.longitude,
+      accuracy: position.coords.accuracy ?? null,
+    });
+
+    setLocationBusy(false);
+    setLocationMessage(
+      restored.ok ? "Localisation rétablie : les missions sont de nouveau proposées." : restored.error,
+    );
+    await load();
+  }
 
   async function respond(missionId: string, action: "accept" | "decline") {
     setBusyId(missionId);
@@ -256,15 +326,28 @@ export default function DriverMissionsPanel() {
       )}
 
       {!loading && data && data.activeForMissions && data.locationBlocked && (
-        <div className="mb-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl px-4 py-2.5">
-          <p className="font-bold">La localisation est requise pour cette mission.</p>
-          <p className="mt-1 text-xs">
-            Tant que votre appareil ne fournit pas de position, aucune nouvelle mission ne vous est
-            proposée.
-            {data.locationBlockReason ? ` Motif enregistré : ${data.locationBlockReason}.` : ""}{" "}
-            Rétablissez la localisation puis utilisez « Rétablir la localisation » ci-dessous. Un
-            incident a été signalé au support IBXpress.
+        <div className="mb-4 text-sm text-white bg-red-600 border border-red-700 rounded-xl px-4 py-3">
+          <p className="font-extrabold text-base flex items-center gap-2">
+            <span className="material-icons" aria-hidden="true">location_off</span>
+            Activez votre localisation
           </p>
+          <p className="mt-1 text-xs text-red-50">
+            Sans localisation, la course ne peut pas être suivie : vous ne pouvez pas accepter de
+            nouvelles missions tant que la position est désactivée. <strong>La mission en cours
+            reste payée comme prévu.</strong>
+            {data.locationBlockReason ? ` Motif enregistré : ${data.locationBlockReason}.` : ""}
+          </p>
+          <button
+            type="button"
+            onClick={() => void restoreLocation()}
+            className="mt-3 w-full sm:w-auto px-4 py-2 rounded-xl bg-white text-red-700 text-xs font-extrabold hover:bg-red-50 disabled:opacity-60"
+            disabled={locationBusy}
+          >
+            {locationBusy ? "Activation…" : "Activer ma localisation maintenant"}
+          </button>
+          {locationMessage !== "" && (
+            <p className="mt-2 text-[11px] text-red-50">{locationMessage}</p>
+          )}
         </div>
       )}
 
@@ -363,19 +446,21 @@ export default function DriverMissionsPanel() {
                       </span>
                     </p>
                     <p className="text-xs text-gray-500 mt-1">
-                      {DELIVERY_MODE_LABELS[mission.mode as DeliveryMode] ?? mission.mode} ·
-                      collecte {mission.pickup.city ?? mission.pickup.address} → livraison{" "}
-                      {mission.dropoff.city ?? mission.dropoff.address}
+                      {DELIVERY_MODE_LABELS[mission.mode as DeliveryMode] ?? mission.mode} · zone de
+                      collecte {describeApproximateZone(mission.pickup)} → zone de livraison{" "}
+                      {describeApproximateZone(mission.dropoff)}
                     </p>
-                    <p className="text-xs text-gray-400 mt-1">
+
+                    {/* Fiche colis : nature + caractéristiques logistiques seulement. */}
+                    <div className="mt-2">
+                      <DriverParcelCard
+                        summary={view.parcelSummary}
+                        currency={mission.pricing.currency}
+                      />
+                    </div>
+
+                    <p className="text-xs text-gray-400 mt-2">
                       Rémunération : {formatAmount(payoutAmount, mission.pricing.currency)}
-                      {mission.parcel.weightKg !== null ? ` · ${mission.parcel.weightKg} kg` : ""}
-                      {mission.parcel.value > 0
-                        ? ` · colis déclaré ${mission.parcel.value.toLocaleString("fr-FR")} ${
-                            mission.pricing.currency
-                          }`
-                        : ""}
-                      {mission.parcel.isFragile ? " · fragile" : ""}
                     </p>
                     {risk.reasons.length > 0 && (
                       <p className="text-[11px] text-gray-400 mt-1">{risk.reasons.join(" · ")}</p>
@@ -400,6 +485,13 @@ export default function DriverMissionsPanel() {
                   />
                   <button
                     type="button"
+                    onClick={() => setPreviewId(previewId === mission.id ? null : mission.id)}
+                    className="shrink-0 text-xs font-bold px-4 py-2 rounded-xl bg-white border border-gray-200 text-gray-700 hover:bg-gray-50"
+                  >
+                    {previewId === mission.id ? "Masquer le trajet" : "Voir le trajet"}
+                  </button>
+                  <button
+                    type="button"
                     disabled={busyId === mission.id || !data.isAvailable}
                     onClick={() => {
                       setSelected(view);
@@ -418,6 +510,11 @@ export default function DriverMissionsPanel() {
                     Refuser
                   </button>
                 </div>
+
+                {/* APERÇU DU TRAJET : coordonnées arrondies, distances réelles. */}
+                {previewId === mission.id && (
+                  <DriverRoutePreview missionId={mission.id} />
+                )}
               </div>
             );
           })}
@@ -466,7 +563,30 @@ export default function DriverMissionsPanel() {
                         Instructions : {mission.dropoff.instructions}
                       </p>
                     )}
-                    <p className="text-xs text-gray-400 mt-1">
+
+                    {/* Ville annoncée vs position GPS : à vérifier avant de partir. */}
+                    {describeLocationIncoherence({
+                      pickup: mission.pickup,
+                      dropoff: mission.dropoff,
+                    }) && (
+                      <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5 mt-1">
+                        {describeLocationIncoherence({
+                          pickup: mission.pickup,
+                          dropoff: mission.dropoff,
+                        })}
+                      </p>
+                    )}
+
+                    {/* Fiche colis — mission ACCEPTÉE : le livreur exécute. */}
+                    <div className="mt-2">
+                      <DriverParcelCard
+                        summary={view.parcelSummary}
+                        currency={mission.pricing.currency}
+                        showValue={false}
+                      />
+                    </div>
+
+                    <p className="text-xs text-gray-400 mt-2">
                       Rémunération : {formatAmount(payoutAmount, mission.pricing.currency)}
                     </p>
                   </div>
@@ -484,6 +604,15 @@ export default function DriverMissionsPanel() {
                     <MissionTimeline events={events} title="Journal de la mission" />
                   </div>
                 )}
+
+                {/*
+                  CARTE PERMANENTE : elle ne disparaît pas — le livreur garde le
+                  trajet sous les yeux pendant toute la course (étape utile
+                  déduite du statut : vers le vendeur, puis vers le client).
+                */}
+                <div className="mt-3">
+                  <MissionMapPanel missionId={mission.id} status={mission.status} />
+                </div>
 
                 <DriverPickupControls view={view} onChanged={load} />
                 <DriverDeliveryControls view={view} onChanged={load} />

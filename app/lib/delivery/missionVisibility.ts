@@ -84,9 +84,17 @@ function coarseCoordinate(value: number | null): number | null {
   return Math.round(value * 100) / 100; // ~1,1 km
 }
 
+/**
+ * Zone approximative : on conserve la VILLE et une position arrondie (~1,1 km),
+ * jamais l'adresse exacte, ni un contact, ni une instruction d'accès.
+ *
+ * L'adresse exacte n'est révélée qu'APRÈS l'acceptation, au livreur attribué :
+ * c'est ce qui permet de décider (zone + distance estimée) sans exposer le
+ * domicile du client dans le pool, visible de tous les livreurs éligibles.
+ */
 function maskPlace(place: DeliveryPlace): DeliveryPlace {
   return {
-    address: place.address,
+    address: "",
     city: place.city,
     countryCode: place.countryCode,
     lat: coarseCoordinate(place.lat),

@@ -70,6 +70,10 @@ export const NOTIFICATION_TEMPLATES: Record<string, Template> = {
     title: "Nouvelle livraison disponible",
     body: "Une mission attend un livreur. Ouvrez le radar pour la voir et l'accepter.",
   },
+  "delivery.location_required": {
+    title: "Activez votre localisation",
+    body: "Votre localisation est désactivée : la course ne peut pas être suivie. Réactivez-la pour continuer et pouvoir accepter d'autres missions.",
+  },
 
   /* Paiement : statut uniquement */
   "payment.pending": { title: "Paiement en attente", body: "Votre paiement est en cours de vérification." },

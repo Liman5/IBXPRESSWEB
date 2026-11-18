@@ -284,6 +284,32 @@ export interface DeliveryParcel {
   isFragile: boolean;
 }
 
+/**
+ * Ce que le LIVREUR peut savoir du colis (jamais le contenu commercial exact,
+ * jamais un nom, un téléphone ou une adresse exacte avant acceptation).
+ *
+ * Construit par `parcelSummary.buildDriverParcelSummary` : la description du
+ * vendeur sert seulement à déduire `categoryLabel`.
+ */
+export interface DriverParcelSummary {
+  categoryCode: string;
+  categoryLabel: string;
+  sizeCode: "small" | "medium" | "large" | "bulky" | "unknown";
+  sizeLabel: string;
+  weightKg: number | null;
+  isFragile: boolean;
+  /** Nombre d'articles du vendeur concerné (null = non déterminé). */
+  itemCount: number | null;
+  /** Nombre de produits distincts (null = non déterminé). */
+  productCount: number | null;
+  /** Valeur déclarée du colis (0 = non renseignée). */
+  value: number;
+  /** Mentions de manipulation : « Fragile », « Lourd », « Volumineux »… */
+  handling: string[];
+  /** Résumé d'une ligne : « Colis électronique — moyen — fragile ». */
+  headline: string;
+}
+
 export interface DeliveryOrderPricing {
   rateModel: DeliveryRateModel;
   currency: string;

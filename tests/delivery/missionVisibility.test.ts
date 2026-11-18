@@ -91,9 +91,13 @@ test("les coordonnées et contacts sont masqués avant acceptation", () => {
   assert.equal(masked.dropoff.instructions, null);
   assert.equal(masked.parcel.description, null);
 
-  // Le nécessaire pour décider reste visible (§12).
-  assert.equal(masked.dropoff.address, "Avenue de la Paix, Bè");
+  // Zone approximative : la ville reste, l'adresse exacte NON (§12 renforcé).
+  assert.equal(masked.pickup.address, "");
+  assert.equal(masked.dropoff.address, "");
+  assert.equal(masked.pickup.city, "Lomé");
   assert.equal(masked.dropoff.city, "Lomé");
+
+  // Le nécessaire pour décider reste visible (§12).
   assert.equal(masked.parcel.value, 50_000);
   assert.equal(masked.parcel.weightKg, 2);
   assert.equal(masked.pricing.driverAmount, 1800);

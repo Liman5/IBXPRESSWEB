@@ -33,3 +33,25 @@ export function describeDropoffDetails(dropoff: DropoffDetailsSource): string {
 
   return parts.join(" · ");
 }
+
+/**
+ * Zone approximative d'une étape, AVANT acceptation de la mission.
+ *
+ * L'adresse exacte n'est pas transmise tant que le livreur n'a pas accepté :
+ * seul le repère large (ville) est connu. On ne laisse donc jamais un texte vide
+ * à l'écran — « Zone à préciser » dit exactement ce que le système sait.
+ */
+export function describeApproximateZone(place: {
+  city?: string | null;
+  address?: string | null;
+}): string {
+  const city = (place.city ?? "").trim();
+  if (city.length > 0) return city;
+
+  // Adresse encore disponible (mission acceptée) : on la garde telle quelle.
+  const address = (place.address ?? "").trim();
+  if (address.length > 0) return address;
+
+  return "Zone à préciser";
+}
+

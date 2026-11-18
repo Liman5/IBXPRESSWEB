@@ -10,6 +10,7 @@ import type {
   DeliveryZone,
   DriverDocument,
   DriverLevelDefinition,
+  DriverParcelSummary,
   DriverProfile,
   DriverScoreSummary,
   DriverVehicle,
@@ -169,6 +170,11 @@ export interface DriverMissionView {
   risk: { level: string; reasons: string[] };
   payoutAmount: number | null;
   proximityRank: number | null;
+  /**
+   * Ce que le livreur peut savoir du colis : catégorie générale, taille, poids,
+   * nombre d'articles, fragile, valeur. Jamais le contenu commercial exact.
+   */
+  parcelSummary: DriverParcelSummary;
   /**
    * §6/§20.5 – date limite à partir de laquelle ce livreur peut reprendre la
    * mission (il l'a refusée ou libérée il y a moins de 24 h). `null` = reprise
