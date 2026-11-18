@@ -200,6 +200,14 @@ export interface AmountSplitInput {
   currency?: string;
   /** Part IBXpress sur les frais de livraison (%, défaut : config centralisée). */
   platformFeePercent?: number;
+  /**
+   * Le VENDEUR exécute la livraison (son équipe, ou lui-même) : la part
+   * livraison lui revient — c'est à lui de rémunérer son équipe. Quand c'est le
+   * RÉSEAU IBXpress qui livre, la part livraison revient au livreur.
+   *
+   * Défaut `false` = comportement historique (réseau).
+   */
+  sellerExecutes?: boolean;
 }
 
 /**
@@ -221,13 +229,24 @@ export function splitDeliveryAmounts(input: AmountSplitInput): DeliveryAmountSpl
   const productAmount = roundAmount(Math.max(0, input.productAmount), currency);
   const deliveryFee = roundAmount(Math.max(0, input.deliveryFee), currency);
   const platformFee = roundAmount((deliveryFee * percent) / 100, currency);
-  const driverAmount = roundAmount(deliveryFee - platformFee, currency);
+  const sellerExecutes = input.sellerExecutes === true;
+
+  /*
+   * QUI REÇOIT LA LIVRAISON ?
+   *   * réseau IBXpress (`sellerExecutes = false`) → part livraison au livreur ;
+   *   * équipe du vendeur ou livraison par lui-même → part livraison AU VENDEUR
+   *     (il rémunère son équipe lui-même). Le produit lui revient dans les deux cas.
+   */
+  const driverAmount = sellerExecutes ? 0 : roundAmount(deliveryFee - platformFee, currency);
+  const sellerAmount = sellerExecutes
+    ? roundAmount(productAmount + deliveryFee - platformFee, currency)
+    : productAmount;
 
   return {
     productAmount,
     deliveryFee,
     platformFee,
-    sellerAmount: productAmount,
+    sellerAmount,
     driverAmount,
     currency,
   };

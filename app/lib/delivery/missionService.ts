@@ -639,9 +639,33 @@ export async function createMission(
         requiresQuote: true,
       };
 
+  /*
+   * ═══ PRIX DÉJÀ PAYÉ PAR LE CLIENT : AUCUN RECALCUL ═════════════════════════
+   *
+   * Quand la commande a été réglée, `order_deliveries.amount` est le montant
+   * EXACT encaissé pour la livraison. Le mode choisi par le VENDEUR ne change
+   * plus ce montant : il ne décide que de QUI le reçoit — réseau IBXpress (le
+   * livreur) ou équipe / lui-même (le vendeur, qui rémunère son équipe).
+   *
+   * Sans cela, un vendeur sans tarif pour « son équipe » obtenait « sur devis »
+   * sur une commande DÉJÀ PAYÉE : il devait retourner au chat pour un prix déjà
+   * réglé.
+   */
+  const paidDeliveryAmount =
+    clientChoice && clientChoice.amount !== null && clientChoice.amount !== undefined
+      ? Math.round(Number(clientChoice.amount) * 100) / 100
+      : null;
+  const paidDeliveryCurrency =
+    clientChoice?.currency === null || clientChoice?.currency === undefined
+      ? sellerCurrency
+      : String(clientChoice.currency);
+  const pricingCurrency = paidDeliveryAmount !== null ? paidDeliveryCurrency : sellerCurrency;
+
   const freeAbove = settings.free_delivery_above;
-  let deliveryFee = pricingResult.fee;
-  if (deliveryFee !== null) {
+  let deliveryFee = paidDeliveryAmount !== null ? paidDeliveryAmount : pricingResult.fee;
+
+  /* Le seuil « livraison offerte » ne s'applique qu'à un prix RECALCULÉ. */
+  if (paidDeliveryAmount === null && deliveryFee !== null) {
     deliveryFee = applyFreeDeliveryThreshold(
       deliveryFee,
       productAmount,
@@ -656,8 +680,10 @@ export async function createMission(
       : splitDeliveryAmounts({
           productAmount,
           deliveryFee,
-          currency: sellerCurrency,
+          currency: pricingCurrency,
           platformFeePercent: DELIVERY_CONFIG.platformDeliveryFeePercent,
+          /* Équipe du vendeur ou livraison par lui-même : la part livraison lui revient. */
+          sellerExecutes: input.mode === DELIVERY_MODES.SELLER_DRIVER,
         });
 
   const requiresQuote = deliveryFee === null;
@@ -709,7 +735,8 @@ export async function createMission(
     parcel: input.parcel,
     pricing: {
       rateModel: pricingResult.model,
-      currency: sellerCurrency,
+      /* Devise réellement utilisée : celle du montant payé s'il existe. */
+      currency: pricingCurrency,
       // Distance mesurée à la création (itinéraire ou approximation étiquetée).
       distanceKm: tripDistance ? tripDistance.distanceKm : null,
       durationMinutes: tripDistance ? tripDistance.durationMinutes : null,

@@ -151,6 +151,31 @@ test("§21 – la part du livreur reste nulle si aucun frais n'est perçu", () =
   assert.equal(split.driverAmount, 0);
 });
 
+test("équipe du vendeur ou livraison par lui-même : la part livraison lui revient", () => {
+  const split = splitDeliveryAmounts({
+    productAmount: 10_000,
+    deliveryFee: 2000,
+    platformFeePercent: 10,
+    sellerExecutes: true,
+  });
+
+  assert.equal(split.platformFee, 200);
+  assert.equal(split.driverAmount, 0);
+  /* Produit + livraison − commission plateforme. */
+  assert.equal(split.sellerAmount, 11_800);
+});
+
+test("réseau IBXpress : la part livraison va au livreur, pas au vendeur", () => {
+  const split = splitDeliveryAmounts({
+    productAmount: 10_000,
+    deliveryFee: 2000,
+    platformFeePercent: 10,
+  });
+
+  assert.equal(split.sellerAmount, 10_000);
+  assert.equal(split.driverAmount, 1800);
+});
+
 test("livraison offerte au-delà d'un seuil", () => {
   assert.equal(applyFreeDeliveryThreshold(2000, 60_000, 50_000, "XOF").waived, true);
   assert.equal(applyFreeDeliveryThreshold(2000, 60_000, 50_000, "XOF").fee, 0);

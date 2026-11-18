@@ -607,7 +607,7 @@ export default function SellerShipmentsPanel() {
       : dialog?.kind === "change_mode"
         ? "Changer le mode de livraison ?"
         : dialog?.kind === "confirm_mission"
-          ? "Confirmer cette expédition ?"
+          ? "Remettre cette expédition dans la pool ?"
           : dialog?.kind === "cancel_mission"
             ? "Annuler cette expédition ?"
             : dialog?.kind === "cancel_order"
@@ -620,7 +620,7 @@ export default function SellerShipmentsPanel() {
       : dialog?.kind === "change_mode"
         ? `« ${dialog.option.label} » : l'expédition en cours est annulée puis relancée avec ce mode. Le montant payé par le client reste inchangé.`
         : dialog?.kind === "confirm_mission"
-          ? "La recherche d'un livreur démarrera immédiatement."
+          ? "La recherche d'un livreur démarrera immédiatement. À utiliser seulement si l'expédition n'est pas partie automatiquement."
           : dialog?.kind === "cancel_mission"
             ? "L'expédition sera annulée. La commande reste à traiter."
             : dialog?.kind === "cancel_order"
@@ -1176,7 +1176,7 @@ export default function SellerShipmentsPanel() {
                     onClick={() => setDialog({ kind: "confirm_mission", mission })}
                     className="text-xs font-bold px-4 py-2 rounded-xl bg-green-500 text-white hover:bg-green-600 disabled:opacity-50"
                   >
-                    Confirmer l&apos;expédition
+                    Remettre dans la pool
                   </button>
                 )}
 
