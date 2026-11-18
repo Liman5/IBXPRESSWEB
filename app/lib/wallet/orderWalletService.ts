@@ -307,7 +307,19 @@ export async function payOrdersWithWallet(
 
 export async function releaseOrderFunds(
   supabase: ServiceClient,
-  params: { orderId: string; actorId?: string | null; deliveryId?: string | null },
+  params: {
+    orderId: string;
+    actorId?: string | null;
+    deliveryId?: string | null;
+    /**
+     * Montant EXACT à libérer (part vendeur calculée par le partage de la
+     * mission : produit − commission). Sans lui, l'ancien calcul
+     * (`total − commission`) libérait aussi la part livraison, qui revient au
+     * livreur : le vendeur était payé deux fois.
+     */
+    amount?: number | null;
+    sellerId?: string | null;
+  },
 ): Promise<{ ok: boolean; errors: string[]; released: number }> {
   const { data: orderRow } = await supabase
     .from("orders")
@@ -324,20 +336,27 @@ export async function releaseOrderFunds(
     };
   }
 
-  const { data: itemRows } = await supabase
-    .from("order_items")
-    .select("seller_id")
-    .eq("order_id", params.orderId)
-    .limit(1);
+  let sellerId = params.sellerId ?? null;
+  if (!sellerId) {
+    const { data: itemRows } = await supabase
+      .from("order_items")
+      .select("seller_id")
+      .eq("order_id", params.orderId)
+      .limit(1);
 
-  const sellerId = ((itemRows ?? []) as { seller_id?: unknown }[])
-    .map((row) => (row.seller_id ? String(row.seller_id) : ""))
-    .find((value) => value.length > 0);
+    sellerId =
+      ((itemRows ?? []) as { seller_id?: unknown }[])
+        .map((row) => (row.seller_id ? String(row.seller_id) : ""))
+        .find((value) => value.length > 0) ?? null;
+  }
 
   if (!sellerId) return { ok: false, errors: ["Vendeur introuvable pour cette commande."], released: 0 };
 
   const total = roundAmount(Number(order.total_amount) || 0);
-  const net = roundAmount(total - computePlatformFee(total));
+  const net =
+    params.amount !== null && params.amount !== undefined && Number.isFinite(params.amount)
+      ? roundAmount(Number(params.amount))
+      : roundAmount(total - computePlatformFee(total));
 
   if (net <= 0) return { ok: false, errors: ["Montant à débloquer invalide."], released: 0 };
 

@@ -14,6 +14,7 @@ import { assertCodSettledBeforeDelivery } from "../../../../../../lib/orders/cod
 import { listDriverMissions } from "../../../../../../lib/delivery/driverMissionService";
 import { loadMission } from "../../../../../../lib/delivery/missionService";
 import { syncDriverEarning, releaseEarning } from "../../../../../../lib/delivery/payoutService";
+import { releaseOrderFunds } from "../../../../../../lib/wallet/orderWalletService";
 import { materializeNotifications } from "../../../../../../lib/delivery/notificationService";
 
 export const dynamic = "force-dynamic";
@@ -94,14 +95,44 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       );
     }
 
+    /*
+     * PART VENDEUR : elle est libérée (en attente → disponible) au moment de la
+     * livraison. Sans cet appel, l'argent du vendeur restait en attente pour
+     * toujours (`wallet_release_sale` n'était jamais appelée).
+     * Le montant est la part EXACTE calculée à la création (produit − commission) :
+     * la part livraison revient au livreur, pas au vendeur.
+     */
+    let sellerReleaseWarning: string | null = null;
+    if (mission.pricing.sellerAmount !== null && mission.pricing.sellerAmount > 0) {
+      try {
+        const releaseResult = await releaseOrderFunds(supabase, {
+          orderId: mission.orderId,
+          deliveryId: mission.id,
+          actorId: user.id,
+          sellerId: mission.sellerId,
+          amount: mission.pricing.sellerAmount,
+        });
+        if (!releaseResult.ok) {
+          sellerReleaseWarning = releaseResult.errors.join(" ");
+        }
+      } catch (error) {
+        sellerReleaseWarning =
+          error instanceof Error ? error.message : "La part vendeur n'a pas pu être libérée.";
+        console.error("[delivery-api] release seller funds:", sellerReleaseWarning);
+      }
+    }
+
+    /* Réponse au livreur. */
     const refreshed = await listDriverMissions(supabase, driverId);
 
     return jsonOk({
       mission: updated,
       active: refreshed.active,
       available: refreshed.available,
+      history: refreshed.history,
       actedAs: "driver",
       earningWarning,
+      sellerReleaseWarning,
     });
   } catch (error) {
     return handleApiError(error);
