@@ -22,6 +22,7 @@ import AvatarUploader from "../../components/storage/AvatarUploader";
 import { fetchMyAvatar } from "../../lib/storage/clientProfile";
 import { getAccessToken } from "../../lib/delivery/clientApi";
 import { supabase } from "../../lib/supabaseClient";
+import { updateOwnProfile } from "../../lib/supabaseAuth";
 import { accountTypeLabel } from "../../lib/accountType";
 
 /** Ligne « libellé / valeur » en lecture seule. */
@@ -46,6 +47,8 @@ export default function ProfileDetailsPage() {
   const [error, setError] = useState("");
   const [accountRole, setAccountRole] = useState(null);
   const [phone, setPhone] = useState("");
+  /** Saisie du téléphone en cours d'édition (enregistrée avec le nom). */
+  const [phoneDraft, setPhoneDraft] = useState("");
   const [sellerProfile, setSellerProfile] = useState(null);
   const [isDriver, setIsDriver] = useState(false);
 
@@ -82,7 +85,9 @@ export default function ProfileDetailsPage() {
       .then(({ data }) => {
         if (!active) return;
         setAccountRole(typeof data?.role === "string" ? data.role : null);
-        setPhone(typeof data?.phone === "string" ? data.phone : "");
+        const nextPhone = typeof data?.phone === "string" ? data.phone : "";
+        setPhone(nextPhone);
+        setPhoneDraft(nextPhone);
       });
 
     supabase
@@ -129,21 +134,31 @@ export default function ProfileDetailsPage() {
 
   const accountLabel = accountTypeLabel({ role: accountRole, sellerApproved });
 
+  /**
+   * Enregistre le nom ET le téléphone.
+   *
+   * Le nom passe par `saveProfile` (métadonnées du compte + `profiles.full_name`) ;
+   * le téléphone est écrit dans `profiles.phone` par `updateOwnProfile`, la fonction
+   * prévue pour cela (RLS `profiles_update_own`). L'e-mail n'est jamais modifiable ici.
+   */
   async function handleSaveName() {
     if (!user || !saveProfile) return;
+    const name = displayName.trim();
+    const nextPhone = phoneDraft.trim();
     setSaving(true);
     setSaved(false);
     setError("");
     try {
-      await saveProfile({
-        full_name: displayName.trim(),
-        displayName: displayName.trim(),
-      });
+      await saveProfile({ full_name: name, displayName: name });
+      if (nextPhone !== phone) {
+        await updateOwnProfile({ fullName: name, phone: nextPhone });
+        setPhone(nextPhone);
+      }
       setSaved(true);
       setEditing(false);
       setTimeout(() => setSaved(false), 3000);
     } catch (err) {
-      setError(err.message || "Impossible d'enregistrer le nom du profil.");
+      setError(err.message || "Impossible d'enregistrer vos informations.");
     } finally {
       setSaving(false);
     }
@@ -233,6 +248,22 @@ export default function ProfileDetailsPage() {
                 }}
                 className="mt-1 w-full rounded-xl border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
               />
+              <label className="mt-3 block text-[11px] font-bold uppercase tracking-wide text-gray-400">
+                Téléphone
+              </label>
+              <input
+                value={phoneDraft}
+                onChange={(event) => {
+                  setPhoneDraft(event.target.value);
+                  setSaved(false);
+                }}
+                inputMode="tel"
+                placeholder="Ex. +228 90 00 00 00"
+                className="mt-1 w-full rounded-xl border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+              />
+              <p className="mt-1 text-[11px] text-gray-400">
+                L&apos;e-mail ne peut pas être modifié depuis cette page.
+              </p>
               <div className="mt-2 flex items-center gap-2">
                 <button
                   type="button"
@@ -247,6 +278,7 @@ export default function ProfileDetailsPage() {
                   onClick={() => {
                     setEditing(false);
                     setDisplayName(user?.displayName || "");
+                    setPhoneDraft(phone);
                   }}
                   className="rounded-xl bg-white px-4 py-2 text-xs font-bold text-gray-600"
                 >
@@ -264,7 +296,7 @@ export default function ProfileDetailsPage() {
               <span className="material-icons" style={{ fontSize: "15px" }} aria-hidden="true">
                 edit
               </span>
-              Modifier mon nom
+              Modifier mes informations
             </button>
           )}
 

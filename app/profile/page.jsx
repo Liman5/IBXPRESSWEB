@@ -12,20 +12,24 @@ import NotificationPreferencesPanel from "../components/notifications/Notificati
 import { CURRENCY_OPTIONS } from "../lib/currency";
 import { useDisplayCurrency } from "../lib/useDisplayCurrency";
 import { useMarketplaceCatalog } from "../lib/products/useMarketplaceCatalog";
+import { useFavoriteProducts, toggleFavorite } from "../lib/products/favorites";
+import { buildRecommendations } from "../lib/products/recommendations";
+import ProfileProductGrid from "../components/profile/ProfileProductGrid";
 
 /**
- * Onglets de la page Compte.
+ * Sections de la page Compte — trois, dans cet ordre : Service, Commande,
+ * Paramètres.
  *
- * Les « Détails du compte » ne sont plus un onglet : ils vivent sur leur propre
- * page (`/profile/details`), ouverte en touchant la carte d'identité en haut.
- * La page reste ainsi courte et lisible : identité compacte, services, commandes,
- * paramètres.
+ * « Service » contient les tuiles de fonctionnalités, les produits FAVORIS puis
+ * les RECOMMANDATIONS. « Commande » contient les commandes, les produits
+ * récemment consultés et les recommandations. Les détails du compte vivent sur
+ * leur page (`/profile/details`), ouverte depuis la carte d'identité.
  */
-const TABS = ["commandes", "paramètres"];
+const TABS = ["service", "commande", "paramètres"];
 
 export default function ProfilePage() {
   const { user, logout, saveProfile } = useAuth() || {};
-  const [tab, setTab] = useState("commandes");
+  const [tab, setTab] = useState("service");
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
   /**
@@ -73,6 +77,21 @@ export default function ProfilePage() {
   const recentProducts = recentIds
     .map((id) => catalog.products.find((product) => String(product.id) === String(id)))
     .filter(Boolean);
+
+  /** Favoris : liste locale, relue dans le catalogue réel (fiche supprimée = masquée). */
+  const favorites = useFavoriteProducts(8);
+
+  /**
+   * Recommandations calculées LOCALEMENT à partir de ce que la personne connaît
+   * déjà (favoris + consultations) : aucune donnée envoyée, aucune invention.
+   */
+  const recommendations = buildRecommendations({
+    products: catalog.products,
+    recentIds,
+    favoriteIds: favorites.ids,
+    limit: 8,
+  });
+
 
   const initials = user ? (user.displayName || user.email || "U").slice(0, 2).toUpperCase() : "?";
 
@@ -400,7 +419,86 @@ export default function ProfilePage() {
         {/* Les détails du compte sont désormais sur `/profile/details` (voir la
             carte d'identité en haut de page). */}
 
-        {tab === "commandes" && (
+        {tab === "service" && (
+          <div className="flex flex-col gap-6">
+            {/* ── SERVICES : tuiles de fonctionnalités ── */}
+            <section>
+              <h2 className="mb-3 text-sm font-extrabold text-gray-900">Services</h2>
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                {[
+                  { href: "/wallet", icon: "account_balance_wallet", label: "Portefeuille" },
+                  { href: "/addresses", icon: "location_on", label: "Adresses" },
+                  { href: "/seller-space", icon: "storefront", label: "Vendre" },
+                  { href: "/promotion", icon: "campaign", label: "Promouvoir" },
+                  ...(isDriver
+                    ? [{ href: "/driver-dashboard", icon: "delivery_dining", label: "Espace livreur" }]
+                    : []),
+                  { href: "/blog", icon: "rss_feed", label: "Blog" },
+                ].map((link) => (
+                  <Link
+                    key={link.href}
+                    href={link.href}
+                    className="group flex flex-col items-center gap-1.5 rounded-2xl border border-gray-100 bg-white px-2 py-3 transition-all hover:border-orange-200 hover:shadow-md"
+                  >
+                    <span
+                      className="material-icons text-[22px] text-gray-400 transition-colors group-hover:text-orange-500"
+                      aria-hidden="true"
+                    >
+                      {link.icon}
+                    </span>
+                    <span className="text-center text-[11px] font-semibold leading-tight text-gray-600">
+                      {link.label}
+                    </span>
+                  </Link>
+                ))}
+                {sellerApproved ? (
+                  <Link
+                    href="/seller-dashboard"
+                    className="flex flex-col items-center gap-1.5 rounded-2xl border border-green-500 bg-green-500 px-2 py-3 transition-all hover:border-green-600 hover:bg-green-600"
+                  >
+                    <span className="material-icons text-[22px] text-white" aria-hidden="true">
+                      storefront
+                    </span>
+                    <span className="text-center text-[11px] font-bold leading-tight text-white">
+                      Espace vendeur
+                    </span>
+                  </Link>
+                ) : null}
+              </div>
+            </section>
+
+            {/* ── FAVORIS ── */}
+            <div className="rounded-2xl border border-gray-100 bg-white p-4">
+              <h2 className="mb-3 flex items-center gap-2 text-sm font-extrabold text-gray-900">
+                <span aria-hidden="true" className="material-icons text-red-500 text-base">
+                  favorite
+                </span>
+                Mes produits favoris
+              </h2>
+              <ProfileProductGrid
+                products={favorites.products}
+                emptyLabel="Aucun favori pour le moment : ouvrez un produit et touchez le cœur pour le retrouver ici."
+                onRemove={(id) => toggleFavorite(id)}
+              />
+            </div>
+
+            {/* ── RECOMMANDATIONS ── */}
+            <div className="rounded-2xl border border-gray-100 bg-white p-4">
+              <h2 className="mb-3 flex items-center gap-2 text-sm font-extrabold text-gray-900">
+                <span aria-hidden="true" className="material-icons text-orange-500 text-base">
+                  auto_awesome
+                </span>
+                Recommandations pour vous
+              </h2>
+              <ProfileProductGrid
+                products={recommendations}
+                emptyLabel="Aucune recommandation pour le moment : elles apparaissent après vos premières consultations."
+              />
+            </div>
+          </div>
+        )}
+
+        {tab === "commande" && (
           <div className="flex flex-col gap-6">
             <div className="bg-white rounded-2xl border border-gray-100 p-6 text-center py-10">
               <span className="material-icons text-4xl text-gray-300 mb-3 block" aria-hidden="true">
@@ -467,6 +565,20 @@ export default function ProfilePage() {
                   ))}
                 </div>
               )}
+            </div>
+
+            {/* ── RECOMMANDATIONS (section Commande) ── */}
+            <div className="bg-white rounded-2xl border border-gray-100 p-6">
+              <h2 className="font-bold text-gray-900 mb-4 flex items-center gap-2">
+                <span aria-hidden="true" className="material-icons text-orange-500">
+                  auto_awesome
+                </span>
+                Recommandations pour vous
+              </h2>
+              <ProfileProductGrid
+                products={recommendations}
+                emptyLabel="Aucune recommandation pour le moment : consultez quelques produits et elles apparaîtront ici."
+              />
             </div>
           </div>
         )}
@@ -612,58 +724,6 @@ export default function ProfilePage() {
           </div>
         )}
 
-        {/*
-          SERVICES — tuiles compactes. Le panier, les commandes et les
-          notifications ont été retirés (ils sont accessibles depuis la
-          navigation principale et l'onglet Commandes). « Espace livreur »
-          n'apparaît que si le compte possède une fiche livreur, et « Espace
-          vendeur » (tuile verte) seulement si la candidature vendeur est
-          approuvée.
-        */}
-        <section className="mt-6">
-          <h2 className="mb-3 text-sm font-extrabold text-gray-900">Services</h2>
-          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-            {[
-              { href: "/wallet", icon: "account_balance_wallet", label: "Portefeuille" },
-              { href: "/addresses", icon: "location_on", label: "Adresses" },
-              { href: "/seller-space", icon: "storefront", label: "Vendre" },
-              { href: "/promotion", icon: "campaign", label: "Promouvoir" },
-              ...(isDriver
-                ? [{ href: "/driver-dashboard", icon: "delivery_dining", label: "Espace livreur" }]
-                : []),
-              { href: "/blog", icon: "rss_feed", label: "Blog" },
-            ].map((link) => (
-              <Link
-                key={link.href}
-                href={link.href}
-                className="flex flex-col items-center gap-1.5 rounded-2xl border border-gray-100 bg-white px-2 py-3 transition-all hover:border-orange-200 hover:shadow-md group"
-              >
-                <span
-                  className="material-icons text-[22px] text-gray-400 transition-colors group-hover:text-orange-500"
-                  aria-hidden="true"
-                >
-                  {link.icon}
-                </span>
-                <span className="text-center text-[11px] font-semibold leading-tight text-gray-600">
-                  {link.label}
-                </span>
-              </Link>
-            ))}
-            {sellerApproved ? (
-              <Link
-                href="/seller-dashboard"
-                className="flex flex-col items-center gap-1.5 rounded-2xl border border-green-500 bg-green-500 px-2 py-3 transition-all hover:bg-green-600 hover:border-green-600 group"
-              >
-                <span className="material-icons text-[22px] text-white" aria-hidden="true">
-                  storefront
-                </span>
-                <span className="text-center text-[11px] font-bold leading-tight text-white">
-                  Espace vendeur
-                </span>
-              </Link>
-            ) : null}
-          </div>
-        </section>
       </div>
     </MainLayout>
   );

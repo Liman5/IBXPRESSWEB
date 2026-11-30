@@ -17,6 +17,7 @@ import DynamicBadges from "../../../components/marketplace/DynamicBadges";
 import { useAuth } from "../../../lib/AuthContext";
 import { useMarketplaceCatalog } from "../../../lib/products/useMarketplaceCatalog";
 import { useMarketplaceBanners } from "../../../lib/products/useMarketplaceBanners";
+import { useFavoriteState } from "../../../lib/products/favorites";
 import { usePageSections } from "../../../lib/pages/usePageSections";
 import { useDisplayCurrency } from "../../../lib/useDisplayCurrency";
 import { countryName } from "../../../lib/countryNames";
@@ -54,6 +55,9 @@ export default function ProductDetailPage() {
     [catalog.products, id]
   );
   const seller = product ? catalog.sellerOf(product.sellerId) : null;
+
+  /** Favori : conservé sur l'appareil (aucun envoi au serveur). */
+  const favorite = useFavoriteState(id ? String(id) : "");
 
   /* ── Emplacement publicitaire de la FICHE PRODUIT ────────────────────────────
      Volontairement discret et placé APRÈS toutes les informations d'achat : une
@@ -328,10 +332,28 @@ export default function ProductDetailPage() {
             <DynamicBadges badges={product.badges} size="lg" />
           )}
 
-          {/* Title */}
-          <h1 className="text-xl sm:text-2xl font-bold text-gray-900 leading-snug">
-            {product.name}
-          </h1>
+          {/* Title + favori */}
+          <div className="flex items-start gap-3">
+            <h1 className="flex-1 text-xl sm:text-2xl font-bold text-gray-900 leading-snug">
+              {product.name}
+            </h1>
+            <button
+              type="button"
+              onClick={() => favorite.toggle()}
+              title={favorite.favorite ? "Retirer des favoris" : "Ajouter aux favoris"}
+              aria-label={favorite.favorite ? "Retirer des favoris" : "Ajouter aux favoris"}
+              aria-pressed={favorite.favorite}
+              className={`shrink-0 flex h-10 w-10 items-center justify-center rounded-full border transition-colors ${
+                favorite.favorite
+                  ? "border-red-200 bg-red-50 text-red-500"
+                  : "border-gray-200 bg-white text-gray-400 hover:text-red-500"
+              }`}
+            >
+              <span className="material-icons text-xl" aria-hidden="true">
+                {favorite.favorite ? "favorite" : "favorite_border"}
+              </span>
+            </button>
+          </div>
 
           {/* Note et ventes */}
           <div className="flex items-center gap-3 flex-wrap">
