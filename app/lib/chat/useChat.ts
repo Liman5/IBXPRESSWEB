@@ -62,10 +62,11 @@ export const CHAT_POLL_INTERVAL_MS = 15000;
  *
  * Avant, c'était « les 30 derniers messages », quel que soit leur âge : sur un
  * fil ancien, le premier écran téléchargeait donc des semaines d'historique, et
- * les anciens messages se retrouvaient mêlés aux nouveaux. Les jours précédents
- * se chargent désormais **un par un**, à la demande.
+ * les anciens messages se retrouvaient mêlés aux nouveaux. L'ouverture se limite
+ * désormais aux DEUX derniers jours ; le reste arrive UNIQUEMENT sur action de la
+ * personne (« Afficher les anciens messages »), jamais au défilement.
  */
-export const CHAT_WINDOW_DAYS = 1;
+export const CHAT_WINDOW_DAYS = 2;
 
 /**
  * Messages chargés au maximum dans la fenêtre d'ouverture.
@@ -292,14 +293,30 @@ export function useChatThread(
 
     void (async () => {
       /*
-       * OUVERTURE ALLÉGÉE : la fenêtre des dernières 24 h uniquement.
-       * Un fil ancien ne télécharge plus des semaines d'historique ; les jours
-       * précédents se chargent un par un (« Messages plus anciens »).
+       * OUVERTURE ALLÉGÉE : les DEUX derniers jours. L'historique plus ancien
+       * n'est chargé QUE sur action de la personne (« Afficher les anciens
+       * messages ») — rien ne se déclenche au défilement, pour ne pas appeler
+       * la base à chaque remontée dans le fil.
+       *
+       * Si ces deux jours sont vides (fil calme depuis plusieurs jours), on
+       * élargit une fois (30 jours), puis on demande la page précédant
+       * maintenant : les DERNIERS messages s'affichent toujours.
        */
-      const result = await fetchMessages(conversationId, {
+      let result = await fetchMessages(conversationId, {
         limit: INITIAL_PAGE,
         days: CHAT_WINDOW_DAYS,
       });
+
+      if (result.ok && (result.data?.messages ?? []).length === 0) {
+        result = await fetchMessages(conversationId, { limit: INITIAL_PAGE, days: 30 });
+      }
+      if (result.ok && (result.data?.messages ?? []).length === 0) {
+        result = await fetchMessages(conversationId, {
+          limit: INITIAL_PAGE,
+          before: new Date().toISOString(),
+        });
+      }
+
       if (!active || threadRef.current !== conversationId) return;
 
       if (!result.ok) {

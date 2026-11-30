@@ -601,7 +601,7 @@ export default function ChatWorkspace({
                   {thread.error}
                 </div>
               )}
-              {/* Historique : chargé uniquement si la personne le demande (1 jour à la fois). */}
+              {/* Historique : chargé UNIQUEMENT sur action de la personne. */}
               {thread.hasOlder && (
                 <div className="flex justify-center">
                   <button
@@ -610,16 +610,14 @@ export default function ChatWorkspace({
                     disabled={loadingOlder}
                     className="text-[11px] font-semibold text-orange-600 bg-white border border-gray-100 rounded-full px-3 py-1.5 disabled:opacity-60"
                   >
-                    {loadingOlder ? "Chargement…" : "Messages plus anciens"}
+                    {loadingOlder ? "Chargement…" : "Afficher les anciens messages"}
                   </button>
                 </div>
               )}
 
               {!thread.loading && thread.messages.length === 0 && (
                 <p className="text-center text-xs text-gray-400 py-8">
-                  {thread.hasOlder
-                    ? "Aucun message dans les dernières 24 h. Utilisez « Messages plus anciens »."
-                    : "Aucun message pour l'instant. Écrivez le premier."}
+                  Aucun message pour l&apos;instant. Écrivez le premier.
                 </p>
               )}
 
