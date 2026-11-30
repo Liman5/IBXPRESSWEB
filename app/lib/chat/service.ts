@@ -40,7 +40,6 @@ import {
   clampConversationLimit,
   clampWindowDays,
   parseCursor,
-  previousDayStartIso,
   windowStartIso,
 } from "./pagination";
 import { dispatchToExternalChannel } from "./channels";
@@ -716,24 +715,29 @@ export async function listMessagesPage(
       })();
 
   /*
-   * Chargement vers le haut : le jour PRÉCÉDENT celui du curseur, du plus récent
-   * au plus ancien, puis remis dans l'ordre de lecture. La borne basse
-   * (`previousDayStartIso`) garantit « un jour à la fois » : remonter un mois
-   * d'historique se fait par demandes successives, jamais d'un bloc.
+   * Chargement vers le haut : les messages PRÉCÉDANT le curseur, du plus récent
+   * au plus ancien, puis remis dans l'ordre de lecture. Aucune borne de jour :
+   * un fil calme renvoyait sinon une page vide (bouton « sans effet »).
    */
   if (beforeIso) {
     // Départage stable sur `created_at|id` : deux messages à la même milliseconde
     // ne peuvent être ni sautés ni renvoyés deux fois.
     const filter = olderThanFilter(beforeIso, parsedCursor ? parsedCursor.id : null);
-    const floorIso = previousDayStartIso(beforeIso) ?? beforeIso;
     const descending = { ascending: false as const };
 
+    /*
+     * PAS DE BORNE « UN JOUR À LA FOIS » : l'ancien code bornait la lecture au
+     * jour précédent, si bien qu'un fil calme renvoyait une page VIDE et
+     * « Messages plus anciens » semblait ne rien faire (il fallait appuyer
+     * plusieurs fois pour traverser les jours sans message). On demande
+     * maintenant les `limit` messages précédant le curseur, quelle que soit la
+     * date : un geste = des messages affichés, dès qu'il existe un historique.
+     */
     const { data, error } = await supabase
       .from("messages")
       .select("*")
       .eq("conversation_id", conversationId)
       .or(filter)
-      .gte("created_at", floorIso)
       .order("created_at", descending)
       .order("id", descending)
       .limit(limit);
@@ -742,27 +746,19 @@ export async function listMessagesPage(
 
     const messages = ((data ?? []) as DbRow[]).reverse().map(mapMessageRow);
 
-    /*
-     * Cas VIDE : le jour demandé n'a aucun message, mais il peut en exister
-     * avant. On renvoie alors la borne basse (`floorIso`) comme curseur pour que
-     * le clic suivant remonte encore d'un jour, au lieu de laisser la personne
-     * bloquée sur une conversation apparemment vide.
-     */
-    if (messages.length > 0) {
-      const oldest = messages[0];
-      const oldestAt = String(oldest.createdAt);
-      const hasOlder = await hasMessagesOlderThan(
-        supabase,
-        conversationId,
-        oldestAt,
-        String(oldest.id),
-      );
-      return { messages, hasOlder, oldestAt, windowDays };
+    if (messages.length === 0) {
+      return { messages, hasOlder: false, oldestAt: null, windowDays };
     }
 
-    const reference = floorIso;
-    const hasOlder = await hasMessagesOlderThan(supabase, conversationId, reference, null);
-    return { messages, hasOlder, oldestAt: hasOlder ? reference : null, windowDays };
+    const oldest = messages[0];
+    const oldestAt = String(oldest.createdAt);
+    const hasOlder = await hasMessagesOlderThan(
+      supabase,
+      conversationId,
+      oldestAt,
+      String(oldest.id),
+    );
+    return { messages, hasOlder, oldestAt, windowDays };
   }
 
   // Rafraîchissement incrémental : uniquement ce qui est plus récent, dans

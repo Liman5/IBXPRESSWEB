@@ -54,15 +54,24 @@ export function toDialablePhone(
   country?: string | null,
 ): { dialable: string; display: string } | null {
   const cleaned = String(raw ?? "").replace(/[^\d+]/g, "");
-  if (cleaned.replace(/\D/g, "").length < 6) return null;
+  const digits = cleaned.replace(/\D/g, "");
+  if (digits.length < 6) return null;
 
-  if (cleaned.startsWith("+")) return { dialable: cleaned, display: cleaned };
-  if (cleaned.startsWith("00")) {
-    const international = `+${cleaned.slice(2)}`;
+  if (cleaned.startsWith("+")) return { dialable: `+${digits}`, display: `+${digits}` };
+  if (digits.startsWith("00")) {
+    const international = `+${digits.slice(2)}`;
     return { dialable: international, display: international };
   }
 
-  const national = cleaned.replace(/^0+/, "");
-  const dialable = `${dialCodeFor(country)}${national}`;
-  return { dialable, display: dialable };
+  /**
+   * INDICATIF DÉJÀ SAISI : un numéro enregistré « 228 98 85 74 68 » (indicatif
+   * du pays sans « + ») ne doit PAS être préfixé une seconde fois.
+   */
+  const code = dialCodeFor(country).replace("+", "");
+  if (digits.startsWith(code) && digits.length >= code.length + 6) {
+    return { dialable: `+${digits}`, display: `+${code} ${digits.slice(code.length)}` };
+  }
+
+  const national = digits.replace(/^0+/, "");
+  return { dialable: `+${code}${national}`, display: `+${code} ${national}` };
 }
