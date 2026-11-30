@@ -53,6 +53,19 @@ export default function DeliveriesPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [reasons, setReasons] = useState<Record<string, string>>({});
+  /**
+   * `?order=<id>` : la page devient le suivi d'UNE commande.
+   *
+   * C'est ce que fait le bouton « Suivi » d'une commande : plus de liste où il
+   * faut rechercher sa commande, on arrive directement sur SON suivi.
+   */
+  const [orderFilter, setOrderFilter] = useState("");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const value = new URLSearchParams(window.location.search).get("order") ?? "";
+    setOrderFilter(value.trim());
+  }, []);
 
   const load = useCallback(async () => {
     setError("");
@@ -73,6 +86,27 @@ export default function DeliveriesPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  /**
+   * Mise à jour AUTOMATIQUE : le statut, la position du livreur et le journal
+   * évoluent côté serveur. Aucun bouton « Actualiser » — on actualise comme
+   * d'habitude (F5, ou geste de rafraîchissement sur mobile/tablette), et la
+   * page se met de toute façon à jour toute seule toutes les 25 secondes.
+   */
+  useEffect(() => {
+    // Rien à suivre (aucune expédition) : inutile d'interroger le serveur.
+    if (missions.length === 0) return;
+    const timer = setInterval(() => {
+      void load();
+    }, 25_000);
+    return () => clearInterval(timer);
+  }, [load, missions.length]);
+
+  /** Suivi d'une seule commande (mode `?order=`). */
+  const visibleMissions = orderFilter
+    ? missions.filter((entry) => String(entry.mission.orderId) === orderFilter)
+    : missions;
+  const focusedMission = orderFilter ? visibleMissions[0]?.mission ?? null : null;
 
   async function cancelMission(mission: DeliveryOrder) {
     setBusyId(mission.id);
@@ -98,13 +132,49 @@ export default function DeliveriesPage() {
   return (
     <MainLayout>
       <div className="max-w-4xl mx-auto px-4 py-10 flex flex-col gap-6">
-        <div>
-          <h1 className="text-2xl font-extrabold text-gray-900">Mes livraisons</h1>
-          <p className="text-gray-500 text-sm">
-            Suivi des expéditions de vos commandes : statut, frais de livraison et historique
-            complet.
-          </p>
-        </div>
+        {focusedMission ? (
+          <div>
+            <Link
+              href={`/orders/${focusedMission.orderId}`}
+              className="mb-2 inline-flex items-center gap-1 text-sm font-semibold text-gray-500 hover:text-orange-600"
+            >
+              <span className="material-icons text-base" aria-hidden="true">
+                chevron_left
+              </span>
+              Retour à la commande
+            </Link>
+            <h1 className="text-2xl font-extrabold text-gray-900">
+              Suivi de la commande #{focusedMission.orderId.slice(0, 8)}
+            </h1>
+            <p className="text-gray-500 text-sm">
+              Statut, carte, code de livraison, notation et journal — mis à jour automatiquement.
+            </p>
+          </div>
+        ) : orderFilter ? (
+          <div>
+            <Link
+              href={`/orders/${orderFilter}`}
+              className="mb-2 inline-flex items-center gap-1 text-sm font-semibold text-gray-500 hover:text-orange-600"
+            >
+              <span className="material-icons text-base" aria-hidden="true">
+                chevron_left
+              </span>
+              Retour à la commande
+            </Link>
+            <h1 className="text-2xl font-extrabold text-gray-900">Suivi de la commande</h1>
+            <p className="text-gray-500 text-sm">
+              Aucune expédition ne correspond à cette commande pour le moment.
+            </p>
+          </div>
+        ) : (
+          <div>
+            <h1 className="text-2xl font-extrabold text-gray-900">Mes livraisons</h1>
+            <p className="text-gray-500 text-sm">
+              Suivi des expéditions de vos commandes : statut, frais de livraison et historique
+              complet.
+            </p>
+          </div>
+        )}
 
         {error && (
           <div className="text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl px-4 py-2.5">
@@ -118,28 +188,34 @@ export default function DeliveriesPage() {
           </div>
         )}
 
-        {!loading && missions.length === 0 && (
+        {!loading && visibleMissions.length === 0 && (
           <div className="bg-white rounded-3xl border border-gray-100 p-10 text-center">
             <span className="material-icons text-gray-200 text-5xl" aria-hidden="true">
               local_shipping
             </span>
-            <h2 className="text-lg font-bold text-gray-900 mt-4 mb-2">Aucune livraison en cours</h2>
+            <h2 className="text-lg font-bold text-gray-900 mt-4 mb-2">
+              {orderFilter ? "Aucune expédition pour cette commande" : "Aucune livraison en cours"}
+            </h2>
             <p className="text-gray-500 text-sm mb-6">
-              Une expédition apparaît ici dès qu&apos;une commande réelle est validée auprès
-              d&apos;un vendeur.
+              {orderFilter
+                ? "Le vendeur n'a pas encore créé la livraison : elle apparaîtra ici dès qu'elle existera."
+                : "Une expédition apparaît ici dès qu\u2019une commande réelle est validée auprès d\u2019un vendeur."}
             </p>
-            <Link
-              href="/dashboard"
-              className="inline-block px-6 py-3 bg-orange-500 text-white font-bold rounded-xl hover:bg-orange-600"
-            >
-              Explorer la marketplace
-            </Link>
+            {!orderFilter && (
+              <Link
+                href="/dashboard"
+                className="inline-block px-6 py-3 bg-orange-500 text-white font-bold rounded-xl hover:bg-orange-600"
+              >
+                Explorer la marketplace
+              </Link>
+            )}
           </div>
         )}
 
         {!loading &&
-          missions.map(({ mission, events }) => {
-            const open = expandedId === mission.id;
+          visibleMissions.map(({ mission, events }) => {
+            /** En mode « suivi d'une commande », le détail est TOUJOURS ouvert. */
+            const open = orderFilter ? true : expandedId === mission.id;
             const cancellable =
               mission.status === "created" || mission.status === "waiting_for_driver";
             return (
@@ -169,13 +245,15 @@ export default function DeliveriesPage() {
                         : ""}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setExpandedId(open ? null : mission.id)}
-                    className="shrink-0 text-xs font-bold px-3 py-1.5 rounded-lg bg-gray-100 text-gray-700 hover:bg-gray-200"
-                  >
-                    {open ? "Masquer le suivi" : "Suivre la livraison"}
-                  </button>
+                  {!orderFilter && (
+                    <button
+                      type="button"
+                      onClick={() => setExpandedId(open ? null : mission.id)}
+                      className="shrink-0 text-xs font-bold px-3 py-1.5 rounded-lg bg-gray-100 text-gray-700 hover:bg-gray-200"
+                    >
+                      {open ? "Masquer le suivi" : "Suivre la livraison"}
+                    </button>
+                  )}
                 </div>
 
                 {open && (

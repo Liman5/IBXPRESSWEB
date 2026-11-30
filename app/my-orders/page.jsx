@@ -646,10 +646,10 @@ export default function MyOrdersPage() {
                       {order.note && <p className="text-xs text-gray-500 mb-4">Note : {order.note}</p>}
 
                       <Link
-                        href="/deliveries"
+                        href={`/deliveries?order=${order.id}`}
                         className="block text-center py-2.5 bg-orange-50 text-orange-500 font-bold rounded-xl hover:bg-orange-100 transition-colors text-sm"
                       >
-                        Suivre la livraison
+                        Suivre ma livraison
                       </Link>
                     </div>
                   )}

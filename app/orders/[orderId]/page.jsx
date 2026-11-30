@@ -481,15 +481,14 @@ export default function OrderDetailPage() {
               <div className="bg-white rounded-2xl border border-gray-100 p-5">
                 <p className="text-sm font-bold text-gray-900 mb-2">Livraison</p>
                 <p className="text-xs text-gray-500 mb-3">
-                  Le suivi (livreur, codes de collecte et de livraison, journal) se trouve dans
-                  « Mes livraisons ».
+                  Statut, carte, livreur, code de livraison et journal de cette commande.
                 </p>
                 <Link
-                  href="/deliveries"
+                  href={`/deliveries?order=${order.id}`}
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-orange-500 text-white text-sm font-bold"
                 >
                   <span className="material-icons text-base" aria-hidden="true">local_shipping</span>
-                  Voir mes livraisons
+                  Suivre ma livraison
                 </Link>
               </div>
             )}
