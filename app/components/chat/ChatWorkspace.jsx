@@ -17,6 +17,7 @@ import { readVideoDurationSeconds } from "../../lib/storage/clientUpload";
 import { mergeMessages } from "../../lib/chat/validation";
 import { replyReferenceFor } from "../../lib/chat/replyPreview";
 import { formatPresence } from "../../lib/chat/presence";
+import { toDialablePhone } from "../../lib/chat/phoneDial";
 import { joinConversationPresence } from "../../lib/chat/presenceChannel";
 import { playChatSound } from "../../lib/chat/sounds";
 import {
@@ -968,6 +969,35 @@ export default function ChatWorkspace({
                 </p>
               </div>
             </div>
+
+            {/*
+              APPEL DIRECT : le numéro de l'interlocuteur AVEC son indicatif.
+              Aucun numéro n'est inventé : sans téléphone enregistré, on le dit.
+            */}
+            {(() => {
+              const target = toDialablePhone(
+                active.counterpartPhone,
+                active.counterpartCountry,
+              );
+              if (!target) {
+                return (
+                  <p className="text-[11px] text-gray-400">
+                    Aucun numéro renseigné pour cette personne.
+                  </p>
+                );
+              }
+              return (
+                <a
+                  href={`tel:${target.dialable}`}
+                  className="flex items-center gap-2 rounded-xl border border-green-100 bg-green-50 px-3 py-2 text-xs font-bold text-green-700 hover:bg-green-100 transition-colors"
+                >
+                  <span className="material-icons text-base" aria-hidden="true">
+                    call
+                  </span>
+                  Appeler {target.display}
+                </a>
+              );
+            })()}
 
             {active.productId && (
               <Link

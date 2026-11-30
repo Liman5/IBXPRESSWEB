@@ -386,10 +386,10 @@ export async function listConversations(
       ? supabase.from("products").select("id, name, image_url").in("id", productIds)
       : Promise.resolve(emptyResult),
     sellerIds.length > 0
-      ? supabase.from("seller_profiles").select("id, shop_name, user_id, logo_url").in("id", sellerIds)
+      ? supabase.from("seller_profiles").select("id, shop_name, user_id, logo_url, country").in("id", sellerIds)
       : Promise.resolve(emptyResult),
     buyerIds.length > 0
-      ? supabase.from("profiles").select("id, full_name, email, avatar_url").in("id", buyerIds)
+      ? supabase.from("profiles").select("id, full_name, email, avatar_url, phone").in("id", buyerIds)
       : Promise.resolve(emptyResult),
   ]);
 
@@ -410,7 +410,7 @@ export async function listConversations(
     sellerUserIds.length > 0
       ? await supabase
           .from("profiles")
-          .select("id, avatar_url")
+          .select("id, avatar_url, phone")
           .in("id", sellerUserIds)
       : emptyResult;
 
@@ -418,6 +418,14 @@ export async function listConversations(
     ((sellerAccountsRes.data ?? []) as DbRow[]).map((row) => [
       String(row.id),
       asNullableString(row.avatar_url),
+    ]),
+  );
+
+  /** Téléphone du COMPTE vendeur : sert au bouton d'appel côté acheteur. */
+  const sellerAccountPhone = new Map<string, string | null>(
+    ((sellerAccountsRes.data ?? []) as DbRow[]).map((row) => [
+      String(row.id),
+      asNullableString(row.phone),
     ]),
   );
 
@@ -490,6 +498,16 @@ export async function listConversations(
       productId: asNullableString(row.product_id),
       productName: productRow ? asString(productRow.name) : null,
       productImageUrl: productRow ? asNullableString(productRow.image_url) : null,
+      /**
+       * APPEL DIRECT : numéro de l'interlocuteur + pays de la boutique (ISO-2)
+       * pour composer l'indicatif. Côté acheteur, on prend le téléphone du
+       * COMPTE vendeur (la boutique n'a pas de colonne téléphone dédiée).
+       */
+      counterpartPhone:
+        side === "buyer"
+          ? sellerAccountPhone.get(asNullableString(sellerRow?.user_id) ?? "") ?? null
+          : asNullableString(buyerRow?.phone),
+      counterpartCountry: asNullableString(sellerRow?.country),
       orderId: asNullableString(row.order_id),
       channel: asString(row.channel, "internal") as ConversationSummary["channel"],
       status: asString(row.status, "open") as ConversationSummary["status"],
@@ -523,12 +541,12 @@ export async function loadConversationDetail(
   const [sellerRes, buyerRes] = await Promise.all([
     supabase
       .from("seller_profiles")
-      .select("shop_name, user_id, logo_url")
+      .select("shop_name, user_id, logo_url, country")
       .eq("id", asString(conversation.seller_id))
       .maybeSingle(),
     supabase
       .from("profiles")
-      .select("full_name, email, avatar_url")
+      .select("full_name, email, avatar_url, phone")
       .eq("id", asString(conversation.buyer_id))
       .maybeSingle(),
   ]);
@@ -541,7 +559,11 @@ export async function loadConversationDetail(
    */
   const sellerUserId = asNullableString(sellerRes.data?.user_id);
   const sellerAccount = sellerUserId
-    ? await supabase.from("profiles").select("avatar_url").eq("id", sellerUserId).maybeSingle()
+    ? await supabase
+        .from("profiles")
+        .select("avatar_url, phone")
+        .eq("id", sellerUserId)
+        .maybeSingle()
     : { data: null };
 
   const buyerAvatarUrl = asNullableString(buyerRes.data?.avatar_url);
@@ -549,6 +571,19 @@ export async function loadConversationDetail(
     asNullableString(sellerRes.data?.logo_url) ??
     asNullableString((sellerAccount.data as { avatar_url?: string | null } | null)?.avatar_url);
   const counterpartAvatarUrl = side === "buyer" ? sellerAvatarUrl : buyerAvatarUrl;
+
+  /**
+   * APPEL DIRECT — téléphone de l'interlocuteur et pays de la boutique (ISO-2).
+   *
+   * Côté acheteur : le numéro du compte vendeur (la boutique n'a pas de colonne
+   * téléphone dédiée). Côté vendeur : le numéro du client de CE fil, qu'il peut
+   * légitimement joindre. Le pays sert à composer l'indicatif international.
+   */
+  const counterpartPhone =
+    side === "buyer"
+      ? asNullableString((sellerAccount.data as { phone?: string | null } | null)?.phone)
+      : asNullableString(buyerRes.data?.phone);
+  const counterpartCountry = asNullableString(sellerRes.data?.country);
 
   /**
    * DERNIÈRE LECTURE DE L'INTERLOCUTEUR : c'est elle qui décide des accusés de
@@ -585,6 +620,8 @@ export async function loadConversationDetail(
     sellerAvatarUrl,
     counterpartAvatarUrl,
     counterpartLastReadAt,
+    counterpartPhone,
+    counterpartCountry,
   };
 }
 

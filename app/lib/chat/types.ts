@@ -209,6 +209,13 @@ export interface ConversationSummary {
    * y a X ») et accusés de réception (✓ / ✓✓).
    */
   counterpartLastReadAt?: string | null;
+  /**
+   * Téléphone de l'INTERLOCUTEUR (appel direct) et pays de la boutique en ISO-2
+   * (`TG`, `BJ`…) : le téléphone sert à composer l'indicatif international.
+   * `null` quand le numéro n'est pas renseigné — aucun numéro n'est inventé.
+   */
+  counterpartPhone?: string | null;
+  counterpartCountry?: string | null;
   productId: string | null;
   productName: string | null;
   productImageUrl: string | null;

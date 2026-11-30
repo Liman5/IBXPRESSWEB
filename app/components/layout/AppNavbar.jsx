@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { useAuth } from "../../lib/AuthContext";
@@ -22,7 +22,6 @@ export default function AppNavbar() {
   const unreadMessages = useChatUnread(Boolean(user));
   // État RÉEL de l'IA (prête / coupée / sans clé) : le badge de recherche l'affiche.
   const { status: aiStatus } = useAiStatus();
-  const [cartCount, setCartCount] = useState(0);
   /** L'idée qui défile dans la barre de recherche : elle change une par une. */
   const idea = useRotatingSearchIdea();
   /** Écran étroit : le texte indicatif doit être court, sinon il est coupé. */
@@ -34,23 +33,13 @@ export default function AppNavbar() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
 
-  const refreshCart = useCallback(() => {
-    try {
-      const items = JSON.parse(localStorage.getItem("ibx_cart") || "[]");
-      setCartCount(items.reduce((s, i) => s + (i.qty || 1), 0));
-    } catch {}
-  }, []);
-
   useEffect(() => {
-    refreshCart();
-    window.addEventListener("cart-updated", refreshCart);
     const onScroll = () => setScrolled(window.scrollY > 8);
     window.addEventListener("scroll", onScroll);
     return () => {
-      window.removeEventListener("cart-updated", refreshCart);
       window.removeEventListener("scroll", onScroll);
     };
-  }, [refreshCart]);
+  }, []);
 
   /**
    * La fenêtre IBX AI s'ouvre sur la demande et MONTRE la recherche : étapes, puis
@@ -130,17 +119,11 @@ export default function AppNavbar() {
                 : "text-gray-600 hover:text-orange-500 hover:bg-orange-50"
             }`}
           >
-            Blog
+          Blog
           </Link>
-          {/* Cart */}
-          <Link href="/cart" className="relative p-2 rounded-xl hover:bg-orange-50 transition-colors">
-            <span className="material-icons text-gray-700" aria-hidden="true">shopping_cart</span>
-            {cartCount > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 w-5 h-5 bg-orange-500 text-white text-xs font-bold rounded-full flex items-center justify-center">
-                {cartCount > 9 ? "9+" : cartCount}
-              </span>
-            )}
-          </Link>
+
+          {/* Le panier a été retiré de l'en-tête (demande produit) : il reste
+              accessible depuis la barre de navigation. */}
 
           {/* Auth */}
           {user ? (
