@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "../lib/AuthContext";
 import MainLayout from "../components/layout/MainLayout";
-import AvatarUploader from "../components/storage/AvatarUploader";
 import { fetchMyAvatar } from "../lib/storage/clientProfile";
 import { getAccessToken } from "../lib/delivery/clientApi";
 import { supabase } from "../lib/supabaseClient";
@@ -14,21 +13,35 @@ import { CURRENCY_OPTIONS } from "../lib/currency";
 import { useDisplayCurrency } from "../lib/useDisplayCurrency";
 import { useMarketplaceCatalog } from "../lib/products/useMarketplaceCatalog";
 
-const TABS = ["profil", "commandes", "paramètres"];
+/**
+ * Onglets de la page Compte.
+ *
+ * Les « Détails du compte » ne sont plus un onglet : ils vivent sur leur propre
+ * page (`/profile/details`), ouverte en touchant la carte d'identité en haut.
+ * La page reste ainsi courte et lisible : identité compacte, services, commandes,
+ * paramètres.
+ */
+const TABS = ["commandes", "paramètres"];
 
 export default function ProfilePage() {
   const { user, logout, saveProfile } = useAuth() || {};
-  const [tab, setTab] = useState("profil");
-  const [displayName, setDisplayName] = useState(user?.displayName || "");
+  const [tab, setTab] = useState("commandes");
   const [saved, setSaved] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  /**
+   * Le compte a-t-il une fiche livreur (`public.delivery_drivers`) ? C'est la
+   * seule condition d'affichage de « Espace livreur » : quelqu'un qui ne s'est
+   * jamais inscrit comme livreur ne voit pas cet accès.
+   */
+  const [isDriver, setIsDriver] = useState(false);
   const [sellerProfile, setSellerProfile] = useState(null);
   const [language, setLanguage] = useState("fr");
   const [orderAlerts, setOrderAlerts] = useState(true);
   const [promoEmails, setPromoEmails] = useState(false);
   /** Photo de profil enregistrée dans `profiles.avatar_url` (bucket R2 public). */
   const [avatarUrl, setAvatarUrl] = useState("");
+  /** L'URL de la photo ne répond plus : on retombe sur les initiales. */
+  const [avatarBroken, setAvatarBroken] = useState(false);
   /** Préférence : apparaître (nom + photo) dans les avatars/arrivées du live. */
   const [showInLive, setShowInLive] = useState(true);
   const [liveVisibilityBusy, setLiveVisibilityBusy] = useState(false);
@@ -63,9 +76,8 @@ export default function ProfilePage() {
 
   const initials = user ? (user.displayName || user.email || "U").slice(0, 2).toUpperCase() : "?";
 
-  useEffect(() => {
-    setDisplayName(user?.displayName || "");
-  }, [user?.displayName]);
+  /** Photo affichée dans la carte d'identité (initiales si l'image ne charge pas). */
+  const avatarSrc = avatarBroken ? "" : avatarUrl || user?.photoURL || "";
 
   // La photo enregistrée côté serveur est relue au chargement (source de vérité).
   // Le jeton de session est transmis : sans lui l'API répond 401 et la photo
@@ -92,6 +104,37 @@ export default function ProfilePage() {
       .eq("user_id", user.uid)
       .maybeSingle()
       .then(({ data }) => setSellerProfile(data || null));
+  }, [user?.uid]);
+
+  /**
+   * Espace livreur : la route `/api/delivery/drivers/me` est protégée côté
+   * serveur. Un 403/404 signifie « aucune fiche livreur pour ce compte » — le
+   * raccourci est alors masqué, sans message d'erreur.
+   */
+  useEffect(() => {
+    if (!user?.uid) {
+      setIsDriver(false);
+      return;
+    }
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const token = await getAccessToken();
+        if (!token) return;
+        const response = await fetch("/api/delivery/drivers/me", {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+        });
+        if (!cancelled) setIsDriver(response.ok);
+      } catch {
+        /* silencieux : sans réponse, le raccourci reste masqué */
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [user?.uid]);
 
   /**
@@ -139,6 +182,10 @@ export default function ProfilePage() {
     sellerApproved: sellerProfile?.application_status === "approved" && !sellerProfile.is_banned,
   });
 
+  /** Vendeur réellement approuvé : ouvre la tuile verte « Espace vendeur ». */
+  const sellerApproved =
+    sellerProfile?.application_status === "approved" && sellerProfile?.is_banned !== true;
+
   /**
    * Devise d'affichage.
    *
@@ -154,11 +201,8 @@ export default function ProfilePage() {
     if (!user || !saveProfile) return;
 
     try {
-      await saveProfile({
-        full_name: displayName.trim(),
-        displayName: displayName.trim(),
-        preferred_currency: next,
-      });
+      // Seule la devise est écrite : le nom se modifie depuis « Mes détails ».
+      await saveProfile({ preferred_currency: next });
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
     } catch (err) {
@@ -227,26 +271,6 @@ export default function ProfilePage() {
     }
   };
 
-  const handleSaveProfile = async () => {
-    if (!user || !saveProfile) return;
-    setSaving(true);
-    setSaved(false);
-    setError("");
-    try {
-      await saveProfile({
-        full_name: displayName.trim(),
-        displayName: displayName.trim(),
-        preferred_currency: currency,
-      });
-      setSaved(true);
-      setTimeout(() => setSaved(false), 3000);
-    } catch (err) {
-      setError(err.message || "Impossible d'enregistrer le nom du profil.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
   return (
     <MainLayout>
       <div className="max-w-4xl mx-auto px-4 py-8">
@@ -267,75 +291,95 @@ export default function ProfilePage() {
           </div>
         )}
 
-        <div className="bg-gradient-to-r from-orange-500 to-amber-500 rounded-3xl p-8 text-white mb-6 flex flex-col sm:flex-row items-center gap-6">
-          {/* Photo de profil : téléversement direct vers Cloudflare R2 */}
-          <AvatarUploader
-            url={avatarUrl || user?.photoURL || ""}
-            initials={initials}
-            name={user?.displayName}
-            onUploaded={(next) => setAvatarUrl(next || "")}
-            onRefresh={async () => {
-              const result = await fetchMyAvatar();
-              if (result.avatarUrl) setAvatarUrl(result.avatarUrl);
-              return result.avatarUrl ?? "";
-            }}
-          />
-          <div className="text-center sm:text-left flex-1">
-            <h1 className="text-2xl font-extrabold">
-              {user?.displayName || (user ? "Utilisateur" : "Visiteur")}
-            </h1>
-            <p className="text-orange-100">{user?.email || "Non connecté"}</p>
-            <div className="flex flex-wrap gap-2 mt-3 justify-center sm:justify-start">
-              <span className="bg-white/20 text-xs font-semibold px-3 py-1 rounded-full flex items-center gap-1">
-                <span className="material-icons text-sm" aria-hidden="true">
-                  badge
-                </span>
-                {user ? accountLabel : "Invité"}
+        {/*
+          CARTE D'IDENTITÉ COMPACTE — avatar à gauche, nom (15 px), email (11 px)
+          et badges sur une seule ligne. Toute la zone ouvre « Mes détails »
+          (consultation du compte, vérifications, photo). La déconnexion reste
+          accessible en un clic, à droite.
+        */}
+        <div className="mb-4 flex items-center gap-2">
+          <Link
+            href="/profile/details"
+            className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl border border-gray-100 bg-white p-3 transition-colors hover:border-orange-200"
+          >
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-orange-100">
+              {avatarSrc ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={avatarSrc}
+                  alt={user?.displayName || "Photo de profil"}
+                  className="h-full w-full object-cover"
+                  onError={() => setAvatarBroken(true)}
+                />
+              ) : (
+                <span className="text-sm font-extrabold text-orange-600">{initials}</span>
+              )}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[15px] font-extrabold leading-5 text-gray-900">
+                {user?.displayName || (user ? "Utilisateur" : "Visiteur")}
               </span>
-              <span className="bg-white/20 text-xs font-semibold px-3 py-1 rounded-full flex items-center gap-1">
-                <span className="material-icons text-sm" aria-hidden="true">
-                  local_shipping
-                </span>
-                Livraison rapide
+              <span className="block truncate text-[11px] leading-4 text-gray-500">
+                {user?.email || "Non connecté"}
               </span>
-            </div>
-          </div>
-          {user && (
+              <span className="mt-1 flex flex-wrap items-center gap-1">
+                <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-bold text-orange-700">
+                  <span className="material-icons" style={{ fontSize: "12px" }} aria-hidden="true">
+                    badge
+                  </span>
+                  {user ? accountLabel : "Invité"}
+                </span>
+                {sellerApproved ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-green-50 px-2 py-0.5 text-[10px] font-bold text-green-700">
+                    <span className="material-icons" style={{ fontSize: "12px" }} aria-hidden="true">
+                      verified
+                    </span>
+                    Vendeur vérifié
+                  </span>
+                ) : null}
+                {isDriver ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-700">
+                    <span className="material-icons" style={{ fontSize: "12px" }} aria-hidden="true">
+                      delivery_dining
+                    </span>
+                    Livreur
+                  </span>
+                ) : null}
+              </span>
+            </span>
+            <span className="material-icons shrink-0 text-gray-300" aria-hidden="true">
+              chevron_right
+            </span>
+          </Link>
+          {user ? (
             <button
+              type="button"
               onClick={() => logout?.()}
-              className="shrink-0 px-5 py-2.5 bg-white/20 hover:bg-white/30 rounded-full text-sm font-bold transition-colors flex items-center gap-2"
+              title="Se déconnecter"
+              aria-label="Se déconnecter"
+              className="shrink-0 rounded-2xl border border-gray-100 bg-white p-3 text-gray-400 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-500"
             >
-              <span className="material-icons text-base" aria-hidden="true">
+              <span className="material-icons" style={{ fontSize: "20px" }} aria-hidden="true">
                 logout
               </span>
-              Déconnexion
             </button>
-          )}
+          ) : null}
         </div>
 
-        {user ? (
-          <div className="mb-6 flex items-start gap-3 rounded-2xl border border-gray-100 bg-white p-4">
-            <span className="material-icons text-orange-500" aria-hidden="true">
-              visibility
+        {error ? (
+          <div className="mb-3 flex items-start gap-2 rounded-xl border border-red-100 bg-red-50 p-3">
+            <span className="material-icons text-red-500" style={{ fontSize: "16px" }} aria-hidden="true">
+              error_outline
             </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-bold text-gray-900">Apparaître dans les lives</p>
-              <p className="text-xs text-gray-500">
-                Votre nom et votre photo peuvent s&apos;afficher dans les avatars récents et les
-                messages d&apos;arrivée. Le compteur de spectateurs reste exact.
-              </p>
-              {liveVisibilityError ? (
-                <p className="mt-1 text-xs font-semibold text-red-600">{liveVisibilityError}</p>
-              ) : null}
-            </div>
-            <input
-              type="checkbox"
-              checked={showInLive}
-              disabled={liveVisibilityBusy}
-              onChange={(event) => void toggleShowInLive(event.target.checked)}
-              aria-label="Apparaître dans les avatars et messages d'arrivée du live"
-              className="mt-1 h-5 w-5 shrink-0 accent-orange-500"
-            />
+            <p className="flex-1 text-xs font-semibold text-red-700">{error}</p>
+          </div>
+        ) : null}
+        {saved ? (
+          <div className="mb-3 flex items-center gap-2 rounded-xl border border-green-100 bg-green-50 p-3">
+            <span className="material-icons text-green-600" style={{ fontSize: "16px" }} aria-hidden="true">
+              check_circle
+            </span>
+            <p className="flex-1 text-xs font-semibold text-green-700">Modifications enregistrées</p>
           </div>
         ) : null}
 
@@ -353,87 +397,8 @@ export default function ProfilePage() {
           ))}
         </div>
 
-        {tab === "profil" && (
-          <div className="bg-white rounded-2xl border border-gray-100 p-6">
-            <h2 className="font-bold text-gray-900 mb-6">Détails du compte</h2>
-            {error && <p className="mb-4 text-sm text-red-600">{error}</p>}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-semibold text-gray-600 mb-1.5">
-                  Nom affiché
-                </label>
-                <input
-                  value={displayName}
-                  onChange={(e) => {
-                    setDisplayName(e.target.value);
-                    setSaved(false);
-                  }}
-                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-orange-400 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-semibold text-gray-600 mb-1.5">Email</label>
-                <input
-                  value={user?.email || ""}
-                  readOnly
-                  className="w-full px-4 py-2.5 rounded-xl border border-gray-100 bg-gray-50 text-gray-500 text-sm cursor-not-allowed"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-semibold text-gray-600 mb-1.5">
-                  Type de compte
-                </label>
-                <div className="px-4 py-2.5 rounded-xl border border-gray-100 bg-gray-50 text-sm text-gray-700">
-                  {accountLabel}
-                </div>
-              </div>
-              <div>
-                <label className="block text-sm font-semibold text-gray-600 mb-1.5">
-                  Adresse de livraison
-                </label>
-                <div className="px-4 py-2.5 rounded-xl border border-gray-100 bg-gray-50 text-sm text-gray-500">
-                  Gérez vos adresses dans la section adresses.
-                </div>
-              </div>
-            </div>
-            <div className="flex flex-col sm:flex-row items-center gap-3 mt-6">
-              <button
-                onClick={handleSaveProfile}
-                disabled={saving || !user}
-                className="px-6 py-2.5 bg-orange-500 text-white font-bold rounded-xl hover:bg-orange-600 transition-colors"
-              >
-                {saving ? "Enregistrement.." : "Enregistrer"}
-              </button>
-              {saved && (
-                <span className="flex items-center gap-2 text-green-600 text-sm font-medium">
-                  <span className="material-icons text-base">check_circle</span>
-                  Modifications enregistrées
-                </span>
-              )}
-            </div>
-            {sellerProfile?.application_status === "approved" && !sellerProfile.is_banned && (
-              <Link
-                href="/seller-dashboard"
-                className="mt-5 flex items-center justify-center gap-2 w-full sm:w-fit px-6 py-2.5 bg-green-500 text-white font-bold rounded-xl hover:bg-green-600 transition-colors"
-              >
-                <span className="material-icons text-base" aria-hidden="true">
-                  storefront
-                </span>
-                Accéder à mon espace vendeur
-              </Link>
-            )}
-            {sellerProfile?.application_status === "pending" && (
-              <p className="mt-5 text-sm text-orange-600">
-                Votre candidature vendeur est en cours d&apos;examen.
-              </p>
-            )}
-            {sellerProfile?.is_banned && (
-              <p className="mt-5 text-sm text-red-600">
-                Votre statut vendeur a été suspendu par l&apos;administration.
-              </p>
-            )}
-          </div>
-        )}
+        {/* Les détails du compte sont désormais sur `/profile/details` (voir la
+            carte d'identité en haut de page). */}
 
         {tab === "commandes" && (
           <div className="flex flex-col gap-6">
@@ -510,6 +475,31 @@ export default function ProfilePage() {
           <div className="bg-white rounded-2xl border border-gray-100 p-6">
             <h2 className="font-bold text-gray-900 mb-6">Paramètres du compte</h2>
             <div className="grid gap-4">
+              {/* ── Apparition dans les lives (déplacé ici : c'est un réglage) ── */}
+              {user ? (
+                <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-gray-50">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="material-icons text-gray-500">visibility</span>
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm text-gray-800">Apparaître dans les lives</div>
+                      <div className="text-xs text-gray-500">
+                        Nom et photo visibles dans les avatars récents et les messages d&apos;arrivée.
+                      </div>
+                      {liveVisibilityError ? (
+                        <p className="mt-1 text-xs font-semibold text-red-600">{liveVisibilityError}</p>
+                      ) : null}
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={showInLive}
+                    disabled={liveVisibilityBusy}
+                    onChange={(event) => void toggleShowInLive(event.target.checked)}
+                    aria-label="Apparaître dans les avatars et messages d'arrivée du live"
+                    className="h-5 w-5 shrink-0 accent-orange-500"
+                  />
+                </div>
+              ) : null}
               {/* ── Devise d'affichage (le FCFA reste la devise de référence) ── */}
               <div className="p-4 rounded-xl bg-gray-50">
                 <div className="flex items-center gap-3 mb-3">
@@ -622,32 +612,58 @@ export default function ProfilePage() {
           </div>
         )}
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6">
-          {[
-            { href: "/wallet", icon: "account_balance_wallet", label: "Portefeuille" },
-            { href: "/my-orders", icon: "receipt_long", label: "Commandes" },
-            { href: "/addresses", icon: "location_on", label: "Adresses" },
-            { href: "/cart", icon: "shopping_cart", label: "Panier" },
-            { href: "/seller-space", icon: "storefront", label: "Vendre" },
-            { href: "/promotion", icon: "campaign", label: "Promouvoir" },
-            { href: "/driver-dashboard", icon: "delivery_dining", label: "Espace livreur" },
-            { href: "/notifications", icon: "notifications", label: "Notifications" },
-          ].map((link) => (
-            <Link
-              key={link.href}
-              href={link.href}
-              className="flex flex-col items-center gap-2 p-4 bg-white rounded-2xl border border-gray-100 hover:border-orange-200 hover:shadow-md transition-all group"
-            >
-              <span
-                className="material-icons text-2xl text-gray-400 group-hover:text-orange-500 transition-colors"
-                aria-hidden="true"
+        {/*
+          SERVICES — tuiles compactes. Le panier, les commandes et les
+          notifications ont été retirés (ils sont accessibles depuis la
+          navigation principale et l'onglet Commandes). « Espace livreur »
+          n'apparaît que si le compte possède une fiche livreur, et « Espace
+          vendeur » (tuile verte) seulement si la candidature vendeur est
+          approuvée.
+        */}
+        <section className="mt-6">
+          <h2 className="mb-3 text-sm font-extrabold text-gray-900">Services</h2>
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+            {[
+              { href: "/wallet", icon: "account_balance_wallet", label: "Portefeuille" },
+              { href: "/addresses", icon: "location_on", label: "Adresses" },
+              { href: "/seller-space", icon: "storefront", label: "Vendre" },
+              { href: "/promotion", icon: "campaign", label: "Promouvoir" },
+              ...(isDriver
+                ? [{ href: "/driver-dashboard", icon: "delivery_dining", label: "Espace livreur" }]
+                : []),
+              { href: "/blog", icon: "rss_feed", label: "Blog" },
+            ].map((link) => (
+              <Link
+                key={link.href}
+                href={link.href}
+                className="flex flex-col items-center gap-1.5 rounded-2xl border border-gray-100 bg-white px-2 py-3 transition-all hover:border-orange-200 hover:shadow-md group"
               >
-                {link.icon}
-              </span>
-              <span className="text-xs font-semibold text-gray-600">{link.label}</span>
-            </Link>
-          ))}
-        </div>
+                <span
+                  className="material-icons text-[22px] text-gray-400 transition-colors group-hover:text-orange-500"
+                  aria-hidden="true"
+                >
+                  {link.icon}
+                </span>
+                <span className="text-center text-[11px] font-semibold leading-tight text-gray-600">
+                  {link.label}
+                </span>
+              </Link>
+            ))}
+            {sellerApproved ? (
+              <Link
+                href="/seller-dashboard"
+                className="flex flex-col items-center gap-1.5 rounded-2xl border border-green-500 bg-green-500 px-2 py-3 transition-all hover:bg-green-600 hover:border-green-600 group"
+              >
+                <span className="material-icons text-[22px] text-white" aria-hidden="true">
+                  storefront
+                </span>
+                <span className="text-center text-[11px] font-bold leading-tight text-white">
+                  Espace vendeur
+                </span>
+              </Link>
+            ) : null}
+          </div>
+        </section>
       </div>
     </MainLayout>
   );

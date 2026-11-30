@@ -94,7 +94,7 @@ export default function AvatarUploader({
         disabled={busy}
         onClick={() => inputRef.current?.click()}
         title="Changer ma photo de profil"
-        className="relative rounded-2xl overflow-hidden bg-white/20 flex items-center justify-center text-3xl font-extrabold hover:bg-white/30 transition-colors"
+        className="relative rounded-2xl overflow-hidden bg-orange-100 text-orange-600 flex items-center justify-center text-3xl font-extrabold hover:bg-orange-200 transition-colors"
         style={{ width: size, height: size }}
       >
         {shown ? (
@@ -118,16 +118,16 @@ export default function AvatarUploader({
         </span>
       </button>
 
-      <span className="text-[11px] text-orange-100">
+      <span className="text-[11px] text-gray-500">
         {busy ? "Envoi…" : "Changer la photo"}
       </span>
       {failed && !preview && (
-        <span className="text-[11px] text-red-100 font-semibold max-w-[140px] text-center">
+        <span className="text-[11px] text-red-600 font-semibold max-w-[140px] text-center">
           Photo indisponible. Vérifiez le domaine public du stockage, puis
           <span className="underline"> /api/storage/diagnose</span>.
         </span>
       )}
-      {error && <span className="text-[11px] text-red-100 font-semibold">{error}</span>}
+      {error && <span className="text-[11px] text-red-600 font-semibold max-w-[160px] text-center">{error}</span>}
     </div>
   );
 }
