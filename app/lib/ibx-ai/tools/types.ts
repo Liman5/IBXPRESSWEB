@@ -11,6 +11,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { IbxAiAccessState, IbxAiPlan } from "../subscriptions/types";
+import type { IbxAiPermissions } from "../permissions/catalog";
 
 /** Contexte de session, construit UNE fois par requête authentifiée. */
 export interface SessionContext {
@@ -21,6 +22,8 @@ export interface SessionContext {
   isAdmin: boolean;
   plan: IbxAiPlan | null;
   access: IbxAiAccessState;
+  /** Autorisations accordées par l'utilisateur (vérifiées avant chaque outil). */
+  permissions: IbxAiPermissions;
   supabase: SupabaseClient;
 }
 

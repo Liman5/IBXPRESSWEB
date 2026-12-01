@@ -1,0 +1,38 @@
+/**
+ * IBXpress – IBX AI : quel OUTIL dépend de quelle AUTORISATION.
+ *
+ * Un seul endroit à modifier pour relier un nouvel outil à une capacité. Les
+ * outils absents de cette carte sont soumis uniquement à l'autorisation
+ * générale (`assistant_enabled`) : c'est le cas des questions/réponses.
+ */
+
+import type { IbxAiCapability } from "./catalog";
+
+export const TOOL_CAPABILITY: Record<string, IbxAiCapability> = {
+  /* Consultation marketplace */
+  "search.products": "search_products",
+  "products.compare": "search_products",
+  "products.get": "search_products",
+  /* Commandes */
+  "orders.list": "read_orders",
+  "orders.analyze": "read_orders",
+  /* Données vendeur */
+  "inventory.list": "read_stock",
+  "products.list": "read_seller_data",
+  "sales.stats": "read_stats",
+  /* Messagerie (lecture) */
+  "chat.context": "read_conversations",
+  /* Préparation */
+  "products.draft": "draft_product",
+  "chat.draftReply": "draft_message",
+  "invoices.draft": "draft_invoice",
+  /* Actions réelles */
+  "products.publish": "publish_product",
+  "products.update": "update_product",
+  "chat.send": "send_message",
+  "invoices.create": "create_invoice",
+};
+
+export function capabilityForTool(toolName: string): IbxAiCapability | null {
+  return TOOL_CAPABILITY[toolName] ?? null;
+}

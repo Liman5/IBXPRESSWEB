@@ -38,6 +38,7 @@ export function mapPlanRow(row: DbRow): IbxAiPlan {
     monthlyCredits: int(row.monthly_credits) ?? 0,
     dailyRequestLimit: int(row.daily_request_limit) ?? 0,
     graceDays: int(row.grace_days) ?? 0,
+    durationDays: int(row.duration_days) ?? 30,
     features: normalizeEntitlements(row.features),
     displayOrder: int(row.display_order) ?? 0,
     isActive: row.is_active === true,
@@ -119,6 +120,7 @@ export interface PlanInput {
   monthlyCredits: number;
   dailyRequestLimit: number;
   graceDays: number;
+  durationDays: number;
   features: Record<string, boolean>;
   displayOrder: number;
   isActive: boolean;
@@ -210,6 +212,7 @@ export function validatePlanInput(payload: unknown): PlanValidation {
     0,
   );
   const graceDays = readIntInRange(body.graceDays, "La période de grâce", 0, 90, errors, 0);
+  const durationDays = readIntInRange(body.durationDays, "La durée de validité", 0, 3660, errors, 30);
   const displayOrder = readIntInRange(body.displayOrder, "L'ordre d'affichage", 0, 1000, errors, 0);
 
   const value: PlanInput = {
@@ -222,6 +225,7 @@ export function validatePlanInput(payload: unknown): PlanValidation {
     monthlyCredits: monthlyCredits ?? 0,
     dailyRequestLimit: dailyRequestLimit ?? 0,
     graceDays: graceDays ?? 0,
+    durationDays: durationDays ?? 30,
     features: normalizeEntitlements(body.features),
     displayOrder: displayOrder ?? 0,
     isActive: body.isActive !== false,
@@ -245,6 +249,7 @@ export async function savePlan(
     monthly_credits: input.monthlyCredits,
     daily_request_limit: input.dailyRequestLimit,
     grace_days: input.graceDays,
+    duration_days: input.durationDays,
     features: input.features,
     display_order: input.displayOrder,
     is_active: input.isActive,

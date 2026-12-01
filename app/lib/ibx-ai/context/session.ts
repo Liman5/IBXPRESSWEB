@@ -17,6 +17,8 @@ import { ensureMonthlyGrant } from "../credits/creditsService";
 import { listPlans } from "../subscriptions/plansService";
 import { resolveUserAccess } from "../subscriptions/subscriptionService";
 import type { IbxAiAccessState, IbxAiPlan } from "../subscriptions/types";
+import { DEFAULT_CAPABILITIES } from "../permissions/catalog";
+import { getPermissions } from "../permissions/permissionsService";
 
 export interface IbxAiSession extends SessionContext {
   user: AuthenticatedUser;
@@ -51,7 +53,7 @@ export async function loadIbxAiSession(request: Request): Promise<IbxAiSession> 
   const user = await requireUser(request);
   const supabase = createServiceClient();
 
-  const [access, sellerId, pricing, plans, role] = await Promise.all([
+  const [access, sellerId, pricing, plans, role, permissions] = await Promise.all([
     resolveUserAccess(supabase, user.id).catch((error: unknown) => {
       /* Migration 118 absente : on renvoie un accès fermé plutôt qu'une 500. */
       console.warn("[ibx-ai] abonnement illisible :", error instanceof Error ? error.message : error);
@@ -70,6 +72,11 @@ export async function loadIbxAiSession(request: Request): Promise<IbxAiSession> 
     loadToolPricing(supabase),
     listPlans(supabase, { activeOnly: true }).catch(() => [] as IbxAiPlan[]),
     loadProfileRole(supabase, user.id),
+    getPermissions(supabase, user.id).catch(() => ({
+      assistantEnabled: true,
+      grants: { ...DEFAULT_CAPABILITIES },
+      updatedAt: null,
+    })),
   ]);
 
   const planOrder = new Map(plans.map((plan) => [plan.code, plan.displayOrder]));
@@ -97,6 +104,7 @@ export async function loadIbxAiSession(request: Request): Promise<IbxAiSession> 
     isAdmin: false,
     plan: access.plan,
     access,
+    permissions,
     supabase,
     pricing,
     planOrder,

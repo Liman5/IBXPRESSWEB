@@ -7,6 +7,8 @@
  */
 
 import { HttpError } from "../../http";
+import { assertCapability } from "../permissions/permissionsService";
+import { capabilityForTool } from "../permissions/toolCapabilities";
 import type { IbxAiPlan } from "../subscriptions/types";
 import { CONTEXT_TOOLS } from "./context";
 import { MARKETPLACE_TOOLS } from "./marketplace";
@@ -120,6 +122,15 @@ export async function runTool(
   const validation = validateToolInput(tool, rawInput);
   if (!validation.ok || !validation.value) {
     throw new HttpError(400, "Arguments invalides pour cet outil.", validation.errors);
+  }
+
+  /* DERNIER CONTRÔLE AVANT EXÉCUTION : autorisation accordée par l'utilisateur.
+     C'est ici — côté serveur — que la décision est prise, jamais dans l'app. */
+  const capability = capabilityForTool(tool.name);
+  if (capability) {
+    assertCapability(ctx.permissions, capability, tool.kind);
+  } else if (!ctx.permissions.assistantEnabled) {
+    assertCapability(ctx.permissions, "search_products", "read");
   }
 
   const result = await tool.run(ctx, validation.value);

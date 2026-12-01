@@ -37,6 +37,8 @@ const NO_SIDEBAR_PREFIX = [
 ];
 
 const MAIN_ITEMS = [
+  /* IBX AI : entrée principale, en tête de navigation (visible partout). */
+  { href: "/ai", icon: "auto_awesome", label: "IBX AI", highlight: true },
   { href: "/dashboard", icon: "storefront", label: "Boutique" },
   { href: "/live", icon: "live_tv", label: "Lives" },
   { href: "/category/all", icon: "category", label: "Catégories" },

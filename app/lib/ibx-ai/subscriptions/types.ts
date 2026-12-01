@@ -73,6 +73,8 @@ export interface IbxAiPlan {
   monthlyCredits: number;
   dailyRequestLimit: number;
   graceDays: number;
+  /** Durée de validité lors d'un achat (0 = sans échéance, plan gratuit). */
+  durationDays: number;
   features: IbxAiEntitlements;
   displayOrder: number;
   isActive: boolean;

@@ -35,6 +35,7 @@ function plan(overrides: Partial<IbxAiPlan> = {}): IbxAiPlan {
     monthlyCredits: 300,
     dailyRequestLimit: 40,
     graceDays: 3,
+    durationDays: 30,
     features: { ...EMPTY_ENTITLEMENTS, chat: true, product_draft: true },
     displayOrder: 20,
     isActive: true,
