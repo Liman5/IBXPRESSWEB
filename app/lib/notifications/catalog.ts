@@ -504,13 +504,64 @@ export const DISCOVERY_EVENTS: readonly NotificationEventSpec[] = [
   },
 ] as const;
 
-/** Catalogue COMPLET (commandes + paiement + sécurité + livraison + découverte). */
+/* ─────────────────────────────────────────────────────────────────────────────
+ * IBX AI — assistante : achat de forfait, crédits, quota, expiration.
+ * Aucune donnée sensible (jamais de montant, jamais de contenu de conversation).
+ * ───────────────────────────────────────────────────────────────────────────── */
+export const IBX_AI_EVENTS: readonly NotificationEventSpec[] = [
+  {
+    key: "ibxai.purchase",
+    category: "payment",
+    level: "transactional",
+    priority: "high",
+    channels: ["in_app", "push"],
+    retentionDays: 180,
+    audiences: ["buyer", "seller", "driver", "admin"],
+    noImage: true,
+  },
+  {
+    key: "ibxai.credits_exhausted",
+    category: "system",
+    level: "transactional",
+    priority: "normal",
+    channels: ["in_app", "push"],
+    retentionDays: 60,
+    groupKey: "ibxai-usage",
+    audiences: ["buyer", "seller", "driver", "admin"],
+    noImage: true,
+  },
+  {
+    key: "ibxai.quota_reached",
+    category: "system",
+    level: "transactional",
+    priority: "normal",
+    channels: ["in_app", "push"],
+    retentionDays: 60,
+    groupKey: "ibxai-usage",
+    audiences: ["buyer", "seller", "driver", "admin"],
+    noImage: true,
+  },
+  {
+    key: "ibxai.expiring",
+    category: "system",
+    level: "transactional",
+    priority: "normal",
+    channels: ["in_app", "push"],
+    retentionDays: 60,
+    groupKey: "ibxai-usage",
+    audiences: ["buyer", "seller", "driver", "admin"],
+    noImage: true,
+  },
+];
+
+/** Catalogue COMPLET (commandes + paiement + sécurité + livraison + IA + découverte). */
 export const ALL_NOTIFICATION_EVENTS: readonly NotificationEventSpec[] = [
   ...NOTIFICATION_EVENTS,
   ...PAYMENT_EVENTS,
   ...SECURITY_EVENTS,
   ...DELIVERY_EVENTS,
   ...COMMUNICATION_EVENTS,
+  ...IBX_AI_EVENTS,
   ...DISCOVERY_EVENTS,
 ] as const;
 

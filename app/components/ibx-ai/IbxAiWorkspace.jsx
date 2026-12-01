@@ -21,7 +21,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "../../lib/AuthContext";
 import { getAccessToken } from "../../lib/delivery/clientApi";
 import IbxAiActionCard from "./IbxAiActionCard";
+import IbxAiPermissionsPanel from "./IbxAiPermissionsPanel";
 import IbxAiPlanCard from "./IbxAiPlanCard";
+import IbxAiPlansPanel from "./IbxAiPlansPanel";
 
 const SUGGESTIONS = [
   "Quel est mon stock le plus faible ?",
@@ -47,8 +49,241 @@ function formatDate(value) {
 }
 
 /** Petit bloc de données renvoyé par un outil (produits, commandes...). */
-function DataCard({ payload }) {
+function DataCard({ payload, onSend }) {
   if (!payload || !payload.kind) return null;
+
+  /*
+   * PRODUITS : cartes réelles (image, prix, boutique, stock) avec lien vers la
+   * vraie fiche Marketplace. Les données viennent telles quelles de
+   * `search.products` / `products.compare` — rien n'est recalculé ici.
+   */
+  if (payload.kind === "products" && Array.isArray(payload.items) && payload.items.length > 0) {
+    return (
+      <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+        {payload.items.slice(0, 6).map((item, index) => {
+          const href =
+            typeof item.url === "string" && item.url
+              ? item.url
+              : item.id
+                ? `/marketplace/product/${item.id}`
+                : null;
+          const image = typeof item.image === "string" ? item.image : "";
+          const extra = Array.isArray(item.images)
+            ? item.images.filter((entry) => typeof entry === "string" && entry !== image)
+            : [];
+          const stock = Number(item.stock ?? 0);
+          const available = item.available === undefined ? stock > 0 : item.available === true;
+          const discount = Number(item.discountPercent ?? 0);
+          const onSale = item.onSale === true || discount > 0;
+          const rating = Number(item.rating ?? 0);
+          const meta = [item.seller, available ? `stock ${stock}` : "rupture"]
+            .filter(Boolean)
+            .join(" · ");
+
+          const body = (
+            <>
+              <span className="relative block shrink-0">
+                {image ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={image}
+                    alt=""
+                    loading="lazy"
+                    className="h-14 w-14 rounded-lg border border-gray-100 object-cover"
+                  />
+                ) : (
+                  <span className="flex h-14 w-14 items-center justify-center rounded-lg bg-gray-100 text-gray-300">
+                    <span className="material-icons text-[18px]">image</span>
+                  </span>
+                )}
+                {onSale ? (
+                  <span className="absolute -left-1 -top-1 rounded-full bg-orange-500 px-1.5 py-0.5 text-[8px] font-extrabold text-white">
+                    -{discount}%
+                  </span>
+                ) : null}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[11px] font-bold text-gray-800">
+                  {item.name ?? "Produit"}
+                </span>
+                <span className="flex items-baseline gap-1.5">
+                  <span className="text-[10.5px] font-extrabold text-gray-900">
+                    {item.priceLabel ?? ""}
+                  </span>
+                  {onSale && item.oldPriceLabel ? (
+                    <span className="text-[9px] text-gray-400 line-through">
+                      {String(item.oldPriceLabel)}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="block truncate text-[9.5px] text-gray-400">
+                  {meta}
+                  {rating > 0 ? ` · ★ ${rating.toFixed(1)}` : ""}
+                </span>
+                {extra.length > 0 ? (
+                  <span className="mt-1 flex items-center gap-1">
+                    {extra.slice(0, 3).map((url) => (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        key={url}
+                        src={url}
+                        alt=""
+                        loading="lazy"
+                        className="h-5 w-5 rounded border border-gray-100 object-cover"
+                      />
+                    ))}
+                  </span>
+                ) : null}
+              </span>
+              <span className="material-icons shrink-0 text-[16px] text-gray-300">
+                chevron_right
+              </span>
+            </>
+          );
+
+          const shell =
+            "flex items-center gap-2 rounded-xl border border-gray-100 bg-white px-2 py-1.5";
+
+          return href ? (
+            <Link
+              key={String(item.id ?? index)}
+              href={href}
+              className={`${shell} transition hover:border-orange-200 hover:bg-orange-50/40`}
+            >
+              {body}
+            </Link>
+          ) : (
+            <div key={String(item.id ?? index)} className={shell}>
+              {body}
+            </div>
+          );
+        })}
+        {payload.comparison === true ? (
+          <p className="col-span-full text-[9.5px] text-gray-400">
+            Comparaison établie à partir des prix et stocks réels du catalogue.
+          </p>
+        ) : null}
+        {payload.hasMore === true && onSend ? (
+          <button
+            type="button"
+            onClick={() => onSend("Affiche plus de produits")}
+            className="col-span-full mt-0.5 flex items-center justify-center gap-1 rounded-full border border-orange-200 bg-orange-50 py-1.5 text-[10.5px] font-extrabold text-orange-800 transition hover:bg-orange-100"
+          >
+            <span className="material-icons text-[15px]" aria-hidden="true">
+              expand_more
+            </span>
+            Afficher plus de produits
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+
+  /* Identité du compte connecté (`account.me`). */
+  if (payload.kind === "account") {
+    const rows = [
+      ["Type de compte", payload.role],
+      ["Nom", payload.displayName],
+      ["Boutique", payload.shopName],
+      ["Produits actifs", payload.products],
+      ["Unités en stock", payload.stockUnits],
+      ["Commandes", payload.orders],
+      ["Référence", payload.accountRef],
+    ].filter(([, value]) => value !== null && value !== undefined && value !== "");
+
+    return (
+      <div className="mt-2 grid gap-1 rounded-xl border border-gray-100 bg-white p-2 sm:grid-cols-2">
+        {rows.map(([label, value]) => (
+          <div key={String(label)} className="flex items-baseline justify-between gap-2">
+            <span className="text-[9.5px] font-semibold text-gray-400">{String(label)}</span>
+            <span
+              className={`truncate text-[10.5px] font-extrabold ${
+                label === "Type de compte" ? "text-orange-600" : "text-gray-800"
+              }`}
+            >
+              {String(value)}
+            </span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (payload.kind === "shops" && Array.isArray(payload.items) && payload.items.length > 0) {
+    return (
+      <ul className="mt-2 flex flex-col gap-1.5">
+        {payload.items.slice(0, 5).map((item, index) => {
+          const href = typeof item.url === "string" && item.url ? item.url : null;
+          const logo = typeof item.logo === "string" ? item.logo : "";
+          const content = (
+            <>
+              {logo ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={logo}
+                  alt=""
+                  loading="lazy"
+                  className="h-9 w-9 shrink-0 rounded-lg border border-gray-100 object-cover"
+                />
+              ) : (
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-gray-300">
+                  <span className="material-icons text-[16px]">storefront</span>
+                </span>
+              )}
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-1">
+                  <span className="truncate text-[11px] font-bold text-gray-800">
+                    {item.name ?? "Boutique"}
+                  </span>
+                  {item.verified === true ? (
+                    <span className="material-icons text-[13px] text-orange-500">verified</span>
+                  ) : null}
+                </span>
+                <span className="block truncate text-[9.5px] text-gray-400">
+                  {Number(item.products ?? 0)} produit(s)
+                  {Number(item.rating ?? 0) > 0
+                    ? ` · ★ ${Number(item.rating).toFixed(1)}`
+                    : ""}
+                </span>
+              </span>
+            </>
+          );
+
+          return (
+            <li key={String(item.id ?? index)}>
+              {href ? (
+                <Link
+                  href={href}
+                  className="flex items-center gap-2 rounded-xl border border-gray-100 bg-white px-2 py-1.5 transition hover:border-orange-200"
+                >
+                  {content}
+                </Link>
+              ) : (
+                <div className="flex items-center gap-2 rounded-xl border border-gray-100 bg-white px-2 py-1.5">
+                  {content}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
+  if (payload.kind === "categories" && Array.isArray(payload.items) && payload.items.length > 0) {
+    return (
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {payload.items.slice(0, 12).map((item, index) => (
+          <span
+            key={String(item.name ?? index)}
+            className="rounded-full border border-gray-100 bg-gray-50 px-2 py-0.5 text-[9.5px] font-bold text-gray-600"
+          >
+            {String(item.name ?? "")} · {Number(item.products ?? 0)}
+          </span>
+        ))}
+      </div>
+    );
+  }
 
   if (payload.items && Array.isArray(payload.items) && payload.items.length > 0) {
     return (
@@ -114,6 +349,10 @@ export default function IbxAiWorkspace() {
   const [notice, setNotice] = useState("");
   const [showHistory, setShowHistory] = useState(false);
   const [busyAction, setBusyAction] = useState("");
+  /** Panneau « Forfaits IBX AI » (achat via Wallet IBX). */
+  const [showPlans, setShowPlans] = useState(false);
+  /** Panneau « Autorisations de l'assistant » (droits accordés par l'utilisateur). */
+  const [showPermissions, setShowPermissions] = useState(false);
 
   const abortRef = useRef(null);
   const bottomRef = useRef(null);
@@ -233,6 +472,26 @@ export default function IbxAiWorkspace() {
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
+      /** Identifiant du message assistant en cours de construction. */
+      let streamId = null;
+
+      const ensureStreamMessage = () => {
+        if (streamId) return streamId;
+        streamId = `assistant-${Date.now()}`;
+        const id = streamId;
+        setMessages((current) => [
+          ...current,
+          { id, role: "assistant", content: "", payload: null, credits: 0 },
+        ]);
+        return id;
+      };
+
+      const patchStreamMessage = (patch) => {
+        const id = ensureStreamMessage();
+        setMessages((current) =>
+          current.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+        );
+      };
 
       for (;;) {
         const { done, value } = await reader.read();
@@ -257,18 +516,32 @@ export default function IbxAiWorkspace() {
             setActiveId((current) => current ?? event.conversationId);
           }
 
+          /* DONNÉES d'abord : les cartes s'affichent avant le texte. */
+          if (event.type === "data" && event.payload) {
+            patchStreamMessage({ payload: event.payload });
+          }
+
+          /* TEXTE progressif : chaque fragment s'ajoute au même message. */
+          if (event.type === "delta" && typeof event.text === "string") {
+            const id = ensureStreamMessage();
+            setMessages((current) =>
+              current.map((item) =>
+                item.id === id ? { ...item, content: item.content + event.text } : item,
+              ),
+            );
+          }
+
           if (event.type === "done") {
             setActiveId(event.conversationId ?? activeId ?? null);
-            setMessages((current) => [
-              ...current,
-              {
-                id: `assistant-${Date.now()}`,
-                role: "assistant",
-                content: event.reply ?? "",
-                payload: event.payload ?? null,
-                credits: Number(event.credits ?? 0),
-              },
-            ]);
+            {
+              /* Patch SANS écraser le texte déjà diffusé par `undefined`. */
+              const patch = { credits: Number(event.credits ?? 0) };
+              if (typeof event.reply === "string" && event.reply.length > 0) {
+                patch.content = event.reply;
+              }
+              if (event.payload) patch.payload = event.payload;
+              patchStreamMessage(patch);
+            }
             if (event.action?.id) {
               setActions((current) => [event.action, ...current]);
             }
@@ -636,6 +909,26 @@ export default function IbxAiWorkspace() {
                 loading={creditState.loading}
                 error={creditState.error}
               />
+              <button
+                type="button"
+                onClick={() => setShowPlans(true)}
+                className="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-full border border-orange-200 bg-orange-50/80 py-1.5 text-[10.5px] font-extrabold text-orange-800 transition hover:bg-orange-100"
+              >
+                <span className="material-icons text-[14px]" aria-hidden="true">
+                  workspace_premium
+                </span>
+                Voir les forfaits IBX AI
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowPermissions(true)}
+                className="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-full border border-orange-200 bg-white py-1.5 text-[10.5px] font-bold text-orange-800 transition hover:bg-orange-50"
+              >
+                <span className="material-icons text-[14px]" aria-hidden="true">
+                  verified_user
+                </span>
+                Autorisations de l&apos;assistant
+              </button>
             </div>
           </div>
         ) : null}
@@ -697,7 +990,9 @@ export default function IbxAiWorkspace() {
                   >
                     <p className="whitespace-pre-line text-[11.5px] leading-5">{message.content}</p>
 
-                    {message.role === "assistant" ? <DataCard payload={message.payload} /> : null}
+                    {message.role === "assistant" ? (
+                  <DataCard payload={message.payload} onSend={(text) => void send(text)} />
+                ) : null}
 
                     {message.role === "assistant" && Number(message.credits) > 0 ? (
                       <p className="mt-1 text-[9.5px] text-gray-400">
@@ -906,6 +1201,19 @@ export default function IbxAiWorkspace() {
           </p>
         </div>
       </div>
+
+      {/* Forfaits IBX AI : achat payé par le Wallet IBX (serveur = source de vérité). */}
+      <IbxAiPlansPanel
+        open={showPlans}
+        onClose={() => setShowPlans(false)}
+        onPurchased={loadCredits}
+      />
+
+      {/* Autorisations accordées par l'utilisateur (persistées côté serveur). */}
+      <IbxAiPermissionsPanel
+        open={showPermissions}
+        onClose={() => setShowPermissions(false)}
+      />
     </div>
   );
 }

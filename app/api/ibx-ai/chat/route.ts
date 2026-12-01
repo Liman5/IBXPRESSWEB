@@ -21,6 +21,7 @@ import {
   listMessages,
 } from "../../../lib/ibx-ai/conversations";
 import { assertIbxAiEnabled } from "../../../lib/ibx-ai/flags";
+import { notifyIbxAi } from "../../../lib/ibx-ai/notify";
 import { runTurn } from "../../../lib/ibx-ai/orchestrator";
 import { assertIbxAiOperational } from "../../../lib/ibx-ai/settings";
 
@@ -79,15 +80,35 @@ export async function POST(request: Request): Promise<Response> {
 
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
-        controller.enqueue(ndjson({ type: "status", conversationId, step: "thinking" }));
+        controller.enqueue(
+          ndjson({
+            type: "status",
+            conversationId,
+            step: "thinking",
+            /* Contexte RÉEL de la session (le mobile affiche le bon rôle). */
+            role: session.role,
+            shop: session.sellerShopName,
+          }),
+        );
 
         try {
-          const result = await runTurn(session, {
-            conversationId,
-            history,
-            summary: (conversation.summary as string | null) ?? null,
-            message,
-          });
+          const result = await runTurn(
+            session,
+            {
+              conversationId,
+              history,
+              summary: (conversation.summary as string | null) ?? null,
+              message,
+            },
+            /* Émission AU FIL DE L'EAU : statut → données → texte progressif. */
+            (event) => {
+              try {
+                controller.enqueue(ndjson({ ...event, conversationId }));
+              } catch {
+                /* Flux déjà fermé par le client : on ignore silencieusement. */
+              }
+            },
+          );
 
           controller.enqueue(
             ndjson({
@@ -103,6 +124,29 @@ export async function POST(request: Request): Promise<Response> {
         } catch (error) {
           const messageText =
             error instanceof HttpError ? error.message : "IBX AI n'a pas pu répondre.";
+          const errorCode = error instanceof HttpError
+            ? String((error.details as { code?: string } | undefined)?.code ?? "")
+            : "";
+
+          /*
+           * Informer l'utilisateur (une seule fois par jour) quand il ne peut
+           * plus continuer faute de crédits ou à cause du quota quotidien.
+           * Envoyé APRÈS l'échec réel, jamais avant.
+           */
+          if (errorCode === "credits_insufficient") {
+            await notifyIbxAi(session.supabase, {
+              userId: session.userId,
+              role: session.role,
+              kind: "credits_exhausted",
+            });
+          } else if (errorCode === "daily_quota") {
+            await notifyIbxAi(session.supabase, {
+              userId: session.userId,
+              role: session.role,
+              kind: "quota_reached",
+            });
+          }
+
           controller.enqueue(
             ndjson({
               type: "error",

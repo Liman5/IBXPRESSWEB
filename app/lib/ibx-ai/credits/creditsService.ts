@@ -66,14 +66,20 @@ export function mapCreditError(error: { message?: string } | null): never {
   const message = String(error?.message ?? "");
 
   if (message.includes("IBX_AI_CREDITS_INSUFFISANTS")) {
-    throw new HttpError(402, "Crédits IBX AI insuffisants pour cette opération.", {
-      code: "credits_insufficient",
-    });
+    throw new HttpError(
+      402,
+      "Vos crédits IBX AI sont épuisés. Ils se renouvellent à la prochaine échéance de votre forfait, " +
+        "ou vous pouvez en obtenir davantage tout de suite en choisissant un forfait.",
+      { code: "credits_insufficient", openPlans: true },
+    );
   }
   if (message.includes("IBX_AI_QUOTA_JOURNALIER")) {
-    throw new HttpError(429, "Limite journalière IBX AI atteinte pour votre plan.", {
-      code: "daily_quota",
-    });
+    throw new HttpError(
+      429,
+      "Vous avez atteint votre limite quotidienne de crédits IBX AI. Le compteur se réinitialise automatiquement, " +
+        "et votre solde total n'est pas perdu. Pour continuer immédiatement, consultez les forfaits disponibles.",
+      { code: "daily_quota", openPlans: true },
+    );
   }
   if (message.includes("IBX_AI_RESERVATION_MANQUANTE")) {
     throw new HttpError(409, "Réservation de crédits incohérente : opération annulée.", {
@@ -311,7 +317,17 @@ export async function ensureMonthlyGrant(
 
   const now = input.now ?? new Date();
   const periodKey = currentPeriodKey(now);
-  const idempotencyKey = `plan:${input.planCode}:${periodKey}`;
+  /*
+   * ⚠️ CLÉ PAR UTILISATEUR — correction d'un défaut bloquant.
+   *
+   * La table `ibx_ai_credit_grants` a `idempotency_key TEXT UNIQUE` (global).
+   * Avec une clé `plan:<code>:<mois>` (sans l'utilisateur), le PREMIER compte
+   * servait la clé et TOUS LES AUTRES recevaient 0 crédit pour le mois : les
+   * outils ne s'exécutaient jamais (donc aucune carte produit, aucune image).
+   * La clé inclut désormais l'identifiant de l'utilisateur : une dotation par
+   * personne et par mois, toujours idempotente.
+   */
+  const idempotencyKey = `plan:${input.planCode}:${periodKey}:${input.userId}`;
 
   const { data: existing } = await supabase
     .from("ibx_ai_credit_grants")

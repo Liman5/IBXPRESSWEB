@@ -13,6 +13,9 @@ export const TOOL_CAPABILITY: Record<string, IbxAiCapability> = {
   "search.products": "search_products",
   "products.compare": "search_products",
   "products.get": "search_products",
+  /* Boutiques & catégories (données publiques) */
+  "sellers.search": "search_products",
+  "categories.list": "search_products",
   /* Commandes */
   "orders.list": "read_orders",
   "orders.analyze": "read_orders",

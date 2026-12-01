@@ -26,16 +26,33 @@ export interface IbxAiSession extends SessionContext {
   /** Ordre des plans (code → rang) : sert à comparer les niveaux. */
   planOrder: Map<string, number>;
   plans: IbxAiPlan[];
+  /** Nom public de la boutique quand le compte est vendeur (sinon null). */
+  sellerShopName: string | null;
 }
 
-async function loadSellerId(supabase: SupabaseClient, userId: string): Promise<string | null> {
+/**
+ * Fiche vendeur de la SESSION.
+ *
+ * ⚠️ Règle métier importante : un compte peut avoir une fiche vendeur ET un
+ * usage acheteur. Dès qu'une fiche vendeur existe pour l'utilisateur connecté,
+ * c'est ELLE qui définit le contexte principal — on ne « retombe » jamais sur
+ * un rôle acheteur simplement parce que `profiles.role` n'est pas à jour.
+ */
+async function loadSellerProfile(
+  supabase: SupabaseClient,
+  userId: string,
+): Promise<{ id: string; shopName: string | null } | null> {
   const { data } = await supabase
     .from("seller_profiles")
-    .select("id")
+    .select("id, shop_name")
     .eq("user_id", userId)
     .maybeSingle();
 
-  return data?.id ? String(data.id) : null;
+  if (!data?.id) return null;
+  return {
+    id: String(data.id),
+    shopName: data.shop_name ? String(data.shop_name) : null,
+  };
 }
 
 async function loadProfileRole(supabase: SupabaseClient, userId: string): Promise<string> {
@@ -53,7 +70,7 @@ export async function loadIbxAiSession(request: Request): Promise<IbxAiSession> 
   const user = await requireUser(request);
   const supabase = createServiceClient();
 
-  const [access, sellerId, pricing, plans, role, permissions] = await Promise.all([
+  const [access, sellerProfile, pricing, plans, profileRole, permissions] = await Promise.all([
     resolveUserAccess(supabase, user.id).catch((error: unknown) => {
       /* Migration 118 absente : on renvoie un accès fermé plutôt qu'une 500. */
       console.warn("[ibx-ai] abonnement illisible :", error instanceof Error ? error.message : error);
@@ -68,7 +85,7 @@ export async function loadIbxAiSession(request: Request): Promise<IbxAiSession> 
         entitlements: {},
       } as unknown as IbxAiAccessState;
     }),
-    loadSellerId(supabase, user.id),
+    loadSellerProfile(supabase, user.id),
     loadToolPricing(supabase),
     listPlans(supabase, { activeOnly: true }).catch(() => [] as IbxAiPlan[]),
     loadProfileRole(supabase, user.id),
@@ -78,6 +95,17 @@ export async function loadIbxAiSession(request: Request): Promise<IbxAiSession> 
       updatedAt: null,
     })),
   ]);
+
+  /**
+   * RÔLE EFFECTIF — la fiche vendeur fait foi.
+   *
+   * Un compte vendeur possède presque toujours un usage acheteur : se fier à
+   * `profiles.role` ferait passer un vendeur pour un acheteur. Ici :
+   *   * fiche vendeur trouvée → rôle « seller » (contexte principal) ;
+   *   * sinon → rôle du profil (« admin », « delivery_driver », « buyer »).
+   */
+  const sellerId = sellerProfile?.id ?? null;
+  const role = sellerId ? "seller" : profileRole;
 
   const planOrder = new Map(plans.map((plan) => [plan.code, plan.displayOrder]));
 
@@ -109,5 +137,6 @@ export async function loadIbxAiSession(request: Request): Promise<IbxAiSession> 
     pricing,
     planOrder,
     plans,
+    sellerShopName: sellerProfile?.shopName ?? null,
   };
 }

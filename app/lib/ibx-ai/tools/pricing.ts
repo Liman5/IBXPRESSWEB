@@ -29,8 +29,11 @@ export interface ToolPricing {
  */
 const FALLBACK: readonly ToolPricing[] = [
   { name: "answer", label: "Question simple", kind: "read", credits: 1, isEnabled: true, requiresApproval: false, minPlanCode: null, dailyLimit: 0 },
+  { name: "account.me", label: "Identité du compte", kind: "read", credits: 0, isEnabled: true, requiresApproval: false, minPlanCode: null, dailyLimit: 0 },
   { name: "search.products", label: "Recherche de produits", kind: "read", credits: 1, isEnabled: true, requiresApproval: false, minPlanCode: null, dailyLimit: 0 },
   { name: "products.compare", label: "Comparaison de produits", kind: "read", credits: 2, isEnabled: true, requiresApproval: false, minPlanCode: null, dailyLimit: 0 },
+  { name: "sellers.search", label: "Recherche de boutiques", kind: "read", credits: 1, isEnabled: true, requiresApproval: false, minPlanCode: null, dailyLimit: 0 },
+  { name: "categories.list", label: "Catégories du catalogue", kind: "read", credits: 1, isEnabled: true, requiresApproval: false, minPlanCode: null, dailyLimit: 0 },
   { name: "orders.list", label: "Consultation des commandes", kind: "read", credits: 1, isEnabled: true, requiresApproval: false, minPlanCode: null, dailyLimit: 0 },
   { name: "orders.analyze", label: "Analyse des commandes", kind: "read", credits: 2, isEnabled: true, requiresApproval: false, minPlanCode: null, dailyLimit: 0 },
   { name: "inventory.list", label: "Consultation du stock", kind: "read", credits: 1, isEnabled: true, requiresApproval: false, minPlanCode: "essentiel", dailyLimit: 0 },

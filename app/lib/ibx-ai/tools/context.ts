@@ -37,6 +37,118 @@ export async function loadConversationForSession(
   return row;
 }
 
+/**
+ * IDENTITÉ DU COMPTE CONNECTÉ — outil gratuit, toujours disponible.
+ *
+ * Répond à « Qui suis-je ? », « Quel type de compte ai-je ? », « Quel est le nom
+ * de ma boutique ? », « Combien de produits ai-je ? » à partir des données
+ * RÉELLES du serveur (session + `profiles` + `seller_profiles` + catalogue).
+ *
+ * Aucune donnée d'un autre compte n'est lisible : toutes les requêtes sont
+ * filtrées par `ctx.userId` / `ctx.sellerId`. Aucun crédit n'est débité.
+ */
+const accountMe: IbxTool = {
+  name: "account.me",
+  label: "Mon compte",
+  kind: "read",
+  description:
+    "Identité du compte CONNECTÉ : rôle réel (vendeur/acheteur), nom, boutique, nombre de " +
+    "produits, stock, commandes. À utiliser pour « qui suis-je ? », « quel type de compte ? », " +
+    "« le nom de ma boutique ? », « combien de produits ai-je ? ».",
+  fields: {},
+  async run(ctx): Promise<ToolResult> {
+    /* Profil public du compte connecté (une seule ligne : la sienne). */
+    const { data: profile } = await ctx.supabase
+      .from("profiles")
+      .select("id, display_name, email, phone, role, created_at")
+      .eq("id", ctx.userId)
+      .maybeSingle();
+
+    const row = (profile ?? {}) as Record<string, unknown>;
+    const displayName = String(row.display_name ?? "").trim();
+    const roleLabel = ctx.sellerId
+      ? "vendeur"
+      : ctx.role === "admin"
+        ? "administrateur"
+        : ctx.role === "delivery_driver"
+          ? "livreur"
+          : "acheteur";
+
+    const lines: string[] = [
+      `Type de compte : ${roleLabel}.`,
+      displayName ? `Nom : ${displayName}.` : "",
+      row.email ? `E-mail du compte : ${String(row.email)}.` : "",
+    ];
+
+    const payload: Record<string, unknown> = {
+      kind: "account",
+      role: roleLabel,
+      isSeller: ctx.sellerId !== null,
+      displayName: displayName || null,
+      email: row.email ? String(row.email) : null,
+      /* Identifiant court : jamais l'UUID complet dans une réponse affichée. */
+      accountRef: ctx.userId.slice(0, 8).toUpperCase(),
+      shopName: null,
+      products: null,
+      stockUnits: null,
+      orders: null,
+      revenueLabel: null,
+    };
+
+    if (ctx.sellerId) {
+      /* Boutique : SES données uniquement (`ctx.sellerId` vient de la session). */
+      const { data: shop } = await ctx.supabase
+        .from("seller_profiles")
+        .select("shop_name, description, is_verified, rating, total_sales, country")
+        .eq("id", ctx.sellerId)
+        .maybeSingle();
+
+      const shopRow = (shop ?? {}) as Record<string, unknown>;
+      const shopName = String(shopRow.shop_name ?? "").trim();
+      lines.push(`Boutique : ${shopName || "(nom non renseigné)"}.`);
+      payload.shopName = shopName || null;
+
+      /* Catalogue du vendeur : comptage + stock cumulé (une requête). */
+      const { data: products } = await ctx.supabase
+        .from("products")
+        .select("id, stock, is_active")
+        .eq("seller_id", ctx.sellerId)
+        .limit(1000);
+
+      const rows = (products ?? []) as Array<Record<string, unknown>>;
+      const active = rows.filter((item) => item.is_active !== false);
+      const stockUnits = active.reduce((sum, item) => sum + Number(item.stock ?? 0), 0);
+      const outOfStock = active.filter((item) => Number(item.stock ?? 0) <= 0).length;
+
+      lines.push(
+        `Produits : ${active.length} actif(s)` +
+          `${outOfStock > 0 ? `, dont ${outOfStock} en rupture` : ""}` +
+          ` · ${stockUnits} unité(s) en stock.`,
+      );
+      payload.products = active.length;
+      payload.stockUnits = stockUnits;
+
+      if (Number(shopRow.total_sales ?? 0) > 0) {
+        lines.push(`Ventes cumulées : ${Number(shopRow.total_sales)}.`);
+        payload.revenueLabel = `${Number(shopRow.total_sales)} vente(s)`;
+      }
+    }
+
+    /* Commandes RÉELLEMENT liées au compte (achats + ventes du vendeur). */
+    const { count: buyerOrders } = await ctx.supabase
+      .from("orders")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", ctx.userId);
+
+    payload.orders = Number(buyerOrders ?? 0);
+
+    return {
+      text: lines.filter(Boolean).join("\n"),
+      payload,
+    };
+  },
+};
+
 const chatContext: IbxTool = {
   name: "chat.context",
   label: "Lecture d'une conversation client",
@@ -182,5 +294,5 @@ const myProducts: IbxTool = {
   },
 };
 
-export const CONTEXT_TOOLS: readonly IbxTool[] = [chatContext, myProducts];
+export const CONTEXT_TOOLS: readonly IbxTool[] = [accountMe, chatContext, myProducts];
 

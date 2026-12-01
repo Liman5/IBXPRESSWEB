@@ -61,6 +61,19 @@ function mapPurchaseError(message: string): never {
   if (message.includes("IBX_AI_CLE_ACHAT_MANQUANTE")) {
     throw new HttpError(400, "Demande d'achat invalide (clé manquante).", { code: "missing_key" });
   }
+  /*
+   * Erreur du registre : la fonction d'achat envoyait ses écritures avec la
+   * mauvaise clé JSON (`accountId` au lieu de `account_id`) — corrigé par la
+   * migration 125. On ne relaie JAMAIS le texte SQL à l'utilisateur.
+   */
+  if (/criture sans compte/i.test(message)) {
+    throw new HttpError(
+      503,
+      "L'achat de forfaits IBX AI n'est pas encore activé sur ce serveur (mise à jour requise). " +
+        "Contactez le support IBXpress.",
+      { code: "purchase_not_installed" },
+    );
+  }
   throw new HttpError(500, `Achat du forfait impossible : ${message}`, { code: "purchase_failed" });
 }
 

@@ -23,6 +23,7 @@ import {
 } from "../../../../lib/ibx-ai/subscriptions/purchaseService";
 import { listPlans } from "../../../../lib/ibx-ai/subscriptions/plansService";
 import { resolveUserAccess } from "../../../../lib/ibx-ai/subscriptions/subscriptionService";
+import { notifyIbxAi } from "../../../../lib/ibx-ai/notify";
 import { createServiceClient, requireUser } from "../../../../lib/supabaseServer";
 
 export const dynamic = "force-dynamic";
@@ -77,6 +78,11 @@ export async function POST(request: Request): Promise<Response> {
 
     /* Réponse complète : l'app affiche immédiatement le nouvel état. */
     const access = await resolveUserAccess(supabase, user.id);
+
+    /* Notification UNIQUEMENT pour un achat réel (jamais sur un rejeu). */
+    if (!purchase.replayed) {
+      await notifyIbxAi(supabase, { userId: user.id, kind: "purchase" });
+    }
 
     return jsonOk({
       purchase,

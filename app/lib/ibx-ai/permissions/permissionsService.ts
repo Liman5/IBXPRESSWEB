@@ -11,6 +11,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { HttpError } from "../../http";
 import {
   IBX_AI_CAPABILITIES,
+  capabilityLabel,
   normalizeCapabilities,
   type IbxAiCapability,
   type IbxAiPermissions,
@@ -102,18 +103,21 @@ export function assertCapability(
   if (!permissions.assistantEnabled) {
     throw new HttpError(
       403,
-      "IBX AI n'est pas autorisé à utiliser les fonctionnalités de votre compte. Activez cette autorisation dans les paramètres IBX AI.",
+      "IBX AI n'est pas autorisé à utiliser les fonctionnalités de votre compte. " +
+        "Ouvrez Paramètres → Autorisations de l'assistant, activez « Autoriser IBX AI à utiliser mon compte », puis redemandez.",
       { code: "assistant_disabled" },
     );
   }
 
   if (permissions.grants[capability] === true) return;
 
+  const label = capabilityLabel(capability);
+
   throw new HttpError(
     403,
     kind === "read"
-      ? "Vous n'avez pas autorisé IBX AI à consulter cette partie de votre compte. Modifiez les autorisations dans les paramètres IBX AI."
-      : "Vous n'avez pas autorisé IBX AI à effectuer cette action. Modifiez les autorisations dans les paramètres IBX AI.",
-    { code: "capability_denied", capability },
+      ? `Vous n'avez pas autorisé IBX AI à consulter « ${label} ». Ouvrez Paramètres → Autorisations de l'assistant pour l'activer.`
+      : `L'autorisation « ${label} » est désactivée dans vos paramètres IBX AI. Ouvrez Paramètres → Autorisations de l'assistant, activez-la, puis redemandez : vous confirmerez l'action avant son exécution.`,
+    { code: "capability_denied", capability, capabilityLabel: label },
   );
 }

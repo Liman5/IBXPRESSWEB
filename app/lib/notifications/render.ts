@@ -80,6 +80,23 @@ export const NOTIFICATION_TEMPLATES: Record<string, Template> = {
   "payment.completed": { title: "Paiement confirmé", body: "Votre paiement a été confirmé." },
   "payment.failed": { title: "Paiement refusé", body: "Le paiement n'a pas abouti. Aucune somme n'a été débitée." },
   "payment.refunded": { title: "Remboursement effectué", body: "Le remboursement de cette commande a été effectué." },
+  /* IBX AI — achat, crédits, quota, expiration (aucun montant dans le texte) */
+  "ibxai.purchase": {
+    title: "Forfait IBX AI activé",
+    body: "Votre nouveau forfait IBX AI est actif et vos crédits sont disponibles. Bonne continuation sur IBXpress.",
+  },
+  "ibxai.credits_exhausted": {
+    title: "Crédits IBX AI épuisés",
+    body: "Vos crédits IBX AI sont épuisés. Ils seront renouvelés à votre prochaine échéance, ou vous pouvez choisir un forfait pour continuer dès maintenant.",
+  },
+  "ibxai.quota_reached": {
+    title: "Limite quotidienne IBX AI atteinte",
+    body: "Vous avez atteint votre limite quotidienne de demandes IBX AI. Le compteur repart automatiquement à zéro ; votre solde total reste intact.",
+  },
+  "ibxai.expiring": {
+    title: "Forfait IBX AI bientôt terminé",
+    body: "Votre forfait IBX AI arrive à échéance. Renouvelez-le pour continuer à utiliser l'assistant IBX AI.",
+  },
   "payout.sent": { title: "Rémunération envoyée", body: "Votre rémunération a été envoyée." },
 
   /* Sécurité / KYC */

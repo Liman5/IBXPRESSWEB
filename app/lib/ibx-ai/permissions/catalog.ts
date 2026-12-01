@@ -3,6 +3,9 @@
  *
  * Ce fichier décrit ce que l'utilisateur peut autoriser. Il est partagé par
  * l'API et le registre d'outils ; l'interface ne code rien en dur.
+ *
+ * RÈGLE DE SÉCURITÉ : les défauts sont fermés pour tout ce qui ÉCRIT. Une
+ * permission n'est accordée que si l'utilisateur l'a explicitement activée.
  */
 
 export const IBX_AI_CAPABILITIES = [
@@ -101,6 +104,18 @@ export const CAPABILITY_GROUPS: IbxAiCapabilityGroup[] = [
     ],
   },
 ];
+
+/**
+ * Libellés lisibles des capacités — mêmes textes que les réglages de l'app.
+ * Sert aux messages d'erreur : l'utilisateur doit savoir QUOI activer.
+ */
+const CAPABILITY_LABELS: Record<string, string> = Object.fromEntries(
+  CAPABILITY_GROUPS.flatMap((group) => group.items.map((item) => [item.key, item.label])),
+);
+
+export function capabilityLabel(key: string): string {
+  return CAPABILITY_LABELS[String(key ?? "")] ?? String(key ?? "");
+}
 
 export interface IbxAiPermissions {
   assistantEnabled: boolean;

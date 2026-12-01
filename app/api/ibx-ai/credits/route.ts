@@ -45,6 +45,16 @@ export async function GET(request: Request): Promise<Response> {
         endsAt: session.access.endsAt,
       },
       tools: publicToolList(session.pricing, session.plan, session.planOrder),
+      /**
+       * CONTEXTE RÉEL DE LA SESSION (source de vérité serveur).
+       * Le mobile / le web affichent ce rôle — jamais une supposition locale.
+       */
+      context: {
+        role: session.role,
+        isSeller: session.sellerId !== null,
+        shopName: session.sellerShopName,
+        isAdmin: session.isAdmin,
+      },
     });
   } catch (error) {
     return handleApiError(error);
