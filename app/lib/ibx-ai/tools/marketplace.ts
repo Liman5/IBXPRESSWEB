@@ -237,7 +237,11 @@ const searchProducts: IbxTool = {
     "Cherche des produits ACTIFS du catalogue IBXpress. À utiliser pour « trouve-moi… », " +
     "« combien coûte… », une suggestion d'achat.",
   fields: { query: "string", max_price: "number", category: "string", limit: "number", page: "number" },
-  required: ["query"],
+  /*
+   * `query` n'est PAS obligatoire : « montre-moi des produits » (sans mot-clé)
+   * doit renvoyer le catalogue réel. Un `query` vide déclenche le repli
+   * catalogue (6 produits), jamais une erreur d'arguments.
+   */
   async run(ctx, input): Promise<ToolResult> {
     const query = boundedText(input.query, 80);
     const maxPrice = boundedInt(input.max_price, 0, 0, 100_000_000);
