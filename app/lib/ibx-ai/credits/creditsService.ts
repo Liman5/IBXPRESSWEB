@@ -83,6 +83,15 @@ export function mapCreditError(error: { message?: string } | null): never {
   if (isMissingTable(error)) {
     throw new HttpError(503, CREDITS_MIGRATION_MESSAGE, { code: "credits_not_installed" });
   }
+  /* 42501 : le rôle serveur n'a pas le droit d'exécuter la fonction de crédits.
+     Erreur de configuration (migration 122), pas une erreur de l'utilisateur. */
+  if (String((error as { code?: string } | null)?.code ?? "") === "42501") {
+    throw new HttpError(
+      503,
+      "Les crédits IBX AI ne sont pas encore activés sur ce serveur. Contactez le support IBXpress.",
+      { code: "credits_grants_missing" },
+    );
+  }
 
   throw new HttpError(500, `Opération de crédits impossible : ${message || "erreur inconnue"}`);
 }
