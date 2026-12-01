@@ -12,6 +12,9 @@ import AdminOrdersPanel from "../components/admin/AdminOrdersPanel";
 import AdminCurrencyPanel from "../components/admin/AdminCurrencyPanel";
 import AdminWalletPanel from "../components/admin/AdminWalletPanel";
 import AdminAiPanel from "../components/admin/AdminAiPanel";
+import AdminIbxAiPlansPanel from "../components/admin/AdminIbxAiPlansPanel";
+import AdminIbxAiEnginePanel from "../components/admin/AdminIbxAiEnginePanel";
+import AdminIbxAiStatusPanel from "../components/admin/AdminIbxAiStatusPanel";
 import AdminCasesPanel from "../components/delivery/AdminCasesPanel";
 import AdminPartnersPanel from "../components/delivery/AdminPartnersPanel";
 import AdminPickupPointsPanel from "../components/delivery/AdminPickupPointsPanel";
@@ -374,6 +377,12 @@ export default function AdminPage() {
                   </p>
                 </div>
                 <AdminAiPanel />
+                {/* IBX AI : plans et abonnements (phase 1 — catalogue et droits). */}
+                <AdminIbxAiPlansPanel />
+                {/* IBX AI : état, coupure d'urgence et consommation. */}
+                <AdminIbxAiStatusPanel />
+                {/* IBX AI : crédits et coûts des outils. */}
+                <AdminIbxAiEnginePanel />
               </div>
             )}
 

@@ -424,6 +424,37 @@ export default function ProfilePage() {
             {/* ── SERVICES : tuiles de fonctionnalités ── */}
             <section>
               <h2 className="mb-3 text-sm font-extrabold text-gray-900">Services</h2>
+
+              {/* IBX AI — entrée dédiée. Phase 0 : coquille visuelle, aucune IA
+                  branchée (l'atelier s'ouvre sur /ai). */}
+              <Link
+                href="/ai"
+                className="group mb-2 flex items-center gap-3 rounded-2xl border border-orange-200 bg-gradient-to-r from-orange-50 via-white to-white p-3 transition-colors hover:border-orange-300"
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-500 shadow-sm">
+                  <span className="material-icons text-[22px] text-white" aria-hidden="true">
+                    auto_awesome
+                  </span>
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2">
+                    <span className="truncate text-[13px] font-extrabold text-gray-900">IBX AI</span>
+                    <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-orange-600">
+                      Nouveau
+                    </span>
+                  </span>
+                  <span className="mt-0.5 block text-[11px] leading-4 text-gray-500">
+                    Votre assistant intelligent pour développer votre activité sur IBX.
+                  </span>
+                </span>
+                <span
+                  className="material-icons shrink-0 text-gray-300 transition-colors group-hover:text-orange-500"
+                  aria-hidden="true"
+                >
+                  chevron_right
+                </span>
+              </Link>
+
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
                 {[
                   { href: "/wallet", icon: "account_balance_wallet", label: "Portefeuille" },

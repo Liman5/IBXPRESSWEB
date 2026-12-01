@@ -1,0 +1,912 @@
+"use client";
+
+/**
+ * IBXpress – IBX AI : atelier conversationnel (web).
+ *
+ * Ce composant ne contient AUCUNE logique métier : il affiche ce que le serveur
+ * renvoie et transmet les intentions. L'identité, les droits, les crédits et les
+ * actions autorisées sont décidés côté serveur (`/api/ibx-ai/**`).
+ *
+ * Fonctionnalités réellement branchées :
+ *   * conversations (liste, création, renommage, suppression) ;
+ *   * envoi d'un message et réponse de l'assistant (flux NDJSON) ;
+ *   * cartes de données (produits, commandes, stock, ventes) ;
+ *   * actions préparées à confirmer ou refuser ;
+ *   * solde de crédits et coût des outils.
+ */
+
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { useAuth } from "../../lib/AuthContext";
+import { getAccessToken } from "../../lib/delivery/clientApi";
+import IbxAiActionCard from "./IbxAiActionCard";
+import IbxAiPlanCard from "./IbxAiPlanCard";
+
+const SUGGESTIONS = [
+  "Quel est mon stock le plus faible ?",
+  "Résume mes commandes en cours",
+  "Quel est mon chiffre d'affaires des 30 derniers jours ?",
+  "Cherche un sac en cuir à moins de 20 000 FCFA",
+];
+
+async function authHeaders(json = false) {
+  const token = await getAccessToken();
+  return {
+    ...(json ? { "Content-Type": "application/json" } : {}),
+    Authorization: `Bearer ${token ?? ""}`,
+  };
+}
+
+function formatDate(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? ""
+    : date.toLocaleDateString("fr-FR", { day: "2-digit", month: "short" });
+}
+
+/** Petit bloc de données renvoyé par un outil (produits, commandes...). */
+function DataCard({ payload }) {
+  if (!payload || !payload.kind) return null;
+
+  if (payload.items && Array.isArray(payload.items) && payload.items.length > 0) {
+    return (
+      <ul className="mt-2 flex flex-col gap-1.5">
+        {payload.items.slice(0, 6).map((item, index) => (
+          <li
+            key={`${item.id ?? index}`}
+            className="flex items-center justify-between gap-2 rounded-xl border border-gray-100 bg-white px-2.5 py-1.5"
+          >
+            <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-gray-700">
+              {item.name ?? `#${item.reference ?? item.id}`}
+            </span>
+            <span className="shrink-0 text-[10.5px] font-bold text-orange-600">
+              {item.priceLabel ?? item.totalLabel ?? (item.stock !== undefined ? `stock ${item.stock}` : "")}
+            </span>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
+  if (payload.kind === "sales") {
+    return (
+      <div className="mt-2 grid grid-cols-3 gap-2">
+        <div className="rounded-xl border border-gray-100 bg-white p-2 text-center">
+          <p className="text-[9px] uppercase tracking-wide text-gray-400">CA</p>
+          <p className="text-[11.5px] font-extrabold text-gray-800">{payload.revenueLabel ?? "—"}</p>
+        </div>
+        <div className="rounded-xl border border-gray-100 bg-white p-2 text-center">
+          <p className="text-[9px] uppercase tracking-wide text-gray-400">Commandes</p>
+          <p className="text-[11.5px] font-extrabold text-gray-800">{payload.orders ?? 0}</p>
+        </div>
+        <div className="rounded-xl border border-gray-100 bg-white p-2 text-center">
+          <p className="text-[9px] uppercase tracking-wide text-gray-400">Articles</p>
+          <p className="text-[11.5px] font-extrabold text-gray-800">{payload.units ?? 0}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (payload.kind === "orders_summary") {
+    return (
+      <p className="mt-2 text-[10.5px] font-semibold text-gray-500">
+        {payload.totalLabel ?? ""} · {payload.lateCount ?? 0} commande(s) à surveiller
+      </p>
+    );
+  }
+
+  return null;
+}
+
+export default function IbxAiWorkspace() {
+  const { user, loading } = useAuth() || {};
+
+  const [creditState, setCreditState] = useState({ loading: true, data: null, error: "" });
+  const [conversations, setConversations] = useState([]);
+  const [activeId, setActiveId] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [actions, setActions] = useState([]);
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [showHistory, setShowHistory] = useState(false);
+  const [busyAction, setBusyAction] = useState("");
+
+  const abortRef = useRef(null);
+  const bottomRef = useRef(null);
+
+  const scrollToBottom = useCallback(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, []);
+
+  const loadCredits = useCallback(async () => {
+    try {
+      const response = await fetch("/api/ibx-ai/credits", {
+        headers: await authHeaders(),
+        cache: "no-store",
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.ok) {
+        throw new Error(payload?.error || "Crédits illisibles.");
+      }
+      setCreditState({ loading: false, data: payload.data, error: "" });
+    } catch (err) {
+      setCreditState({
+        loading: false,
+        data: null,
+        error: err instanceof Error ? err.message : "Crédits illisibles.",
+      });
+    }
+  }, []);
+
+  const loadConversations = useCallback(async () => {
+    try {
+      const response = await fetch("/api/ibx-ai/conversations", {
+        headers: await authHeaders(),
+        cache: "no-store",
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.ok) return;
+      setConversations(payload.data?.conversations ?? []);
+    } catch {
+      /* Liste indisponible : l'atelier reste utilisable en nouvelle conversation. */
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    void loadCredits();
+    void loadConversations();
+  }, [user, loadCredits, loadConversations]);
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages, scrollToBottom]);
+
+  const openConversation = useCallback(async (conversationId) => {
+    setError("");
+    setNotice("");
+    setShowHistory(false);
+    try {
+      const response = await fetch(`/api/ibx-ai/conversations/${conversationId}`, {
+        headers: await authHeaders(),
+        cache: "no-store",
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.ok) {
+        throw new Error(payload?.error || "Conversation illisible.");
+      }
+      setActiveId(conversationId);
+      setMessages(payload.data?.messages ?? []);
+      setActions(payload.data?.actions ?? []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Conversation illisible.");
+    }
+  }, []);
+
+  function startNewConversation() {
+    setActiveId(null);
+    setMessages([]);
+    setActions([]);
+    setError("");
+    setNotice("");
+    setShowHistory(false);
+  }
+
+
+  /** Envoi d'un message : lecture du flux NDJSON renvoyé par le serveur. */
+  async function send(text) {
+    const message = (text ?? draft).trim();
+    if (!message || sending) return;
+
+    setError("");
+    setNotice("");
+    setDraft("");
+    setSending(true);
+
+    /* Message optimiste : l'utilisateur voit sa demande immédiatement. */
+    const localId = `local-${Date.now()}`;
+    setMessages((current) => [
+      ...current,
+      { id: localId, role: "user", content: message, payload: null, credits: 0 },
+    ]);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      const response = await fetch("/api/ibx-ai/chat", {
+        method: "POST",
+        headers: await authHeaders(true),
+        body: JSON.stringify({ conversationId: activeId ?? undefined, message }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok || !response.body) {
+        const payload = await response.json().catch(() => null);
+        throw new Error(payload?.error || "IBX AI n'a pas pu répondre.");
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+
+          let event;
+          try {
+            event = JSON.parse(trimmed);
+          } catch {
+            continue;
+          }
+
+          if (event.type === "status" && event.conversationId) {
+            setActiveId((current) => current ?? event.conversationId);
+          }
+
+          if (event.type === "done") {
+            setActiveId(event.conversationId ?? activeId ?? null);
+            setMessages((current) => [
+              ...current,
+              {
+                id: `assistant-${Date.now()}`,
+                role: "assistant",
+                content: event.reply ?? "",
+                payload: event.payload ?? null,
+                credits: Number(event.credits ?? 0),
+              },
+            ]);
+            if (event.action?.id) {
+              setActions((current) => [event.action, ...current]);
+            }
+            void loadCredits();
+            void loadConversations();
+          }
+
+          if (event.type === "error") {
+            setError(event.error ?? "IBX AI n'a pas pu répondre.");
+          }
+        }
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        setNotice("Réponse interrompue. Votre message reste enregistré.");
+      } else {
+        setError(err instanceof Error ? err.message : "IBX AI n'a pas pu répondre.");
+      }
+    } finally {
+      abortRef.current = null;
+      setSending(false);
+    }
+  }
+
+  function stopGeneration() {
+    abortRef.current?.abort();
+  }
+
+  /** Approbation : le serveur revalide droits, empreinte et crédits. */
+  async function approve(action) {
+    setBusyAction(action.id);
+    setError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/ibx-ai/actions", {
+        method: "POST",
+        headers: await authHeaders(true),
+        body: JSON.stringify({ action: "approve", actionId: action.id, hash: action.payloadHash }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.ok) {
+        throw new Error(payload?.error || "Action non exécutée.");
+      }
+
+      setActions((current) => current.filter((entry) => entry.id !== action.id));
+      setNotice(payload.data?.message ?? "Action exécutée.");
+      setMessages((current) => [
+        ...current,
+        {
+          id: `result-${Date.now()}`,
+          role: "assistant",
+          content: payload.data?.message ?? "Action exécutée.",
+          payload: { kind: "action_result", tool: action.tool },
+          credits: 0,
+        },
+      ]);
+      void loadCredits();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Action non exécutée.");
+    } finally {
+      setBusyAction("");
+    }
+  }
+
+  async function reject(action) {
+    setBusyAction(action.id);
+    setError("");
+    try {
+      const response = await fetch("/api/ibx-ai/actions", {
+        method: "POST",
+        headers: await authHeaders(true),
+        body: JSON.stringify({ action: "reject", actionId: action.id }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.ok) throw new Error(payload?.error || "Refus impossible.");
+      setActions((current) => current.filter((entry) => entry.id !== action.id));
+      setNotice("Action refusée : rien n'a été modifié.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Refus impossible.");
+    } finally {
+      setBusyAction("");
+    }
+  }
+
+  /* ── Analyse de photo (vision) ─────────────────────────────────────────── */
+  const [vision, setVision] = useState({
+    loading: false,
+    draft: null,
+    notice: "",
+    error: "",
+  });
+  const [price, setPrice] = useState("");
+  const [stock, setStock] = useState("");
+  const fileInputRef = useRef(null);
+
+  async function handlePhoto(event) {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setVision({ loading: false, draft: null, notice: "", error: "Format non accepté (JPEG, PNG ou WebP)." });
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      setVision({ loading: false, draft: null, notice: "", error: "Photo trop lourde (4 Mo maximum)." });
+      return;
+    }
+
+    setVision({ loading: true, draft: null, notice: "", error: "" });
+
+    try {
+      const dataBase64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = String(reader.result ?? "");
+          resolve(result.includes(",") ? result.split(",")[1] : result);
+        };
+        reader.onerror = () => reject(new Error("Lecture du fichier impossible."));
+        reader.readAsDataURL(file);
+      });
+
+      const response = await fetch("/api/ibx-ai/vision", {
+        method: "POST",
+        headers: await authHeaders(true),
+        body: JSON.stringify({
+          mimeType: file.type,
+          dataBase64,
+          conversationId: activeId ?? undefined,
+        }),
+      });
+      const payload = await response.json().catch(() => null);
+
+      if (!response.ok || !payload?.ok) {
+        throw new Error(payload?.error || "Analyse impossible.");
+      }
+
+      setVision({
+        loading: false,
+        draft: payload.data?.draft ?? null,
+        notice: payload.data?.notice ?? "",
+        error: "",
+      });
+
+      if (payload.data?.action?.id) {
+        setActions((current) => [payload.data.action, ...current]);
+        void loadCredits();
+      }
+    } catch (err) {
+      setVision({
+        loading: false,
+        draft: null,
+        notice: "",
+        error: err instanceof Error ? err.message : "Analyse impossible.",
+      });
+    }
+  }
+
+  async function preparePublication() {
+    if (!vision.draft) return;
+
+    setVision((current) => ({ ...current, error: "", notice: "" }));
+
+    try {
+      const response = await fetch("/api/ibx-ai/vision/publish", {
+        method: "POST",
+        headers: await authHeaders(true),
+        body: JSON.stringify({
+          draft: {
+            title: vision.draft.title,
+            description: vision.draft.description,
+            category: vision.draft.category,
+          },
+          price: Number(price),
+          stock: Number(stock),
+          conversationId: activeId ?? undefined,
+        }),
+      });
+      const payload = await response.json().catch(() => null);
+
+      if (!response.ok || !payload?.ok) {
+        const details = Array.isArray(payload?.details) ? ` ${payload.details.join(" ")}` : "";
+        throw new Error((payload?.error || "Préparation impossible.") + details);
+      }
+
+      setActions((current) => [payload.data.action, ...current]);
+      setVision({ loading: false, draft: null, notice: payload.data.message ?? "Publication préparée.", error: "" });
+      setPrice("");
+      setStock("");
+    } catch (err) {
+      setVision((current) => ({
+        ...current,
+        error: err instanceof Error ? err.message : "Préparation impossible.",
+      }));
+    }
+  }
+
+  async function removeConversation(conversationId) {
+    setError("");
+    try {
+      const response = await fetch(`/api/ibx-ai/conversations/${conversationId}`, {
+        method: "DELETE",
+        headers: await authHeaders(),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.ok) throw new Error(payload?.error || "Suppression impossible.");
+      setConversations((current) => current.filter((entry) => entry.id !== conversationId));
+      if (activeId === conversationId) startNewConversation();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Suppression impossible.");
+    }
+  }
+
+
+  const credits = creditState.data?.balance?.available ?? 0;
+  const planName = creditState.data?.plan?.name ?? null;
+  const hasAccess = creditState.data?.access?.hasAccess !== false;
+  const needsSignIn = !loading && !user;
+  const pendingActions = actions.filter((action) => action.status === "prepared");
+
+  return (
+    <div className="mx-auto w-full max-w-5xl px-3 py-5 sm:px-4">
+      <div className="animate-fade-in-up motion-reduce:animate-none overflow-hidden rounded-3xl border border-gray-100 bg-white shadow-sm">
+        {/* ── En-tête ─────────────────────────────────────────────────────── */}
+        <header className="flex items-center gap-3 border-b border-gray-100 bg-gradient-to-r from-orange-50 via-white to-white px-3 py-3 sm:px-4">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-orange-500 shadow-sm">
+            <span className="material-icons text-[20px] text-white" aria-hidden="true">
+              auto_awesome
+            </span>
+          </span>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <h1 className="truncate text-[14px] font-extrabold leading-5 text-gray-900">IBX AI</h1>
+              {planName ? (
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-orange-200 bg-white px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-orange-700">
+                  <span className="material-icons text-[11px]" aria-hidden="true">
+                    workspace_premium
+                  </span>
+                  {planName}
+                </span>
+              ) : null}
+            </div>
+            <p className="truncate text-[10.5px] leading-4 text-gray-500">
+              {user
+                ? `${credits} crédit${credits > 1 ? "s" : ""} disponible${credits > 1 ? "s" : ""}`
+                : "Assistant intelligent IBX"}
+            </p>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowHistory((current) => !current)}
+              className="flex h-8 items-center gap-1 rounded-xl border border-gray-200 bg-white px-2 text-[10.5px] font-bold text-gray-600 hover:border-orange-200"
+              aria-label="Historique des conversations"
+            >
+              <span className="material-icons text-[16px]" aria-hidden="true">
+                history
+              </span>
+              <span className="hidden sm:inline">Historique</span>
+            </button>
+            <button
+              type="button"
+              onClick={startNewConversation}
+              className="flex h-8 items-center gap-1 rounded-xl bg-orange-500 px-2 text-[10.5px] font-bold text-white hover:bg-orange-600"
+            >
+              <span className="material-icons text-[16px]" aria-hidden="true">
+                add_comment
+              </span>
+              <span className="hidden sm:inline">Nouveau</span>
+            </button>
+          </div>
+        </header>
+
+
+        {/* Bandeaux d'état */}
+        {needsSignIn ? (
+          <div className="flex flex-col gap-2 border-b border-orange-100 bg-orange-50/70 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="flex items-start gap-2 text-[11.5px] font-semibold leading-4 text-orange-800">
+              <span className="material-icons text-[16px] text-orange-500" aria-hidden="true">
+                lock
+              </span>
+              Connectez-vous à votre compte IBXpress : IBX AI agira uniquement sur VOS données.
+            </p>
+            <Link
+              href="/login"
+              className="inline-flex shrink-0 items-center justify-center rounded-xl bg-orange-500 px-3 py-1.5 text-[11.5px] font-bold text-white hover:bg-orange-600"
+            >
+              Se connecter
+            </Link>
+          </div>
+        ) : null}
+
+        {!needsSignIn && !hasAccess ? (
+          <div className="border-b border-red-100 bg-red-50 px-3 py-3">
+            <p className="text-[11.5px] font-bold text-red-700">
+              Votre abonnement IBX AI n&apos;est pas actif : les fonctionnalités restent fermées.
+            </p>
+            <p className="mt-1 text-[10.5px] text-red-600">
+              Contactez l&apos;administration IBXpress pour activer un plan, ou vérifiez son
+              échéance dans Profil → Services → IBX AI.
+            </p>
+          </div>
+        ) : null}
+
+        {error ? (
+          <p className="border-b border-red-100 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700">
+            {error}
+          </p>
+        ) : null}
+        {notice ? (
+          <p className="border-b border-green-100 bg-green-50 px-3 py-2 text-[11px] font-semibold text-green-700">
+            {notice}
+          </p>
+        ) : null}
+
+        {/* ── Historique ──────────────────────────────────────────────────── */}
+        {showHistory ? (
+          <div className="border-b border-gray-100 bg-gray-50/60 px-3 py-3">
+            <p className="mb-2 text-[10px] font-extrabold uppercase tracking-wide text-gray-400">
+              Mes conversations
+            </p>
+            {conversations.length === 0 ? (
+              <p className="text-[11px] text-gray-400">Aucune conversation enregistrée.</p>
+            ) : (
+              <ul className="flex max-h-56 flex-col gap-1 overflow-y-auto">
+                {conversations.map((conversation) => (
+                  <li key={conversation.id} className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void openConversation(conversation.id)}
+                      className={`flex min-w-0 flex-1 items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-left text-[11px] ${
+                        activeId === conversation.id
+                          ? "border-orange-300 bg-white text-orange-800"
+                          : "border-gray-100 bg-white text-gray-600"
+                      }`}
+                    >
+                      <span className="truncate font-semibold">{conversation.title}</span>
+                      <span className="shrink-0 text-[9.5px] text-gray-400">
+                        {formatDate(conversation.lastMessageAt)}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void removeConversation(conversation.id)}
+                      aria-label={`Supprimer ${conversation.title}`}
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-400 hover:text-red-600"
+                    >
+                      <span className="material-icons text-[14px]" aria-hidden="true">
+                        delete
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <div className="mt-3">
+              <p className="mb-1.5 text-[10px] font-extrabold uppercase tracking-wide text-gray-400">
+                Mon plan
+              </p>
+              <IbxAiPlanCard
+                access={creditState.data ? { ...creditState.data.access, plan: creditState.data.plan } : null}
+                loading={creditState.loading}
+                error={creditState.error}
+              />
+            </div>
+          </div>
+        ) : null}
+
+
+        {/* ── Fil de conversation ─────────────────────────────────────────── */}
+        <div className="max-h-[58vh] min-h-[240px] overflow-y-auto px-3 py-4 sm:px-4">
+          {messages.length === 0 ? (
+            <section className="animate-fade-in-up motion-reduce:animate-none">
+              <div className="flex items-center gap-2">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-orange-50">
+                  <span className="material-icons text-[18px] text-orange-500" aria-hidden="true">
+                    waving_hand
+                  </span>
+                </span>
+                <h2 className="text-[14px] font-extrabold text-gray-900">Bonjour ! Je suis IBX AI.</h2>
+              </div>
+              <p className="mt-2 max-w-xl text-[11.5px] leading-5 text-gray-600">
+                Je suis votre assistant intelligent pour gérer et développer votre activité sur IBX.
+                Je consulte vos données réelles et je prépare les actions à votre place, à confirmer
+                avant exécution.
+              </p>
+
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {SUGGESTIONS.map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    onClick={() => void send(suggestion)}
+                    disabled={sending || !hasAccess}
+                    className="rounded-full border border-gray-200 bg-white px-2.5 py-1 text-[10.5px] font-semibold text-gray-600 transition-colors hover:border-orange-200 hover:text-orange-700 disabled:opacity-50"
+                  >
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
+
+              <p className="mt-4 flex items-start gap-1.5 text-[10.5px] leading-4 text-gray-400">
+                <span className="material-icons text-[14px] text-gray-300" aria-hidden="true">
+                  info
+                </span>
+                IBX AI ne réalise aucune opération financière (remboursement, paiement) : utilisez
+                les écrans IBXpress dédiés.
+              </p>
+            </section>
+          ) : (
+            <ul className="flex flex-col gap-3">
+              {messages.map((message) => (
+                <li
+                  key={message.id}
+                  className={message.role === "user" ? "flex justify-end" : "flex justify-start"}
+                >
+                  <div
+                    className={`max-w-[92%] rounded-2xl px-3 py-2 sm:max-w-[80%] ${
+                      message.role === "user"
+                        ? "bg-orange-500 text-white"
+                        : "border border-gray-100 bg-gray-50 text-gray-800"
+                    }`}
+                  >
+                    <p className="whitespace-pre-line text-[11.5px] leading-5">{message.content}</p>
+
+                    {message.role === "assistant" ? <DataCard payload={message.payload} /> : null}
+
+                    {message.role === "assistant" && Number(message.credits) > 0 ? (
+                      <p className="mt-1 text-[9.5px] text-gray-400">
+                        {message.credits} crédit{message.credits > 1 ? "s" : ""} consommé
+                        {message.credits > 1 ? "s" : ""}
+                      </p>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {sending ? (
+            <p className="mt-3 flex items-center gap-2 text-[11px] font-semibold text-orange-600">
+              <span className="inline-flex gap-0.5" aria-hidden="true">
+                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-orange-400" />
+                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-orange-400 [animation-delay:120ms]" />
+                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-orange-400 [animation-delay:240ms]" />
+              </span>
+              IBX AI consulte vos données…
+            </p>
+          ) : null}
+
+          {vision.error ? (
+            <p className="mt-2 rounded-xl border border-red-100 bg-red-50 px-2.5 py-1.5 text-[10.5px] font-semibold text-red-700">
+              {vision.error}
+            </p>
+          ) : null}
+
+          {vision.notice && !vision.draft ? (
+            <p className="mt-2 rounded-xl border border-green-100 bg-green-50 px-2.5 py-1.5 text-[10.5px] font-semibold text-green-700">
+              {vision.notice}
+            </p>
+          ) : null}
+
+          {vision.draft ? (
+            <div className="mt-3 rounded-2xl border border-orange-200 bg-orange-50/40 p-3">
+              <div className="flex items-center gap-2">
+                <span className="material-icons text-[16px] text-orange-600" aria-hidden="true">
+                  add_a_photo
+                </span>
+                <p className="text-[12px] font-extrabold text-orange-800">Fiche proposée par IBX AI</p>
+              </div>
+
+              <p className="mt-1.5 text-[11.5px] font-bold text-gray-800">{vision.draft.title}</p>
+              <p className="mt-1 whitespace-pre-line text-[11px] leading-5 text-gray-600">
+                {vision.draft.description}
+              </p>
+
+              {vision.draft.category ? (
+                <p className="mt-1 text-[10.5px] text-gray-500">
+                  Catégorie suggérée : <strong>{vision.draft.category}</strong>
+                </p>
+              ) : null}
+
+              {vision.draft.attributes?.length > 0 ? (
+                <p className="mt-1 text-[10.5px] text-gray-500">
+                  Attributs visibles :{" "}
+                  {vision.draft.attributes.map((attribute) => `${attribute.name} = ${attribute.value}`).join(" · ")}
+                </p>
+              ) : null}
+
+              {vision.draft.toConfirm?.length > 0 ? (
+                <p className="mt-1 text-[10.5px] text-amber-700">
+                  À vérifier par vous : {vision.draft.toConfirm.join(" · ")}
+                </p>
+              ) : null}
+
+              <p className="mt-2 text-[10px] font-semibold text-gray-500">
+                IBX AI ne devine ni le prix, ni le stock, ni la marque : ces informations viennent de vous.
+              </p>
+
+              <div className="mt-2 flex flex-wrap items-end gap-2">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[9.5px] font-bold uppercase tracking-wide text-gray-400">
+                    Prix (FCFA)
+                  </span>
+                  <input
+                    type="number"
+                    min="1"
+                    value={price}
+                    onChange={(event) => setPrice(event.target.value)}
+                    className="w-28 rounded-lg border border-gray-200 px-2 py-1 text-[11px]"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[9.5px] font-bold uppercase tracking-wide text-gray-400">
+                    Stock
+                  </span>
+                  <input
+                    type="number"
+                    min="0"
+                    value={stock}
+                    onChange={(event) => setStock(event.target.value)}
+                    className="w-20 rounded-lg border border-gray-200 px-2 py-1 text-[11px]"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void preparePublication()}
+                  disabled={!price || price === "0" || stock === ""}
+                  className="rounded-xl bg-orange-500 px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-40"
+                >
+                  Préparer la publication
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVision({ loading: false, draft: null, notice: "", error: "" })}
+                  className="rounded-xl border border-gray-200 bg-white px-3 py-1.5 text-[11px] font-bold text-gray-600"
+                >
+                  Fermer
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {pendingActions.length > 0 ? (
+            <div className="mt-3">
+              <p className="mb-1 text-[10px] font-extrabold uppercase tracking-wide text-orange-500">
+                À confirmer
+              </p>
+              {pendingActions.map((action) => (
+                <IbxAiActionCard
+                  key={action.id}
+                  action={action}
+                  busy={busyAction === action.id}
+                  onApprove={approve}
+                  onReject={reject}
+                />
+              ))}
+            </div>
+          ) : null}
+
+          <div ref={bottomRef} />
+        </div>
+
+
+        {/* ── Composeur ───────────────────────────────────────────────────── */}
+        <div className="border-t border-gray-100 bg-white px-3 py-3 sm:px-4">
+          <div className="flex items-end gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              onChange={(event) => void handlePhoto(event)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={!user || !hasAccess || vision.loading || sending}
+              title="Préparer une fiche produit à partir d'une photo"
+              aria-label="Ajouter une photo produit"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-gray-200 text-gray-500 transition-colors hover:border-orange-200 hover:text-orange-600 disabled:opacity-40"
+            >
+              <span className="material-icons text-[18px]" aria-hidden="true">
+                {vision.loading ? "hourglass_top" : "add_a_photo"}
+              </span>
+            </button>
+
+            <textarea
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  void send();
+                }
+              }}
+              rows={1}
+              placeholder="Que souhaitez-vous faire avec IBX AI ?"
+              disabled={!user || !hasAccess || sending}
+              className="max-h-28 min-h-[40px] flex-1 resize-y rounded-2xl border border-gray-200 px-3 py-2 text-[12px] text-gray-800 outline-none focus:border-orange-300 disabled:bg-gray-50"
+            />
+
+            {sending ? (
+              <button
+                type="button"
+                onClick={stopGeneration}
+                className="flex h-10 shrink-0 items-center gap-1 rounded-2xl border border-gray-200 px-3 text-[11px] font-bold text-gray-600"
+              >
+                <span className="material-icons text-[16px]" aria-hidden="true">
+                  stop_circle
+                </span>
+                Stop
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void send()}
+                disabled={!user || !hasAccess || draft.trim().length === 0}
+                className="flex h-10 shrink-0 items-center gap-1 rounded-2xl bg-orange-500 px-3.5 text-[11.5px] font-bold text-white transition-colors hover:bg-orange-600 disabled:opacity-40"
+              >
+                <span className="material-icons text-[17px]" aria-hidden="true">
+                  send
+                </span>
+                Envoyer
+              </button>
+            )}
+          </div>
+
+          <p className="mt-1.5 text-[10px] text-gray-400">
+            Une question simple coûte 1 crédit ; le coût des autres opérations est affiché sur la
+            carte d&apos;action. Aucun crédit n&apos;est débité sans résultat.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+

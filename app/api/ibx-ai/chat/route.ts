@@ -1,0 +1,138 @@
+/**
+ * IBXpress – IBX AI : CONVERSATION (streaming NDJSON).
+ *
+ * POST /api/ibx-ai/chat
+ *   { conversationId?: string, message: string }
+ *   → flux NDJSON : { type: "status" }, { type: "done", ... } ou { type: "error" }
+ *
+ * Sécurité : identité issue de la session (`loadIbxAiSession`), conversation
+ * appartenant à l'utilisateur, quota et crédits vérifiés côté serveur AVANT
+ * d'appeler un fournisseur. Le flux ne transmet jamais de clé ni de donnée d'un
+ * autre compte.
+ */
+
+import { HttpError, handleApiError, readJsonBody } from "../../../lib/http";
+import { bumpDailyUsage } from "../../../lib/ibx-ai/credits/creditsService";
+import { loadIbxAiSession } from "../../../lib/ibx-ai/context/session";
+import {
+  appendMessage,
+  createConversation,
+  getOwnedConversation,
+  listMessages,
+} from "../../../lib/ibx-ai/conversations";
+import { assertIbxAiEnabled } from "../../../lib/ibx-ai/flags";
+import { runTurn } from "../../../lib/ibx-ai/orchestrator";
+import { assertIbxAiOperational } from "../../../lib/ibx-ai/settings";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+function ndjson(payload: Record<string, unknown>): Uint8Array {
+  return new TextEncoder().encode(`${JSON.stringify(payload)}\n`);
+}
+
+export async function POST(request: Request): Promise<Response> {
+  try {
+    assertIbxAiEnabled();
+
+    const session = await loadIbxAiSession(request);
+    const body = await readJsonBody(request);
+
+    /* Coupure d'urgence en base (aucun redéploiement nécessaire). */
+    await assertIbxAiOperational(session.supabase, "chat");
+
+
+    const message = String(body.message ?? "").trim();
+    if (message.length < 1) throw new HttpError(400, "Message vide.");
+    if (message.length > 2000) throw new HttpError(400, "Message trop long (2000 caractères maximum).");
+
+    if (!session.access.hasAccess) {
+      throw new HttpError(
+        403,
+        "Votre abonnement IBX AI n'est pas actif : les fonctionnalités sont fermées jusqu'à la réactivation.",
+        { code: "no_subscription" },
+      );
+    }
+
+    /* Conversation existante (la sienne) ou nouvelle. */
+    let conversationId = typeof body.conversationId === "string" ? body.conversationId.trim() : "";
+
+    if (conversationId) {
+      await getOwnedConversation(session.supabase, session.userId, conversationId);
+    } else {
+      const created = await createConversation(
+        session.supabase,
+        session.userId,
+        message.slice(0, 60) || "Nouvelle conversation",
+      );
+      conversationId = created.id;
+    }
+
+    /* Quota journalier AVANT tout appel au fournisseur. */
+    await bumpDailyUsage(session.supabase, {
+      userId: session.userId,
+      dailyLimit: session.plan?.dailyRequestLimit ?? 0,
+    });
+
+    const conversation = await getOwnedConversation(session.supabase, session.userId, conversationId);
+    const history = await listMessages(session.supabase, conversationId, 20);
+
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        controller.enqueue(ndjson({ type: "status", conversationId, step: "thinking" }));
+
+        try {
+          const result = await runTurn(session, {
+            conversationId,
+            history,
+            summary: (conversation.summary as string | null) ?? null,
+            message,
+          });
+
+          controller.enqueue(
+            ndjson({
+              type: "done",
+              conversationId,
+              reply: result.reply,
+              payload: result.payload,
+              tool: result.tool,
+              credits: result.credits,
+              action: result.action,
+            }),
+          );
+        } catch (error) {
+          const messageText =
+            error instanceof HttpError ? error.message : "IBX AI n'a pas pu répondre.";
+          controller.enqueue(
+            ndjson({
+              type: "error",
+              conversationId,
+              error: messageText,
+              details: error instanceof HttpError ? (error.details ?? null) : null,
+            }),
+          );
+
+          /* Le message de l'utilisateur reste enregistré : il peut réessayer. */
+          await appendMessage(session.supabase, {
+            conversationId,
+            userId: session.userId,
+            role: "user",
+            content: message,
+          }).catch(() => undefined);
+        } finally {
+          controller.close();
+        }
+      },
+    });
+
+    return new Response(stream, {
+      headers: {
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Accel-Buffering": "no",
+      },
+    });
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
