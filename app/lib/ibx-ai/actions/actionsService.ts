@@ -18,6 +18,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { HttpError } from "../../http";
 import { commitCredits, releaseCredits, reserveCredits } from "../credits/creditsService";
+import { assertCapability } from "../permissions/permissionsService";
+import { capabilityForTool } from "../permissions/toolCapabilities";
 import { hashPayload } from "../hashing";
 import type { SessionContext } from "../tools/types";
 import { executeApprovedAction, WRITE_TOOLS } from "../tools/writes";
@@ -205,6 +207,11 @@ export async function approveAndExecute(
   ctx: SessionContext,
   actionId: string,
   expectedHash: string | null,
+  /**
+   * URLs des images LOCALES que le client vient d'envoyer au stockage IBXpress
+   * (R2) — uniquement au moment de la confirmation. Vide s'il n'y en a pas.
+   */
+  newImages: string[] = [],
 ): Promise<ExecutionOutcome> {
   const current = await getOwnedAction(ctx, actionId);
   const action = mapAction(current);
@@ -237,6 +244,47 @@ export async function approveAndExecute(
     throw new HttpError(409, "Cette action n'est pas autorisée.", { code: "action_not_allowed" });
   }
 
+  /*
+   * DÉFENSE EN PROFONDEUR : la permission accordée par la personne est
+   * revérifiée AU MOMENT DE L'EXÉCUTION (elle a pu être retirée entre la
+   * préparation et la confirmation). Une modification de fiche relève de
+   * `update_product`, une création de `publish_product`.
+   */
+  const isUpdate = action.tool === "products.publish" && Boolean(action.payload?.productId);
+  const capability = isUpdate ? "update_product" : capabilityForTool(action.tool);
+  if (capability) {
+    assertCapability(ctx.permissions, capability, "write");
+  } else {
+    assertCapability(ctx.permissions, "publish_product", "write");
+  }
+
+  /*
+   * IMAGES LOCALES → R2 À LA CONFIRMATION (contrôle AVANT toute validation).
+   *
+   * Le payload préparé ne contient AUCUNE URL locale : uniquement les images
+   * déjà hébergées et `localImageCount`. Le client a envoyé les nouvelles photos
+   * au stockage IBXpress (R2) juste avant cet appel et transmet leurs URLs.
+   *
+   * Ce contrôle est fait AVANT de consommer l'action : une confirmation
+   * incomplète ne doit pas « griller » le brouillon — le vendeur doit pouvoir
+   * ajouter les photos manquantes puis confirmer de nouveau.
+   */
+  const pendingCount = Math.max(0, Math.trunc(Number(action.payload?.localImageCount ?? 0)));
+  const uploaded = (Array.isArray(newImages) ? newImages : [])
+    .filter((url): url is string => typeof url === "string")
+    .map((url) => url.trim())
+    .filter((url) => /^https?:\/\//i.test(url))
+    .slice(0, 8);
+
+  if (pendingCount > 0 && uploaded.length !== pendingCount) {
+    throw new HttpError(
+      409,
+      `${pendingCount} photo(s) doivent être envoyées au stockage avant la confirmation ` +
+        `(${uploaded.length} reçue(s)). Vos photos restent sur votre appareil : réessayez.`,
+      { code: "images_pending", expected: pendingCount, received: uploaded.length },
+    );
+  }
+
   const { data: claimed, error: claimError } = await ctx.supabase
     .from("ibx_ai_actions")
     .update({ status: "approved", approved_at: new Date().toISOString() })
@@ -254,6 +302,19 @@ export async function approveAndExecute(
   });
 
   const credits = Math.max(0, action.creditEstimate);
+
+  const existingImages = Array.isArray(action.payload?.images)
+    ? (action.payload.images as unknown[]).filter(
+        (entry): entry is string => typeof entry === "string",
+      )
+    : [];
+
+  const finalPayload: Record<string, unknown> = { ...action.payload };
+  delete finalPayload.localImageCount;
+  if (pendingCount > 0 || existingImages.length > 0) {
+    finalPayload.images = [...existingImages, ...uploaded];
+  }
+
   if (credits > 0) {
     await reserveCredits(ctx.supabase, {
       userId: ctx.userId,
@@ -264,7 +325,7 @@ export async function approveAndExecute(
   }
 
   try {
-    const execution = await executeApprovedAction(ctx, action.tool, action.payload);
+    const execution = await executeApprovedAction(ctx, action.tool, finalPayload);
 
     if (credits > 0) {
       await commitCredits(ctx.supabase, {
@@ -280,6 +341,8 @@ export async function approveAndExecute(
       .update({
         status: "executed",
         executed_at: new Date().toISOString(),
+        /* Payload RÉELLEMENT exécuté (avec les URLs finales) : traçabilité. */
+        payload: finalPayload,
         result: execution.payload,
       })
       .eq("id", actionId)

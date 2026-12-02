@@ -241,8 +241,9 @@ const myProducts: IbxTool = {
   label: "Mes produits",
   kind: "read",
   description:
-    "Liste les produits du vendeur connecté (prix, stock, état). À utiliser pour « mes produits », " +
-    "« modifie mon produit », « prépare une fiche comme celui-ci ».",
+    "Liste et RETROUVE les produits du vendeur connecté (par nom, identifiant ou description). " +
+    "Renvoie prix, prix barré, stock, catégorie, images et état. À utiliser pour « mes produits », " +
+    "« quel est le stock de X », « modifie le produit X », « ce produit est en rupture ».",
   fields: { query: "string", limit: "number" },
   requiredRole: "seller",
   async run(ctx, input): Promise<ToolResult> {
@@ -250,35 +251,63 @@ const myProducts: IbxTool = {
     const query = boundedText(input.query, 60);
     const limit = boundedInt(input.limit, 10, 1, 30);
 
+    const columns = "id, name, description, price, old_price, stock, category, is_active, image_url, images";
+    const safe = query.replace(/[%,()]/g, " ").trim();
+
     let request = ctx.supabase
       .from("products")
-      .select("id, name, price, stock, category, is_active")
+      .select(columns)
       .eq("seller_id", sellerId)
       .order("created_at", { ascending: false })
       .limit(limit);
 
-    const safe = query.replace(/[%,()]/g, " ").trim();
-    if (safe) request = request.ilike("name", `%${safe}%`);
+    if (safe) {
+      /* Nom, description OU identifiant : le vendeur doit toujours retrouver le bon produit. */
+      const filters = [
+        `name.ilike.%${safe}%`,
+        `description.ilike.%${safe}%`,
+        `category.ilike.%${safe}%`,
+      ];
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(query)) {
+        filters.push(`id.eq.${query}`);
+      }
+      request = request.or(filters.join(","));
+    }
 
     const { data } = await request;
     const rows = (data ?? []) as Array<Record<string, unknown>>;
 
     if (rows.length === 0) {
       return {
-        text: "Aucun produit correspondant dans cette boutique.",
+        text: safe
+          ? `Aucun produit de votre boutique ne correspond à « ${safe} ».`
+          : "Votre boutique ne contient aucun produit.",
         payload: { kind: "products", items: [] },
       };
     }
 
-    const items = rows.map((row) => ({
-      id: String(row.id),
-      name: String(row.name ?? ""),
-      price: Math.round(Number(row.price ?? 0)),
-      priceLabel: formatXof(row.price),
-      stock: Math.round(Number(row.stock ?? 0)),
-      category: (row.category as string | null) ?? null,
-      isActive: row.is_active === true,
-    }));
+    const items = rows.map((row) => {
+      const images = Array.isArray(row.images)
+        ? (row.images as unknown[]).filter((entry): entry is string => typeof entry === "string")
+        : [];
+      const main = typeof row.image_url === "string" && row.image_url ? row.image_url : images[0] ?? "";
+      const price = Math.round(Number(row.price ?? 0));
+      const oldPrice = row.old_price === null || row.old_price === undefined ? 0 : Math.round(Number(row.old_price));
+      return {
+        id: String(row.id),
+        name: String(row.name ?? ""),
+        description: (row.description as string | null) ?? null,
+        price,
+        priceLabel: formatXof(price),
+        oldPrice: oldPrice > price ? oldPrice : 0,
+        oldPriceLabel: oldPrice > price ? formatXof(oldPrice) : "",
+        stock: Math.round(Number(row.stock ?? 0)),
+        category: (row.category as string | null) ?? null,
+        isActive: row.is_active === true,
+        image: main || null,
+        images: images.length > 0 ? images : main ? [main] : [],
+      };
+    });
 
     return {
       text:
@@ -286,10 +315,14 @@ const myProducts: IbxTool = {
         items
           .map(
             (item) =>
-              `- ${item.name} — ${item.priceLabel} — stock ${item.stock} — ${item.isActive ? "en ligne" : "hors ligne"}`,
+              `- ${item.name} — ${item.priceLabel}` +
+              `${item.oldPriceLabel ? ` (barré ${item.oldPriceLabel})` : ""}` +
+              ` — stock ${item.stock}${item.stock <= 0 ? " (RUPTURE)" : ""}` +
+              ` — ${item.isActive ? "en ligne" : "hors ligne"}` +
+              `${item.images.length > 0 ? ` — ${item.images.length} image(s)` : " — sans image"}`,
           )
           .join("\n"),
-      payload: { kind: "products", items },
+      payload: { kind: "products", items, mine: true },
     };
   },
 };

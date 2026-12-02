@@ -61,10 +61,24 @@ export async function POST(request: Request): Promise<Response> {
     /* Coupure d'urgence des écritures (en base, sans redéploiement). */
     await assertIbxAiOperational(session.supabase, "write");
 
+    /*
+     * IMAGES : le client a envoyé ses photos LOCALES au stockage IBXpress (R2)
+     * juste avant cet appel et transmet ici leurs URLs définitives. Aucune
+     * image n'est stockée en base : uniquement des références URL.
+     */
+    const images = Array.isArray(body.images)
+      ? (body.images as unknown[])
+          .filter((entry): entry is string => typeof entry === "string")
+          .map((entry) => entry.trim())
+          .filter((entry) => /^https?:\/\//i.test(entry))
+          .slice(0, 8)
+      : [];
+
     const outcome = await approveAndExecute(
       session,
       actionId,
       typeof body.hash === "string" && body.hash ? body.hash : null,
+      images,
     );
 
     return jsonOk({

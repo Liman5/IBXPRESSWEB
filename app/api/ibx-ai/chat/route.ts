@@ -47,6 +47,23 @@ export async function POST(request: Request): Promise<Response> {
     if (message.length < 1) throw new HttpError(400, "Message vide.");
     if (message.length > 2000) throw new HttpError(400, "Message trop long (2000 caractères maximum).");
 
+    /*
+     * IMAGES DU BROUILLON : le vendeur a choisi des photos sur SON APPAREIL.
+     *
+     * Elles ne sont PAS envoyées au stockage ici : on ne transmet au moteur
+     * qu'un NOMBRE. L'upload vers R2 (`/api/ibx-ai/attachments`) n'a lieu
+     * qu'au moment de la confirmation, avec les seules photos conservées.
+     *
+     * `attachments` reste toléré (anciens clients) mais n'est plus qu'un
+     * décompte : aucune URL fournie par le client n'est utilisée.
+     */
+    const declared = Number(body.localImages ?? 0);
+    const fallback = Array.isArray(body.attachments) ? body.attachments.length : 0;
+    const localImages = Math.max(
+      0,
+      Math.min(8, Math.trunc(Number.isFinite(declared) && declared > 0 ? declared : fallback)),
+    );
+
     if (!session.access.hasAccess) {
       throw new HttpError(
         403,
@@ -99,6 +116,7 @@ export async function POST(request: Request): Promise<Response> {
               history,
               summary: (conversation.summary as string | null) ?? null,
               message,
+              localImages,
             },
             /* Émission AU FIL DE L'EAU : statut → données → texte progressif. */
             (event) => {

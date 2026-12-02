@@ -22,28 +22,45 @@ export interface ExecutionResult {
   payload: Record<string, unknown>;
 }
 
-/** Publication (création ou mise à jour) d'une fiche produit. */
+/** Champs texte acceptés par une modification de fiche. */
+const TEXT_FIELDS = ["name", "description", "category", "subcategory"] as const;
+
+/** Normalise une liste d'URLs d'images (http/https uniquement, 8 max). */
+function normalizeImages(value: unknown): string[] {
+  const list = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
+  return list
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.trim())
+    .filter((entry) => /^https?:\/\//i.test(entry))
+    .slice(0, 8);
+}
+
+/**
+ * Publication (création) ou MODIFICATION d'une fiche produit.
+ *
+ * MODIFICATION : la fiche existante est relue (propriété vérifiée) puis fusionnée
+ * avec le changement demandé. On ne remplace donc jamais un champ non demandé
+ * par une valeur vide. Cas particuliers :
+ *   * `stock_add` : AJOUTE au stock existant (jamais un remplacement silencieux) ;
+ *   * `stock` : définit une nouvelle valeur (demande explicite uniquement) ;
+ *   * `old_price` : prix barré (promotion), 0 pour la retirer ;
+ *   * `images` : liste ordonnée, la première devient l'image principale.
+ */
 async function publishProduct(
   ctx: SessionContext,
   payload: Record<string, unknown>,
 ): Promise<ExecutionResult> {
   const sellerId = requireSellerContext(ctx);
 
-  const validation = validateProductInput(payload);
-  if (!validation.ok || !validation.value) {
-    throw new HttpError(409, "Le brouillon n'est plus valide : corrigez-le avant de publier.", {
-      code: "invalid_draft",
-      errors: validation.errors,
-    });
-  }
-
   const productId = typeof payload.productId === "string" ? payload.productId : "";
-  const values = { ...validation.value, seller_id: sellerId };
+  let base: Record<string, unknown> = {};
+  let currentStock = 0;
 
   if (productId) {
+    /* Propriété vérifiée AVANT toute écriture : jamais le produit d'un autre. */
     const { data: existing } = await ctx.supabase
       .from("products")
-      .select("id, seller_id")
+      .select("id, seller_id, name, description, category, subcategory, price, old_price, stock, image_url, images, is_active")
       .eq("id", productId)
       .maybeSingle();
 
@@ -51,12 +68,83 @@ async function publishProduct(
       throw new HttpError(404, "Produit introuvable sur votre boutique.");
     }
 
+    base = existing as Record<string, unknown>;
+    currentStock = Math.trunc(Number(base.stock ?? 0));
+  }
+
+  /* Fusion : la valeur existante sert de socle, le changement l'écrase. */
+  const merged: Record<string, unknown> = {
+    name: base.name ?? "",
+    description: base.description ?? null,
+    category: base.category ?? "",
+    subcategory: base.subcategory ?? null,
+    price: base.price ?? null,
+    old_price: base.old_price ?? null,
+    stock: currentStock,
+  };
+
+  for (const field of TEXT_FIELDS) {
+    if (payload[field] !== undefined && payload[field] !== null && payload[field] !== "") {
+      merged[field] = payload[field];
+    }
+  }
+  if (payload.price !== undefined) merged.price = Number(payload.price);
+  if (payload.old_price !== undefined) merged.old_price = Number(payload.old_price) || null;
+
+  /* STOCK : ajout explicite d'abord, remplacement seulement si demandé. */
+  if (payload.stock_add !== undefined && payload.stock_add !== null) {
+    merged.stock = Math.max(0, currentStock + Math.trunc(Number(payload.stock_add)));
+  } else if (payload.stock !== undefined && payload.stock !== null) {
+    merged.stock = Math.max(0, Math.trunc(Number(payload.stock)));
+  }
+
+  const validation = validateProductInput(merged);
+  if (!validation.ok || !validation.value) {
+    throw new HttpError(409, "La fiche n'est pas valide : corrigez les champs signalés.", {
+      code: "invalid_draft",
+      errors: validation.errors,
+    });
+  }
+
+  /* IMAGES : on conserve les existantes si aucune nouvelle n'est fournie. */
+  const incomingImages = normalizeImages(payload.images);
+  const images = incomingImages.length > 0 ? incomingImages : normalizeImages(base.images);
+  const imageUrl = images[0] ?? (typeof base.image_url === "string" ? base.image_url : null);
+
+  const values: Record<string, unknown> = {
+    ...validation.value,
+    seller_id: sellerId,
+    image_url: imageUrl,
+    images,
+  };
+  if (payload.is_active !== undefined) values.is_active = payload.is_active === true;
+
+  if (productId) {
     const { error } = await ctx.supabase.from("products").update(values).eq("id", productId);
     if (error) throw new HttpError(500, `Mise à jour impossible : ${error.message}`);
 
+    /* Vérification RÉELLE après écriture : on ne suppose jamais le succès. */
+    const { data: check } = await ctx.supabase
+      .from("products")
+      .select("id, name, price, stock, is_active")
+      .eq("id", productId)
+      .maybeSingle();
+
+    if (!check) throw new HttpError(500, "La modification n'a pas été enregistrée.");
+
     return {
-      message: "Produit mis à jour.",
-      payload: { productId, productName: String(validation.value.name ?? "") },
+      message:
+        `Produit mis à jour : « ${String((check as { name: string }).name)} » — ` +
+        `${Math.round(Number((check as { price: number }).price))} FCFA, ` +
+        `stock ${Math.round(Number((check as { stock: number }).stock))}.`,
+      payload: {
+        productId,
+        productName: String((check as { name: string }).name),
+        price: Number((check as { price: number }).price),
+        stock: Number((check as { stock: number }).stock),
+        isActive: (check as { is_active: boolean }).is_active === true,
+        updated: true,
+      },
     };
   }
 
@@ -72,7 +160,7 @@ async function publishProduct(
   const created = data as { id: string; name: string };
   return {
     message: `Produit publié : ${created.name}.`,
-    payload: { productId: String(created.id), productName: String(created.name) },
+    payload: { productId: String(created.id), productName: String(created.name), created: true },
   };
 }
 

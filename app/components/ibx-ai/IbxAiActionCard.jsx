@@ -91,6 +91,90 @@ function ActionPreview({ action }) {
   return null;
 }
 
+/**
+ * FICHE PRODUIT récapitulative (création ou modification) :
+ * images réelles, prix, prix barré, stock, description et liste des changements.
+ */
+function ProductSheet({ action }) {
+  const preview = action.preview;
+  if (!preview || preview.kind !== "product") return null;
+
+  const images = Array.isArray(preview.images) ? preview.images.filter(Boolean) : [];
+  const main = preview.image || images[0] || "";
+  const thumbs = images.filter((url) => url !== main).slice(0, 4);
+  const changes = Array.isArray(action.changes) ? action.changes : [];
+  const oldPrice = Number(preview.oldPrice ?? 0);
+
+  return (
+    <div className="mt-2 rounded-xl border border-gray-100 bg-white p-2.5">
+      <div className="flex gap-2.5">
+        {main ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={main}
+            alt=""
+            loading="lazy"
+            className="h-16 w-16 shrink-0 rounded-lg border border-gray-100 object-cover"
+          />
+        ) : (
+          <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-gray-300">
+            <span className="material-icons text-[18px]">image</span>
+          </span>
+        )}
+
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[12px] font-extrabold text-gray-900">
+            {preview.name || "Sans titre"}
+          </p>
+          <p className="flex items-baseline gap-1.5">
+            <span className="text-[11.5px] font-extrabold text-gray-900">
+              {formatXof(preview.price)}
+            </span>
+            {oldPrice > Number(preview.price ?? 0) ? (
+              <span className="text-[9.5px] text-gray-400 line-through">{formatXof(oldPrice)}</span>
+            ) : null}
+          </p>
+          <p className="truncate text-[10px] text-gray-500">
+            stock {Number(preview.stock ?? 0)}
+            {preview.category ? ` · ${preview.category}` : ""}
+          </p>
+        </div>
+      </div>
+
+      {thumbs.length > 0 ? (
+        <div className="mt-1.5 flex gap-1">
+          {thumbs.map((url) => (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              key={url}
+              src={url}
+              alt=""
+              loading="lazy"
+              className="h-8 w-8 rounded border border-gray-100 object-cover"
+            />
+          ))}
+        </div>
+      ) : null}
+
+      {preview.description ? (
+        <p className="mt-1.5 line-clamp-3 text-[10.5px] leading-4 text-gray-600">
+          {preview.description}
+        </p>
+      ) : null}
+
+      {changes.length > 0 ? (
+        <ul className="mt-1.5 flex flex-col gap-0.5">
+          {changes.map((change) => (
+            <li key={change} className="text-[10px] font-semibold text-orange-800">
+              • {change}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
 export default function IbxAiActionCard({ action, busy, onApprove, onReject }) {
   const title = TOOL_TITLES[action.tool] ?? "Action à confirmer";
   const credits = Number(action.creditEstimate ?? 0);
@@ -107,6 +191,7 @@ export default function IbxAiActionCard({ action, busy, onApprove, onReject }) {
         </span>
       </div>
 
+      <ProductSheet action={action} />
       <ActionPreview action={action} />
 
       <div className="mt-3 flex flex-wrap gap-2">

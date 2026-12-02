@@ -440,6 +440,12 @@ export default function IbxAiWorkspace() {
   async function send(text) {
     const message = (text ?? draft).trim();
     if (!message || sending) return;
+    /*
+     * Les photos du brouillon restent LOCALES : on n'annonce au serveur que leur
+     * NOMBRE. Aucune URL, aucun upload — l'envoi vers R2 aura lieu à la
+     * confirmation, avec les seules photos conservées.
+     */
+    const photoCount = localPhotos.length;
 
     setError("");
     setNotice("");
@@ -460,7 +466,11 @@ export default function IbxAiWorkspace() {
       const response = await fetch("/api/ibx-ai/chat", {
         method: "POST",
         headers: await authHeaders(true),
-        body: JSON.stringify({ conversationId: activeId ?? undefined, message }),
+        body: JSON.stringify({
+          conversationId: activeId ?? undefined,
+          message,
+          localImages: photoCount > 0 ? photoCount : undefined,
+        }),
         signal: controller.signal,
       });
 
@@ -570,22 +580,83 @@ export default function IbxAiWorkspace() {
     abortRef.current?.abort();
   }
 
-  /** Approbation : le serveur revalide droits, empreinte et crédits. */
+  /**
+   * Approbation : le serveur revalide droits, empreinte et crédits.
+   *
+   * C'EST ICI — ET NULLE PART AVANT — QUE LES PHOTOS PARTENT VERS R2.
+   * On envoie uniquement les photos conservées dans le brouillon (jamais celles
+   * retirées), on récupère leurs URLs réelles et on les transmet au serveur, qui
+   * n'enregistre que ces références. Si l'envoi échoue, RIEN n'est créé/modifié :
+   * le brouillon reste intact et le vendeur peut réessayer.
+   */
   async function approve(action) {
     setBusyAction(action.id);
     setError("");
     setNotice("");
     try {
+      /* Nombre de photos attendues par le brouillon serveur. */
+      const needed = Math.max(0, Math.trunc(Number(action?.payload?.localImageCount ?? 0)));
+      let images = [];
+
+      if (needed > 0) {
+        if (localPhotos.length < needed) {
+          throw new Error(
+            `${needed} photo(s) sont attendues : il en reste ${localPhotos.length} sur l'appareil. ` +
+              `Ajoutez les photos manquantes, puis confirmez de nouveau.`,
+          );
+        }
+
+        setUploadingPhotos(true);
+        try {
+          const payloadFiles = [];
+          for (const photo of localPhotos.slice(0, needed)) {
+            payloadFiles.push({
+              mimeType: photo.mimeType,
+              dataBase64: await fileToBase64(photo.file),
+            });
+          }
+
+          const upload = await fetch("/api/ibx-ai/attachments", {
+            method: "POST",
+            headers: await authHeaders(true),
+            body: JSON.stringify({ files: payloadFiles }),
+          });
+          const uploadPayload = await upload.json().catch(() => null);
+          if (!upload.ok || !uploadPayload?.ok) {
+            throw new Error(
+              uploadPayload?.error ||
+                "L'envoi des photos a échoué : aucune modification n'a été appliquée.",
+            );
+          }
+
+          images = Array.isArray(uploadPayload.data?.urls) ? uploadPayload.data.urls : [];
+          if (images.length !== needed) {
+            throw new Error(
+              "Toutes les photos n'ont pas pu être enregistrées : aucune modification n'a été appliquée.",
+            );
+          }
+        } finally {
+          setUploadingPhotos(false);
+        }
+      }
+
       const response = await fetch("/api/ibx-ai/actions", {
         method: "POST",
         headers: await authHeaders(true),
-        body: JSON.stringify({ action: "approve", actionId: action.id, hash: action.payloadHash }),
+        body: JSON.stringify({
+          action: "approve",
+          actionId: action.id,
+          hash: action.payloadHash,
+          images: images.length > 0 ? images : undefined,
+        }),
       });
       const payload = await response.json().catch(() => null);
       if (!response.ok || !payload?.ok) {
         throw new Error(payload?.error || "Action non exécutée.");
       }
 
+      /* Succès confirmé par le serveur : les photos locales ne servent plus. */
+      clearLocalPhotos();
       setActions((current) => current.filter((entry) => entry.id !== action.id));
       setNotice(payload.data?.message ?? "Action exécutée.");
       setMessages((current) => [
@@ -617,6 +688,8 @@ export default function IbxAiWorkspace() {
       });
       const payload = await response.json().catch(() => null);
       if (!response.ok || !payload?.ok) throw new Error(payload?.error || "Refus impossible.");
+      /* Refus : rien n'a été uploadé, on abandonne les références locales. */
+      clearLocalPhotos();
       setActions((current) => current.filter((entry) => entry.id !== action.id));
       setNotice("Action refusée : rien n'a été modifié.");
     } catch (err) {
@@ -636,6 +709,98 @@ export default function IbxAiWorkspace() {
   const [price, setPrice] = useState("");
   const [stock, setStock] = useState("");
   const fileInputRef = useRef(null);
+  /*
+   * PHOTOS DU BROUILLON — 100 % LOCALES.
+   *
+   * Les fichiers choisis par le vendeur restent sur son appareil (objet `File`
+   * + aperçu `blob:`). AUCUN envoi vers R2 tant qu'il n'a pas confirmé :
+   * ajouter, retirer ou remplacer une photo ne génère aucun stockage distant.
+   * L'upload réel n'a lieu qu'à l'approbation (voir `approve`).
+   */
+  const photosInputRef = useRef(null);
+  const [localPhotos, setLocalPhotos] = useState([]);
+  const [uploadingPhotos, setUploadingPhotos] = useState(false);
+
+  /** Vide les photos locales (et libère les aperçus `blob:`). */
+  function clearLocalPhotos() {
+    setLocalPhotos((current) => {
+      for (const photo of current) {
+        try {
+          URL.revokeObjectURL(photo.preview);
+        } catch {
+          /* aperçu déjà libéré : sans conséquence */
+        }
+      }
+      return [];
+    });
+  }
+
+  /** Retire UNE photo du brouillon (aucune requête réseau). */
+  function removeLocalPhoto(id) {
+    setLocalPhotos((current) => {
+      const target = current.find((photo) => photo.id === id);
+      if (target) {
+        try {
+          URL.revokeObjectURL(target.preview);
+        } catch {
+          /* aperçu déjà libéré */
+        }
+      }
+      return current.filter((photo) => photo.id !== id);
+    });
+  }
+
+  /** Lit un fichier en base64 (sans le préfixe data:). */
+  function fileToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result ?? "");
+        const comma = result.indexOf(",");
+        resolve(comma >= 0 ? result.slice(comma + 1) : result);
+      };
+      reader.onerror = () => reject(new Error("Lecture du fichier impossible."));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  /**
+   * JOINDRE DES PHOTOS AU PRODUIT — SANS AUCUN ENVOI.
+   *
+   * Les fichiers sont seulement mémorisés localement avec un aperçu. Si le
+   * vendeur annule ou refuse, rien n'a été stocké. L'upload vers R2 se produit
+   * exclusivement à la confirmation (`approve`), pour les photos conservées.
+   */
+  function attachPhotos(fileList) {
+    if (uploadingPhotos) return;
+
+    const files = Array.from(fileList ?? []).slice(0, 8);
+    if (files.length === 0) return;
+
+    const accepted = [];
+    for (const file of files) {
+      if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+        setError("Format non accepté : JPEG, PNG ou WebP uniquement.");
+        continue;
+      }
+      if (file.size > 4 * 1024 * 1024) {
+        setError("Photo trop lourde (4 Mo maximum par photo).");
+        continue;
+      }
+      accepted.push({
+        id: `${Date.now()}-${accepted.length}-${file.name}`,
+        file,
+        mimeType: file.type,
+        preview: URL.createObjectURL(file),
+      });
+    }
+
+    if (accepted.length === 0) return;
+
+    setError("");
+    /* 8 photos au maximum pour une fiche : on complète sans écraser. */
+    setLocalPhotos((current) => [...current, ...accepted].slice(0, 8));
+  }
 
   async function handlePhoto(event) {
     const file = event.target.files && event.target.files[0];
@@ -1133,6 +1298,50 @@ export default function IbxAiWorkspace() {
 
         {/* ── Composeur ───────────────────────────────────────────────────── */}
         <div className="border-t border-gray-100 bg-white px-3 py-3 sm:px-4">
+          {/*
+            APERÇUS LOCAUX : les fichiers ne quittent pas l'appareil. Retirer une
+            photo n'appelle aucun serveur ; l'ensemble sera envoyé au moment de
+            la confirmation, et seulement pour les photos conservées ici.
+          */}
+          {localPhotos.length > 0 ? (
+            <div className="mb-2 rounded-2xl border border-orange-100 bg-orange-50/50 px-2 py-2">
+              <p className="mb-1 flex items-center gap-1 px-1 text-[10px] font-bold text-orange-700">
+                <span className="material-icons text-[13px]" aria-hidden="true">
+                  photo_library
+                </span>
+                {uploadingPhotos
+                  ? "Envoi des photos vers le stockage IBXpress…"
+                  : `${localPhotos.length} photo(s) prête(s) · envoyées à la confirmation`}
+              </p>
+              <div className="flex gap-2 overflow-x-auto pb-1">
+                {localPhotos.map((photo) => (
+                  <div
+                    key={photo.id}
+                    className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-white bg-white shadow-sm"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={photo.preview}
+                      alt={photo.file.name}
+                      className="h-full w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => removeLocalPhoto(photo.id)}
+                      title="Retirer cette photo"
+                      aria-label={`Retirer ${photo.file.name}`}
+                      className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-black/60 text-white"
+                    >
+                      <span className="material-icons text-[11px]" aria-hidden="true">
+                        close
+                      </span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
           <div className="flex items-end gap-2">
             <input
               ref={fileInputRef}
@@ -1151,6 +1360,34 @@ export default function IbxAiWorkspace() {
             >
               <span className="material-icons text-[18px]" aria-hidden="true">
                 {vision.loading ? "hourglass_top" : "add_a_photo"}
+              </span>
+            </button>
+
+            <input
+              ref={photosInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              multiple
+              onChange={(event) => {
+                void attachPhotos(event.target.files);
+                event.target.value = "";
+              }}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => photosInputRef.current?.click()}
+              disabled={!user || !hasAccess || sending || localPhotos.length >= 8}
+              title={
+                localPhotos.length >= 8
+                  ? "8 photos maximum pour une fiche"
+                  : "Joindre des photos au produit (restent sur votre appareil)"
+              }
+              aria-label="Joindre des photos au produit"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-orange-200 bg-orange-50/60 text-orange-600 transition-colors hover:border-orange-300 disabled:opacity-40"
+            >
+              <span className="material-icons text-[18px]" aria-hidden="true">
+                add_photo_alternate
               </span>
             </button>
 

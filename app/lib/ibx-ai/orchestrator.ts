@@ -31,11 +31,17 @@ import { parseClassification, type Classification } from "./parsing";
 import { callText } from "./routing";
 import { prepareAction } from "./actions/actionsService";
 import { requireSellerContext, quoteUntrusted } from "./tools/guards";
+import { assertCapability } from "./permissions/permissionsService";
 import { availableTools, describeToolsForPrompt, findTool, runTool } from "./tools/registry";
 import { validateProductInput } from "../products/productValidation";
 
 /** Brouillons gérés par l'orchestrateur (jamais exécutés directement). */
-const DRAFT_TOOLS = new Set(["products.draft", "chat.draftReply", "invoices.draft"]);
+const DRAFT_TOOLS = new Set([
+  "products.draft",
+  "products.updateDraft",
+  "chat.draftReply",
+  "invoices.draft",
+]);
 
 /**
  * Événements émis AU FIL DE L'EAU vers le client (NDJSON).
@@ -173,21 +179,28 @@ OUTILS DE LECTURE AUTORISÉS :
 ${tools}
 
 BROUILLONS (aucune écriture immédiate, préparation puis approbation) :
-- products.draft — args: { "name": "...", "price": nombre, "description": "...", "category": "...", "image_hint": "..." } (prépare une fiche produit)
+- products.draft — args: { "name", "price", "description", "category", "stock", "image_urls": ["..."] } (CRÉER une fiche)
+- products.updateDraft — args: { "product_name" ou "product_id", "new_name", "price", "old_price", "stock_add", "stock", "description", "improve_description", "category", "image_urls": ["..."], "is_active" } (MODIFIER une fiche existante)
 - chat.draftReply — args: { "conversation_id": "...", "body": "..." } (texte de réponse à un client)
 - invoices.draft — args: { "conversation_id": "...", "order_id": "..." } (facture d'une commande)
 
 RÈGLES DE CHOIX :
 - « Qui suis-je ? », « quel type de compte ? », « le nom de ma boutique ? », « combien de produits ai-je ? », « mes informations de compte » → **account.me** (outil gratuit, toujours autorisé).
+- « mes produits », « le stock de X », « quels produits sont en rupture » → **products.mine**.
 - Recherche d'un produit, d'une boutique, d'une catégorie, comparaison de prix, promotions, budget → un outil de lecture du CATALOGUE PUBLIC.
-- Question sur SA boutique, son stock, ses ventes, ses commandes → un outil de lecture de son espace.
-- Demande de création de fiche produit → products.draft.
-- Demande de réponse à un client → chat.draftReply (le texte doit être prêt à envoyer).
-- Demande de facture → invoices.draft.
-- Salutation, remerciement, explication de tes capacités → {"answer": "..."}.
-- Si l'outil nécessaire n'est pas dans la liste, réponds {"answer":"..."} en expliquant ce qui manque.
+- Question sur SA boutique, son chiffre d'affaires, ses ventes, ses commandes → un outil de lecture de son espace.
+- MODIFIER une fiche (prix, stock, description, nom, catégorie, images, statut) → **products.updateDraft**.
+  · « augmente le stock de 15 » → stock_add: 15 (JAMAIS stock: 15).
+  · « remets le stock à 20 » / « définis le stock à 20 » → stock: 20.
+  · « ce produit est en rupture, réapprovisionne-le » sans quantité → NE PRÉPARE RIEN : demande la quantité.
+  · « améliore sa description » → improve_description: true.
+  · « change le prix à 8 500 » → price: 8500.
+  · Plusieurs produits pourraient correspondre → l'outil refusera : demande lequel.
+- CRÉER / publier un nouveau produit → **products.draft**.
+- « Affiche plus », « d'autres produits », « encore » après une recherche → search.products avec le même query et page = 2 (puis 3…).
 - Si la demande est AMBIGUË (budget ? usage ? catégorie ?), choisis l'outil le plus probable OU réponds par UNE question ciblée.
-- « Affiche plus », « d'autres produits », « encore » après une recherche → search.products avec le même query et page = 2 (puis 3…).`;
+- IMAGES : si le message contient des images jointes, leurs URLs sont fournies ci-dessous. Utilise-les dans image_urls — n'invente JAMAIS d'URL.
+- Ne redemande JAMAIS une information déjà présente dans la conversation.`;
 }
 
 /** Deuxième appel : formulation commerciale à partir des données RÉELLES de l'outil. */
@@ -213,7 +226,13 @@ DONNÉES (fiables, produites par le serveur) :
 ${toolResult}`;
 }
 
-/** Résultat d'un brouillon produit à partir des données du modèle. */
+/**
+ * CRÉATION d'une fiche produit — brouillon approuvable.
+ *
+ * Accepte les IMAGES envoyées dans la conversation (`image_urls`) et rédige une
+ * description commerciale si le vendeur n'en fournit pas. Rien n'est publié
+ * avant approbation.
+ */
 async function prepareProductDraft(
   ctx: IbxAiSession,
   conversationId: string | null,
@@ -221,13 +240,33 @@ async function prepareProductDraft(
 ): Promise<{ action: Record<string, unknown>; reply: string }> {
   const sellerId = requireSellerContext(ctx);
 
+  /* Permission vérifiée AVANT de préparer : message actionnable sinon. */
+  assertCapability(ctx.permissions, "publish_product", "write");
+
+  const name = typeof args.name === "string" ? args.name.trim() : "";
+  const price = args.price === undefined || args.price === null ? null : Number(args.price);
+  const category = typeof args.category === "string" ? args.category.trim() : null;
+  const stock = args.stock === undefined || args.stock === null ? 0 : Number(args.stock);
+
+  /* Images : uniquement des URLs DÉJÀ hébergées (aucune image locale ici). */
+  const existingImages = Array.isArray(args.image_urls)
+    ? (args.image_urls as unknown[]).filter((entry): entry is string => typeof entry === "string")
+    : [];
+  const localImageCount = Math.max(0, Math.min(8, Math.trunc(Number(args.localImageCount ?? 0))));
+
+  /* Description : fournie, sinon rédigée à partir des infos connues. */
+  let description = typeof args.description === "string" ? args.description.trim() : "";
+  if (description.length < 10 && name.length >= 2) {
+    description = await generateDescription({ name, category, price });
+  }
+
   const candidate = {
-    name: typeof args.name === "string" ? args.name : "",
-    price: args.price === undefined ? null : Number(args.price),
-    description: typeof args.description === "string" ? args.description : null,
-    category: typeof args.category === "string" ? args.category : null,
-    stock: args.stock === undefined ? 0 : Number(args.stock),
-    image_url: typeof args.image_url === "string" ? args.image_url : null,
+    name,
+    price,
+    description: description || null,
+    category,
+    stock,
+    image_url: existingImages[0] ?? null,
   };
 
   const validation = validateProductInput(candidate);
@@ -246,16 +285,308 @@ async function prepareProductDraft(
     tool: "products.publish",
     targetType: "product",
     targetId: null,
-    payload: { ...validation.value, seller_id: sellerId },
-    summary: `Publier « ${candidate.name} » à ${Math.round(Number(candidate.price ?? 0))} FCFA`,
+    /*
+     * AUCUNE image locale n'entre dans le payload : seules les URLs déjà
+     * hébergées y figurent. `localImageCount` indique combien de photos seront
+     * uploadées vers R2 au moment de la confirmation.
+     */
+    payload: {
+      ...validation.value,
+      seller_id: sellerId,
+      images: existingImages,
+      localImageCount,
+    },
+    summary:
+      `Publier « ${name} » à ${xof(price)}` +
+      ` · stock ${Math.max(0, Math.trunc(stock))}` +
+      `${localImageCount > 0 ? ` · ${localImageCount} photo(s) à joindre` : " · sans image"}`,
     creditEstimate: cost,
   });
 
   return {
-    action: action as unknown as Record<string, unknown>,
+    action: {
+      ...(action as unknown as Record<string, unknown>),
+      preview: {
+        kind: "product",
+        productId: null,
+        name,
+        price: Number(price ?? 0),
+        oldPrice: 0,
+        stock: Math.max(0, Math.trunc(stock)),
+        category: validation.value.category,
+        description: validation.value.description,
+        images: existingImages,
+        image: existingImages[0] ?? null,
+        /* Le client affiche ses APERÇUS LOCAUX (aucun upload à ce stade). */
+        localImageCount,
+      },
+    },
     reply:
-      `Fiche prête : « ${candidate.name} ». Vérifiez le titre, le prix et la description, ` +
-      `puis confirmez la publication.`,
+      `Fiche prête : « ${name} » à ${xof(price)}, stock ${Math.max(0, Math.trunc(stock))}` +
+      `${localImageCount > 0 ? `, ${localImageCount} photo(s) prête(s)` : ", sans image"}. ` +
+      `Les photos ne seront envoyées qu'après votre confirmation. Vérifiez la fiche ci-dessous.`,
+  };
+}
+
+/** Formate un montant FCFA simple. */
+function xof(value: unknown): string {
+  const amount = Math.round(Number(value ?? 0));
+  return Number.isFinite(amount) ? `${amount.toLocaleString("fr-FR")} FCFA` : "—";
+}
+
+/** Génère une description commerciale à partir des informations du produit. */
+async function generateDescription(input: {
+  name: string;
+  category?: string | null;
+  price?: number | null;
+}): Promise<string> {
+  const price = input.price ? `${Math.round(Number(input.price))} FCFA` : "prix non précisé";
+  const result = await callText(
+    "quick",
+    `${ANSWER_SYSTEM}
+Tu rédiges la DESCRIPTION d'une fiche produit pour la place de marché IBXpress.
+- 2 à 4 phrases, ton commercial, concret, en français.
+- Uniquement à partir des informations fournies : n'invente NI marque, NI garantie, NI matière,
+  NI dimension, NI authenticité, NI délai de livraison.
+- Pas de titre, pas de liste, pas d'emoji.`,
+    `Produit : ${input.name}\nCatégorie : ${input.category ?? "non précisée"}\nPrix : ${price}`,
+  );
+
+  if (!result.ok) return "";
+  return result.text
+    .replace(/^["'\s]+|["'\s]+$/g, "")
+    .replace(/^(voici|description\s*:)/i, "")
+    .trim()
+    .slice(0, 900);
+}
+
+/** Produit du vendeur connecté, retrouvé par identifiant ou par nom. */
+async function resolveSellerProduct(
+  ctx: IbxAiSession,
+  args: Record<string, unknown>,
+): Promise<{ id: string; name: string; row: Record<string, unknown> }> {
+  const sellerId = requireSellerContext(ctx);
+  const productId = String(args.product_id ?? "").trim();
+  const wanted = String(args.product_name ?? args.name ?? "").trim();
+  const columns =
+    "id, name, description, category, subcategory, price, old_price, stock, image_url, images, is_active, seller_id";
+
+  if (productId) {
+    const { data } = await ctx.supabase.from("products").select(columns).eq("id", productId).maybeSingle();
+    if (!data || String((data as { seller_id: string }).seller_id) !== sellerId) {
+      throw new HttpError(404, "Produit introuvable sur votre boutique.");
+    }
+    const row = data as Record<string, unknown>;
+    return { id: String(row.id), name: String(row.name ?? ""), row };
+  }
+
+  if (!wanted) {
+    throw new HttpError(
+      422,
+      "Quel produit voulez-vous modifier ? Donnez-moi son nom (ou choisissez dans la liste).",
+      { code: "product_required" },
+    );
+  }
+
+  const { data } = await ctx.supabase
+    .from("products")
+    .select(columns)
+    .eq("seller_id", sellerId)
+    .ilike("name", `%${wanted.replace(/[%,()]/g, " ").trim()}%`)
+    .limit(5);
+
+  const rows = (data ?? []) as Array<Record<string, unknown>>;
+
+  if (rows.length === 0) {
+    throw new HttpError(404, `Aucun produit de votre boutique ne s'appelle « ${wanted} ».`, {
+      code: "product_not_found",
+    });
+  }
+  if (rows.length > 1) {
+    /* Ambiguïté : on demande lequel, on ne choisit jamais au hasard. */
+    throw new HttpError(
+      409,
+      `Plusieurs produits correspondent à « ${wanted} » : ${rows
+        .map((row) => `« ${String(row.name)} »`)
+        .join(", ")}. Lequel dois-je modifier ?`,
+      { code: "product_ambiguous", candidates: rows.map((row) => String(row.name)) },
+    );
+  }
+
+  const row = rows[0];
+  return { id: String(row.id), name: String(row.name ?? ""), row };
+}
+
+/**
+ * MODIFICATION D'UNE FICHE EXISTANTE — brouillon approuvable.
+ *
+ * Le produit est retrouvé côté serveur (identifiant ou nom, toujours limité à la
+ * boutique de la session), les changements sont calculés puis présentés AVANT
+ * toute écriture. Rien n'est modifié sans approbation explicite.
+ */
+async function prepareProductUpdate(
+  ctx: IbxAiSession,
+  conversationId: string | null,
+  args: Record<string, unknown>,
+): Promise<{ action: Record<string, unknown>; reply: string }> {
+  const target = await resolveSellerProduct(ctx, args);
+  const current = target.row;
+
+  /* Permission vérifiée AVANT de préparer : message actionnable sinon. */
+  assertCapability(ctx.permissions, "update_product", "write");
+
+  const patch: Record<string, unknown> = {};
+  const changes: string[] = [];
+
+  /* Nom */
+  if (typeof args.new_name === "string" && args.new_name.trim().length >= 2) {
+    patch.name = args.new_name.trim();
+    changes.push(`Nom : « ${String(current.name)} » → « ${String(patch.name)} »`);
+  }
+
+  /* Description : fournie, ou réécrite automatiquement sur demande */
+  let description: string | null = null;
+  if (typeof args.description === "string" && args.description.trim().length >= 10) {
+    description = args.description.trim();
+  } else if (args.improve_description === true) {
+    description = await generateDescription({
+      name: String(patch.name ?? current.name ?? ""),
+      category: (current.category as string | null) ?? null,
+      price: args.price !== undefined ? Number(args.price) : Number(current.price ?? 0),
+    });
+  }
+  if (description) {
+    patch.description = description;
+    changes.push(
+      args.improve_description === true && !args.description
+        ? "Description réécrite (proposition)"
+        : "Description mise à jour",
+    );
+  }
+
+  /* Prix */
+  if (args.price !== undefined && args.price !== null && args.price !== "") {
+    const price = Math.trunc(Number(args.price));
+    if (!Number.isFinite(price) || price <= 0) {
+      throw new HttpError(422, "Le prix doit être un montant positif en FCFA.", {
+        code: "invalid_price",
+      });
+    }
+    patch.price = price;
+    changes.push(`Prix : ${xof(current.price)} → ${xof(price)}`);
+  }
+
+  /* Prix barré (promotion) */
+  if (args.old_price !== undefined && args.old_price !== null && args.old_price !== "") {
+    const oldPrice = Math.trunc(Number(args.old_price));
+    patch.old_price = oldPrice > 0 ? oldPrice : null;
+    changes.push(oldPrice > 0 ? `Prix barré : ${xof(oldPrice)}` : "Promotion retirée");
+  }
+
+  /* Catégorie */
+  if (typeof args.category === "string" && args.category.trim()) {
+    patch.category = args.category.trim();
+    changes.push(`Catégorie : ${String(current.category ?? "—")} → ${String(patch.category)}`);
+  }
+
+  /* STOCK : AJOUT par défaut ; remplacement seulement si explicitement demandé */
+  const currentStock = Math.trunc(Number(current.stock ?? 0));
+  if (args.stock_add !== undefined && args.stock_add !== null && args.stock_add !== "") {
+    const add = Math.trunc(Number(args.stock_add));
+    if (!Number.isFinite(add) || add === 0) {
+      throw new HttpError(422, "Indiquez une quantité à ajouter (nombre entier).", {
+        code: "invalid_stock",
+      });
+    }
+    patch.stock_add = add;
+    changes.push(`Stock : ${currentStock} → ${Math.max(0, currentStock + add)} (${add > 0 ? "+" : ""}${add})`);
+  } else if (args.stock !== undefined && args.stock !== null && args.stock !== "") {
+    const stock = Math.trunc(Number(args.stock));
+    if (!Number.isFinite(stock) || stock < 0) {
+      throw new HttpError(422, "Le stock doit être un nombre positif.", { code: "invalid_stock" });
+    }
+    patch.stock = stock;
+    changes.push(`Stock : ${currentStock} → ${stock}`);
+  }
+
+  /*
+   * IMAGES : les images déjà hébergées sur R2 sont CONSERVÉES telles quelles
+   * (aucun ré-upload). Les nouvelles photos restent locales : seul leur nombre
+   * est enregistré, l'upload R2 aura lieu à la confirmation.
+   */
+  const localImageCount = Math.max(0, Math.min(8, Math.trunc(Number(args.localImageCount ?? 0))));
+  if (localImageCount > 0) {
+    changes.push(`${localImageCount} nouvelle(s) photo(s) à joindre`);
+  }
+
+  /* Statut de la fiche */
+  if (args.is_active === true || args.is_active === false) {
+    patch.is_active = args.is_active === true;
+    changes.push(args.is_active === true ? "Fiche remise en ligne" : "Fiche mise hors ligne");
+  }
+
+  if (changes.length === 0) {
+    throw new HttpError(
+      422,
+      "Je n'ai pas de changement à appliquer : dites-moi quoi modifier (prix, stock, description…).",
+      { code: "no_change" },
+    );
+  }
+
+  const cost = ctx.pricing.get("products.publish")?.credits ?? 1;
+
+  /*
+   * SOCLE D'IMAGES pour une modification avec nouvelles photos :
+   * on repart des images DÉJÀ hébergées (URLs R2 réutilisées telles quelles) et
+   * les nouvelles URLs — obtenues à la confirmation — seront ajoutées à la suite.
+   * Aucune image existante n'est donc ré-uploadée ni perdue.
+   */
+  const payload: Record<string, unknown> = { productId: target.id, ...patch, localImageCount };
+  if (localImageCount > 0) {
+    const gallery = Array.isArray(current.images)
+      ? (current.images as unknown[]).filter((entry): entry is string => typeof entry === "string")
+      : [];
+    const main = typeof current.image_url === "string" ? current.image_url : null;
+    /* L'image principale reste en tête, sans doublon. */
+    payload.images = [...new Set([...(main ? [main] : []), ...gallery])];
+  }
+
+  const action = await prepareAction(ctx, {
+    conversationId,
+    tool: "products.publish",
+    targetType: "product",
+    targetId: target.id,
+    payload,
+    summary: `Modifier « ${target.name} » — ${changes.join(" · ")}`,
+    creditEstimate: cost,
+  });
+
+  /* FICHE RÉCAPITULATIVE (avant/après) affichée dans la carte d'action. */
+  const preview = {
+    kind: "product",
+    productId: target.id,
+    name: String(patch.name ?? current.name ?? ""),
+    price: Number(patch.price ?? current.price ?? 0),
+    oldPrice: Number(patch.old_price ?? current.old_price ?? 0),
+    stock:
+      patch.stock !== undefined
+        ? Number(patch.stock)
+        : Math.max(0, currentStock + Number(patch.stock_add ?? 0)),
+    category: (patch.category as string | undefined) ?? (current.category as string | null) ?? null,
+    description:
+      (patch.description as string | undefined) ?? (current.description as string | null) ?? null,
+    images:
+      Array.isArray(current.images) ? (current.images as string[]) : [],
+    image: typeof current.image_url === "string" ? current.image_url : null,
+    /* Nouvelles photos locales : aperçus côté client, upload à la confirmation. */
+    localImageCount,
+  };
+
+  return {
+    action: { ...(action as unknown as Record<string, unknown>), preview, changes },
+    reply: `Changements préparés pour « ${target.name} » : ${changes.join(
+      " · ",
+    )}. ${localImageCount > 0 ? "Les nouvelles photos ne seront envoyées qu'après votre confirmation. " : ""}Vérifiez la fiche ci-dessous.`,
   };
 }
 
@@ -397,6 +728,11 @@ export async function runTurn(
     history: StoredMessage[];
     summary: string | null;
     message: string;
+    /**
+     * Nombre d'images choisies LOCALEMENT par le vendeur (jamais uploadées ici).
+     * Elles restent sur son appareil ; l'upload R2 n'a lieu qu'à la confirmation.
+     */
+    localImages?: number;
   },
   emit?: TurnEmit,
 ): Promise<TurnResult> {
@@ -410,10 +746,23 @@ export async function runTurn(
 
   emit?.({ type: "status", step: "analyzing" });
 
+  /**
+   * IMAGES LOCALES : le vendeur a choisi des photos sur son appareil. Elles ne
+   * sont PAS envoyées au stockage ici — seulement comptées, puis jointes à la
+   * fiche au moment de la confirmation (upload R2 via le workflow IBXpress).
+   */
+  const localImages = Math.max(0, Math.min(8, Math.trunc(Number(input.localImages ?? 0))));
+  const localImagesBlock =
+    localImages > 0
+      ? `\n\nIMAGES PRÉPARÉES PAR LE VENDEUR : ${localImages} photo(s) sur son appareil (pas encore envoyées). ` +
+        `Utilise "local_image_count": ${localImages} dans le brouillon — n'invente AUCUNE URL. ` +
+        `Ne demande pas au vendeur de fournir des liens.`
+      : "";
+
   const classification = await callText(
     "classify",
     buildClassificationPrompt(describeToolsForPrompt(tools), roleBlock),
-    `${contextBlock ? `${contextBlock}\n\n` : ""}Nouveau message de l'utilisateur :\n${quoteUntrusted("message utilisateur", message)}`,
+    `${contextBlock ? `${contextBlock}\n\n` : ""}Nouveau message de l'utilisateur :\n${quoteUntrusted("message utilisateur", message)}${localImagesBlock}`,
   );
 
   const base = {
@@ -457,13 +806,18 @@ export async function runTurn(
     const draftCost = ctx.pricing.get(parsed.tool)?.credits ?? 0;
     emit?.({ type: "status", step: "tool", tool: parsed.tool });
 
+    /* Images locales du vendeur : transmises au brouillon, jamais uploadées ici. */
+    parsed.args.localImageCount = localImages;
+
     try {
       const draft =
         parsed.tool === "products.draft"
           ? await prepareProductDraft(ctx, input.conversationId, parsed.args)
-          : parsed.tool === "chat.draftReply"
-            ? await prepareChatReply(ctx, input.conversationId, parsed.args)
-            : await prepareInvoiceDraft(ctx, input.conversationId, parsed.args);
+          : parsed.tool === "products.updateDraft"
+            ? await prepareProductUpdate(ctx, input.conversationId, parsed.args)
+            : parsed.tool === "chat.draftReply"
+              ? await prepareChatReply(ctx, input.conversationId, parsed.args)
+              : await prepareInvoiceDraft(ctx, input.conversationId, parsed.args);
 
       /* La carte d'action apparaît AVANT le texte : l'utilisateur voit l'objet. */
       emit?.({ type: "data", tool: parsed.tool, payload: draft.action });
