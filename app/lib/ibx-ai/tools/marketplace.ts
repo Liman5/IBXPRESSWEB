@@ -213,7 +213,13 @@ async function queryProducts(
   let request = ctx.supabase
     .from("products")
     .select(PRODUCT_COLUMNS)
-    .eq("is_active", true);
+    .eq("is_active", true)
+    /*
+     * RUPTURE DE STOCK : un produit à 0 ne doit PAS apparaître dans une
+     * recherche. Les ruptures restent visibles dans `inventory.list` (espace
+     * vendeur), où elles servent justement à réapprovisionner.
+     */
+    .gt("stock", 0);
 
   if (terms.length > 0) {
     const filters = terms.flatMap((term) => [

@@ -329,10 +329,25 @@ export async function ensureMonthlyGrant(
    */
   const idempotencyKey = `plan:${input.planCode}:${periodKey}:${input.userId}`;
 
+  /*
+   * ⚠️ DOUBLON DE DOTATION APRÈS UN ACHAT — corrigé ici.
+   *
+   * La fonction d'achat (`ibx_ai_purchase_subscription`) verse déjà les crédits
+   * du forfait avec sa propre clé (`purchase:<request_key>`), en renseignant
+   * `plan_code` et `period_key`. Comme la clé mensuelle est différente, la
+   * vérification par clé seule laissait passer un SECOND versement : un achat
+   * « Business » créditait 5 000 au lieu de 2 500.
+   *
+   * On vérifie donc TOUTE allocation déjà versée pour ce plan et cette période,
+   * quelle que soit la clé d'origine (achat, dotation mensuelle, geste admin).
+   */
   const { data: existing } = await supabase
     .from("ibx_ai_credit_grants")
     .select("id")
-    .eq("idempotency_key", idempotencyKey)
+    .eq("user_id", input.userId)
+    .eq("plan_code", input.planCode)
+    .eq("period_key", periodKey)
+    .limit(1)
     .maybeSingle();
 
   if (existing?.id) return { granted: false, credits: 0 };

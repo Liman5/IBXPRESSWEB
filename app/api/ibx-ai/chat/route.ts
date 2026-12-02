@@ -64,6 +64,38 @@ export async function POST(request: Request): Promise<Response> {
       Math.min(8, Math.trunc(Number.isFinite(declared) && declared > 0 ? declared : fallback)),
     );
 
+    /*
+     * FICHIERS JOINT (import de produits) : le contenu reste LUI AUSSI local
+     * jusqu'à l'envoi — il n'est jamais stocké. Seul le TEXTE extractible est lu
+     * (CSV, TXT, JSON, MD), borné et transmis au moteur pour analyse.
+     * Un PDF binaire n'est pas déchiffré ici : on le dit franchement.
+     */
+    const TEXT_MIMES = /^text\/|json|csv|markdown/i;
+    const MAX_FILE_CHARS = 12_000;
+    let documentText = "";
+    let documentName = "";
+    let documentNote = "";
+
+    const files = Array.isArray(body.files) ? body.files.slice(0, 2) : [];
+    for (const entry of files) {
+      const file = (entry ?? {}) as { name?: unknown; mimeType?: unknown; dataBase64?: unknown };
+      const name = typeof file.name === "string" ? file.name.slice(0, 120) : "fichier";
+      const mimeType = typeof file.mimeType === "string" ? file.mimeType : "";
+      const base64 = typeof file.dataBase64 === "string" ? file.dataBase64 : "";
+      if (base64.length === 0) continue;
+
+      if (TEXT_MIMES.test(mimeType) && base64.length < 3_000_000) {
+        documentText = Buffer.from(base64, "base64").toString("utf8").slice(0, MAX_FILE_CHARS);
+        documentName = name;
+        break;
+      }
+      if (!documentNote) {
+        documentNote =
+          `Le fichier « ${name} » n'a pas pu être lu automatiquement (format non textuel). ` +
+          `Demandez-lui un CSV ou un TXT, ou donnez les informations directement.`;
+      }
+    }
+
     if (!session.access.hasAccess) {
       throw new HttpError(
         403,
@@ -117,6 +149,9 @@ export async function POST(request: Request): Promise<Response> {
               summary: (conversation.summary as string | null) ?? null,
               message,
               localImages,
+              documentText: documentText || undefined,
+              documentName: documentName || undefined,
+              documentNote: documentNote || undefined,
             },
             /* Émission AU FIL DE L'EAU : statut → données → texte progressif. */
             (event) => {
@@ -137,6 +172,8 @@ export async function POST(request: Request): Promise<Response> {
               tool: result.tool,
               credits: result.credits,
               action: result.action,
+              /* Import de fichier : plusieurs fiches à confirmer séparément. */
+              actions: result.actions && result.actions.length > 0 ? result.actions : undefined,
             }),
           );
         } catch (error) {

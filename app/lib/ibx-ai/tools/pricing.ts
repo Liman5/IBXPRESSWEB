@@ -39,10 +39,10 @@ const FALLBACK: readonly ToolPricing[] = [
   { name: "inventory.list", label: "Consultation du stock", kind: "read", credits: 1, isEnabled: true, requiresApproval: false, minPlanCode: "essentiel", dailyLimit: 0 },
   { name: "sales.stats", label: "Analyse des ventes", kind: "read", credits: 2, isEnabled: true, requiresApproval: false, minPlanCode: "essentiel", dailyLimit: 0 },
   { name: "chat.context", label: "Lecture d'une conversation client", kind: "read", credits: 1, isEnabled: true, requiresApproval: false, minPlanCode: "essentiel", dailyLimit: 0 },
-  { name: "products.draft", label: "Préparation d'une fiche produit", kind: "draft", credits: 5, isEnabled: true, requiresApproval: false, minPlanCode: "essentiel", dailyLimit: 0 },
+  { name: "products.draft", label: "Préparation d'une fiche produit", kind: "draft", credits: 2, isEnabled: true, requiresApproval: false, minPlanCode: "essentiel", dailyLimit: 0 },
   { name: "chat.draftReply", label: "Préparation d'une réponse client", kind: "draft", credits: 1, isEnabled: true, requiresApproval: false, minPlanCode: "essentiel", dailyLimit: 0 },
   { name: "invoices.draft", label: "Préparation d'une facture", kind: "draft", credits: 2, isEnabled: true, requiresApproval: false, minPlanCode: "pro", dailyLimit: 0 },
-  { name: "products.publish", label: "Publication d'un produit", kind: "write", credits: 1, isEnabled: true, requiresApproval: true, minPlanCode: "essentiel", dailyLimit: 0 },
+  { name: "products.publish", label: "Publication d'un produit", kind: "write", credits: 2, isEnabled: true, requiresApproval: true, minPlanCode: "essentiel", dailyLimit: 0 },
   { name: "chat.send", label: "Envoi d'une réponse client", kind: "write", credits: 1, isEnabled: true, requiresApproval: true, minPlanCode: "essentiel", dailyLimit: 0 },
   { name: "invoices.create", label: "Création d'une facture", kind: "write", credits: 2, isEnabled: true, requiresApproval: true, minPlanCode: "pro", dailyLimit: 0 },
 ];

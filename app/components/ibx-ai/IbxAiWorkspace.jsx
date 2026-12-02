@@ -438,26 +438,66 @@ export default function IbxAiWorkspace() {
 
   /** Envoi d'un message : lecture du flux NDJSON renvoyé par le serveur. */
   async function send(text) {
-    const message = (text ?? draft).trim();
+    const typed = (text ?? draft).trim();
+    const photos = [...localPhotos];
+    const documents = [...localFiles];
+    const message =
+      typed.length > 0
+        ? typed
+        : photos.length > 0 || documents.length > 0
+          ? `Voici ${photos.length > 0 ? `${photos.length} photo(s)` : ""}${
+              photos.length > 0 && documents.length > 0 ? " et " : ""
+            }${documents.length > 0 ? `le fichier « ${documents[0].name} »` : ""} de mon produit.`
+          : "";
+
     if (!message || sending) return;
     /*
      * Les photos du brouillon restent LOCALES : on n'annonce au serveur que leur
      * NOMBRE. Aucune URL, aucun upload — l'envoi vers R2 aura lieu à la
      * confirmation, avec les seules photos conservées.
      */
-    const photoCount = localPhotos.length;
+    const photoCount = photos.length;
 
     setError("");
     setNotice("");
     setDraft("");
+    setAttachMenu(false);
     setSending(true);
 
-    /* Message optimiste : l'utilisateur voit sa demande immédiatement. */
+    /* Message optimiste : l'utilisateur voit sa demande ET ses pièces jointes. */
     const localId = `local-${Date.now()}`;
     setMessages((current) => [
       ...current,
-      { id: localId, role: "user", content: message, payload: null, credits: 0 },
+      {
+        id: localId,
+        role: "user",
+        content: message,
+        payload:
+          photos.length > 0 || documents.length > 0
+            ? {
+                kind: "user_attachments",
+                photos: photos.map((photo) => ({ preview: photo.preview, name: photo.file.name })),
+                files: documents.map((document) => document.name),
+              }
+            : null,
+        credits: 0,
+      },
     ]);
+
+    /* Le composeur se vide : les photos sont désormais dans le fil. */
+    sentPhotosRef.current = photos;
+    setLocalPhotos([]);
+    setLocalFiles([]);
+
+    /* Fichiers : lus seulement maintenant, jamais stockés côté serveur. */
+    const uploadedFiles = [];
+    for (const document of documents.slice(0, 2)) {
+      uploadedFiles.push({
+        name: document.name,
+        mimeType: document.file.type || "text/plain",
+        dataBase64: await fileToBase64(document.file),
+      });
+    }
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -470,6 +510,7 @@ export default function IbxAiWorkspace() {
           conversationId: activeId ?? undefined,
           message,
           localImages: photoCount > 0 ? photoCount : undefined,
+          files: uploadedFiles.length > 0 ? uploadedFiles : undefined,
         }),
         signal: controller.signal,
       });
@@ -555,6 +596,11 @@ export default function IbxAiWorkspace() {
             if (event.action?.id) {
               setActions((current) => [event.action, ...current]);
             }
+            /* Import de fichier : plusieurs fiches à confirmer séparément. */
+            if (Array.isArray(event.actions)) {
+              const extra = event.actions.filter((entry) => entry?.id && entry.id !== event.action?.id);
+              if (extra.length > 0) setActions((current) => [...extra, ...current]);
+            }
             void loadCredits();
             void loadConversations();
           }
@@ -596,12 +642,14 @@ export default function IbxAiWorkspace() {
     try {
       /* Nombre de photos attendues par le brouillon serveur. */
       const needed = Math.max(0, Math.trunc(Number(action?.payload?.localImageCount ?? 0)));
+      /* Photos disponibles : celles déjà envoyées dans le fil, sinon celles du composeur. */
+      const available = sentPhotosRef.current.length > 0 ? sentPhotosRef.current : localPhotos;
       let images = [];
 
       if (needed > 0) {
-        if (localPhotos.length < needed) {
+        if (available.length < needed) {
           throw new Error(
-            `${needed} photo(s) sont attendues : il en reste ${localPhotos.length} sur l'appareil. ` +
+            `${needed} photo(s) sont attendues : il en reste ${available.length} sur l'appareil. ` +
               `Ajoutez les photos manquantes, puis confirmez de nouveau.`,
           );
         }
@@ -609,7 +657,7 @@ export default function IbxAiWorkspace() {
         setUploadingPhotos(true);
         try {
           const payloadFiles = [];
-          for (const photo of localPhotos.slice(0, needed)) {
+          for (const photo of available.slice(0, needed)) {
             payloadFiles.push({
               mimeType: photo.mimeType,
               dataBase64: await fileToBase64(photo.file),
@@ -657,15 +705,25 @@ export default function IbxAiWorkspace() {
 
       /* Succès confirmé par le serveur : les photos locales ne servent plus. */
       clearLocalPhotos();
+      sentPhotosRef.current = [];
       setActions((current) => current.filter((entry) => entry.id !== action.id));
-      setNotice(payload.data?.message ?? "Action exécutée.");
+      const message = payload.data?.message ?? "Action exécutée.";
+      setNotice(message);
+      /*
+       * PRODUIT PUBLIÉ : la carte réelle renvoyée par le serveur s'affiche
+       * IMMÉDIATEMENT dans le fil (image, prix, stock) — pas besoin de quitter
+       * l'application ni de recharger l'écran.
+       */
+      const card = payload.data?.result?.card ?? null;
       setMessages((current) => [
         ...current,
         {
           id: `result-${Date.now()}`,
           role: "assistant",
-          content: payload.data?.message ?? "Action exécutée.",
-          payload: { kind: "action_result", tool: action.tool },
+          content: message,
+          payload: card
+            ? { kind: "products", items: [card] }
+            : { kind: "action_result", tool: action.tool },
           credits: 0,
         },
       ]);
@@ -690,6 +748,7 @@ export default function IbxAiWorkspace() {
       if (!response.ok || !payload?.ok) throw new Error(payload?.error || "Refus impossible.");
       /* Refus : rien n'a été uploadé, on abandonne les références locales. */
       clearLocalPhotos();
+      sentPhotosRef.current = [];
       setActions((current) => current.filter((entry) => entry.id !== action.id));
       setNotice("Action refusée : rien n'a été modifié.");
     } catch (err) {
@@ -720,6 +779,20 @@ export default function IbxAiWorkspace() {
   const photosInputRef = useRef(null);
   const [localPhotos, setLocalPhotos] = useState([]);
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
+  /*
+   * UN SEUL point d'ajout (📎) : photos, caméra, fichier. Les documents restent
+   * eux aussi LOCAUX jusqu'à l'envoi ; rien n'est stocké sur R2.
+   */
+  const cameraInputRef = useRef(null);
+  const filesInputRef = useRef(null);
+  const [localFiles, setLocalFiles] = useState([]);
+  const [attachMenu, setAttachMenu] = useState(false);
+  /**
+   * Photos DÉJÀ ENVOYÉES dans le tour en cours : elles quittent le composeur
+   * (l'utilisateur ne les voit plus en double) mais restent sur l'appareil pour
+   * l'upload à la confirmation.
+   */
+  const sentPhotosRef = useRef([]);
 
   /** Vide les photos locales (et libère les aperçus `blob:`). */
   function clearLocalPhotos() {
@@ -800,6 +873,26 @@ export default function IbxAiWorkspace() {
     setError("");
     /* 8 photos au maximum pour une fiche : on complète sans écraser. */
     setLocalPhotos((current) => [...current, ...accepted].slice(0, 8));
+  }
+
+  /**
+   * FICHIER (CSV/TXT/JSON) : gardé LOCAL, lu seulement à l'envoi.
+   * Lia peut alors préparer plusieurs fiches (5 maximum).
+   */
+  function attachDocument(fileList) {
+    const files = Array.from(fileList ?? []).slice(0, 2);
+    if (files.length === 0) return;
+
+    const accepted = files
+      .filter((file) => file.size <= 2 * 1024 * 1024)
+      .map((file) => ({ id: `${Date.now()}-${file.name}`, file, name: file.name }));
+
+    if (accepted.length === 0) {
+      setError("Fichier trop lourd (2 Mo maximum).");
+      return;
+    }
+    setError("");
+    setLocalFiles((current) => [...current, ...accepted].slice(0, 2));
   }
 
   async function handlePhoto(event) {
@@ -1155,6 +1248,34 @@ export default function IbxAiWorkspace() {
                   >
                     <p className="whitespace-pre-line text-[11.5px] leading-5">{message.content}</p>
 
+                    {/* PIÈCES JOINTES DU MESSAGE : les photos envoyées restent visibles dans le fil. */}
+                    {message.role === "user" &&
+                    Array.isArray(message.payload?.photos) &&
+                    message.payload.photos.length > 0 ? (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {message.payload.photos.map((photo, index) => (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            key={`${message.id}-photo-${index}`}
+                            src={photo.preview}
+                            alt={photo.name ?? "photo"}
+                            className="h-14 w-14 rounded-lg border border-white/60 object-cover"
+                          />
+                        ))}
+                      </div>
+                    ) : null}
+
+                    {message.role === "user" &&
+                    Array.isArray(message.payload?.files) &&
+                    message.payload.files.length > 0 ? (
+                      <p className="mt-1 flex items-center gap-1 text-[10px] font-semibold text-white/90">
+                        <span className="material-icons text-[13px]" aria-hidden="true">
+                          description
+                        </span>
+                        {message.payload.files.join(", ")}
+                      </p>
+                    ) : null}
+
                     {message.role === "assistant" ? (
                   <DataCard payload={message.payload} onSend={(text) => void send(text)} />
                 ) : null}
@@ -1342,6 +1463,34 @@ export default function IbxAiWorkspace() {
             </div>
           ) : null}
 
+          {localFiles.length > 0 ? (
+            <div className="mb-2 flex flex-wrap gap-1">
+              {localFiles.map((document) => (
+                <span
+                  key={document.id}
+                  className="flex items-center gap-1 rounded-full border border-orange-100 bg-orange-50 px-2 py-1 text-[10px] font-semibold text-orange-700"
+                >
+                  <span className="material-icons text-[12px]" aria-hidden="true">
+                    description
+                  </span>
+                  {document.name}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLocalFiles((current) => current.filter((entry) => entry.id !== document.id))
+                    }
+                    aria-label={`Retirer ${document.name}`}
+                    className="ml-0.5 text-orange-500"
+                  >
+                    <span className="material-icons text-[12px]" aria-hidden="true">
+                      close
+                    </span>
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
+
           <div className="flex items-end gap-2">
             <input
               ref={fileInputRef}
@@ -1350,46 +1499,115 @@ export default function IbxAiWorkspace() {
               onChange={(event) => void handlePhoto(event)}
               className="hidden"
             />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={!user || !hasAccess || vision.loading || sending}
-              title="Préparer une fiche produit à partir d'une photo"
-              aria-label="Ajouter une photo produit"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-gray-200 text-gray-500 transition-colors hover:border-orange-200 hover:text-orange-600 disabled:opacity-40"
-            >
-              <span className="material-icons text-[18px]" aria-hidden="true">
-                {vision.loading ? "hourglass_top" : "add_a_photo"}
-              </span>
-            </button>
-
+            {/* Photos du produit : restent locales jusqu'à la confirmation. */}
             <input
               ref={photosInputRef}
               type="file"
               accept="image/jpeg,image/png,image/webp"
               multiple
               onChange={(event) => {
-                void attachPhotos(event.target.files);
+                attachPhotos(event.target.files);
                 event.target.value = "";
               }}
               className="hidden"
             />
-            <button
-              type="button"
-              onClick={() => photosInputRef.current?.click()}
-              disabled={!user || !hasAccess || sending || localPhotos.length >= 8}
-              title={
-                localPhotos.length >= 8
-                  ? "8 photos maximum pour une fiche"
-                  : "Joindre des photos au produit (restent sur votre appareil)"
-              }
-              aria-label="Joindre des photos au produit"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-orange-200 bg-orange-50/60 text-orange-600 transition-colors hover:border-orange-300 disabled:opacity-40"
-            >
-              <span className="material-icons text-[18px]" aria-hidden="true">
-                add_photo_alternate
-              </span>
-            </button>
+            {/* Caméra : captures directes (mobile). */}
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={(event) => {
+                attachPhotos(event.target.files);
+                event.target.value = "";
+              }}
+              className="hidden"
+            />
+            {/* Fichier (import de produits) : lu seulement à l'envoi. */}
+            <input
+              ref={filesInputRef}
+              type="file"
+              accept=".csv,.txt,.json,.md,text/csv,text/plain,application/json"
+              onChange={(event) => {
+                attachDocument(event.target.files);
+                event.target.value = "";
+              }}
+              className="hidden"
+            />
+
+            {/* UN SEUL point d'ajout : photo, caméra, fichier, analyse. */}
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setAttachMenu((current) => !current)}
+                disabled={!user || !hasAccess || sending}
+                title="Joindre une photo, une capture ou un fichier"
+                aria-label="Joindre un élément"
+                aria-expanded={attachMenu}
+                className="flex h-10 w-10 items-center justify-center rounded-2xl border border-orange-200 bg-orange-50/60 text-orange-600 transition-colors hover:border-orange-300 disabled:opacity-40"
+              >
+                <span className="material-icons text-[18px]" aria-hidden="true">
+                  attach_file
+                </span>
+              </button>
+
+              {attachMenu ? (
+                <div className="absolute bottom-12 left-0 z-30 w-56 overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttachMenu(false);
+                      photosInputRef.current?.click();
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-[12px] font-semibold text-gray-700 hover:bg-orange-50"
+                  >
+                    <span className="material-icons text-[16px] text-orange-600" aria-hidden="true">
+                      add_photo_alternate
+                    </span>
+                    Photos du produit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttachMenu(false);
+                      cameraInputRef.current?.click();
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-[12px] font-semibold text-gray-700 hover:bg-orange-50"
+                  >
+                    <span className="material-icons text-[16px] text-orange-600" aria-hidden="true">
+                      photo_camera
+                    </span>
+                    Prendre une photo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttachMenu(false);
+                      filesInputRef.current?.click();
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-[12px] font-semibold text-gray-700 hover:bg-orange-50"
+                  >
+                    <span className="material-icons text-[16px] text-orange-600" aria-hidden="true">
+                      description
+                    </span>
+                    Fichier (CSV, TXT…)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAttachMenu(false);
+                      fileInputRef.current?.click();
+                    }}
+                    className="flex w-full items-center gap-2 border-t border-gray-100 px-3 py-2 text-left text-[12px] font-semibold text-gray-600 hover:bg-gray-50"
+                  >
+                    <span className="material-icons text-[16px] text-gray-500" aria-hidden="true">
+                      add_a_photo
+                    </span>
+                    Analyser une photo (fiche)
+                  </button>
+                </div>
+              ) : null}
+            </div>
 
             <textarea
               value={draft}
@@ -1421,7 +1639,11 @@ export default function IbxAiWorkspace() {
               <button
                 type="button"
                 onClick={() => void send()}
-                disabled={!user || !hasAccess || draft.trim().length === 0}
+                disabled={
+                  !user ||
+                  !hasAccess ||
+                  (draft.trim().length === 0 && localPhotos.length === 0 && localFiles.length === 0)
+                }
                 className="flex h-10 shrink-0 items-center gap-1 rounded-2xl bg-orange-500 px-3.5 text-[11.5px] font-bold text-white transition-colors hover:bg-orange-600 disabled:opacity-40"
               >
                 <span className="material-icons text-[17px]" aria-hidden="true">

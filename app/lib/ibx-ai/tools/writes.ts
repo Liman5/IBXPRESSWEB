@@ -160,7 +160,28 @@ async function publishProduct(
   const created = data as { id: string; name: string };
   return {
     message: `Produit publié : ${created.name}.`,
-    payload: { productId: String(created.id), productName: String(created.name), created: true },
+    payload: {
+      productId: String(created.id),
+      productName: String(created.name),
+      created: true,
+      /*
+       * CARTE RENVOYÉE AU CLIENT : le produit publié s'affiche IMMÉDIATEMENT dans
+       * la conversation (image, prix, stock réels), sans quitter l'application.
+       */
+      card: {
+        id: String(created.id),
+        name: String(created.name),
+        price: Number(values.price ?? 0),
+        priceLabel: `${Math.round(Number(values.price ?? 0)).toLocaleString("fr-FR")} FCFA`,
+        oldPrice: Number(values.old_price ?? 0) || 0,
+        stock: Math.round(Number(values.stock ?? 0)),
+        available: Number(values.stock ?? 0) > 0,
+        category: (values.category as string | null) ?? null,
+        image: imageUrl,
+        images,
+        url: `/marketplace/product/${String(created.id)}`,
+      },
+    },
   };
 }
 
