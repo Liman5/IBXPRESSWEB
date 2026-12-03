@@ -585,15 +585,79 @@ const listOrders: IbxTool = {
       };
     }
 
-    const items = rows.map((row) => ({
-      id: String(row.id),
-      reference: String(row.id).slice(0, 8).toUpperCase(),
-      status: String(row.status ?? ""),
-      total: money(row.total_amount),
-      totalLabel: formatXof(row.total_amount),
-      createdAt: (row.created_at as string | null) ?? null,
-      isOwnPurchase: String(row.user_id) === ctx.userId,
-    }));
+    const ids = rows.map((row) => String(row.id));
+    const buyerIds = [...new Set(rows.map((row) => String(row.user_id)))];
+
+    /*
+     * ENRICHISSEMENT (une seule requête par famille → aucun N+1) :
+     * acheteur, lignes d'articles (avec variante figée) et état de livraison.
+     * Les colonnes de variante sont l'INSTANTANÉ de la commande : jamais le
+     * catalogue actuel.
+     */
+    const [{ data: lineRows }, { data: buyerRows }, { data: deliveryRows }] = await Promise.all([
+      ctx.supabase
+        .from("order_items")
+        .select("order_id, product_id, quantity, unit_price, variant_label, variant_sku")
+        .in("order_id", ids),
+      buyerIds.length > 0
+        ? ctx.supabase.from("profiles").select("id, full_name").in("id", buyerIds)
+        : Promise.resolve({ data: [] as Record<string, unknown>[] }),
+      ctx.supabase.from("order_deliveries").select("order_id, status").in("order_id", ids),
+    ]);
+
+    const buyerNameById = new Map<string, string>();
+    for (const buyer of (buyerRows ?? []) as Array<Record<string, unknown>>) {
+      const name = String(buyer.full_name ?? "").trim();
+      if (name) buyerNameById.set(String(buyer.id), name);
+    }
+
+    const deliveryById = new Map<string, string>();
+    for (const delivery of (deliveryRows ?? []) as Array<Record<string, unknown>>) {
+      deliveryById.set(String(delivery.order_id), String(delivery.status ?? ""));
+    }
+
+    const lines = (lineRows ?? []) as Array<Record<string, unknown>>;
+    const productIds = [...new Set(lines.map((line) => String(line.product_id ?? "")))].filter(
+      (value) => value.length > 0,
+    );
+
+    const { data: productRows } = productIds.length
+      ? await ctx.supabase.from("products").select("id, name").in("id", productIds)
+      : { data: [] as Record<string, unknown>[] };
+
+    const productNameById = new Map<string, string>();
+    for (const product of (productRows ?? []) as Array<Record<string, unknown>>) {
+      productNameById.set(String(product.id), String(product.name ?? ""));
+    }
+
+    const items = rows.map((row) => {
+      const id = String(row.id);
+      const orderLines = lines
+        .filter((line) => String(line.order_id) === id)
+        .slice(0, 6)
+        .map((line) => ({
+          name: productNameById.get(String(line.product_id)) ?? "Produit",
+          quantity: Number(line.quantity ?? 0),
+          unitPriceLabel: formatXof(line.unit_price),
+          /* Instantané de commande : libellé et SKU tels qu'achetés. */
+          variant: (line.variant_label as string | null) ?? null,
+          sku: (line.variant_sku as string | null) ?? null,
+        }));
+
+      return {
+        id,
+        reference: id.slice(0, 8).toUpperCase(),
+        status: String(row.status ?? ""),
+        total: money(row.total_amount),
+        totalLabel: formatXof(row.total_amount),
+        createdAt: (row.created_at as string | null) ?? null,
+        dateLabel: shortDate(row.created_at),
+        buyerName: buyerNameById.get(String(row.user_id)) ?? null,
+        deliveryStatus: deliveryById.get(id) ?? null,
+        lines: orderLines,
+        isOwnPurchase: String(row.user_id) === ctx.userId,
+      };
+    });
 
     return {
       text:

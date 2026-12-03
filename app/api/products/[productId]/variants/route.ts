@@ -35,6 +35,8 @@ export async function GET(
           stock: variant.stock,
           sku: variant.sku,
           isActive: variant.isActive,
+          /* Photo propre à la variante (couleur) — URL R2 telle qu'enregistrée. */
+          imageUrl: variant.imageUrl ?? null,
         })),
     });
   } catch (error) {

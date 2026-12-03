@@ -14,6 +14,7 @@ import { createInvoice } from "../../chat/invoiceService";
 import { HttpError } from "../../http";
 import { validateProductInput } from "../../products/productValidation";
 import { applyVariantPlan, sanitizeAttributes } from "../variants";
+import { normalizeTags, resolveBrandId } from "../taxonomy";
 import { requireSellerContext } from "./guards";
 import { canAccessOrder } from "./marketplace";
 import type { SessionContext } from "./types";
@@ -119,6 +120,19 @@ async function publishProduct(
     images,
   };
   if (payload.is_active !== undefined) values.is_active = payload.is_active === true;
+
+  /*
+   * TAXONOMIE (migration 132) : la MARQUE est distincte de la catégorie.
+   * Si la migration n'est pas appliquée, `resolveBrandId` renvoie `null` et la
+   * publication continue normalement — la taxonomie enrichit, elle ne bloque pas.
+   */
+  if (payload.brand !== undefined && payload.brand !== null && payload.brand !== "") {
+    const brandId = await resolveBrandId(ctx.supabase, String(payload.brand));
+    if (brandId) values.brand_id = brandId;
+  }
+
+  const tags = normalizeTags(payload.tags);
+  if (tags.length > 0) values.tags = tags;
 
   if (productId) {
     const { error } = await ctx.supabase.from("products").update(values).eq("id", productId);

@@ -38,6 +38,8 @@ export interface VariantRow {
   stock: number;
   isActive: boolean;
   position: number;
+  /** Photo R2 propre à la variante (ex. la couleur). NULL = photo générale. */
+  imageUrl?: string | null;
 }
 
 export interface VariantListItem extends VariantRow {
@@ -145,6 +147,7 @@ export function toVariantItem(row: Record<string, unknown>): VariantListItem {
     stock: Math.max(0, Math.round(Number(row.stock ?? 0))),
     isActive: row.is_active !== false,
     position: Number(row.position ?? 0),
+    imageUrl: (row.image_url as string | null) ?? null,
   };
 }
 
@@ -156,7 +159,7 @@ export async function listProductVariants(
   const { data, error } = await supabase
     .from("product_variants")
     .select(
-      "id, sku, option1_name, option1_value, option2_name, option2_value, option3_name, option3_value, price, old_price, stock, is_active, position",
+      "id, sku, option1_name, option1_value, option2_name, option2_value, option3_name, option3_value, price, old_price, stock, is_active, position, image_url",
     )
     .eq("product_id", productId)
     .order("position", { ascending: true });
@@ -201,6 +204,8 @@ export async function applyVariantPlan(
     stockBySignature?: Record<string, number>;
     priceBySignature?: Record<string, number>;
     disableSignatures?: string[];
+    /** Photo R2 par signature de combinaison (ex. la couleur choisie). */
+    imageBySignature?: Record<string, string>;
   } = {},
 ): Promise<{ variants: VariantListItem[]; created: number; updated: number; disabled: number; totalStock: number | null }> {
   const combinations = buildCombinations(attributes);
@@ -241,6 +246,12 @@ export async function applyVariantPlan(
     };
 
     if (Number.isFinite(priceOverride) && priceOverride > 0) row.price = Math.trunc(priceOverride);
+
+    /* Image de variante : uniquement une URL R2 déjà hébergée. */
+    const imageOverride = options.imageBySignature?.[signature];
+    if (typeof imageOverride === "string" && /^https?:\/\//i.test(imageOverride)) {
+      row.image_url = imageOverride;
+    }
 
     if (current?.id) {
       const { error } = await supabase.from("product_variants").update(row).eq("id", current.id);

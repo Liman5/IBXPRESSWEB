@@ -22,6 +22,7 @@ import {
 } from "../../../lib/ibx-ai/conversations";
 import { assertIbxAiEnabled } from "../../../lib/ibx-ai/flags";
 import { notifyIbxAi } from "../../../lib/ibx-ai/notify";
+import { mergeOptions } from "../../../lib/ibx-ai/options";
 import { runTurn } from "../../../lib/ibx-ai/orchestrator";
 import { assertIbxAiOperational } from "../../../lib/ibx-ai/settings";
 import {
@@ -227,7 +228,12 @@ export async function POST(request: Request): Promise<Response> {
               conversationId,
               messageId: assistantMessageId ?? undefined,
               reply: result.reply,
-              payload: result.payload,
+              /* Choix interactifs normalisés CÔTÉ SERVEUR (contrat typé). */
+              payload: mergeOptions(
+                (result.payload as Record<string, unknown> | null) ?? null,
+                result.reply,
+                conversationId,
+              ),
               tool: result.tool,
               credits: result.credits,
               action: result.action,

@@ -174,13 +174,44 @@ const chatContext: IbxTool = {
       const rows = (data ?? []) as Array<Record<string, unknown>>;
       if (rows.length === 0) return { text: "Aucune conversation client pour cette boutique." };
 
+      /* Acheteur + dernier message : deux requêtes groupées, aucun N+1. */
+      const conversationIds = rows.map((row) => String(row.id));
+      const buyerIds = [...new Set(rows.map((row) => String(row.buyer_id ?? "")))].filter(Boolean);
+
+      const [{ data: buyerRows }, { data: messageRows }] = await Promise.all([
+        buyerIds.length > 0
+          ? ctx.supabase.from("profiles").select("id, full_name").in("id", buyerIds)
+          : Promise.resolve({ data: [] as Record<string, unknown>[] }),
+        ctx.supabase
+          .from("messages")
+          .select("conversation_id, body, created_at")
+          .in("conversation_id", conversationIds)
+          .order("created_at", { ascending: false })
+          .limit(60),
+      ]);
+
+      const clientNameById = new Map<string, string>();
+      for (const buyer of (buyerRows ?? []) as Array<Record<string, unknown>>) {
+        const name = String(buyer.full_name ?? "").trim();
+        if (name) clientNameById.set(String(buyer.id), name);
+      }
+
+      /* Dernier message connu par conversation (le flux est trié décroissant). */
+      const previewById = new Map<string, string>();
+      for (const message of (messageRows ?? []) as Array<Record<string, unknown>>) {
+        const key = String(message.conversation_id);
+        if (previewById.has(key)) continue;
+        previewById.set(key, String(message.body ?? "").slice(0, 160));
+      }
+
       return {
         text:
           `${rows.length} conversation(s) récente(s) :\n` +
           rows
             .map(
               (row) =>
-                `- ${String(row.id).slice(0, 8)} — ${row.order_id ? "liée à une commande" : "sans commande"} — MAJ ${String(row.last_message_at ?? "").slice(0, 10)}`,
+                `- ${clientNameById.get(String(row.buyer_id ?? "")) ?? "Client"} — ${String(row.status ?? "")} ` +
+                `— ${row.order_id ? "liée à une commande" : "sans commande"} — MAJ ${String(row.last_message_at ?? "").slice(0, 10)}`,
             )
             .join("\n"),
         payload: {
@@ -188,8 +219,12 @@ const chatContext: IbxTool = {
           items: rows.map((row) => ({
             id: String(row.id),
             reference: String(row.id).slice(0, 8),
+            clientName: clientNameById.get(String(row.buyer_id ?? "")) ?? null,
+            preview: previewById.get(String(row.id)) ?? null,
+            status: String(row.status ?? ""),
             orderId: (row.order_id as string | null) ?? null,
             lastMessageAt: (row.last_message_at as string | null) ?? null,
+            dateLabel: String(row.last_message_at ?? "").slice(0, 10),
           })),
         },
       };
