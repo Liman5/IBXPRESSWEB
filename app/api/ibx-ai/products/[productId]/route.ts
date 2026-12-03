@@ -25,6 +25,12 @@ export const dynamic = "force-dynamic";
 
 const PROPOSABLE = new Set(["products.publish", "products.variants"]);
 
+/**
+ * Un identifiant non-UUID ne peut désigner aucun produit : Postgres rejetterait
+ * la requête (22P02 → 500). On répond 404, comme pour un produit inexistant.
+ */
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function GET(
   request: Request,
   context: { params: Promise<{ productId: string }> },
@@ -34,6 +40,10 @@ export async function GET(
     const session = await loadIbxAiSession(request);
     const sellerId = requireSellerContext(session);
     const { productId } = await context.params;
+
+    if (!UUID_PATTERN.test(String(productId ?? ""))) {
+      throw new HttpError(404, "Produit introuvable sur votre boutique.");
+    }
 
     const { data, error } = await session.supabase
       .from("products")
@@ -91,6 +101,10 @@ export async function POST(
     const sellerId = requireSellerContext(session);
     const { productId } = await context.params;
     const body = await readJsonBody(request);
+
+    if (!UUID_PATTERN.test(String(productId ?? ""))) {
+      throw new HttpError(404, "Produit introuvable sur votre boutique.");
+    }
 
     const tool = String(body.tool ?? "");
     if (!PROPOSABLE.has(tool)) {

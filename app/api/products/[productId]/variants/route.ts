@@ -14,12 +14,25 @@ import { listProductVariants } from "../../../../lib/ibx-ai/variants";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * Un identifiant qui n'est pas un UUID ne peut désigner aucun produit :
+ * Postgres refuserait la requête (erreur 22P02 → 500). On répond simplement
+ * « aucune variante », ce qui laisse la fiche produit se comporter comme un
+ * produit sans variante au lieu d'afficher une erreur serveur.
+ */
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function GET(
   _request: Request,
   context: { params: Promise<{ productId: string }> },
 ): Promise<Response> {
   try {
     const { productId } = await context.params;
+
+    if (!UUID_PATTERN.test(String(productId ?? ""))) {
+      return jsonOk({ variants: [] });
+    }
+
     const supabase = createServiceClient();
     const variants = await listProductVariants(supabase, productId);
 
