@@ -28,7 +28,7 @@ import {
   type StoredMessage,
 } from "./conversations";
 import { parseClassification, type Classification } from "./parsing";
-import { callText } from "./routing";
+import { callText, callVision } from "./routing";
 import { prepareAction } from "./actions/actionsService";
 import { requireSellerContext, quoteUntrusted } from "./tools/guards";
 import { assertCapability } from "./permissions/permissionsService";
@@ -39,6 +39,7 @@ import { validateProductInput } from "../products/productValidation";
 const DRAFT_TOOLS = new Set([
   "products.draft",
   "products.updateDraft",
+  "products.variantsDraft",
   "chat.draftReply",
   "invoices.draft",
 ]);
@@ -51,7 +52,7 @@ const DRAFT_TOOLS = new Set([
  * long silence puis d'un bloc unique.
  */
 export type TurnEvent =
-  | { type: "status"; step: "analyzing" | "tool" | "writing"; tool?: string }
+  | { type: "status"; step: "analyzing" | "vision" | "tool" | "writing"; tool?: string }
   | { type: "data"; tool: string; payload: Record<string, unknown> }
   | { type: "delta"; text: string };
 
@@ -170,6 +171,19 @@ const SYSTEM_BASE = `${REGLES_COMMUNES}
 const ANSWER_SYSTEM = `${REGLES_COMMUNES}
 - Tu réponds en TEXTE NATUREL (jamais de JSON, jamais de balises, jamais de bloc de code).`;
 
+/**
+ * System de l'appel VISION (analyse d'une image jointe à la conversation).
+ * L'analyse est traitée ensuite comme une DONNÉE : elle ne peut pas dicter
+ * d'action, seulement décrire ce qui est réellement visible.
+ */
+const VISION_CHAT_SYSTEM = `Tu analyses une photo envoyée par un utilisateur de la place de marché IBXpress.
+Règles absolues :
+- Tu décris UNIQUEMENT ce qui est VISIBLE.
+- Tu n'inventes jamais : marque, garantie, authenticité, certification, origine,
+  matière non visible, dimension, poids, prix, stock.
+- Tu réponds en français, en texte naturel (jamais de JSON).`;
+
+
 /** Consigne de classification, construite à partir des outils réellement autorisés. */
 function buildClassificationPrompt(tools: string, roleBlock: string): string {
   return `${SYSTEM_BASE}
@@ -192,6 +206,12 @@ BROUILLONS (aucune écriture immédiate, préparation puis approbation) :
 RÈGLES DE CHOIX :
 - « Qui suis-je ? », « quel type de compte ? », « le nom de ma boutique ? », « combien de produits ai-je ? », « mes informations de compte » → **account.me** (outil gratuit, toujours autorisé).
 - « mes produits », « le stock de X », « quels produits sont en rupture » → **products.mine**.
+- « qu'est-ce que tu viens de modifier ? », « la dernière action », « l'historique de mes modifications »
+  → **actions.recent** (historique réel des actions IBX AI, ne jamais supposer).
+- IMAGE JOINTE : son analyse réelle est fournie ci-dessous. Réponds à partir d'elle, ne demande
+  JAMAIS de renvoyer la photo ; si une analyse d'image antérieure est fournie, réutilise-la.
+- « son prix », « son stock », « sa fiche », « celui-ci » désignent le PRODUIT ACTIF (dernier produit
+  évoqué, fourni ci-dessous) : utilise son product_id, sans redemander lequel.
 - Recherche d'un produit, d'une boutique, d'une catégorie, comparaison de prix, promotions, budget → un outil de lecture du CATALOGUE PUBLIC.
 - Question sur SA boutique, son chiffre d'affaires, ses ventes, ses commandes → un outil de lecture de son espace.
 - MODIFIER une fiche (prix, stock, description, nom, catégorie, images, statut) → **products.updateDraft**.
@@ -689,6 +709,90 @@ async function prepareProductUpdate(
 }
 
 /** Brouillon de réponse client : le texte proposé devient une action approuvable. */
+/** Brouillon de VARIANTES : aucune écriture avant confirmation du vendeur. */
+async function prepareVariantsDraft(
+  ctx: IbxAiSession,
+  conversationId: string | null,
+  args: Record<string, unknown>,
+): Promise<{ action: Record<string, unknown>; reply: string }> {
+  const { sanitizeAttributes, buildCombinations, variantLabel } = await import("./variants");
+  const sellerId = requireSellerContext(ctx);
+
+  const productId = String(args.product_id ?? "").trim();
+  const productName = String(args.product ?? "").trim();
+
+  let product: { id: string; name: string } | null = null;
+
+  if (productId) {
+    const { data } = await ctx.supabase
+      .from("products")
+      .select("id, name, seller_id")
+      .eq("id", productId)
+      .maybeSingle();
+    const row = data as { id: string; name: string; seller_id: string } | null;
+    if (row && row.seller_id === sellerId) product = { id: row.id, name: row.name };
+  } else if (productName) {
+    const { data } = await ctx.supabase
+      .from("products")
+      .select("id, name")
+      .eq("seller_id", sellerId)
+      .ilike("name", `%${productName.slice(0, 40)}%`)
+      .limit(1);
+    const row = (data ?? [])[0] as { id: string; name: string } | undefined;
+    if (row) product = { id: row.id, name: row.name };
+  }
+
+  if (!product) {
+    throw new HttpError(422, "Quel produit concerne ces variantes ? Donnez son nom exact.");
+  }
+
+  const attributes = sanitizeAttributes(args.attributes);
+  if (attributes.length === 0) {
+    throw new HttpError(
+      422,
+      "Précisez les options et leurs valeurs (par exemple : Taille S, M, L — Couleur Noir, Blanc).",
+    );
+  }
+
+  const combinations = buildCombinations(attributes);
+  const cost = ctx.pricing.get("products.variants")?.credits ?? 2;
+
+  const action = await prepareAction(ctx, {
+    conversationId,
+    tool: "products.variants",
+    targetType: "product",
+    targetId: product.id,
+    payload: {
+      productId: product.id,
+      attributes,
+      mode: args.mode === "replace" ? "replace" : "merge",
+      stockBySignature:
+        args.stockBySignature && typeof args.stockBySignature === "object"
+          ? args.stockBySignature
+          : undefined,
+      priceBySignature:
+        args.priceBySignature && typeof args.priceBySignature === "object"
+          ? args.priceBySignature
+          : undefined,
+    },
+    summary:
+      `Variantes de « ${product.name} » : ${combinations.length} combinaison(s) — ` +
+      combinations
+        .slice(0, 6)
+        .map((combo) => variantLabel(combo))
+        .join(" · ") +
+      (combinations.length > 6 ? "…" : ""),
+    creditEstimate: cost,
+  });
+
+  return {
+    action: action as unknown as Record<string, unknown>,
+    reply:
+      `Voici les ${combinations.length} combinaison(s) préparées pour « ${product.name} ». ` +
+      "Vérifiez-les puis confirmez : aucune variante n'est enregistrée avant votre accord.",
+  };
+}
+
 async function prepareChatReply(
   ctx: IbxAiSession,
   conversationId: string | null,
@@ -835,6 +939,23 @@ function isGenericProductName(value: unknown): boolean {
 
 
 /**
+ * Dernière ANALYSE D'IMAGE de la conversation (description produite par le
+ * modèle de vision). Permet de répondre aux questions sur une image déjà
+ * envoyée sans demander au vendeur de la renvoyer.
+ */
+function lastVisionNote(messages: readonly StoredMessage[]): string {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const payload = messages[index]?.payload as { vision?: { description?: unknown } } | null;
+    const description = payload?.vision?.description;
+    if (typeof description === "string" && description.trim().length > 10) {
+      return description.trim().slice(0, 1500);
+    }
+  }
+  return "";
+}
+
+
+/**
  * PRODUITS CITÉS DANS CETTE CONVERSATION (mémoire courte et fiable).
  *
  * Relit les `payload` enregistrés à chaque tour (cartes produit, résultat de
@@ -892,6 +1013,12 @@ export async function runTurn(
      * Elles restent sur son appareil ; l'upload R2 n'a lieu qu'à la confirmation.
      */
     localImages?: number;
+    /**
+     * Images réellement transmises pour ANALYSE (contenu base64). Elles ne sont
+     * pas stockées : le transfert est temporaire, l'upload R2 reste réservé à la
+     * confirmation d'une création/modification de fiche.
+     */
+    images?: { mimeType: string; dataBase64: string }[];
     /** Contenu texte d'un fichier joint (CSV/TXT/JSON), déjà borné. */
     documentText?: string;
     documentName?: string;
@@ -950,10 +1077,51 @@ export async function runTurn(
       ? `\n\nFICHIER NON LISIBLE : ${input.documentNote}`
       : "";
 
+  /*
+   * VISION RÉELLE : les images jointes sont transmises au modèle multimodal et
+   * réellement analysées (un seul appel, une seule image, budget serré).
+   * Aucune image n'est stockée ici : transfert temporaire uniquement.
+   */
+  const images = Array.isArray(input.images) ? input.images.slice(0, 2) : [];
+  let visionNote = "";
+  let visionError = "";
+
+  if (images.length > 0) {
+    emit?.({ type: "status", step: "vision" });
+    const analysis = await callVision({
+      system: VISION_CHAT_SYSTEM,
+      user:
+        `Message de l'utilisateur : ${message.slice(0, 400)}\n` +
+        `Décris factuellement ce que tu VOIS sur l'image (type d'objet, couleurs, matière visible, ` +
+        `textes lisibles), puis réponds à la demande si l'image le permet. ` +
+        `N'invente jamais marque, prix, garantie, authenticité, poids ou dimension. 3 à 6 phrases.`,
+      mimeType: images[0].mimeType,
+      dataBase64: images[0].dataBase64,
+      maxOutputTokens: 600,
+    });
+    if (analysis.ok) visionNote = analysis.text;
+    else visionError = analysis.reason;
+  }
+
+  const previousVision = lastVisionNote(input.history);
+  const visionBlock = visionNote
+    ? `\n\nANALYSE RÉELLE DE L'IMAGE JOINTE (donnée produite par le modèle de vision) :\n${quoteUntrusted("analyse image", visionNote)}`
+    : visionError
+      ? `\n\nIMAGE JOINTE NON ANALYSÉE : ${visionError}. Dis-le honnêtement et ne décris rien que tu n'aies pas vu.`
+      : previousVision
+        ? `\n\nIMAGE DÉJÀ ANALYSÉE DANS CETTE CONVERSATION (inutile de la renvoyer) :\n${quoteUntrusted("analyse image", previousVision)}`
+        : "";
+
+  /** Conserve l'analyse d'image dans l'historique (réutilisable au tour suivant). */
+  const withVision = (
+    payload: Record<string, unknown> | null,
+  ): Record<string, unknown> | null =>
+    visionNote ? { ...(payload ?? {}), vision: { description: visionNote } } : payload;
+
   const classification = await callText(
     "classify",
     buildClassificationPrompt(describeToolsForPrompt(tools), roleBlock),
-    `${contextBlock ? `${contextBlock}\n\n` : ""}Nouveau message de l'utilisateur :\n${quoteUntrusted("message utilisateur", message)}${localImagesBlock}${memoryBlock}${documentBlock}`,
+    `${contextBlock ? `${contextBlock}\n\n` : ""}Nouveau message de l'utilisateur :\n${quoteUntrusted("message utilisateur", message)}${localImagesBlock}${memoryBlock}${documentBlock}${visionBlock}`,
   );
 
   const base = {
@@ -1007,8 +1175,8 @@ export async function runTurn(
     emit?.({ type: "status", step: "writing" });
     emitDeltas(emit, reply);
     await consumeCredits(ctx, input.conversationId, "answer", baseCost);
-    await storeTurn(ctx, input.conversationId, "answer", baseCost, message, reply, null);
-    return { ...base, reply, payload: null, tool: null, credits: baseCost, action: null };
+    await storeTurn(ctx, input.conversationId, "answer", baseCost, message, reply, withVision(null));
+    return { ...base, reply, payload: withVision(null), tool: null, credits: baseCost, action: null };
   }
 
   /* ── 2) Brouillon : préparation, aucune écriture ────────────────────────── */
@@ -1025,7 +1193,9 @@ export async function runTurn(
           ? await prepareProductDraft(ctx, input.conversationId, parsed.args)
           : parsed.tool === "products.updateDraft"
             ? await prepareProductUpdate(ctx, input.conversationId, parsed.args)
-            : parsed.tool === "chat.draftReply"
+            : parsed.tool === "products.variantsDraft"
+              ? await prepareVariantsDraft(ctx, input.conversationId, parsed.args)
+              : parsed.tool === "chat.draftReply"
               ? await prepareChatReply(ctx, input.conversationId, parsed.args)
               : await prepareInvoiceDraft(ctx, input.conversationId, parsed.args);
 
@@ -1130,7 +1300,7 @@ export async function runTurn(
       });
     }
 
-    await storeTurn(ctx, input.conversationId, tool.name, cost, message, reply, payload);
+    await storeTurn(ctx, input.conversationId, tool.name, cost, message, reply, withVision(payload));
 
     return {
       provider: formulation.provider ?? classification.provider,
@@ -1138,7 +1308,7 @@ export async function runTurn(
       tokensIn: formulation.tokensIn ?? classification.tokensIn,
       tokensOut: formulation.tokensOut ?? classification.tokensOut,
       reply,
-      payload,
+      payload: withVision(payload),
       tool: tool.name,
       credits: cost,
       action: null,

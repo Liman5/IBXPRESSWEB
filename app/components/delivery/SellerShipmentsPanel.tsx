@@ -886,7 +886,56 @@ export default function SellerShipmentsPanel() {
                   </span>
                 )}
 
-                {selectedOrder && mapHrefForOrder(selectedOrder) && (
+                {/* ARTICLES DE LA COMMANDE : instantané (produit, variante, SKU, qté, prix). */}
+          {selectedOrder &&
+            Array.isArray(selectedOrder.items) &&
+            selectedOrder.items.length > 0 && (
+              <div className="mt-2 rounded-xl border border-gray-100 bg-white p-2.5">
+                <p className="text-[11px] font-extrabold text-gray-700">
+                  Articles ({selectedOrder.items.length})
+                </p>
+                <ul className="mt-1 divide-y divide-gray-50">
+                  {selectedOrder.items.map((item) => (
+                    <li
+                      key={`${item.productId}-${item.variantLabel ?? ""}`}
+                      className="flex gap-2 py-1.5 text-[11px]"
+                    >
+                      {item.imageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={item.imageUrl}
+                          alt=""
+                          loading="lazy"
+                          className="h-10 w-10 shrink-0 rounded-lg border border-gray-100 object-cover"
+                        />
+                      ) : (
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-gray-300">
+                          <span className="material-icons text-[16px]">image</span>
+                        </span>
+                      )}
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-semibold text-gray-800">
+                          {item.productName} <span className="text-gray-400">× {item.quantity}</span>
+                        </span>
+                        {item.variantLabel ? (
+                          <span className="block text-[10.5px] font-semibold text-orange-600">
+                            {item.variantLabel}
+                            {item.variantSku ? ` · ${item.variantSku}` : ""}
+                          </span>
+                        ) : null}
+                        <span className="block text-[10px] text-gray-500">
+                          {Math.round(item.unitPrice).toLocaleString("fr-FR")} FCFA l’unité ·
+                          sous-total{" "}
+                          {Math.round(item.unitPrice * item.quantity).toLocaleString("fr-FR")} FCFA
+                        </span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+          {selectedOrder && mapHrefForOrder(selectedOrder) && (
                   <a
                     href={mapHrefForOrder(selectedOrder) as string}
                     target="_blank"

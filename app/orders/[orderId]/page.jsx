@@ -326,7 +326,13 @@ export default function OrderDetailPage() {
                         {item.productName}
                       </p>
                       <p className="text-xs text-gray-500 mt-0.5">
-                        {item.quantity} × {money(item.unitPrice, item.currency)}
+                        {item.variantLabel ? (
+                    <span className="mt-0.5 block text-[11px] font-semibold text-orange-600">
+                      {item.variantLabel}
+                      {item.variantSku ? ` · ${item.variantSku}` : ""}
+                    </span>
+                  ) : null}
+                  {item.quantity} × {money(item.unitPrice, item.currency)}
                       </p>
                     </div>
                     <span className="font-extrabold text-orange-500 shrink-0 text-sm">

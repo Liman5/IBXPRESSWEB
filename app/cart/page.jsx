@@ -63,6 +63,21 @@ function itemKey(item) {
   return String(item.productId ?? item.id ?? "");
 }
 
+/**
+ * VARIANTES : une ligne de panier peut viser une combinaison précise.
+ * `lineId` (productId::variantId) distingue deux variantes du même produit.
+ */
+function lineIdOf(item) {
+  return String(item.lineId ?? itemKey(item));
+}
+
+/** La clé reçue cible-t-elle CETTE ligne ? (repli sur productId pour l'ancien panier) */
+function matchesLine(item, key) {
+  const target = String(key ?? "");
+  if (lineIdOf(item) === target) return true;
+  return !item.lineId && itemKey(item) === target;
+}
+
 function isOrderable(item) {
   return UUID_RE.test(itemKey(item));
 }
@@ -355,7 +370,12 @@ export default function CartPage() {
 
     void (async () => {
       const result = await fetchDeliveryOptions({
-        items: orderableItems.map((item) => ({ productId: itemKey(item), quantity: item.qty || 1 })),
+        items: orderableItems.map((item) => ({
+          productId: itemKey(item),
+          quantity: item.qty || 1,
+          /* Variante exacte : le serveur revalide appartenance, activité et stock. */
+          variantId: item.variantId || undefined,
+        })),
         addressId: deliveryAddress.id,
         countryBySeller: sellerCountries,
       });
@@ -428,17 +448,21 @@ export default function CartPage() {
     window.dispatchEvent(new Event("cart-updated"));
   }
 
-  function updateQty(productId, qty) {
+  function updateQty(lineKey, qty) {
     // Le panier change : un code validé pourrait ne plus l'être (montant minimum).
     setAppliedPromo(null);
     setCouponNotice("");
-    save(items.map((i) => (itemKey(i) === productId ? { ...i, qty: Math.max(1, qty) } : i)));
+    save(
+      items.map((i) =>
+        matchesLine(i, lineKey) ? { ...i, qty: Math.max(1, qty) } : i,
+      ),
+    );
   }
 
-  function removeItem(productId) {
+  function removeItem(lineKey) {
     setAppliedPromo(null);
     setCouponNotice("");
-    save(items.filter((i) => itemKey(i) !== productId));
+    save(items.filter((i) => !matchesLine(i, lineKey)));
   }
 
   /**
@@ -467,7 +491,11 @@ export default function CartPage() {
       method: "POST",
       body: JSON.stringify({
         code,
-        items: orderable.map((item) => ({ productId: itemKey(item), quantity: item.qty || 1 })),
+        items: orderable.map((item) => ({
+          productId: itemKey(item),
+          quantity: item.qty || 1,
+          variantId: item.variantId || undefined,
+        })),
       }),
     });
     setCouponLoading(false);
@@ -1025,7 +1053,7 @@ export default function CartPage() {
                     <div className="p-3 flex flex-col gap-2">
                       {group.items.map((item, idx) => (
                         <CartItem
-                          key={item.productId ?? item.id ?? idx}
+                          key={item.lineId ?? item.productId ?? item.id ?? idx}
                           item={item}
                           currency={currency}
                           updateQty={updateQty}
@@ -1923,6 +1951,10 @@ function CartItem({ item, currency, updateQty, removeItem, isAffiliate, embedded
         <Link href={`/marketplace/product/${key}`} className="text-sm font-semibold text-gray-800 hover:text-orange-500 line-clamp-2 block">
           {item.title}
         </Link>
+        {/* Variante exacte choisie (instantané conservé dans le panier). */}
+        {item.variantLabel ? (
+          <p className="mt-0.5 text-[11px] font-semibold text-orange-600">{item.variantLabel}</p>
+        ) : null}
         <div className="flex items-center gap-2 mt-1">
           <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">{item.category}</span>
           {isAffiliate && (
@@ -1951,14 +1983,14 @@ function CartItem({ item, currency, updateQty, removeItem, isAffiliate, embedded
           ) : (
             <div className="flex items-center gap-2">
               <button
-                onClick={() => updateQty(key, item.qty - 1)}
+                onClick={() => updateQty(item.lineId ?? key, item.qty - 1)}
                 className="w-7 h-7 rounded-full border border-gray-200 flex items-center justify-center hover:bg-gray-100 transition-colors"
               >
                 <span className="material-icons text-base" aria-hidden="true">remove</span>
               </button>
               <span className="text-sm font-bold text-gray-800 w-6 text-center">{item.qty}</span>
               <button
-                onClick={() => updateQty(key, item.qty + 1)}
+                onClick={() => updateQty(item.lineId ?? key, item.qty + 1)}
                 className="w-7 h-7 rounded-full border border-gray-200 flex items-center justify-center hover:bg-gray-100 transition-colors"
               >
                 <span className="material-icons text-base" aria-hidden="true">add</span>
@@ -1968,7 +2000,7 @@ function CartItem({ item, currency, updateQty, removeItem, isAffiliate, embedded
           <div className="flex items-center gap-3">
             <span className="font-extrabold text-orange-500">{formatPrice(total, currency)}</span>
             <button
-              onClick={() => removeItem(key)}
+              onClick={() => removeItem(item.lineId ?? key)}
               className="w-8 h-8 rounded-full hover:bg-red-50 flex items-center justify-center transition-colors"
             >
               <span className="material-icons text-base text-red-400" aria-hidden="true">delete</span>

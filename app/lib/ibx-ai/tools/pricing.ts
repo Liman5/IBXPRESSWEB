@@ -30,6 +30,7 @@ export interface ToolPricing {
 const FALLBACK: readonly ToolPricing[] = [
   { name: "answer", label: "Question simple", kind: "read", credits: 1, isEnabled: true, requiresApproval: false, minPlanCode: null, dailyLimit: 0 },
   { name: "account.me", label: "Identité du compte", kind: "read", credits: 0, isEnabled: true, requiresApproval: false, minPlanCode: null, dailyLimit: 0 },
+  { name: "actions.recent", label: "Historique de mes actions", kind: "read", credits: 0, isEnabled: true, requiresApproval: false, minPlanCode: null, dailyLimit: 0 },
   { name: "search.products", label: "Recherche de produits", kind: "read", credits: 1, isEnabled: true, requiresApproval: false, minPlanCode: null, dailyLimit: 0 },
   { name: "products.compare", label: "Comparaison de produits", kind: "read", credits: 2, isEnabled: true, requiresApproval: false, minPlanCode: null, dailyLimit: 0 },
   { name: "sellers.search", label: "Recherche de boutiques", kind: "read", credits: 1, isEnabled: true, requiresApproval: false, minPlanCode: null, dailyLimit: 0 },
@@ -40,9 +41,11 @@ const FALLBACK: readonly ToolPricing[] = [
   { name: "sales.stats", label: "Analyse des ventes", kind: "read", credits: 2, isEnabled: true, requiresApproval: false, minPlanCode: "essentiel", dailyLimit: 0 },
   { name: "chat.context", label: "Lecture d'une conversation client", kind: "read", credits: 1, isEnabled: true, requiresApproval: false, minPlanCode: "essentiel", dailyLimit: 0 },
   { name: "products.draft", label: "Préparation d'une fiche produit", kind: "draft", credits: 2, isEnabled: true, requiresApproval: false, minPlanCode: "essentiel", dailyLimit: 0 },
+  { name: "products.variantsDraft", label: "Préparation des variantes", kind: "draft", credits: 2, isEnabled: true, requiresApproval: false, minPlanCode: "essentiel", dailyLimit: 0 },
   { name: "chat.draftReply", label: "Préparation d'une réponse client", kind: "draft", credits: 1, isEnabled: true, requiresApproval: false, minPlanCode: "essentiel", dailyLimit: 0 },
   { name: "invoices.draft", label: "Préparation d'une facture", kind: "draft", credits: 2, isEnabled: true, requiresApproval: false, minPlanCode: "pro", dailyLimit: 0 },
   { name: "products.publish", label: "Publication d'un produit", kind: "write", credits: 2, isEnabled: true, requiresApproval: true, minPlanCode: "essentiel", dailyLimit: 0 },
+  { name: "products.variants", label: "Enregistrement des variantes", kind: "write", credits: 2, isEnabled: true, requiresApproval: true, minPlanCode: "essentiel", dailyLimit: 0 },
   { name: "chat.send", label: "Envoi d'une réponse client", kind: "write", credits: 1, isEnabled: true, requiresApproval: true, minPlanCode: "essentiel", dailyLimit: 0 },
   { name: "invoices.create", label: "Création d'une facture", kind: "write", credits: 2, isEnabled: true, requiresApproval: true, minPlanCode: "pro", dailyLimit: 0 },
 ];

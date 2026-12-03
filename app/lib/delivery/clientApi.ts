@@ -388,20 +388,33 @@ export interface CheckoutResultView {
   } | null;
 }
 
+import { currentCheckoutKey, resetCheckoutKey } from "../orders/clientCheckoutKey";
+
 /**
  * Checkout : UN paiement global, UNE commande par vendeur.
  * Le serveur recalcule tout (articles, livraisons, remise).
+ *
+ * IDEMPOTENCE : la clé est stable pendant toute l'opération (double clic,
+ * timeout, réponse perdue) et renouvelée après un succès confirmé.
  */
 export async function createCheckout(payload: {
-  items: { productId: string; quantity: number }[];
+  items: { productId: string; quantity: number; variantId?: string | null }[];
   addressId: string;
   deliveries: { sellerId: string; mode: string }[];
   paymentMethod?: string | null;
   promoCode?: string | null;
   note?: string | null;
+  idempotencyKey?: string;
 }): Promise<DeliveryApiResult<CheckoutResultView>> {
-  return deliveryApiFetch<CheckoutResultView>("/api/checkout", {
+  const result = await deliveryApiFetch<CheckoutResultView>("/api/checkout", {
     method: "POST",
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      ...payload,
+      idempotencyKey: payload.idempotencyKey ?? currentCheckoutKey(),
+    }),
   });
+
+  /* Succès confirmé : le prochain achat repartira avec une clé neuve. */
+  if (result.ok) resetCheckoutKey();
+  return result;
 }

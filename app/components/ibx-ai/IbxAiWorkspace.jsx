@@ -20,9 +20,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "../../lib/AuthContext";
 import { getAccessToken } from "../../lib/delivery/clientApi";
+import { useVoiceInput } from "../../lib/ibx-ai/useVoiceInput";
 import IbxAiActionCard from "./IbxAiActionCard";
 import IbxAiPermissionsPanel from "./IbxAiPermissionsPanel";
 import IbxAiPlanCard from "./IbxAiPlanCard";
+import IbxAiProductSheet from "./IbxAiProductSheet";
 import IbxAiPlansPanel from "./IbxAiPlansPanel";
 
 const SUGGESTIONS = [
@@ -49,7 +51,7 @@ function formatDate(value) {
 }
 
 /** Petit bloc de données renvoyé par un outil (produits, commandes...). */
-function DataCard({ payload, onSend }) {
+function DataCard({ payload, onSend, onEditProduct }) {
   if (!payload || !payload.kind) return null;
 
   /*
@@ -144,17 +146,30 @@ function DataCard({ payload, onSend }) {
           const shell =
             "flex items-center gap-2 rounded-xl border border-gray-100 bg-white px-2 py-1.5";
 
-          return href ? (
-            <Link
-              key={String(item.id ?? index)}
-              href={href}
-              className={`${shell} transition hover:border-orange-200 hover:bg-orange-50/40`}
-            >
-              {body}
-            </Link>
-          ) : (
-            <div key={String(item.id ?? index)} className={shell}>
-              {body}
+          return (
+            <div key={String(item.id ?? index)} className="flex flex-col gap-1">
+              {href ? (
+                <Link
+                  href={href}
+                  className={`${shell} transition hover:border-orange-200 hover:bg-orange-50/40`}
+                >
+                  {body}
+                </Link>
+              ) : (
+                <div className={shell}>{body}</div>
+              )}
+              {onEditProduct && item.id ? (
+                <button
+                  type="button"
+                  onClick={() => onEditProduct(String(item.id))}
+                  className="flex items-center justify-center gap-1 rounded-lg border border-orange-200 bg-orange-50 py-1 text-[10px] font-extrabold text-orange-800 transition hover:bg-orange-100"
+                >
+                  <span className="material-icons text-[13px]" aria-hidden="true">
+                    edit
+                  </span>
+                  Modifier la fiche
+                </button>
+              ) : null}
             </div>
           );
         })}
@@ -353,6 +368,17 @@ export default function IbxAiWorkspace() {
   const [showPlans, setShowPlans] = useState(false);
   /** Panneau « Autorisations de l'assistant » (droits accordés par l'utilisateur). */
   const [showPermissions, setShowPermissions] = useState(false);
+  /** Fiche produit interactive ouverte depuis une carte du chat (vendeur). */
+  const [sheetProductId, setSheetProductId] = useState(null);
+  /** Retours « aimer / ne pas aimer » par identifiant de message. */
+  const [feedback, setFeedback] = useState({});
+  /** Message discret (« Copié », « Merci pour votre retour »…). */
+  const [flash, setFlash] = useState("");
+
+  /** Dictée vocale : reconnaissance du NAVIGATEUR (gratuite, aucun crédit IA). */
+  const voice = useVoiceInput();
+  /** Base du champ + texte reconnu, pour ne jamais dupliquer la transcription. */
+  const voiceSessionRef = useRef({ base: "", final: "", interim: "" });
 
   const abortRef = useRef(null);
   const bottomRef = useRef(null);
@@ -435,6 +461,97 @@ export default function IbxAiWorkspace() {
     setShowHistory(false);
   }
 
+  /** Message discret, effacé après deux secondes. */
+  const showFlash = useCallback((text) => {
+    setFlash(text);
+    window.setTimeout(() => setFlash(""), 2200);
+  }, []);
+
+  /** Copie une réponse (aucun envoi au serveur, aucun crédit). */
+  async function copyMessage(content) {
+    try {
+      await navigator.clipboard.writeText(String(content ?? ""));
+      showFlash("Copié");
+    } catch {
+      showFlash("Copie impossible sur ce navigateur");
+    }
+  }
+
+  /** Partage natif du navigateur ; repli honnête sur la copie. */
+  async function shareMessage(content) {
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "IBX AI", text: String(content ?? "") });
+        return;
+      }
+      await navigator.clipboard.writeText(String(content ?? ""));
+      showFlash("Partage indisponible ici — réponse copiée");
+    } catch {
+      /* partage annulé par la personne : rien à signaler */
+    }
+  }
+
+  /** Retour aimer / ne pas aimer, persisté côté serveur (un seul vote par message). */
+  async function rateMessage(messageId, rating) {
+    if (!messageId || String(messageId).startsWith("local-")) return;
+    const previous = feedback[messageId] ?? "";
+    const next = previous === rating ? "" : rating;
+    setFeedback((current) => ({ ...current, [messageId]: next }));
+    if (!next) return;
+
+    try {
+      const response = await fetch("/api/ibx-ai/feedback", {
+        method: "POST",
+        headers: await authHeaders(true),
+        body: JSON.stringify({ messageId, rating: next }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.ok) {
+        throw new Error(payload?.error || "Retour non enregistré.");
+      }
+      showFlash("Merci pour votre retour");
+    } catch (err) {
+      setFeedback((current) => ({ ...current, [messageId]: previous }));
+      showFlash(err instanceof Error ? err.message : "Retour non enregistré.");
+    }
+  }
+
+  /**
+   * Relance la dernière demande.
+   * Aucune action métier n'est rejouée : les opérations passent par une
+   * confirmation explicite, une simple relance ne peut donc rien exécuter.
+   */
+  function retryLast() {
+    if (sending) return;
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const item = messages[index];
+      if (item.role === "user" && String(item.content ?? "").trim().length > 0) {
+        void send(item.content);
+        return;
+      }
+    }
+  }
+
+  /** Démarre / arrête la dictée vocale et insère le texte dans le champ. */
+  function toggleVoice() {
+    if (voice.listening) {
+      voice.stop();
+      return;
+    }
+    voiceSessionRef.current = { base: draft, final: "", interim: "" };
+    voice.start((text, isFinal) => {
+      const session = voiceSessionRef.current;
+      if (isFinal) {
+        session.final = `${session.final}${session.final ? " " : ""}${text}`.trim();
+        session.interim = "";
+      } else {
+        session.interim = text;
+      }
+      const spoken = `${session.final}${session.interim ? ` ${session.interim}` : ""}`.trim();
+      const separator = session.base.length > 0 && spoken.length > 0 ? " " : "";
+      setDraft(`${session.base}${separator}${spoken}`);
+    });
+  }
 
   /** Envoi d'un message : lecture du flux NDJSON renvoyé par le serveur. */
   async function send(text) {
@@ -499,6 +616,15 @@ export default function IbxAiWorkspace() {
       });
     }
 
+    /*
+     * IMAGES À ANALYSER : les 2 premières photos sont transmises en contenu réel
+     * pour que le modèle VOIE l'image (transfert temporaire, aucun stockage R2).
+     */
+    const imagePayload = [];
+    for (const photo of photos.slice(0, 2)) {
+      imagePayload.push({ mimeType: photo.mimeType, dataBase64: await fileToBase64(photo.file) });
+    }
+
     const controller = new AbortController();
     abortRef.current = controller;
 
@@ -510,6 +636,7 @@ export default function IbxAiWorkspace() {
           conversationId: activeId ?? undefined,
           message,
           localImages: photoCount > 0 ? photoCount : undefined,
+          images: imagePayload.length > 0 ? imagePayload : undefined,
           files: uploadedFiles.length > 0 ? uploadedFiles : undefined,
         }),
         signal: controller.signal,
@@ -587,6 +714,10 @@ export default function IbxAiWorkspace() {
             {
               /* Patch SANS écraser le texte déjà diffusé par `undefined`. */
               const patch = { credits: Number(event.credits ?? 0) };
+              /* Identifiant serveur : rend « aimer / ne pas aimer » disponible. */
+              if (typeof event.messageId === "string" && event.messageId.length > 0) {
+                patch.id = event.messageId;
+              }
               if (typeof event.reply === "string" && event.reply.length > 0) {
                 patch.content = event.reply;
               }
@@ -1246,7 +1377,7 @@ export default function IbxAiWorkspace() {
                         : "border border-gray-100 bg-gray-50 text-gray-800"
                     }`}
                   >
-                    <p className="whitespace-pre-line text-[11.5px] leading-5">{message.content}</p>
+                    <p className="select-text whitespace-pre-line text-[11.5px] leading-5">{message.content}</p>
 
                     {/* PIÈCES JOINTES DU MESSAGE : les photos envoyées restent visibles dans le fil. */}
                     {message.role === "user" &&
@@ -1277,7 +1408,11 @@ export default function IbxAiWorkspace() {
                     ) : null}
 
                     {message.role === "assistant" ? (
-                  <DataCard payload={message.payload} onSend={(text) => void send(text)} />
+                  <DataCard
+                    payload={message.payload}
+                    onSend={(text) => void send(text)}
+                    onEditProduct={user ? (id) => setSheetProductId(id) : undefined}
+                  />
                 ) : null}
 
                     {message.role === "assistant" && Number(message.credits) > 0 ? (
@@ -1285,6 +1420,76 @@ export default function IbxAiWorkspace() {
                         {message.credits} crédit{message.credits > 1 ? "s" : ""} consommé
                         {message.credits > 1 ? "s" : ""}
                       </p>
+                    ) : null}
+
+                    {/* Actions du message : copier, aimer, ne pas aimer, partager, relancer. */}
+                    {message.role === "assistant" ? (
+                      <div className="mt-1.5 flex items-center gap-0.5 border-t border-gray-200/70 pt-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void copyMessage(message.content)}
+                          title="Copier la réponse"
+                          aria-label="Copier la réponse"
+                          className="flex h-6 w-6 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-white hover:text-orange-600"
+                        >
+                          <span className="material-icons text-[14px]" aria-hidden="true">
+                            content_copy
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void rateMessage(message.id, "up")}
+                          title="Réponse utile"
+                          aria-label="Réponse utile"
+                          className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-white ${
+                            feedback[message.id] === "up"
+                              ? "text-emerald-600"
+                              : "text-gray-400 hover:text-emerald-600"
+                          }`}
+                        >
+                          <span className="material-icons text-[14px]" aria-hidden="true">
+                            thumb_up
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void rateMessage(message.id, "down")}
+                          title="Réponse inutile"
+                          aria-label="Réponse inutile"
+                          className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-white ${
+                            feedback[message.id] === "down"
+                              ? "text-red-500"
+                              : "text-gray-400 hover:text-red-500"
+                          }`}
+                        >
+                          <span className="material-icons text-[14px]" aria-hidden="true">
+                            thumb_down
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void shareMessage(message.content)}
+                          title="Partager la réponse"
+                          aria-label="Partager la réponse"
+                          className="flex h-6 w-6 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-white hover:text-orange-600"
+                        >
+                          <span className="material-icons text-[14px]" aria-hidden="true">
+                            share
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={retryLast}
+                          disabled={sending}
+                          title="Relancer la dernière demande"
+                          aria-label="Relancer la dernière demande"
+                          className="flex h-6 w-6 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-white hover:text-orange-600 disabled:opacity-40"
+                        >
+                          <span className="material-icons text-[14px]" aria-hidden="true">
+                            refresh
+                          </span>
+                        </button>
+                      </div>
                     ) : null}
                   </div>
                 </li>
@@ -1624,6 +1829,25 @@ export default function IbxAiWorkspace() {
               className="max-h-28 min-h-[40px] flex-1 resize-y rounded-2xl border border-gray-200 px-3 py-2 text-[12px] text-gray-800 outline-none focus:border-orange-300 disabled:bg-gray-50"
             />
 
+            {voice.supported ? (
+              <button
+                type="button"
+                onClick={toggleVoice}
+                disabled={!user || !hasAccess || sending}
+                title={voice.listening ? "Arrêter la dictée" : "Dicter ma demande (reconnaissance du navigateur)"}
+                aria-label={voice.listening ? "Arrêter la dictée" : "Dicter ma demande"}
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border transition-colors disabled:opacity-40 ${
+                  voice.listening
+                    ? "border-orange-500 bg-orange-500 text-white"
+                    : "border-gray-200 text-gray-500 hover:border-orange-300 hover:text-orange-600"
+                }`}
+              >
+                <span className="material-icons text-[17px]" aria-hidden="true">
+                  {voice.listening ? "mic" : "mic_none"}
+                </span>
+              </button>
+            ) : null}
+
             {sending ? (
               <button
                 type="button"
@@ -1654,12 +1878,40 @@ export default function IbxAiWorkspace() {
             )}
           </div>
 
+          {voice.listening ? (
+            <p className="mt-1.5 flex items-center gap-1.5 text-[10.5px] font-semibold text-orange-600">
+              <span className="material-icons animate-pulse text-[13px]" aria-hidden="true">
+                graphic_eq
+              </span>
+              Dictée en cours — parlez, puis relisez le texte avant d&apos;envoyer.
+            </p>
+          ) : null}
+
+          {voice.error ? (
+            <p className="mt-1.5 text-[10.5px] font-semibold text-amber-700">{voice.error}</p>
+          ) : null}
+
+          {flash ? (
+            <p className="mt-1.5 text-[10.5px] font-semibold text-emerald-600">{flash}</p>
+          ) : null}
+
           <p className="mt-1.5 text-[10px] text-gray-400">
             Une question simple coûte 1 crédit ; le coût des autres opérations est affiché sur la
             carte d&apos;action. Aucun crédit n&apos;est débité sans résultat.
           </p>
         </div>
       </div>
+
+      {/* Fiche produit interactive : lecture réelle + modification PRÉPARÉE. */}
+      <IbxAiProductSheet
+        productId={sheetProductId}
+        onClose={() => setSheetProductId(null)}
+        onPrepared={(action) => {
+          if (action?.id) setActions((current) => [action, ...current]);
+          setSheetProductId(null);
+          setNotice("Action préparée : confirmez-la ci-dessous.");
+        }}
+      />
 
       {/* Forfaits IBX AI : achat payé par le Wallet IBX (serveur = source de vérité). */}
       <IbxAiPlansPanel

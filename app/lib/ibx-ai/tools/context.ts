@@ -236,6 +236,60 @@ const chatContext: IbxTool = {
   },
 };
 
+/**
+ * Comparaison TOLÉRANTE (accents, majuscules, pluriels simples, mot partiel).
+ * Permet de retrouver « iphone » → « iPhone 13 », « meuble » → « Meuble Salon »,
+ * « informatique » → catégorie correspondante, sans exiger le nom exact.
+ */
+function normalizeText(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function queryTokens(query: string): string[] {
+  return normalizeText(query)
+    .split(" ")
+    .map((word) => (word.length > 4 && word.endsWith("s") ? word.slice(0, -1) : word))
+    .filter((word) => word.length >= 2);
+}
+
+/** Score 0 = aucun rapport. Plus haut = plus pertinent. */
+function productScore(row: Record<string, unknown>, tokens: readonly string[]): number {
+  const name = normalizeText(String(row.name ?? ""));
+  const category = normalizeText(String(row.category ?? ""));
+  const description = normalizeText(String(row.description ?? ""));
+  const id = String(row.id ?? "");
+
+  let score = 0;
+  for (const token of tokens) {
+    if (name === token) score += 100;
+    else if (name.startsWith(token)) score += 70;
+    else if (name.includes(token)) score += 60;
+    else if (category.includes(token)) score += 35;
+    else if (description.includes(token)) score += 20;
+  }
+  if (tokens.length > 0 && tokens.every((token) => name.includes(token))) score += 25;
+  if (id && normalizeText(id).includes(normalizeText(tokens.join(" ")))) score += 90;
+  return score;
+}
+
+/** Date courte lisible (jj/mm hh:mm), jamais de fuseau technique affiché. */
+function shortDate(value: string | null): string {
+  if (!value) return "date inconnue";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "date inconnue";
+  return date.toLocaleString("fr-FR", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 const myProducts: IbxTool = {
   name: "products.mine",
   label: "Mes produits",
@@ -251,31 +305,33 @@ const myProducts: IbxTool = {
     const query = boundedText(input.query, 60);
     const limit = boundedInt(input.limit, 10, 1, 30);
 
-    const columns = "id, name, description, price, old_price, stock, category, is_active, image_url, images";
+    const columns =
+      "id, name, description, price, old_price, stock, category, is_active, image_url, images, created_at";
     const safe = query.replace(/[%,()]/g, " ").trim();
+    const tokens = queryTokens(safe);
 
-    let request = ctx.supabase
+    /*
+     * RECHERCHE TOLÉRANTE : on récupère les produits du vendeur (borné) puis on
+     * CLASSE localement — accents, majuscules, pluriels et mots partiels sont
+     * donc acceptés, sans exiger le nom exact ni l'identifiant.
+     */
+    const { data } = await ctx.supabase
       .from("products")
       .select(columns)
       .eq("seller_id", sellerId)
       .order("created_at", { ascending: false })
-      .limit(limit);
+      .limit(tokens.length > 0 ? 60 : limit);
 
-    if (safe) {
-      /* Nom, description OU identifiant : le vendeur doit toujours retrouver le bon produit. */
-      const filters = [
-        `name.ilike.%${safe}%`,
-        `description.ilike.%${safe}%`,
-        `category.ilike.%${safe}%`,
-      ];
-      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(query)) {
-        filters.push(`id.eq.${query}`);
-      }
-      request = request.or(filters.join(","));
-    }
-
-    const { data } = await request;
-    const rows = (data ?? []) as Array<Record<string, unknown>>;
+    const allRows = (data ?? []) as Array<Record<string, unknown>>;
+    const rows =
+      tokens.length > 0
+        ? allRows
+            .map((row) => ({ row, score: productScore(row, tokens) }))
+            .filter((entry) => entry.score > 0)
+            .sort((a, b) => b.score - a.score)
+            .slice(0, limit)
+            .map((entry) => entry.row)
+        : allRows;
 
     if (rows.length === 0) {
       return {
@@ -327,5 +383,108 @@ const myProducts: IbxTool = {
   },
 };
 
-export const CONTEXT_TOOLS: readonly IbxTool[] = [accountMe, chatContext, myProducts];
+/**
+ * HISTORIQUE DES ACTIONS IBX AI — ce que l'assistant a RÉELLEMENT préparé,
+ * exécuté ou refusé. Permet de répondre à « qu'est-ce que tu viens de
+ * modifier ? » à partir de la base, jamais d'une supposition.
+ */
+const recentActions: IbxTool = {
+  name: "actions.recent",
+  label: "Historique de mes actions IBX AI",
+  kind: "read",
+  description:
+    "Liste les dernières actions d'IBX AI sur ce compte (préparées, exécutées, refusées, " +
+    "échouées) avec leur contenu. À utiliser pour « qu'est-ce que tu viens de modifier ? », " +
+    "« la dernière action », « l'historique de mes modifications ».",
+  fields: { limit: "number", status: "string" },
+  async run(ctx, input): Promise<ToolResult> {
+    const limit = boundedInt(input.limit, 8, 1, 20);
+    const status = boundedText(input.status, 20);
+
+    let request = ctx.supabase
+      .from("ibx_ai_actions")
+      .select("id, tool, status, payload, result, created_at, executed_at")
+      .eq("user_id", ctx.userId)
+      .order("created_at", { ascending: false })
+      .limit(limit);
+
+    if (status) request = request.eq("status", status);
+
+    const { data } = await request;
+    const rows = (data ?? []) as Array<Record<string, unknown>>;
+
+    if (rows.length === 0) {
+      return {
+        text: "Aucune action IBX AI enregistrée sur ce compte pour le moment.",
+        payload: { kind: "actions", items: [] },
+      };
+    }
+
+    const label: Record<string, string> = {
+      prepared: "préparée (en attente de confirmation)",
+      approved: "approuvée",
+      executed: "exécutée",
+      rejected: "refusée",
+      expired: "expirée",
+      failed: "échouée",
+    };
+
+    const items = rows.map((row) => {
+      const payload = (row.payload ?? {}) as Record<string, unknown>;
+      const result = (row.result ?? {}) as Record<string, unknown>;
+      const name =
+        typeof payload.name === "string"
+          ? payload.name
+          : typeof result.productName === "string"
+            ? result.productName
+            : null;
+      const price = payload.price ?? result.price ?? null;
+      const stock = payload.stock ?? payload.stock_add ?? result.stock ?? null;
+      const tool = String(row.tool ?? "");
+
+      const summary =
+        tool === "products.publish"
+          ? `Produit ${payload.productId ? "modifié" : "publié"}${name ? ` : « ${name} »` : ""}` +
+            `${price !== null ? ` · ${Math.round(Number(price))} FCFA` : ""}` +
+            `${payload.stock_add !== undefined ? ` · stock +${payload.stock_add}` : ""}` +
+            `${payload.stock !== undefined && payload.stock_add === undefined ? ` · stock ${stock}` : ""}`
+          : tool === "chat.send"
+            ? "Message envoyé à un client"
+            : tool === "invoices.create"
+              ? "Facture créée"
+              : tool;
+
+      return {
+        id: String(row.id),
+        tool,
+        status: String(row.status ?? ""),
+        statusLabel: label[String(row.status ?? "")] ?? String(row.status ?? ""),
+        summary,
+        productName: name,
+        createdAt: (row.created_at as string | null) ?? null,
+        executedAt: (row.executed_at as string | null) ?? null,
+      };
+    });
+
+    return {
+      text:
+        `${items.length} action(s) IBX AI (de la plus récente à la plus ancienne) :\n` +
+        items
+          .map(
+            (item) =>
+              `- ${item.summary} — ${item.statusLabel}` +
+              ` — ${shortDate(item.executedAt ?? item.createdAt)}`,
+          )
+          .join("\n"),
+      payload: { kind: "actions", items },
+    };
+  },
+};
+
+export const CONTEXT_TOOLS: readonly IbxTool[] = [
+  accountMe,
+  chatContext,
+  myProducts,
+  recentActions,
+];
 

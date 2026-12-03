@@ -13,6 +13,7 @@
 import { createInvoice } from "../../chat/invoiceService";
 import { HttpError } from "../../http";
 import { validateProductInput } from "../../products/productValidation";
+import { applyVariantPlan, sanitizeAttributes } from "../variants";
 import { requireSellerContext } from "./guards";
 import { canAccessOrder } from "./marketplace";
 import type { SessionContext } from "./types";
@@ -305,6 +306,62 @@ async function createInvoiceAction(
   };
 }
 
+/**
+ * VARIANTES : ajoute / met à jour les combinaisons d'un produit du vendeur.
+ * Un ajout ne supprime jamais les variantes existantes (mode "merge").
+ */
+async function applyVariantsAction(
+  ctx: SessionContext,
+  payload: Record<string, unknown>,
+): Promise<ExecutionResult> {
+  const sellerId = requireSellerContext(ctx);
+  const productId = String(payload.productId ?? "").trim();
+  if (!productId) throw new HttpError(400, "Produit manquant pour les variantes.");
+
+  /* Propriété vérifiée AVANT toute écriture. */
+  const { data: existing } = await ctx.supabase
+    .from("products")
+    .select("id, seller_id, name")
+    .eq("id", productId)
+    .maybeSingle();
+
+  if (!existing || String((existing as { seller_id: string }).seller_id) !== sellerId) {
+    throw new HttpError(404, "Produit introuvable sur votre boutique.");
+  }
+
+  const attributes = sanitizeAttributes(payload.attributes);
+  const result = await applyVariantPlan(ctx.supabase, productId, attributes, {
+    mode: payload.mode === "replace" ? "replace" : "merge",
+    stockBySignature:
+      payload.stockBySignature && typeof payload.stockBySignature === "object"
+        ? (payload.stockBySignature as Record<string, number>)
+        : undefined,
+    priceBySignature:
+      payload.priceBySignature && typeof payload.priceBySignature === "object"
+        ? (payload.priceBySignature as Record<string, number>)
+        : undefined,
+    disableSignatures: Array.isArray(payload.disableSignatures)
+      ? (payload.disableSignatures as string[])
+      : undefined,
+  });
+
+  const name = String((existing as { name: string }).name);
+  return {
+    message:
+      `Variantes enregistrées pour « ${name} » : ${result.created} créée(s), ` +
+      `${result.updated} mise(s) à jour` +
+      (result.disabled > 0 ? `, ${result.disabled} désactivée(s)` : "") +
+      (result.totalStock !== null ? ` — stock total ${result.totalStock}.` : "."),
+    payload: {
+      productId,
+      productName: name,
+      variants: result.variants,
+      totalStock: result.totalStock,
+      updated: true,
+    },
+  };
+}
+
 /** Exécute une action approuvée. Le nom d'outil a déjà été validé par le service. */
 export async function executeApprovedAction(
   ctx: SessionContext,
@@ -312,6 +369,7 @@ export async function executeApprovedAction(
   payload: Record<string, unknown>,
 ): Promise<ExecutionResult> {
   if (tool === "products.publish") return publishProduct(ctx, payload);
+  if (tool === "products.variants") return applyVariantsAction(ctx, payload);
   if (tool === "chat.send") return sendChatMessage(ctx, payload);
   if (tool === "invoices.create") return createInvoiceAction(ctx, payload);
 
@@ -323,5 +381,10 @@ export async function executeApprovedAction(
 }
 
 /** Outils d'écriture autorisés (liste blanche explicite). */
-export const WRITE_TOOLS: readonly string[] = ["products.publish", "chat.send", "invoices.create"];
+export const WRITE_TOOLS: readonly string[] = [
+  "products.publish",
+  "products.variants",
+  "chat.send",
+  "invoices.create",
+];
 

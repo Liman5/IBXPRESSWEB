@@ -25,6 +25,11 @@ export const TOOL_CAPABILITY: Record<string, IbxAiCapability> = {
   "sales.stats": "read_stats",
   /* Messagerie (lecture) */
   "chat.context": "read_conversations",
+  /* Variantes : préparation puis écriture soumise à confirmation. */
+  "products.variantsDraft": "update_product",
+  "products.variants": "update_product",
+  /* Historique des actions de l'assistant */
+  "actions.recent": "read_seller_data",
   /* Préparation */
   "products.draft": "draft_product",
   "chat.draftReply": "draft_message",

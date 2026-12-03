@@ -24,6 +24,12 @@ import { assertIbxAiEnabled } from "../../../lib/ibx-ai/flags";
 import { notifyIbxAi } from "../../../lib/ibx-ai/notify";
 import { runTurn } from "../../../lib/ibx-ai/orchestrator";
 import { assertIbxAiOperational } from "../../../lib/ibx-ai/settings";
+import {
+  VISION_MAX_BASE64,
+  VISION_MIN_BASE64,
+  isRealImageOfMime,
+  isVisionMime,
+} from "../../../lib/ibx-ai/vision";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -65,7 +71,38 @@ export async function POST(request: Request): Promise<Response> {
     );
 
     /*
-     * FICHIERS JOINT (import de produits) : le contenu reste LUI AUSSI local
+     * IMAGES À ANALYSER (vision RÉELLE).
+     *
+     * Le vendeur a joint des photos : leur CONTENU est transmis au modèle
+     * multimodal pour être réellement analysé. Aucun stockage permanent n'est
+     * créé ici (pas de R2) : le transfert est temporaire, l'upload définitif
+     * reste réservé à la confirmation d'une fiche.
+     */
+    const rawImages = Array.isArray(body.images) ? body.images.slice(0, 2) : [];
+    const images: { mimeType: string; dataBase64: string }[] = [];
+
+    for (const entry of rawImages) {
+      const image = (entry ?? {}) as { mimeType?: unknown; dataBase64?: unknown };
+      const mimeType = image.mimeType;
+      const dataBase64 = typeof image.dataBase64 === "string" ? image.dataBase64 : "";
+
+      if (!isVisionMime(mimeType) || dataBase64.length < VISION_MIN_BASE64) continue;
+      if (dataBase64.length > VISION_MAX_BASE64) {
+        throw new HttpError(413, "Image trop lourde (4 Mo maximum par image).", {
+          code: "image_too_large",
+        });
+      }
+      /* Le type annoncé doit correspondre au CONTENU réel du fichier. */
+      if (!isRealImageOfMime(dataBase64, mimeType)) {
+        throw new HttpError(400, "Le fichier joint n'est pas une image valide.", {
+          code: "invalid_image",
+        });
+      }
+      images.push({ mimeType, dataBase64 });
+    }
+
+    /*
+     * FICHIERS JOINT (import de produits) : le contenu reste lui aussi local
      * jusqu'à l'envoi — il n'est jamais stocké. Seul le TEXTE extractible est lu
      * (CSV, TXT, JSON, MD), borné et transmis au moteur pour analyse.
      * Un PDF binaire n'est pas déchiffré ici : on le dit franchement.
@@ -149,6 +186,7 @@ export async function POST(request: Request): Promise<Response> {
               summary: (conversation.summary as string | null) ?? null,
               message,
               localImages,
+              images: images.length > 0 ? images : undefined,
               documentText: documentText || undefined,
               documentName: documentName || undefined,
               documentNote: documentNote || undefined,
@@ -163,10 +201,31 @@ export async function POST(request: Request): Promise<Response> {
             },
           );
 
+          /*
+           * Identifiant du message assistant qui vient d'être enregistré :
+           * il permet « aimer / ne pas aimer » sur la bulle en cours, sans
+           * attendre le rechargement de la conversation.
+           */
+          let assistantMessageId: string | null = null;
+          try {
+            const { data: lastMessage } = await session.supabase
+              .from("ibx_ai_messages")
+              .select("id")
+              .eq("conversation_id", conversationId)
+              .eq("role", "assistant")
+              .order("created_at", { ascending: false })
+              .limit(1)
+              .maybeSingle();
+            assistantMessageId = (lastMessage as { id?: string } | null)?.id ?? null;
+          } catch {
+            /* Sans identifiant, l'interface masque simplement les votes. */
+          }
+
           controller.enqueue(
             ndjson({
               type: "done",
               conversationId,
+              messageId: assistantMessageId ?? undefined,
               reply: result.reply,
               payload: result.payload,
               tool: result.tool,

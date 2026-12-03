@@ -45,9 +45,11 @@ type DbRow = Record<string, unknown>;
 
 export interface CheckoutInput {
   userId: string;
-  items: { productId: string; quantity: number }[];
+  items: { productId: string; quantity: number; variantId?: string }[];
   addressId: string;
   selections: DeliverySelection[];
+  /** Clé d'idempotence de l'opération d'achat (récupération après interruption). */
+  idempotencyKey?: string;
   paymentMethod: OrderPaymentMethod | null;
   note: string | null;
   promoCode: string | null;
@@ -212,17 +214,38 @@ export async function createCheckout(
   }
 
   // 4. Groupe de paiement (créé avant les commandes pour pouvoir les rattacher).
-  const { data: groupRow, error: groupError } = await supabase
-    .from("checkout_groups")
-    .insert({
-      buyer_id: input.userId,
-      currency: input.currency ?? "XOF",
-      status: "open",
-      payment_method: input.paymentMethod,
-      total_amount: 0,
-    })
-    .select("*")
-    .maybeSingle();
+  /*
+   * La clé d'idempotence est écrite DANS l'insertion : il n'existe plus
+   * d'intervalle où le groupe existerait sans clé (récupération fiable même si
+   * le serveur s'arrête juste après). Si la migration 131 n'est pas encore
+   * appliquée, on retombe sur une insertion sans clé (checkout fonctionnel,
+   * récupération indisponible) — jamais d'échec silencieux du paiement.
+   */
+  const groupInsert: Record<string, unknown> = {
+    buyer_id: input.userId,
+    currency: input.currency ?? "XOF",
+    status: "open",
+    payment_method: input.paymentMethod,
+    total_amount: 0,
+  };
+  if (input.idempotencyKey) groupInsert.idempotency_key = input.idempotencyKey;
+
+  let groupRow: DbRow | null = null;
+  let groupError: { message?: string } | null = null;
+
+  {
+    const first = await supabase.from("checkout_groups").insert(groupInsert).select("*").maybeSingle();
+    groupRow = (first.data as DbRow | null) ?? null;
+    groupError = first.error ?? null;
+  }
+
+  if (groupError && input.idempotencyKey && /idempotency_key/i.test(groupError.message ?? "")) {
+    /* Migration 131 absente : insertion de repli SANS la clé. */
+    delete groupInsert.idempotency_key;
+    const retry = await supabase.from("checkout_groups").insert(groupInsert).select("*").maybeSingle();
+    groupRow = (retry.data as DbRow | null) ?? null;
+    groupError = retry.error ?? null;
+  }
 
   if (groupError) {
     if (tableMissing(groupError.message ?? "")) {
@@ -243,6 +266,9 @@ export async function createCheckout(
   let deliveryQuotePending = false;
 
   for (const [sellerId, items] of itemsBySeller) {
+    /* VARIANTES : validées AVANT la création (appartenance, activité, stock). */
+    const { resolveVariantLines } = await import("./variantCart");
+    const variantLines = await resolveVariantLines(supabase, items);
     const value: OrderCreateValue = {
       items,
       addressId: input.addressId,
@@ -254,6 +280,16 @@ export async function createCheckout(
     };
 
     const order = await createOrder(supabase, { userId: input.userId, value });
+
+    /*
+     * VARIANTES : la ligne de commande conserve la combinaison exacte et le
+     * stock de la variante est décrémenté de façon atomique (jamais négatif).
+     */
+    if (variantLines.length > 0) {
+      const { applyVariantLines } = await import("./variantCart");
+      await applyVariantLines(supabase, order.id, variantLines, items);
+    }
+
 
     const amountBySeller: Record<string, number> = {};
     for (const item of order.items) {

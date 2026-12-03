@@ -32,6 +32,9 @@ function mapItemRow(row: DbRow): ShippableOrderItem {
     productName: asString(row.product_name),
     quantity: Number(row.quantity ?? 0),
     unitPrice: asNumber(row.unit_price) ?? 0,
+    /* Variante achetée (instantané figé dans order_items). */
+    variantLabel: asString(row.variant_label),
+    variantSku: asString(row.variant_sku),
   };
 }
 
@@ -47,7 +50,7 @@ export async function listSellerShippableOrders(
   // 1. Les lignes de commande de CE vendeur (source de l'autorisation).
   const itemsRes = await supabase
     .from("order_items")
-    .select("order_id, product_id, product_name, quantity, unit_price")
+    .select("order_id, product_id, product_name, quantity, unit_price, variant_label, variant_sku")
     .eq("seller_id", sellerId)
     .limit(500);
   assertDbOk(itemsRes.error, "order_items");
@@ -59,6 +62,39 @@ export async function listSellerShippableOrders(
     const list = itemsByOrder.get(orderId) ?? [];
     list.push(mapItemRow(row));
     itemsByOrder.set(orderId, list);
+  }
+
+  /*
+   * IMAGES des articles : UNE seule requête pour tous les produits (aucun N+1),
+   * aucune image n'est téléchargée ni réuploadée : on réutilise l'URL R2 déjà
+   * enregistrée. Ancienne commande sans image → null (repli côté interface).
+   */
+  const productIds = [
+    ...new Set(
+      [...itemsByOrder.values()].flat().map((item) => item.productId).filter(Boolean),
+    ),
+  ] as string[];
+
+  if (productIds.length > 0) {
+    const { data: productRows } = await supabase
+      .from("products")
+      .select("id, image_url, images")
+      .in("id", productIds);
+
+    const imageByProduct = new Map<string, string | null>();
+    for (const productRow of (productRows ?? []) as Array<Record<string, unknown>>) {
+      const gallery = Array.isArray(productRow.images) ? (productRow.images as string[]) : [];
+      imageByProduct.set(
+        String(productRow.id),
+        (productRow.image_url as string | null) ?? gallery[0] ?? null,
+      );
+    }
+
+    for (const list of itemsByOrder.values()) {
+      for (const item of list) {
+        item.imageUrl = imageByProduct.get(item.productId) ?? null;
+      }
+    }
   }
 
   const orderIds = [...itemsByOrder.keys()];

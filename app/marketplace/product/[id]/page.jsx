@@ -162,15 +162,54 @@ export default function ProductDetailPage() {
     }
   }, [product]);
 
+  /** Libellé lisible d'une variante du catalogue (slotName/slotValue). */
+  const variantLabelOf = (variant) => {
+    if (!variant) return null;
+    const parts = [];
+    for (let slot = 1; slot <= 3; slot += 1) {
+      const name = variant[`option${slot}Name`];
+      const value = variant[`option${slot}Value`];
+      if (name && value) parts.push(`${name} ${value}`);
+    }
+    return parts.length > 0 ? parts.join(" · ") : null;
+  };
+
   const addToCart = () => {
     if (!product) return;
+
+    /* Produit AVEC variantes : combinaison obligatoire, active et en stock. */
+    if (product.variants?.length > 0) {
+      if (!selectedVariant?.id) {
+        setCartMsg("Choisissez la taille, la couleur ou l'option souhaitée.");
+        setTimeout(() => setCartMsg(null), 2500);
+        return;
+      }
+      if (Number(selectedVariant.stock ?? 0) <= 0) {
+        setCartMsg("Cette combinaison est en rupture de stock.");
+        setTimeout(() => setCartMsg(null), 2500);
+        return;
+      }
+    }
+
     try {
       const cart = JSON.parse(localStorage.getItem("ibx_cart") || "[]");
-      const idx = cart.findIndex((i) => i.id === product.id);
+      /* Deux variantes du même produit = DEUX lignes distinctes. */
+      const lineId = selectedVariant?.id ? `${product.id}::${selectedVariant.id}` : product.id;
+      const idx = cart.findIndex((i) => (i.lineId ?? i.id) === lineId);
+
       if (idx >= 0) {
         cart[idx].qty = (cart[idx].qty || 1) + qty;
       } else {
-        cart.push({ ...product, qty });
+        cart.push({
+          ...product,
+          lineId,
+          qty,
+          /* Prix réel de la combinaison (le serveur revalidera au checkout). */
+          price: selectedVariant?.price ?? product.price,
+          variantId: selectedVariant?.id ?? null,
+          variantLabel: variantLabelOf(selectedVariant),
+          variantSku: selectedVariant?.sku ?? null,
+        });
       }
       localStorage.setItem("ibx_cart", JSON.stringify(cart));
       window.dispatchEvent(new Event("cart-updated"));

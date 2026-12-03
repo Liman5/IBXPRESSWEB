@@ -387,6 +387,11 @@ export type DeliveryStatusValue = DeliveryStatus;
 
 /** Ligne d'une commande, telle qu'affichée au vendeur qui prépare le colis. */
 export interface ShippableOrderItem {
+  /** Variante achetée (instantané figé) : « Taille M · Noir ». */
+  variantLabel?: string | null;
+  variantSku?: string | null;
+  /** Image R2 déjà enregistrée (null si le produit n'en a plus). */
+  imageUrl?: string | null;
   productId: string;
   productName: string;
   quantity: number;

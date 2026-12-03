@@ -19,6 +19,10 @@ export interface OrderItemView {
   currency: string;
   /** Photo du produit commandé (bucket public R2), si elle existe encore. */
   imageUrl: string | null;
+  /** Variante achetée (instantané) : « Taille M · Noir ». */
+  variantLabel?: string | null;
+  /** Référence vendeur de la variante au moment de l'achat. */
+  variantSku?: string | null;
 }
 
 export interface OrderView {
@@ -107,6 +111,12 @@ export function mapOrderItemRow(row: Row, imageUrl: string | null = null): Order
     currency: String(row.currency ?? "XOF"),
     /** Photo du produit commandé : le client web et le mobile l'affichent. */
     imageUrl,
+    /*
+     * VARIANTE : instantané figé au moment de l'achat (`order_items`).
+     * Reste lisible même si le vendeur modifie ou désactive la variante ensuite.
+     */
+    variantLabel: asText(row.variant_label),
+    variantSku: asText(row.variant_sku),
   };
 }
 
