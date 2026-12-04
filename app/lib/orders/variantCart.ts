@@ -10,11 +10,18 @@
  *   2. création de la commande par le service existant (inchangé) ;
  *   3. `applyVariantLines` : écriture des colonnes de variante + décrément
  *      atomique du stock de la variante (`ibx_take_variant_stock`).
+ *
+ * STOCK : la disponibilité d'une variante suit la MÊME règle que la fiche
+ * produit (`lib/products/stock.js`) — le vendeur peut suivre son stock au niveau
+ * du produit (variantes à 0) ou par variante. Sans cela, un client qui choisissait
+ * « Noir » sur un produit à 30 unités était bloqué au paiement (« stock
+ * insuffisant ») alors que la fiche affichait le produit en stock.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { HttpError } from "../http";
+import { variantStockOf, variantsTrackStock } from "../products/stock";
 
 export interface CartLineInput {
   productId: string;
@@ -29,6 +36,12 @@ export interface ResolvedVariantLine {
   sku: string | null;
   /** Prix réel de la variante (base), jamais celui du client. */
   price: number;
+  /**
+   * Le vendeur suit-il le stock de cette variante ? Si non, la quantité est
+   * décomptée du stock PRODUIT (déjà fait par `create_order`) : il ne faut donc
+   * pas toucher au stock de la variante, qui resterait à 0.
+   */
+  trackStock: boolean;
 }
 
 /** Valide les variantes demandées et renvoie leurs données réelles. */
@@ -40,6 +53,7 @@ export async function resolveVariantLines(
   if (wanted.length === 0) return [];
 
   const variantIds = [...new Set(wanted.map((item) => String(item.variantId)))];
+  const productIds = [...new Set(wanted.map((item) => String(item.productId)))];
 
   const { data, error } = await supabase
     .from("product_variants")
@@ -51,6 +65,36 @@ export async function resolveVariantLines(
   if (error) {
     if (error.code === "42P01") return [];
     throw new HttpError(500, "Vérification des variantes impossible.");
+  }
+
+  /*
+   * Stock du PRODUIT et des AUTRES variantes : nécessaires pour appliquer la
+   * règle unique (le vendeur suit-il son stock par variante ?). Lecture
+   * tolérante : une table absente ne doit pas bloquer le paiement.
+   */
+  const [productsRes, siblingsRes] = await Promise.all([
+    supabase.from("products").select("id, stock").in("id", productIds),
+    supabase
+      .from("product_variants")
+      .select("id, product_id, stock, is_active")
+      .in("product_id", productIds),
+  ]);
+
+  const stockByProduct = new Map<string, number>();
+  for (const product of (productsRes.data ?? []) as Array<Record<string, unknown>>) {
+    stockByProduct.set(String(product.id), Number(product.stock ?? 0));
+  }
+
+  const siblingsByProduct = new Map<string, Array<{ id: string; stock: number; isActive: boolean }>>();
+  for (const sibling of (siblingsRes.data ?? []) as Array<Record<string, unknown>>) {
+    const key = String(sibling.product_id);
+    const list = siblingsByProduct.get(key) ?? [];
+    list.push({
+      id: String(sibling.id),
+      stock: Number(sibling.stock ?? 0),
+      isActive: sibling.is_active !== false,
+    });
+    siblingsByProduct.set(key, list);
   }
 
   const rows = new Map(
@@ -69,7 +113,20 @@ export async function resolveVariantLines(
     if (row.is_active === false) {
       throw new HttpError(400, "Une variante choisie n'est plus disponible.");
     }
-    if (Number(row.stock ?? 0) < item.quantity) {
+
+    const siblings = siblingsByProduct.get(item.productId) ?? [];
+    const productStock = stockByProduct.get(item.productId) ?? 0;
+    const trackStock = variantsTrackStock(siblings);
+
+    /* Disponibilité : stock de la variante si le vendeur le ventile, sinon
+       stock produit (même règle que la fiche produit web ET mobile). */
+    const available = variantStockOf(
+      { stock: Number(row.stock ?? 0), isActive: row.is_active !== false },
+      productStock,
+      siblings,
+    );
+
+    if (available < item.quantity) {
       throw new HttpError(400, "Stock insuffisant pour une variante choisie.");
     }
 
@@ -88,6 +145,7 @@ export async function resolveVariantLines(
         .join(" · "),
       sku: (row.sku as string | null) ?? null,
       price: row.price === null || row.price === undefined ? 0 : Number(row.price),
+      trackStock,
     });
   }
 
@@ -123,7 +181,13 @@ export async function applyVariantLines(
 
     if (error) throw new HttpError(500, "Enregistrement de la variante impossible.");
 
-    /* Décrément ATOMIQUE : refuse un stock insuffisant, jamais de négatif. */
+    /*
+     * Décrément ATOMIQUE du stock de la variante — UNIQUEMENT si le vendeur suit
+     * son stock par variante. Sinon, `create_order` a déjà décrémenté le stock
+     * PRODUIT et la variante (restée à 0) refuserait la commande à tort.
+     */
+    if (!line.trackStock) continue;
+
     const { error: stockError } = await supabase.rpc("ibx_take_variant_stock", {
       p_variant_id: line.variantId,
       p_quantity: quantity,
