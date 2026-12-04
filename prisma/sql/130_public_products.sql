@@ -4,13 +4,19 @@
 -- À EXÉCUTER MANUELLEMENT (Supabase > SQL editor). Aucune donnée n'est
 -- supprimée : cette migration ne crée qu'une VUE en lecture seule.
 --
+-- ⚠️ TYPES RÉELS (vérifiés dans 04_products.sql) :
+--   `products.images` est un TABLEAU Postgres (`TEXT[]`, défaut '{}'), PAS du
+--   jsonb. On utilise donc `p.images[1]` et `array_length(...)` / `unnest(...)`.
+--   (`jsonb_typeof`, `->>` sur ce tableau : erreur 42883.)
+--
 -- RÈGLE (identique à `app/lib/products/visibility.js` et au miroir mobile
 -- `src/features/catalog/visibility.ts`) :
 --   un produit est PUBLIC si
 --     1. `products.is_active = true` ;
 --     2. son vendeur est approuvé et non banni
 --        (`seller_profiles.application_status = 'approved'`, `is_banned = false`) ;
---     3. il a au moins une image (`image_url`, `images[]` ou `product_media`) ;
+--     3. il a au moins une image (`image_url` non vide, `images[]` non vide ou
+--        une ligne `product_media` de type image) ;
 --     4. son stock vendable est > 0 : somme des variantes actives quand le
 --        vendeur les ventile, sinon `products.stock`.
 --
@@ -20,6 +26,8 @@
 -- `products_public_read` empêcherait cette lecture et transformerait la fiche en
 -- « produit introuvable ». La vue sert donc aux LISTES publiques ; la table reste
 -- lisible pour la fiche.
+--
+-- Le script est IDEMPOTENT : il peut être relancé sans risque.
 -- =============================================================================
 
 BEGIN;
@@ -52,7 +60,11 @@ SELECT
   p.currency,
   p.sold,
   p.created_at,
-  COALESCE(p.image_url, (p.images ->> 0), NULL) AS image_url,
+  /* Première image d'affichage : colonne historique puis premier élément du tableau. */
+  COALESCE(
+    NULLIF(btrim(COALESCE(p.image_url, '')), ''),
+    NULLIF(btrim(COALESCE(p.images[1], '')), '')
+  ) AS image_url,
   p.images,
   p.free_shipping,
   p.shipping_cost,
@@ -70,8 +82,12 @@ WHERE p.is_active IS TRUE
   AND COALESCE(s.is_banned, FALSE) = FALSE
   AND (
     COALESCE(m.image_count, 0) > 0
-    OR (p.image_url IS NOT NULL AND btrim(p.image_url) <> '')
-    OR (jsonb_typeof(COALESCE(p.images, '[]'::jsonb)) = 'array' AND jsonb_array_length(COALESCE(p.images, '[]'::jsonb)) > 0)
+    OR NULLIF(btrim(COALESCE(p.image_url, '')), '') IS NOT NULL
+    OR EXISTS (
+      SELECT 1
+      FROM unnest(COALESCE(p.images, '{}'::TEXT[])) AS img
+      WHERE btrim(img) <> ''
+    )
   )
   AND (
     CASE
@@ -86,10 +102,28 @@ COMMENT ON VIEW public.public_products IS
 -- Lecture publique : la vue ne contient que des colonnes déjà publiques.
 GRANT SELECT ON public.public_products TO anon, authenticated;
 
+/*
+ * OPTIONNEL (PostgreSQL >= 15) : faire appliquer la RLS de l'APPELANT à la vue.
+ * Sans cette ligne, la vue s'exécute avec les droits de son propriétaire — sans
+ * conséquence ici puisqu'elle n'expose que des colonnes publiques et que
+ * `products`, `seller_profiles`, `product_media` et `product_variants` sont déjà
+ * en lecture publique. Décommentez si vous préférez que la RLS s'applique :
+ *   ALTER VIEW public.public_products SET (security_invoker = on);
+ */
+
 COMMIT;
 
--- Contrôle : liste des produits qui SORTENT de l'espace public.
---   SELECT p.name, p.stock, s.shop_name, s.application_status, s.is_banned
---     FROM public.products p
---     JOIN public.seller_profiles s ON s.id = p.seller_id
---    WHERE p.id NOT IN (SELECT id FROM public.public_products);
+-- ─── Contrôle immédiat (résultat affiché par l'éditeur SQL) ──────────────────
+SELECT
+  (SELECT count(*) FROM public.products WHERE is_active IS TRUE) AS produits_actifs,
+  (SELECT count(*) FROM public.public_products) AS produits_publics;
+
+-- ─── Liste des produits qui SORTENT de l'espace public ───────────────────────
+-- SELECT p.name, p.stock, s.shop_name, s.application_status, s.is_banned,
+--        COALESCE(array_length(p.images, 1), 0) AS images_tableau,
+--        NULLIF(btrim(COALESCE(p.image_url, '')), '') IS NOT NULL AS image_colonne
+--   FROM public.products p
+--   JOIN public.seller_profiles s ON s.id = p.seller_id
+--  WHERE p.is_active IS TRUE
+--    AND p.id NOT IN (SELECT id FROM public.public_products)
+--  ORDER BY p.created_at DESC;
