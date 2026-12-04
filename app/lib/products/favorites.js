@@ -12,6 +12,7 @@
 import { useEffect, useState } from "react";
 
 import { useMarketplaceCatalog } from "./useMarketplaceCatalog";
+import { fetchCatalogProductById } from "./marketplaceCatalog";
 
 const KEY = "ibx_favorites";
 const MAX = 24;
@@ -92,4 +93,103 @@ export function useFavoriteProducts(limit = 8) {
     .slice(0, limit);
 
   return { products, ids, loading: catalog.products.length === 0 && ids.length > 0 };
+}
+
+/**
+ * TOUS les favoris, y compris ceux qui ne sont plus publics.
+ *
+ * Le catalogue ne contient QUE les produits publics (image + vendeur approuvé +
+ * stock, voir `./visibility.js`). Un favori devenu rupture / sans image / d'une
+ * boutique suspendue est donc relu PAR SON IDENTIFIANT : il reste affiché avec un
+ * badge « Indisponible » au lieu de disparaître sans explication.
+ *
+ * Un produit réellement supprimé (ou retiré de la vente) donne `product: null` :
+ * la page affiche alors une carte « Produit retiré ».
+ */
+export function useAllFavoriteProducts() {
+  const catalog = useMarketplaceCatalog();
+  const [ids, setIds] = useState([]);
+  const [loaded, setLoaded] = useState({});
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    const sync = () => setIds(readFavoriteIds());
+    sync();
+    window.addEventListener(FAVORITES_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(FAVORITES_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+
+  const catalogIds = catalog.products.map((product) => String(product.id));
+  const missing = ids.filter((id) => !catalogIds.includes(id) && !(id in loaded));
+  const missingKey = missing.join("|");
+
+  useEffect(() => {
+    if (catalog.loading || missingKey.length === 0) return undefined;
+
+    let active = true;
+    setPending(true);
+
+    void Promise.all(
+      missingKey.split("|").map(async (id) => {
+        try {
+          const value = await fetchCatalogProductById(id);
+          return [
+            id,
+            value
+              ? { product: value.product, available: value.publiclyVisible, blockers: value.blockers }
+              : null,
+          ];
+        } catch {
+          return [id, null];
+        }
+      }),
+    )
+      .then((entries) => {
+        if (!active) return;
+        setLoaded((previous) => ({ ...previous, ...Object.fromEntries(entries) }));
+        setError(null);
+      })
+      .catch((loadError) => {
+        if (!active) return;
+        setError(
+          loadError instanceof Error ? loadError.message : "Favoris momentanément indisponibles.",
+        );
+      })
+      .finally(() => {
+        if (active) setPending(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [catalog.loading, missingKey]);
+
+  const items = ids
+    .map((id) => {
+      const product = catalog.products.find((entry) => String(entry.id) === id);
+      if (product) return { id, product, available: true, blockers: [] };
+
+      const entry = loaded[id];
+      if (entry === undefined) return null; // pas encore lu
+      if (entry === null) return { id, product: null, available: false, blockers: ["missing"] };
+      return {
+        id,
+        product: entry.product,
+        available: entry.available,
+        blockers: entry.blockers ?? [],
+      };
+    })
+    .filter(Boolean);
+
+  return {
+    items,
+    ids,
+    loading: (catalog.loading || pending) && items.length === 0,
+    error,
+  };
 }

@@ -16,6 +16,8 @@ import PaymentBadges from "../../../components/marketplace/PaymentBadges";
 import DynamicBadges from "../../../components/marketplace/DynamicBadges";
 import { useAuth } from "../../../lib/AuthContext";
 import { useMarketplaceCatalog } from "../../../lib/products/useMarketplaceCatalog";
+import { fetchCatalogProductById } from "../../../lib/products/marketplaceCatalog";
+import { blockerLabels } from "../../../lib/products/visibility";
 import { useMarketplaceBanners } from "../../../lib/products/useMarketplaceBanners";
 import { useFavoriteState } from "../../../lib/products/favorites";
 import { usePageSections } from "../../../lib/pages/usePageSections";
@@ -49,13 +51,54 @@ export default function ProductDetailPage() {
   /**
    * SOURCE DE VÉRITÉ : le catalogue de la base. Un produit publié par un vendeur
    * (web ou mobile) est donc visible ici, avec ses images R2 et sa vidéo.
+   *
+   * Le catalogue ne contient QUE les produits publics (image + vendeur approuvé +
+   * stock, voir `lib/products/visibility.js`).
    */
   const catalog = useMarketplaceCatalog();
-  const product = useMemo(
+  const catalogProduct = useMemo(
     () => catalog.products.find((item) => String(item.id) === String(id)) ?? null,
     [catalog.products, id]
   );
-  const seller = product ? catalog.sellerOf(product.sellerId) : null;
+
+  /*
+   * LIEN DIRECT D'UN PRODUIT DEVENU NON PUBLIC (rupture de stock, fiche sans
+   * image, boutique suspendue) : on le relit par son identifiant au lieu
+   * d'afficher « Produit introuvable ». La fiche reste consultable, marquée
+   * indisponible, et les boutons d'achat sont désactivés.
+   */
+  const [fallback, setFallback] = useState(null);
+  const [fallbackLoading, setFallbackLoading] = useState(false);
+
+  useEffect(() => {
+    if (!id || catalogProduct || catalog.loading) {
+      if (catalogProduct) setFallback(null);
+      return undefined;
+    }
+
+    let active = true;
+    setFallbackLoading(true);
+    void fetchCatalogProductById(String(id))
+      .then((value) => {
+        if (active) setFallback(value);
+      })
+      .catch(() => {
+        if (active) setFallback(null);
+      })
+      .finally(() => {
+        if (active) setFallbackLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [id, catalogProduct, catalog.loading]);
+
+  const product = catalogProduct ?? fallback?.product ?? null;
+  /** Produit public ? (les motifs sont affichés au vendeur et sur la fiche) */
+  const publiclyVisible = catalogProduct ? true : (fallback?.publiclyVisible ?? true);
+  const visibilityBlockers = catalogProduct ? [] : (fallback?.blockers ?? []);
+  const seller = product ? (fallback?.seller ?? catalog.sellerOf(product.sellerId)) : null;
 
   /** Favori : conservé sur l'appareil (aucun envoi au serveur). */
   const favorite = useFavoriteState(id ? String(id) : "");
@@ -189,6 +232,14 @@ export default function ProductDetailPage() {
   const addToCart = () => {
     if (!product) return false;
 
+    /* Produit retiré des listes publiques (sans image, boutique suspendue,
+       rupture) : l'achat reste bloqué, même depuis un lien direct. */
+    if (!publiclyVisible) {
+      setCartMsg("Ce produit n'est plus disponible à la vente.");
+      setTimeout(() => setCartMsg(null), 2500);
+      return false;
+    }
+
     /* Produit AVEC variantes : combinaison obligatoire, active et en stock. */
     if (product.variants?.length > 0) {
       if (!selectedVariant?.id) {
@@ -236,7 +287,7 @@ export default function ProductDetailPage() {
 
   // Catalogue en cours de lecture : on patiente au lieu d'afficher
   // « Produit introuvable » alors que la fiche arrive juste après.
-  if (!product && catalog.loading) {
+  if (!product && (catalog.loading || fallbackLoading)) {
     return (
       <div className="flex flex-col items-center justify-center py-24 gap-3">
         <span className="material-icons text-4xl text-orange-500 animate-spin" aria-hidden="true">
@@ -262,6 +313,13 @@ export default function ProductDetailPage() {
   const savings = product.originalPrice > product.price
     ? (product.originalPrice - product.price).toFixed(2)
     : null;
+
+  /**
+   * Achat possible : produit PUBLIC et stock disponible pour la combinaison
+   * choisie. Un produit devenu non public reste consultable par lien direct,
+   * mais « Ajouter au panier » / « Acheter maintenant » sont désactivés.
+   */
+  const purchasable = publiclyVisible && stockFor(selectedVariant) > 0;
 
   /**
    * Référence affichable. Le vendeur ne renseigne pas toujours de SKU : on
@@ -378,6 +436,22 @@ export default function ProductDetailPage() {
           <span className="inline-block text-xs font-semibold text-orange-500 bg-orange-50 px-3 py-1 rounded-full">
             {product.category}
           </span>
+
+          {/* Produit retiré des listes publiques (rupture, sans image, boutique
+              suspendue) : explication claire au lieu d'une erreur 404. */}
+          {!publiclyVisible && (
+            <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+              <p className="font-bold">
+                {visibilityBlockers.includes("stock")
+                  ? "Rupture de stock"
+                  : "Ce produit n'est plus proposé publiquement"}
+              </p>
+              <p className="mt-0.5 text-xs text-red-600">
+                {blockerLabels(visibilityBlockers).join(" · ") || "Produit indisponible"} — les
+                boutons d&apos;achat sont désactivés.
+              </p>
+            </div>
+          )}
 
           {/* Bandeaux dynamiques (promotion, livraison offerte, stock faible…) :
               même effet que la vitrine, sans fond. */}
@@ -531,14 +605,14 @@ export default function ProductDetailPage() {
           <div className="flex gap-3 flex-wrap">
             <button
               onClick={addToCart}
-              disabled={stockFor(selectedVariant) <= 0}
+              disabled={!purchasable}
               className="flex-1 min-w-[140px] flex items-center justify-center gap-2 bg-orange-500 hover:bg-orange-600 disabled:bg-gray-200 disabled:cursor-not-allowed text-white font-bold py-3 px-5 rounded-2xl shadow-sm transition-all duration-150 active:scale-95"
             >
               <span aria-hidden="true" className="material-icons text-sm">add_shopping_cart</span>
               {cartMsg || "Ajouter au panier"}
             </button>
             <button
-              disabled={stockFor(selectedVariant) <= 0}
+              disabled={!purchasable}
               onClick={() => {
                 // « Buy Now » ajoute la quantité choisie au panier puis ouvre le
                 // panier. La navigation n'a lieu QUE si l'ajout a réussi : sans

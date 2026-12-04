@@ -16,6 +16,8 @@ import ProductImageField from "../components/storage/ProductImageField";
 import { CATEGORIES } from "../lib/mockMarketplace";
 import { useDisplayCurrency } from "../lib/useDisplayCurrency";
 import { useSellerProducts } from "../lib/products/useSellerProducts";
+import { totalStockOf } from "../lib/products/stock";
+import { blockerLabels, publicationBlockers } from "../lib/products/visibility";
 import SellerCampaignPanel from "../components/seller/SellerCampaignPanel";
 import ChatWorkspace from "../components/chat/ChatWorkspace";
 import LiveButton from "../components/live/LiveButton";
@@ -104,7 +106,27 @@ export default function SellerDashboardPage() {
         title: row.name,
         price: Number(row.price),
         stock: Number(row.stock ?? 0),
-        status: row.is_active === false ? "paused" : Number(row.stock ?? 0) > 0 ? "active" : "out_of_stock",
+        /* Stock RÉEL : somme des variantes quand le vendeur les ventile. */
+        totalStock: totalStockOf(Number(row.stock ?? 0), row.variants ?? []),
+        /*
+         * MOTIFS DE NON-PUBLICATION : le vendeur voit toujours ses produits ici,
+         * mais doit savoir pourquoi l'un d'eux n'apparaît pas dans le marketplace
+         * (mêmes règles que la fiche publique : `lib/products/visibility.js`).
+         */
+        visibilityBlockers: publicationBlockers(
+          {
+            image: row.image_url || (Array.isArray(row.images) ? row.images[0] : "") || "",
+            stock: Number(row.stock ?? 0),
+            variants: row.variants ?? [],
+          },
+          null
+        ),
+        status:
+          row.is_active === false
+            ? "paused"
+            : totalStockOf(Number(row.stock ?? 0), row.variants ?? []) > 0
+              ? "active"
+              : "out_of_stock",
         image: row.image_url || (Array.isArray(row.images) ? row.images[0] : "") || "",
         oldPrice: row.old_price,
         sku: row.sku,
@@ -1229,7 +1251,12 @@ export default function SellerDashboardPage() {
                         )}
                         <div className="flex-1 min-w-0">
                           <div className="font-semibold text-sm text-gray-900 truncate">{p.title}</div>
-                          <div className="text-xs text-gray-500 mt-0.5">{p.category} - Stock : {p.stock} unites</div>
+                          <div className="text-xs text-gray-500 mt-0.5">{p.category} - Stock : {p.totalStock ?? p.stock} unites</div>
+            {Array.isArray(p.visibilityBlockers) && p.visibilityBlockers.length > 0 ? (
+              <div className="text-[11px] font-semibold text-red-500 mt-0.5">
+                Non public : {blockerLabels(p.visibilityBlockers).join(" · ")}
+              </div>
+            ) : null}
                         </div>
                         <div className="font-extrabold text-orange-500 shrink-0">{money(p.price, p.currency)}</div>
                         <span className={`text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${STATUS_BADGES[p.status]}`}>

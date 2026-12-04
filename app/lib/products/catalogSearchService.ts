@@ -13,6 +13,7 @@
  */
 
 import { rankProducts, type CatalogSearchFilters } from "./searchFilters";
+import { isPublicProduct } from "./visibility";
 
 export interface CatalogProductView {
   id: string;
@@ -123,10 +124,15 @@ export async function searchCatalogProducts(
 }
 
 /**
- * Lignes `products` -> vues affichables, en écartant les boutiques hors règle.
+ * Lignes `products` -> vues affichables, en écartant tout ce qui n'est pas public.
  *
- * Un produit actif d'un vendeur banni ou refusé ne doit JAMAIS ressortir, ni dans
- * une recherche par mots-clés, ni dans une recherche par similarité.
+ * RÈGLE UNIQUE (voir `./visibility.js`) : un produit est retenu seulement si son
+ * vendeur est approuvé et non banni, s'il possède une image ET s'il reste du
+ * stock (stock produit, ou somme des variantes quand elles sont ventilées).
+ *
+ * Les variantes sont lues pour appliquer EXACTEMENT la même règle de stock que la
+ * fiche produit — sans elles, un produit dont les variantes portent le stock
+ * serait masqué à tort.
  */
 async function mapRowsWithShops(
   supabase: CatalogServiceClient,
@@ -135,8 +141,11 @@ async function mapRowsWithShops(
   const sellerIds = [
     ...new Set(rows.map((row) => text(row.seller_id)).filter((id) => id.length > 0)),
   ];
+  const productIds = [
+    ...new Set(rows.map((row) => text(row.id)).filter((id) => id.length > 0)),
+  ];
   const shops = new Map<string, string>();
-  const blocked = new Set<string>();
+  const sellerStatus = new Map<string, { applicationStatus: string | null; isBanned: boolean }>();
 
   if (sellerIds.length > 0) {
     const sellersRes = await supabase
@@ -146,22 +155,40 @@ async function mapRowsWithShops(
 
     for (const seller of (sellersRes?.data ?? []) as Record<string, unknown>[]) {
       const id = text(seller.id);
-      if (seller.is_banned === true || seller.application_status === "rejected") {
-        blocked.add(id);
-        continue;
-      }
       shops.set(id, text(seller.shop_name));
+      sellerStatus.set(id, {
+        applicationStatus: text(seller.application_status) || null,
+        isBanned: seller.is_banned === true,
+      });
+    }
+  }
+
+  const variantsByProduct = new Map<string, { stock: number; isActive: boolean }[]>();
+  if (productIds.length > 0) {
+    const variantsRes = await supabase
+      .from("product_variants")
+      .select("product_id, stock, is_active")
+      .in("product_id", productIds);
+
+    for (const variant of (variantsRes?.data ?? []) as Record<string, unknown>[]) {
+      const key = text(variant.product_id);
+      const list = variantsByProduct.get(key) ?? [];
+      list.push({
+        stock: Number(variant.stock ?? 0),
+        isActive: variant.is_active !== false,
+      });
+      variantsByProduct.set(key, list);
     }
   }
 
   return rows
-    .filter((row) => !blocked.has(text(row.seller_id)))
     .map((row) => {
       const images = Array.isArray(row.images)
         ? row.images.filter((value): value is string => typeof value === "string")
         : [];
       const imageUrl = images[0] ?? (typeof row.image_url === "string" ? row.image_url : null);
       const sellerId = text(row.seller_id);
+      const variants = variantsByProduct.get(text(row.id)) ?? [];
 
       return {
         id: text(row.id),
@@ -170,15 +197,25 @@ async function mapRowsWithShops(
         oldPrice: row.old_price === null || row.old_price === undefined ? null : num(row.old_price),
         currency: "XOF",
         imageUrl,
+        images,
         category: text(row.category),
         stock: num(row.stock),
+        variants,
         rating: num(row.rating),
         sold: num(row.sold),
         sellerId,
         shopName: shops.get(sellerId) ?? null,
         description: text(row.description),
       };
-    });
+    })
+    /* Règle de visibilité, identique au reste de la plateforme. */
+    .filter((product) =>
+      isPublicProduct({ ...product, image: product.imageUrl, imageUrl: product.imageUrl }, {
+        applicationStatus: sellerStatus.get(product.sellerId)?.applicationStatus ?? null,
+        isBanned: sellerStatus.get(product.sellerId)?.isBanned === true,
+      }),
+    )
+    .map(({ images, variants, ...product }) => product);
 }
 
 /**

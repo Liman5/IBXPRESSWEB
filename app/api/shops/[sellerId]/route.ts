@@ -15,6 +15,7 @@
 
 import { handleApiError, jsonError, jsonOk } from "../../../lib/http";
 import { createServiceClient, requireUser } from "../../../lib/supabaseServer";
+import { isPublicProduct, sellerIsPublic } from "../../../lib/products/visibility";
 
 export const dynamic = "force-dynamic";
 
@@ -45,6 +46,19 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
     if (!seller) return jsonError(404, "Cette boutique n'existe plus.");
 
     const row = seller as Record<string, unknown>;
+
+    /*
+     * BOUTIQUE NON PUBLIQUE : vendeur refusé, suspendu ou banni. Elle disparaît
+     * des espaces publics (même règle que le catalogue : `lib/products/visibility.js`).
+     */
+    if (
+      !sellerIsPublic({
+        applicationStatus: (row.application_status as string | null) ?? null,
+        isBanned: row.is_banned === true,
+      })
+    ) {
+      return jsonError(404, "Cette boutique n'est plus disponible.");
+    }
     const userId = typeof row.user_id === "string" ? row.user_id : null;
 
     /*
@@ -71,14 +85,56 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
     const [productsRes, followersRes] = await Promise.all([
       supabase
         .from("products")
-        .select("id, name, price, image_url, rating, sold, stock, category, is_active")
+        .select("id, name, price, image_url, images, rating, sold, stock, category, is_active")
         .eq("seller_id", sellerId)
         .eq("is_active", true)
         .limit(200),
       supabase.from("seller_follows").select("user_id", { count: "exact", head: true }).eq("seller_id", sellerId),
     ]);
 
-    const products = (productsRes.data ?? []) as Array<Record<string, unknown>>;
+    const rawProducts = (productsRes.data ?? []) as Array<Record<string, unknown>>;
+
+    /*
+     * RÈGLE DE VISIBILITÉ PUBLIQUE (identique au catalogue) : produits sans image
+     * ou en rupture de stock exclus de la fiche boutique, ainsi que du compteur
+     * de produits et des ventes affichés.
+     */
+    const variantRows =
+      rawProducts.length > 0
+        ? (
+            await supabase
+              .from("product_variants")
+              .select("product_id, stock, is_active")
+              .in(
+                "product_id",
+                rawProducts.map((item) => String(item.id)),
+              )
+          ).data ?? []
+        : [];
+
+    const variantsByProduct = new Map<string, Array<{ stock: number; isActive: boolean }>>();
+    for (const variant of variantRows as Array<Record<string, unknown>>) {
+      const key = String(variant.product_id);
+      const list = variantsByProduct.get(key) ?? [];
+      list.push({ stock: Number(variant.stock ?? 0), isActive: variant.is_active !== false });
+      variantsByProduct.set(key, list);
+    }
+
+    const sellerView = {
+      applicationStatus: (row.application_status as string | null) ?? null,
+      isBanned: row.is_banned === true,
+    };
+
+    const products = rawProducts.filter((item) =>
+      isPublicProduct(
+        {
+          ...item,
+          imageUrl: (item.image_url as string | null) ?? null,
+          variants: variantsByProduct.get(String(item.id)) ?? [],
+        },
+        sellerView,
+      ),
+    );
 
     /* Note : moyenne des produits notés (aucune note inventée si personne n'a noté). */
     const rated = products.filter((item) => Number(item.rating) > 0);

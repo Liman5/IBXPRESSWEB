@@ -12,7 +12,7 @@ import NotificationPreferencesPanel from "../components/notifications/Notificati
 import { CURRENCY_OPTIONS } from "../lib/currency";
 import { useDisplayCurrency } from "../lib/useDisplayCurrency";
 import { useMarketplaceCatalog } from "../lib/products/useMarketplaceCatalog";
-import { useFavoriteProducts, toggleFavorite } from "../lib/products/favorites";
+import { useAllFavoriteProducts, toggleFavorite } from "../lib/products/favorites";
 import { buildRecommendations } from "../lib/products/recommendations";
 import ProfileProductGrid from "../components/profile/ProfileProductGrid";
 
@@ -79,7 +79,17 @@ export default function ProfilePage() {
     .filter(Boolean);
 
   /** Favoris : liste locale, relue dans le catalogue réel (fiche supprimée = masquée). */
-  const favorites = useFavoriteProducts(8);
+  const favorites = useAllFavoriteProducts();
+
+  /**
+   * Section « Mes produits favoris » : 2 produits MAXIMUM, puis « Voir tout ».
+   * Un favori devenu indisponible garde sa carte, avec le badge « Indisponible ».
+   */
+  const favoriteCards = favorites.items.slice(0, 2).map((item) =>
+    item.product
+      ? { ...item.product, unavailable: !item.available }
+      : { id: item.id, name: "Produit retiré", price: 0, image: "", unavailable: true }
+  );
 
   /**
    * Recommandations calculées LOCALEMENT à partir de ce que la personne connaît
@@ -500,17 +510,37 @@ export default function ProfilePage() {
 
             {/* ── FAVORIS ── */}
             <div className="rounded-2xl border border-gray-100 bg-white p-4">
-              <h2 className="mb-3 flex items-center gap-2 text-sm font-extrabold text-gray-900">
-                <span aria-hidden="true" className="material-icons text-red-500 text-base">
-                  favorite
-                </span>
-                Mes produits favoris
-              </h2>
-              <ProfileProductGrid
-                products={favorites.products}
-                emptyLabel="Aucun favori pour le moment : ouvrez un produit et touchez le cœur pour le retrouver ici."
-                onRemove={(id) => toggleFavorite(id)}
-              />
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-sm font-extrabold text-gray-900">
+                  <span aria-hidden="true" className="material-icons text-red-500 text-base">
+                    favorite
+                  </span>
+                  Mes produits favoris
+                </h2>
+                {favorites.ids.length > 2 ? (
+                  <Link
+                    href="/favorites"
+                    className="flex shrink-0 items-center gap-1 text-xs font-bold text-orange-600 hover:text-orange-700"
+                  >
+                    Voir tout ({favorites.ids.length})
+                    <span aria-hidden="true" className="material-icons text-sm">
+                      chevron_right
+                    </span>
+                  </Link>
+                ) : null}
+              </div>
+              {favorites.loading ? (
+                <p className="text-xs text-gray-400">Chargement…</p>
+              ) : (
+                <ProfileProductGrid
+                  products={favoriteCards}
+                  emptyLabel="Aucun favori pour le moment : ouvrez un produit et touchez le cœur pour le retrouver ici."
+                  onRemove={(id) => toggleFavorite(id)}
+                />
+              )}
+              {favorites.error ? (
+                <p className="mt-2 text-[11px] text-red-500">{favorites.error}</p>
+              ) : null}
             </div>
 
             {/* ── RECOMMANDATIONS ── */}

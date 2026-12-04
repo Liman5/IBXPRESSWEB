@@ -16,6 +16,7 @@ import { supabase } from "../supabaseClient";
 import { mockProducts, mockSellers } from "../mockMarketplace";
 import { indexVariantsByProduct } from "./variantIndex";
 import { totalStockOf } from "./stock";
+import { isPublicProduct, publicationBlockers, sellerIsPublic } from "./visibility";
 import { resolveProductBadges } from "../badges/resolve";
 import { countryName } from "../countryNames";
 
@@ -154,6 +155,9 @@ export function mapProductRow(row, media = { images: [], video: null }, variants
  * (`total_sales` et `rating` de la table ne sont écrits par aucun code).
  */
 export function mapSellerRow(row, productCount = 0, stats = {}) {
+  const applicationStatus = row.application_status ?? null;
+  const isBanned = row.is_banned === true;
+
   return {
     id: String(row.id),
     name: row.shop_name ?? "Boutique IBXpress",
@@ -171,6 +175,10 @@ export function mapSellerRow(row, productCount = 0, stats = {}) {
     productCount,
     country: row.country ?? "",
     responseTime: row.response_time ?? "",
+    /* Statut d'approbation : une boutique refusée / bannie n'est plus publique. */
+    applicationStatus,
+    isBanned,
+    publiclyVisible: sellerIsPublic({ applicationStatus, isBanned }),
   };
 }
 
@@ -313,73 +321,97 @@ export async function fetchCatalogFromDatabase() {
       ratingSumBySeller.set(key, entry);
     }
 
+    const mappedSellers = sellerRows.map((row) => {
+      const sellerId = String(row.id);
+      const ratingEntry = ratingSumBySeller.get(sellerId);
+      return applyShopSettings(
+        mapSellerRow(row, countBySeller.get(sellerId) ?? 0, {
+          // Ventes (unités) et note RÉELLES : mêmes données que le mobile.
+          sales: salesBySeller.get(sellerId) ?? 0,
+          rating: ratingEntry
+            ? Math.round((ratingEntry.sum / ratingEntry.count) * 10) / 10
+            : 0,
+          reviewCount: ratingEntry ? ratingEntry.count : 0,
+        }),
+        shopRows.find((shop) => String(shop.seller_id) === sellerId) ?? null,
+      );
+    });
+
+    const sellerById = new Map(mappedSellers.map((seller) => [seller.id, seller]));
+
+    const mappedProducts = rows.map((row) => {
+      const mapped = mapProductRow(
+        row,
+        mediaByProduct.get(String(row.id)) ?? { images: [], video: null },
+        variantsByProduct.get(String(row.id)) ?? [],
+      );
+
+      // Bandeaux : automatiques (promo, livraison offerte, stock faible,
+      // nouveauté) puis choix du vendeur. Même logique que le mobile.
+      const sellerId = String(row.seller_id);
+      const settings = badgeRows
+        .filter((badge) => String(badge.seller_id) === sellerId)
+        .map((badge) => ({
+          presetId: String(badge.preset_id),
+          scope: badge.scope === "product" ? "product" : "all",
+          productId: badge.product_id ? String(badge.product_id) : null,
+          customText: badge.custom_text ?? null,
+          emoji: badge.emoji,
+          animation: badge.animation ?? null,
+          enabled: badge.enabled !== false,
+        }));
+
+      const promo = promoRows.find(
+        (item) =>
+          String(item.seller_id) === sellerId &&
+          item.is_active !== false &&
+          (Array.isArray(item.product_ids) && item.product_ids.length > 0
+            ? item.product_ids.map(String).includes(String(row.id))
+            : true),
+      );
+
+      return {
+        ...mapped,
+        // Note moyenne et nombre d'avis RÉELS : calculés depuis `reviews`
+        // (la colonne `products.rating` n'est alimentée par personne).
+        rating: ratingByProduct.get(String(row.id))?.rating ?? 0,
+        reviewCount: ratingByProduct.get(String(row.id))?.count ?? 0,
+        badges: resolveProductBadges({
+          product: {
+            id: String(row.id),
+            stock: mapped.totalStock,
+            freeShipping: mapped.freeShipping,
+            createdAt: mapped.createdAt,
+          },
+          promo: promo
+            ? { discount: Number(promo.discount) || 0, endDate: promo.end_date ?? null }
+            : null,
+          settings,
+        }),
+      };
+    });
+
+    /*
+     * RÈGLE DE VISIBILITÉ PUBLIQUE — APPLIQUÉE ICI, UNE SEULE FOIS.
+     *
+     * Tout ce qui est public côté web lit ce catalogue (accueil, catégories,
+     * recherche, ventes flash, produits similaires, fiche produit, carrousels,
+     * page boutique) : filtrer à cet endroit suffit donc pour TOUS ces écrans.
+     *
+     *   * produit sans image        → masqué ;
+     *   * vendeur refusé / banni    → produit masqué ET boutique retirée ;
+     *   * rupture de stock          → masqué.
+     *
+     * Voir `./visibility.js` (et son miroir mobile).
+     */
+    const publicSellers = mappedSellers.filter((seller) => seller.publiclyVisible);
+    const publicProducts = mappedProducts.filter((product) =>
+      isPublicProduct(product, sellerById.get(product.sellerId) ?? null),
+    );
+
     return {
-      products: rows.map((row) => {
-        const mapped = mapProductRow(
-          row,
-          mediaByProduct.get(String(row.id)) ?? { images: [], video: null },
-          variantsByProduct.get(String(row.id)) ?? [],
-        );
-
-        // Bandeaux : automatiques (promo, livraison offerte, stock faible,
-        // nouveauté) puis choix du vendeur. Même logique que le mobile.
-        const sellerId = String(row.seller_id);
-        const settings = badgeRows
-          .filter((badge) => String(badge.seller_id) === sellerId)
-          .map((badge) => ({
-            presetId: String(badge.preset_id),
-            scope: badge.scope === "product" ? "product" : "all",
-            productId: badge.product_id ? String(badge.product_id) : null,
-            customText: badge.custom_text ?? null,
-            emoji: badge.emoji,
-            animation: badge.animation ?? null,
-            enabled: badge.enabled !== false,
-          }));
-
-        const promo = promoRows.find(
-          (item) =>
-            String(item.seller_id) === sellerId &&
-            item.is_active !== false &&
-            (Array.isArray(item.product_ids) && item.product_ids.length > 0
-              ? item.product_ids.map(String).includes(String(row.id))
-              : true),
-        );
-
-        return {
-          ...mapped,
-          // Note moyenne et nombre d'avis RÉELS : calculés depuis `reviews`
-          // (la colonne `products.rating` n'est alimentée par personne).
-          rating: ratingByProduct.get(String(row.id))?.rating ?? 0,
-          reviewCount: ratingByProduct.get(String(row.id))?.count ?? 0,
-          badges: resolveProductBadges({
-            product: {
-              id: String(row.id),
-              stock: mapped.totalStock,
-              freeShipping: mapped.freeShipping,
-              createdAt: mapped.createdAt,
-            },
-            promo: promo
-              ? { discount: Number(promo.discount) || 0, endDate: promo.end_date ?? null }
-              : null,
-            settings,
-          }),
-        };
-      }),
-      sellers: sellerRows.map((row) => {
-        const sellerId = String(row.id);
-        const ratingEntry = ratingSumBySeller.get(sellerId);
-        return applyShopSettings(
-          mapSellerRow(row, countBySeller.get(sellerId) ?? 0, {
-            // Ventes (unités) et note RÉELLES : mêmes données que le mobile.
-            sales: salesBySeller.get(sellerId) ?? 0,
-            rating: ratingEntry
-              ? Math.round((ratingEntry.sum / ratingEntry.count) * 10) / 10
-              : 0,
-            reviewCount: ratingEntry ? ratingEntry.count : 0,
-          }),
-          shopRows.find((shop) => String(shop.seller_id) === sellerId) ?? null,
-        );
-      }),
+      products: publicProducts,
+      sellers: publicSellers,
       source: CATALOG_SOURCES.DATABASE,
       error: null,
     };
@@ -391,6 +423,87 @@ export async function fetchCatalogFromDatabase() {
       error: error instanceof Error ? error.message : "catalogue indisponible",
     };
   }
+}
+
+/**
+ * Lecture d'UN produit par son identifiant, MÊME s'il n'est plus public.
+ *
+ * Sert aux liens directs (ancien lien, commande, favori) : la fiche s'affiche au
+ * lieu de renvoyer « Produit introuvable », avec `publiclyVisible: false` et la
+ * liste des motifs (`blockers`). Les règles restent celles de `./visibility.js`.
+ *
+ * `null` = produit réellement absent ou retiré de la vente (`is_active = false`).
+ */
+export async function fetchCatalogProductById(productId) {
+  if (!supabase || !productId) return null;
+
+  const { data: row, error } = await supabase
+    .from("products")
+    .select("*")
+    .eq("id", String(productId))
+    .maybeSingle();
+
+  if (error || !row) return null;
+  if (row.is_active === false) return null;
+
+  const sellerId = row.seller_id ? String(row.seller_id) : "";
+
+  const [mediaRes, variantsRes, sellerRes, shopRes, reviewsRes] = await Promise.all([
+    supabase
+      .from("product_media")
+      .select("*")
+      .eq("product_id", String(row.id))
+      .order("position", { ascending: true }),
+    supabase
+      .from("product_variants")
+      .select("*")
+      .eq("product_id", String(row.id))
+      .order("position", { ascending: true }),
+    sellerId
+      ? supabase.from("seller_profiles").select("*").eq("id", sellerId).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    sellerId
+      ? supabase.from("seller_shop_settings").select("*").eq("seller_id", sellerId).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    supabase.from("reviews").select("rating").eq("product_id", String(row.id)),
+  ]);
+
+  const media = indexMediaByProduct(mediaRes?.error ? [] : (mediaRes?.data ?? [])).get(
+    String(row.id),
+  ) ?? { images: [], video: null };
+  const variants = indexVariantsByProduct(variantsRes?.error ? [] : (variantsRes?.data ?? [])).get(
+    String(row.id),
+  ) ?? [];
+
+  const product = mapProductRow(row, media, variants);
+  const ratingRows = (reviewsRes?.error ? [] : (reviewsRes?.data ?? []))
+    .map((item) => Number(item.rating))
+    .filter((value) => Number.isFinite(value) && value > 0);
+  product.rating =
+    ratingRows.length > 0
+      ? Math.round((ratingRows.reduce((sum, value) => sum + value, 0) / ratingRows.length) * 10) / 10
+      : 0;
+  product.reviewCount = ratingRows.length;
+
+  const sellerRow = sellerRes?.error ? null : sellerRes?.data;
+  const seller = sellerRow
+    ? applyShopSettings(
+        mapSellerRow(sellerRow, 0, {
+          rating: product.rating,
+          reviewCount: product.reviewCount,
+        }),
+        shopRes?.error ? null : shopRes?.data,
+      )
+    : null;
+
+  const blockers = publicationBlockers(product, seller);
+
+  return {
+    product,
+    seller,
+    publiclyVisible: blockers.length === 0,
+    blockers,
+  };
 }
 
 /** Repli : catalogue de démonstration (jamais présenté comme réel). */

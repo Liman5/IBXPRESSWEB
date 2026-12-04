@@ -28,7 +28,9 @@ export default function ProfileProductGrid({ products, emptyLabel, onRemove }) {
                 <img
                   src={product.image}
                   alt={product.name}
-                  className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                  className={`h-full w-full object-cover transition-transform group-hover:scale-105 ${
+                    product.unavailable ? "opacity-60" : ""
+                  }`}
                 />
               ) : (
                 <span className="flex h-full w-full items-center justify-center text-gray-300">
@@ -42,9 +44,13 @@ export default function ProfileProductGrid({ products, emptyLabel, onRemove }) {
               <span className="block truncate text-[11px] font-semibold text-gray-800">
                 {product.name}
               </span>
-              <span className="mt-0.5 block text-[11px] font-bold text-orange-600">
-                {Number(product.price || 0).toLocaleString("fr-FR")}
-              </span>
+              {product.unavailable ? (
+                <span className="mt-0.5 block text-[10px] font-bold text-red-500">Indisponible</span>
+              ) : (
+                <span className="mt-0.5 block text-[11px] font-bold text-orange-600">
+                  {Number(product.price || 0).toLocaleString("fr-FR")}
+                </span>
+              )}
             </span>
           </Link>
           {onRemove ? (
