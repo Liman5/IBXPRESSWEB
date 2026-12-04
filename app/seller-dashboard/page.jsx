@@ -41,26 +41,44 @@ const DELIVERY_TRANSITIONS = {
   in_delivery: { next: "delivered",   label: "Marquer Livre",         icon: "inventory",       color: "bg-green-500"  },
 };
 
+/**
+ * STATUTS DE COMMANDE – couleurs et libellés UNIQUES (mêmes que le mobile :
+ * `src/features/orders/orderStatus.ts`).
+ *   Livrée → vert · Annulée → rouge · En attente → ambre
+ *   Confirmée → bleu · Expédiée → violet · Payée → bleu clair
+ */
 const STATUS_LABELS = {
-  pending: "En attente", paid: "Paye", preparing: "En preparation",
-  processing: "En traitement", shipped: "Expedie", in_delivery: "En livraison",
-  delivered: "Livre", confirmed: "Confirme", cancelled: "Annule",
+  pending: "En attente",
+  paid: "Payée",
+  preparing: "En préparation",
+  processing: "En traitement",
+  shipped: "Expédiée",
+  in_delivery: "En livraison",
+  delivered: "Livrée",
+  confirmed: "Confirmée",
+  cancelled: "Annulée",
+  refunded: "Remboursée",
+  ready_for_pickup: "Prête à retirer",
+  picked_up: "Récupérée",
   paused: "Masqué du marché",
 };
 
 const STATUS_BADGES = {
-  active:       "bg-green-100 text-green-700",
+  active: "bg-green-100 text-green-700",
   out_of_stock: "bg-red-100 text-red-700",
-  paused:       "bg-gray-100 text-gray-600",
-  pending:      "bg-gray-100 text-gray-600",
-  paid:         "bg-blue-100 text-blue-700",
-  preparing:    "bg-yellow-100 text-yellow-700",
-  processing:   "bg-orange-100 text-orange-700",
-  shipped:      "bg-purple-100 text-purple-700",
-  in_delivery:  "bg-cyan-100 text-cyan-700",
-  delivered:    "bg-green-100 text-green-700",
-  confirmed:    "bg-emerald-100 text-emerald-700",
-  cancelled:    "bg-red-100 text-red-700",
+  paused: "bg-gray-100 text-gray-600",
+  pending: "bg-amber-100 text-amber-800",
+  paid: "bg-sky-100 text-sky-700",
+  preparing: "bg-sky-100 text-sky-700",
+  processing: "bg-sky-100 text-sky-700",
+  shipped: "bg-violet-100 text-violet-700",
+  in_delivery: "bg-violet-100 text-violet-700",
+  delivered: "bg-green-100 text-green-700",
+  confirmed: "bg-blue-100 text-blue-700",
+  cancelled: "bg-red-100 text-red-700",
+  refunded: "bg-red-100 text-red-700",
+  ready_for_pickup: "bg-blue-100 text-blue-700",
+  picked_up: "bg-green-100 text-green-700",
 };
 
 const NAV_ITEMS = [
@@ -68,7 +86,8 @@ const NAV_ITEMS = [
   { id: "assistant", icon: "auto_awesome", label: "Assistant IA"      },
   { id: "products",  icon: "inventory_2",  label: "Produits"        },
   { id: "orders",    icon: "receipt_long", label: "Commandes"       },
-  { id: "messages",  icon: "forum",        label: "Messages"        },
+  // ⚠️ Onglet « Messages » RETIRÉ : la messagerie principale (/messages) existe.
+  // Le panneau reste accessible via « Contacter le client » — routes et données intactes.
   { id: "shipments", icon: "local_shipping", label: "Livraisons"    },
   { id: "delivery",  icon: "settings_suggest", label: "Param. livraison" },
   { id: "analytics", icon: "analytics",    label: "Analytics"       },
