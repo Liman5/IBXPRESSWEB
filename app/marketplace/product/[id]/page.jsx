@@ -22,6 +22,7 @@ import { usePageSections } from "../../../lib/pages/usePageSections";
 import { useDisplayCurrency } from "../../../lib/useDisplayCurrency";
 import { countryName } from "../../../lib/countryNames";
 import { formatNumber } from "../../../lib/formatNumber";
+import { variantStockOf } from "../../../lib/products/stock";
 
 /** Initiales d'une boutique : évite une image cassée quand le logo est absent. */
 function initialsOf(name) {
@@ -174,20 +175,31 @@ export default function ProductDetailPage() {
     return parts.length > 0 ? parts.join(" · ") : null;
   };
 
+  /**
+   * Stock affiché et vendable.
+   * MÊME RÈGLE que le mobile (voir `lib/products/stock.js`) : quand le vendeur ne
+   * ventile pas son stock par variante, on retombe sur le stock du produit au lieu
+   * d'annoncer une rupture qui n'existe pas.
+   */
+  const stockFor = (variant) =>
+    variant
+      ? variantStockOf(variant, product?.stock ?? 0, product?.variants ?? [])
+      : (product?.totalStock ?? product?.stock ?? 0);
+
   const addToCart = () => {
-    if (!product) return;
+    if (!product) return false;
 
     /* Produit AVEC variantes : combinaison obligatoire, active et en stock. */
     if (product.variants?.length > 0) {
       if (!selectedVariant?.id) {
         setCartMsg("Choisissez la taille, la couleur ou l'option souhaitée.");
         setTimeout(() => setCartMsg(null), 2500);
-        return;
+        return false;
       }
-      if (Number(selectedVariant.stock ?? 0) <= 0) {
+      if (stockFor(selectedVariant) <= 0) {
         setCartMsg("Cette combinaison est en rupture de stock.");
         setTimeout(() => setCartMsg(null), 2500);
-        return;
+        return false;
       }
     }
 
@@ -215,8 +227,10 @@ export default function ProductDetailPage() {
       window.dispatchEvent(new Event("cart-updated"));
       setCartMsg("Added to cart!");
       setTimeout(() => setCartMsg(null), 2000);
+      return true;
     } catch {
       setCartMsg("Error. Try again.");
+      return false;
     }
   };
 
@@ -482,7 +496,7 @@ export default function ProductDetailPage() {
             </div>
             {/* Stock : celui de la variante choisie lorsque le produit en a */}
             {(() => {
-              const stock = selectedVariant ? selectedVariant.stock : (product.totalStock ?? product.stock);
+              const stock = stockFor(selectedVariant);
               return (
                 <p className={`text-sm font-semibold ${stock > 10 ? "text-green-600" : stock > 0 ? "text-amber-600" : "text-red-600"}`}>
                   {stock > 10
@@ -506,7 +520,7 @@ export default function ProductDetailPage() {
               >−</button>
               <span className="w-10 h-9 flex items-center justify-center text-sm font-bold text-gray-900 border-x border-gray-200">{qty}</span>
               <button
-                onClick={() => setQty((q) => Math.min(product.stock, q + 1))}
+                onClick={() => setQty((q) => Math.min(Math.max(stockFor(selectedVariant), 1), q + 1))}
                 className="w-9 h-9 flex items-center justify-center text-gray-600 hover:bg-gray-100 transition-colors text-lg font-bold"
                 aria-label="Increase quantity"
               >+</button>
@@ -517,19 +531,19 @@ export default function ProductDetailPage() {
           <div className="flex gap-3 flex-wrap">
             <button
               onClick={addToCart}
-              disabled={product.stock === 0}
+              disabled={stockFor(selectedVariant) <= 0}
               className="flex-1 min-w-[140px] flex items-center justify-center gap-2 bg-orange-500 hover:bg-orange-600 disabled:bg-gray-200 disabled:cursor-not-allowed text-white font-bold py-3 px-5 rounded-2xl shadow-sm transition-all duration-150 active:scale-95"
             >
               <span aria-hidden="true" className="material-icons text-sm">add_shopping_cart</span>
               {cartMsg || "Ajouter au panier"}
             </button>
             <button
-              disabled={product.stock === 0}
+              disabled={stockFor(selectedVariant) <= 0}
               onClick={() => {
                 // « Buy Now » ajoute la quantité choisie au panier puis ouvre le
-                // panier : le bouton ne restait plus sans action.
-                addToCart();
-                router.push("/cart");
+                // panier. La navigation n'a lieu QUE si l'ajout a réussi : sans
+                // variante choisie, le client reste sur la fiche et voit le message.
+                if (addToCart()) router.push("/cart");
               }}
               className="flex-1 min-w-[140px] flex items-center justify-center gap-2 bg-gray-900 hover:bg-gray-700 disabled:bg-gray-200 disabled:cursor-not-allowed text-white font-bold py-3 px-5 rounded-2xl shadow-sm transition-all duration-150 active:scale-95"
             >

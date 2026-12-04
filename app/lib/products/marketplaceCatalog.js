@@ -15,6 +15,7 @@
 import { supabase } from "../supabaseClient";
 import { mockProducts, mockSellers } from "../mockMarketplace";
 import { indexVariantsByProduct } from "./variantIndex";
+import { totalStockOf } from "./stock";
 import { resolveProductBadges } from "../badges/resolve";
 import { countryName } from "../countryNames";
 
@@ -136,11 +137,11 @@ export function mapProductRow(row, media = { images: [], video: null }, variants
     videoDurationSeconds: media.video?.durationSeconds ?? optionalNum(row.video_duration_seconds),
     carouselAutoplay: row.carousel_autoplay !== false,
     variants: Array.isArray(variants) ? variants : [],
-    /** Stock total : celui des variantes s'il existe, sinon celui du produit. */
-    totalStock:
-      Array.isArray(variants) && variants.length > 0
-        ? variants.reduce((sum, variant) => sum + (Number(variant.stock) || 0), 0)
-        : num(row.stock),
+    /**
+     * Stock total : règle UNIQUE partagée avec le mobile (voir `./stock.js`).
+     * Somme des variantes si le vendeur ventile son stock, sinon stock produit.
+     */
+    totalStock: totalStockOf(num(row.stock), variants),
     attributes: row.attributes && typeof row.attributes === "object" ? row.attributes : {},
     isActive: row.is_active !== false,
     createdAt: row.created_at ?? null,
