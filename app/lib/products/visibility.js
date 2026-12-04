@@ -78,15 +78,22 @@ export function productHasImage(product) {
 
 /**
  * Stock public d'un produit (condition 4).
- * `variants` portent le stock réel ; `totalStock` peut déjà être calculé par le
- * catalogue. Les variantes sans stock propre héritent du stock produit.
+ *
+ * ⚠️ `totalStock` n'est qu'un CACHE recalculé après lecture des variantes
+ * (il vaut 0 par défaut dans le catalogue mobile). S'en servir en priorité
+ * faisait passer tous les produits SANS variante pour des ruptures de stock
+ * (`0 ?? stock` ne retombe jamais sur `stock`). La référence est `stock`.
  */
 export function productTotalStock(product) {
   if (!product) return 0;
   const variants = Array.isArray(product.variants) ? product.variants : [];
   if (variants.length > 0) return totalStockOf(product.stock, variants);
-  const total = Number(product.totalStock ?? product.stock ?? 0);
-  return Number.isFinite(total) ? Math.max(0, Math.trunc(total)) : 0;
+
+  const stock = Number(product.stock);
+  if (Number.isFinite(stock)) return Math.max(0, Math.trunc(stock));
+
+  const fallback = Number(product.totalStock ?? 0);
+  return Number.isFinite(fallback) ? Math.max(0, Math.trunc(fallback)) : 0;
 }
 
 /**

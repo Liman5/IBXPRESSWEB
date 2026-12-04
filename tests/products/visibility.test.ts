@@ -121,3 +121,40 @@ test("Libellés des motifs : lisibles côté vendeur", () => {
     "Rupture de stock",
   ]);
 });
+
+/*
+ * RÉGRESSION (bug constaté sur mobile) : le catalogue mobile initialise
+ * `totalStock: 0` avant de le recalculer. `totalStock ?? stock` ne retombait donc
+ * jamais sur `stock` (0 n'est pas « null ») et TOUS les produits sans variante
+ * étaient déclarés en rupture : un seul produit restait visible.
+ */
+test("Régression mobile : `totalStock` à 0 ne doit pas masquer un produit en stock", () => {
+  const product = {
+    id: "p9",
+    images: ["https://cdn/z.jpg"],
+    stock: 11,
+    totalStock: 0, // valeur provisoire du catalogue avant recalcul
+    variants: [],
+  };
+  assert.equal(productTotalStock(product), 11);
+  assert.equal(isPublicProduct(product, approvedSeller), true);
+
+  // Un vrai zéro reste un vrai zéro.
+  assert.equal(productTotalStock({ ...product, stock: 0 }), 0);
+  assert.equal(isPublicProduct({ ...product, stock: 0 }, approvedSeller), false);
+});
+
+test("Le stock des variantes prime toujours sur `totalStock` et sur `stock`", () => {
+  const product = {
+    id: "p10",
+    images: ["https://cdn/z.jpg"],
+    stock: 999, // ignoré : le vendeur ventile
+    totalStock: 0,
+    variants: [
+      { id: "v1", stock: 3, isActive: true },
+      { id: "v2", stock: 0, isActive: true },
+    ],
+  };
+  assert.equal(productTotalStock(product), 3);
+  assert.equal(isPublicProduct(product, approvedSeller), true);
+});
