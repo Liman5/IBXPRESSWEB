@@ -375,6 +375,8 @@ export default function CartPage() {
           quantity: item.qty || 1,
           /* Variante exacte : le serveur revalide appartenance, activité et stock. */
           variantId: item.variantId || undefined,
+          /* Image choisie par l'acheteur (produit à plusieurs images). */
+          selectedImage: item.selectedImage || undefined,
         })),
         addressId: deliveryAddress.id,
         countryBySeller: sellerCountries,
@@ -495,6 +497,8 @@ export default function CartPage() {
           productId: itemKey(item),
           quantity: item.qty || 1,
           variantId: item.variantId || undefined,
+          /* Image choisie par l'acheteur (produit à plusieurs images). */
+          selectedImage: item.selectedImage || undefined,
         })),
       }),
     });

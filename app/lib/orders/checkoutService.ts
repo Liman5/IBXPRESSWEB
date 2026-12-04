@@ -45,7 +45,7 @@ type DbRow = Record<string, unknown>;
 
 export interface CheckoutInput {
   userId: string;
-  items: { productId: string; quantity: number; variantId?: string }[];
+  items: { productId: string; quantity: number; variantId?: string; selectedImage?: string | null }[];
   addressId: string;
   selections: DeliverySelection[];
   /** Clé d'idempotence de l'opération d'achat (récupération après interruption). */
@@ -280,6 +280,10 @@ export async function createCheckout(
     };
 
     const order = await createOrder(supabase, { userId: input.userId, value });
+
+    /* IMAGE CHOISIE : mémorisée sur la ligne (no-op si l'acheteur n'en envoie pas). */
+    const { applySelectedImages } = await import("./variantCart");
+    await applySelectedImages(supabase, order.id, items);
 
     /*
      * VARIANTES : la ligne de commande conserve la combinaison exacte et le

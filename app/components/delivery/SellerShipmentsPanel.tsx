@@ -900,10 +900,11 @@ export default function SellerShipmentsPanel() {
                       key={`${item.productId}-${item.variantLabel ?? ""}`}
                       className="flex gap-2 py-1.5 text-[11px]"
                     >
-                      {item.imageUrl ? (
+                      {(item.selectedImage ?? item.imageUrl) ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
-                          src={item.imageUrl}
+                          /* Image CHOISIE par l'acheteur en priorité (migration 133). */
+                          src={item.selectedImage ?? item.imageUrl ?? ""}
                           alt=""
                           loading="lazy"
                           className="h-10 w-10 shrink-0 rounded-lg border border-gray-100 object-cover"

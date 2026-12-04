@@ -27,6 +27,11 @@ export interface CartLineInput {
   productId: string;
   quantity: number;
   variantId?: string;
+  /**
+   * Image choisie par l'acheteur (produit à plusieurs images). Optionnelle :
+   * les anciennes applications ne l'envoient pas et tout fonctionne comme avant.
+   */
+  selectedImage?: string | null;
 }
 
 export interface ResolvedVariantLine {
@@ -199,5 +204,44 @@ export async function applyVariantLines(
         "Stock insuffisant pour une variante choisie : la commande n'a pas été finalisée.",
       );
     }
+  }
+}
+
+/**
+ * IMAGE CHOISIE PAR L'ACHETEUR (produit à plusieurs images).
+ *
+ * Appelé APRÈS la création de la commande. Rétrocompatible :
+ *   * aucun `selectedImage` envoyé → rien à faire (comportement inchangé) ;
+ *   * colonne absente (migration 133 non appliquée) → on NE bloque PAS la
+ *     commande, l'image n'est simplement pas mémorisée. Le déploiement peut donc
+ *     se faire dans n'importe quel ordre sans casser le paiement.
+ */
+export async function applySelectedImages(
+  supabase: SupabaseClient,
+  orderId: string,
+  items: CartLineInput[],
+): Promise<void> {
+  const wanted = items.filter(
+    (item) => typeof item.selectedImage === "string" && item.selectedImage.trim().length > 0,
+  );
+  if (wanted.length === 0) return;
+
+  for (const item of wanted) {
+    const { error } = await supabase
+      .from("order_items")
+      .update({ selected_image: String(item.selectedImage).trim() })
+      .eq("order_id", orderId)
+      .eq("product_id", item.productId);
+
+    if (!error) continue;
+
+    /* Colonne absente : migration non encore exécutée → on ignore proprement. */
+    const missingColumn =
+      error.code === "42703" ||
+      error.code === "PGRST204" ||
+      /selected_image/i.test(String(error.message ?? ""));
+    if (missingColumn) return;
+
+    throw new HttpError(500, "Enregistrement de l'image choisie impossible.");
   }
 }

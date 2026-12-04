@@ -390,6 +390,8 @@ export interface ShippableOrderItem {
   /** Variante achetée (instantané figé) : « Taille M · Noir ». */
   variantLabel?: string | null;
   variantSku?: string | null;
+  /** Image choisie par l'acheteur (`order_items.selected_image`, migration 133). */
+  selectedImage?: string | null;
   /** Image R2 déjà enregistrée (null si le produit n'en a plus). */
   imageUrl?: string | null;
   productId: string;

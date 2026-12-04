@@ -65,7 +65,17 @@ export async function POST(request: Request): Promise<Response> {
         raw && typeof raw === "object"
           ? String((raw as { variantId?: unknown }).variantId ?? "").trim()
           : "";
-      return variantId ? { ...item, variantId } : item;
+      /* Image choisie (produit à plusieurs images) : relue du corps brut, jamais
+         le prix. Absente = comportement inchangé. */
+      const selectedImage =
+        raw && typeof raw === "object"
+          ? String((raw as { selectedImage?: unknown }).selectedImage ?? "").trim()
+          : "";
+      return {
+        ...item,
+        ...(variantId ? { variantId } : {}),
+        ...(selectedImage ? { selectedImage } : {}),
+      };
     });
 
     /*

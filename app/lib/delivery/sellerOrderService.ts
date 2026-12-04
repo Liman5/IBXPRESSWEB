@@ -35,6 +35,8 @@ function mapItemRow(row: DbRow): ShippableOrderItem {
     /* Variante achetée (instantané figé dans order_items). */
     variantLabel: asString(row.variant_label),
     variantSku: asString(row.variant_sku),
+    /* Image choisie par l'acheteur (migration 133 ; NULL si non requis). */
+    selectedImage: asString(row.selected_image),
   };
 }
 
@@ -50,7 +52,7 @@ export async function listSellerShippableOrders(
   // 1. Les lignes de commande de CE vendeur (source de l'autorisation).
   const itemsRes = await supabase
     .from("order_items")
-    .select("order_id, product_id, product_name, quantity, unit_price, variant_label, variant_sku")
+    .select("*")
     .eq("seller_id", sellerId)
     .limit(500);
   assertDbOk(itemsRes.error, "order_items");

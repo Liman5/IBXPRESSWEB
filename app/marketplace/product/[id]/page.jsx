@@ -121,6 +121,13 @@ export default function ProductDetailPage() {
   );
 
   const [mainImg, setMainImg] = useState(0);
+  /**
+   * IMAGE CHOISIE PAR L'ACHETEUR (produit à plusieurs images).
+   * `null` tant que l'acheteur n'a pas choisi : la sélection devient alors
+   * obligatoire avant l'achat, comme une variante. Un produit à UNE seule image
+   * est choisi automatiquement (aucune action demandée).
+   */
+  const [selectedImage, setSelectedImage] = useState(null);
   const [qty, setQty] = useState(1);
   const [cartMsg, setCartMsg] = useState(null);
   const [imgErr, setImgErr] = useState(false);
@@ -171,6 +178,7 @@ export default function ProductDetailPage() {
   // Réinitialise l'index quand on change de produit.
   useEffect(() => {
     setMainImg(0);
+    setSelectedImage(null);
     setImgErr(false);
   }, [id]);
 
@@ -240,6 +248,18 @@ export default function ProductDetailPage() {
       return false;
     }
 
+    /*
+     * IMAGE : dès qu'il y a plusieurs photos, l'acheteur DOIT choisir celle qu'il
+     * commande (même règle que les variantes). Une seule image = choix automatique.
+     */
+    const imageChoice =
+      images.length > 1 ? selectedImage : (images[0] ?? null);
+    if (images.length > 1 && !imageChoice) {
+      setCartMsg("Choisissez une option : sélectionnez l'image du produit.");
+      setTimeout(() => setCartMsg(null), 2500);
+      return false;
+    }
+
     /* Produit AVEC variantes : combinaison obligatoire, active et en stock. */
     if (product.variants?.length > 0) {
       if (!selectedVariant?.id) {
@@ -272,6 +292,8 @@ export default function ProductDetailPage() {
           variantId: selectedVariant?.id ?? null,
           variantLabel: variantLabelOf(selectedVariant),
           variantSku: selectedVariant?.sku ?? null,
+          /* Image commandée : URL exacte, conservée jusqu'à la commande. */
+          selectedImage: imageChoice,
         });
       }
       localStorage.setItem("ibx_cart", JSON.stringify(cart));
@@ -380,6 +402,11 @@ export default function ProductDetailPage() {
               <div className="flex items-center justify-between">
                 <span className="text-[11px] text-gray-400">
                   {images.length} images · {mainImg + 1}/{images.length}
+                  {selectedImage ? null : (
+                    <span className="ml-2 font-bold text-orange-600">
+                      Choisissez l&apos;image à commander
+                    </span>
+                  )}
                 </span>
                 <button
                   type="button"
@@ -394,22 +421,46 @@ export default function ProductDetailPage() {
                 </button>
               </div>
               <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none">
-                {images.map((img, i) => (
-                  <button
-                    key={i}
-                    onClick={() => setMainImg(i)}
-                    className={`flex-shrink-0 w-16 h-16 rounded-xl overflow-hidden border-2 transition-all ${
-                      mainImg === i ? "border-orange-500 shadow" : "border-gray-200 hover:border-orange-300"
-                    }`}
-                  >
-                    <img src={img} alt={`Thumbnail ${i + 1}`} className="w-full h-full object-cover" />
-                  </button>
-                ))}
+                {images.map((img, i) => {
+                  const chosen = selectedImage === img;
+                  return (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => {
+                        /* Choisir l'image = la sélectionner ET l'afficher. */
+                        setMainImg(i);
+                        setSelectedImage(img);
+                      }}
+                      title={chosen ? "Image choisie" : "Choisir cette image"}
+                      className={`relative flex-shrink-0 w-16 h-16 rounded-xl overflow-hidden border-2 transition-all ${
+                        chosen
+                          ? "border-orange-500 shadow"
+                          : mainImg === i
+                            ? "border-orange-300"
+                            : "border-gray-200 hover:border-orange-300"
+                      }`}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={img} alt={`Image ${i + 1}`} className="w-full h-full object-cover" />
+                      {chosen ? (
+                        <span className="absolute inset-0 flex items-center justify-center bg-black/25">
+                          <span
+                            className="material-icons text-white text-lg"
+                            aria-hidden="true"
+                          >
+                            check_circle
+                          </span>
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
 
-          {/* Vidéo de démonstration — bucket public Cloudflare R2 */}
+          {/* Vidéo de démonstration (URL publique du produit) */}
           {product.videoUrl && (
             <div className="rounded-2xl overflow-hidden border border-gray-100 bg-black/5">
               <video
