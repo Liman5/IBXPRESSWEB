@@ -1258,7 +1258,6 @@ export default function SellerDashboardPage() {
                     <button onClick={openAdd} className="text-orange-500 font-semibold text-sm hover:underline">+ Ajouter votre premier produit</button>
                   </div>
                 ) : (
-                  {/* GRILLE : plusieurs produits par ligne (2 dès la tablette, 3 sur grand écran). */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3 gap-3">
                     {products.map((p) => (
                       <div key={p.id} className="flex flex-wrap items-center gap-4 p-4 border border-gray-100 rounded-xl hover:border-orange-200 transition-colors">
