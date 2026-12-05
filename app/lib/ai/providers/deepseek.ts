@@ -28,9 +28,13 @@ export function deepseekThinkingFor(model: unknown): { type: "disabled" } | null
 export const deepseekAdapter: AiProviderAdapter = {
   name: AI_PROVIDERS.DEEPSEEK,
   label: "DeepSeek",
-  capabilities: [AI_CAPABILITIES.TEXT],
+  capabilities: [AI_CAPABILITIES.TEXT, AI_CAPABILITIES.VISION],
   requiredEnvKeys: [AI_PROVIDER_ENV.deepseek.apiKey],
-  defaultModels: { [AI_CAPABILITIES.TEXT]: DEFAULT_TEXT_MODEL },
+  defaultModels: {
+    [AI_CAPABILITIES.TEXT]: DEFAULT_TEXT_MODEL,
+    /* `deepseek-flash` lit aussi les images (JPEG, PNG, WebP, GIF). */
+    [AI_CAPABILITIES.VISION]: DEFAULT_TEXT_MODEL,
+  },
 
   apiKey(): string | null {
     return readEnv(AI_PROVIDER_ENV.deepseek.apiKey);
@@ -53,6 +57,32 @@ export const deepseekAdapter: AiProviderAdapter = {
       maxOutputTokens: request.maxOutputTokens,
       timeoutMs: request.timeoutMs,
       providerLabel: "DeepSeek",
+      extraBody: (() => {
+        const thinking = deepseekThinkingFor(request.model);
+        return thinking ? { thinking } : undefined;
+      })(),
+    });
+  },
+
+  /** LECTURE d'image : même modèle que le texte, image envoyée en data URL. */
+  async completeVision(request) {
+    const apiKey = deepseekAdapter.apiKey();
+    if (!apiKey) {
+      return skippedResult(
+        "DeepSeek n'est pas configuré : définissez DEEPSEEK_API_KEY sur le serveur.",
+      );
+    }
+
+    return completeChatCompletions({
+      url: ENDPOINT,
+      apiKey,
+      model: request.model,
+      system: request.system,
+      user: request.user,
+      imageDataUrl: `data:${request.mimeType};base64,${request.dataBase64}`,
+      maxOutputTokens: request.maxOutputTokens,
+      timeoutMs: request.timeoutMs,
+      providerLabel: "DeepSeek (image)",
       extraBody: (() => {
         const thinking = deepseekThinkingFor(request.model);
         return thinking ? { thinking } : undefined;

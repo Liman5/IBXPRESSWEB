@@ -38,6 +38,11 @@ export interface ChatCompletionsRequest {
    * recevoir (erreur 400 = appel perdu).
    */
   extraBody?: Record<string, unknown>;
+  /**
+   * Image jointe a la question (LECTURE d'image) : URL `data:` complete
+   * (`data:image/jpeg;base64,...`). Absente = question texte seule.
+   */
+  imageDataUrl?: string;
 }
 
 /**
@@ -58,7 +63,15 @@ export async function completeChatCompletions(
       model: request.model,
       messages: [
         { role: "system", content: request.system },
-        { role: "user", content: request.user },
+        {
+          role: "user",
+          content: request.imageDataUrl
+            ? [
+                { type: "text", text: request.user },
+                { type: "image_url", image_url: { url: request.imageDataUrl } },
+              ]
+            : request.user,
+        },
       ],
       max_tokens: request.maxOutputTokens,
       temperature: 0,
