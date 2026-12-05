@@ -48,6 +48,79 @@ function normalizeImages(value: unknown): string[] {
  *   * `old_price` : prix barré (promotion), 0 pour la retirer ;
  *   * `images` : liste ordonnée, la première devient l'image principale.
  */
+/** Clé d'objet R2 déduite d'une URL publique (`…/products/…`). */
+function objectKeyFromPublicUrl(url: string): string | null {
+  const marker = "/products/";
+  const at = url.indexOf(marker);
+  if (at < 0) return null;
+  const key = url.slice(at + 1);
+  return key.startsWith("products/") && !key.includes("..") ? key : null;
+}
+
+/**
+ * MÉDIAS : enregistre les lignes `product_media` manquantes pour les images d'un
+ * produit publié par IBX AI.
+ *
+ * POURQUOI : la publication IA n'écrivait que `products.image_url` / `products.images`.
+ * Or les galeries (application mobile, formulaire « Modifier » du vendeur, mise en
+ * avant) lisent `product_media` : le produit n'affichait alors qu'une seule image et
+ * le vendeur ne voyait pas ses visuels dans le formulaire. On complète donc la table.
+ *
+ * Best-effort : un échec ici ne défait JAMAIS la publication. La taille réelle est
+ * lue sur le fichier, car la base refuse `size_bytes = 0`.
+ */
+async function registerMissingMedia(
+  ctx: SessionContext,
+  sellerId: string,
+  productId: string,
+  images: readonly string[],
+): Promise<void> {
+  try {
+    const { data } = await ctx.supabase
+      .from("product_media")
+      .select("object_key")
+      .eq("product_id", productId);
+
+    const existing = new Set(
+      ((data ?? []) as Array<{ object_key?: unknown }>).map((row) => String(row.object_key ?? "")),
+    );
+    let position = existing.size;
+
+    for (const value of images) {
+      if (typeof value !== "string") continue;
+      const url = value.trim();
+      const objectKey = objectKeyFromPublicUrl(url);
+      if (!objectKey || existing.has(objectKey)) continue;
+
+      const head = await fetch(url, { method: "HEAD" });
+      const sizeBytes = Number(head.headers.get("content-length") ?? 0);
+      if (!head.ok || !Number.isFinite(sizeBytes) || sizeBytes <= 0) continue;
+
+      const contentType = head.headers.get("content-type") ?? "";
+      const mimeType = contentType.startsWith("image/")
+        ? contentType.split(";")[0].trim()
+        : "image/jpeg";
+
+      const { error } = await ctx.supabase.from("product_media").insert({
+        product_id: productId,
+        seller_id: sellerId,
+        media_type: "image",
+        object_key: objectKey,
+        public_url: url,
+        mime_type: mimeType,
+        size_bytes: sizeBytes,
+        position,
+      });
+      if (error) continue;
+
+      existing.add(objectKey);
+      position += 1;
+    }
+  } catch {
+    /* Les médias sont un complément : jamais bloquants pour la publication. */
+  }
+}
+
 async function publishProduct(
   ctx: SessionContext,
   payload: Record<string, unknown>,
@@ -147,6 +220,9 @@ async function publishProduct(
 
     if (!check) throw new HttpError(500, "La modification n'a pas été enregistrée.");
 
+    /* Les visuels ajoutés rejoignent la galerie (même best-effort qu'à la création). */
+    await registerMissingMedia(ctx, sellerId, productId, images);
+
     return {
       message:
         `Produit mis à jour : « ${String((check as { name: string }).name)} » — ` +
@@ -173,6 +249,11 @@ async function publishProduct(
   if (!data) throw new HttpError(500, "La publication n'a pas abouti.");
 
   const created = data as { id: string; name: string };
+
+  /* GALERIE : le produit doit avoir ses visuels dans `product_media`, sinon le
+     mobile et le formulaire vendeur n'en affichent qu'un seul. */
+  await registerMissingMedia(ctx, sellerId, String(created.id), images);
+
   return {
     message: `Produit publié : ${created.name}.`,
     payload: {

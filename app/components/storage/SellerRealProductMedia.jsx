@@ -88,7 +88,7 @@ export default function SellerRealProductMedia() {
             Médias des produits publiés
           </h3>
           <p className="text-xs text-gray-500 mt-0.5">
-            Images et vidéo de démonstration stockées sur Cloudflare R2 (bucket public). La vidéo est
+            Images et vidéo de démonstration du produit. La vidéo est
             limitée à 30 secondes.
           </p>
         </div>

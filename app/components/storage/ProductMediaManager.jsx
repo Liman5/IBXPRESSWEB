@@ -81,7 +81,7 @@ export default function ProductMediaManager({ product, refreshKey = 0 }) {
         <div>
           <p className="text-xs font-bold text-gray-800 flex items-center gap-1">
             <span className="material-icons text-orange-500 text-base">cloud_upload</span>
-            Médias stockés (Cloudflare R2)
+            Médias enregistrés
           </p>
           <p className="text-[11px] text-gray-400">
             Images et vidéo de démonstration — bucket public IBXpress Storage
