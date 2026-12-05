@@ -61,6 +61,30 @@ export function getProviderAdapter(name: string): AiProviderAdapter | null {
   return (ADAPTERS as Record<string, AiProviderAdapter>)[name] ?? null;
 }
 
+/**
+ * Prefixes de noms de modeles, par fournisseur. Sert a ne JAMAIS envoyer le nom
+ * d'un modele d'un fournisseur a un autre (ex. `gemini-3.8-flash` a DeepSeek :
+ * erreur 400, appel perdu).
+ */
+const MODEL_PREFIXES: Record<string, readonly string[]> = {
+  deepseek: ["deepseek"],
+  gemini: ["gemini", "imagen", "veo"],
+  openai: ["gpt", "chatgpt", "o1", "o3", "o4", "dall-e", "text-embedding", "whisper"],
+};
+
+/**
+ * Un modele impose par CAPACITE vise le fournisseur dont il porte le prefixe.
+ * Un nom qui n'appartient a aucun fournisseur connu reste valable pour tous
+ * (comportement historique).
+ */
+export function modelBelongsToProvider(model: string, provider: string): boolean {
+  const name = model.trim().toLowerCase();
+  const owner = Object.entries(MODEL_PREFIXES).find(([, prefixes]) =>
+    prefixes.some((prefix) => name.startsWith(prefix)),
+  );
+  return owner ? owner[0] === provider : true;
+}
+
 /** Modeles declares par un adaptateur (surcharge d'environnement appliquee). */
 export function declaredModelsFor(
   adapter: AiProviderAdapter,
@@ -70,7 +94,7 @@ export function declaredModelsFor(
   return adapter.capabilities.flatMap((capability) => {
     // 1) Modele impose par CAPACITE (tous fournisseurs) : le reglage le plus direct.
     const capabilityOverride = readEnv(AI_CAPABILITY_ENV[capability]);
-    if (capabilityOverride) {
+    if (capabilityOverride && modelBelongsToProvider(capabilityOverride, adapter.name)) {
       return [{ capability, model: capabilityOverride, fromEnv: true }];
     }
 

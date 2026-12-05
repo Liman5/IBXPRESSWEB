@@ -205,25 +205,43 @@ export const geminiAdapter: AiProviderAdapter = {
     }
 
     const startedAt = Date.now();
-    const response = await requestProviderJson<GeminiPayload>({
-      url: `${ENDPOINT}/${encodeURIComponent(request.model)}:generateContent`,
-      method: "POST",
-      headers: { "x-goog-api-key": apiKey },
-      timeoutMs: request.timeoutMs ?? AI_LIMITS.CALL_TIMEOUT_MS,
-      body: {
-        systemInstruction: { parts: [{ text: request.system }] },
-        contents: [
-          {
-            role: "user",
-            parts: [
-              { text: request.user },
-              { inlineData: { mimeType: request.mimeType, data: request.dataBase64 } },
-            ],
+
+    /*
+     * RAISONNEMENT : sur Gemini 3.x il est actif par défaut et ses jetons sont
+     * pris sur `maxOutputTokens`. Mesuré en réel : 288 jetons sur 300 partis en
+     * raisonnement, JSON coupé après 8 jetons (`MAX_TOKENS`). Comme pour le texte,
+     * on le coupe, et on rejoue sans ce réglage si le modèle le refuse (400).
+     */
+    const thinking = thinkingConfigFor(request.model);
+    const sendVision = (withThinking: boolean) =>
+      requestProviderJson<GeminiPayload>({
+        url: `${ENDPOINT}/${encodeURIComponent(request.model)}:generateContent`,
+        method: "POST",
+        headers: { "x-goog-api-key": apiKey },
+        timeoutMs: request.timeoutMs ?? AI_LIMITS.CALL_TIMEOUT_MS,
+        body: {
+          systemInstruction: { parts: [{ text: request.system }] },
+          contents: [
+            {
+              role: "user",
+              parts: [
+                { text: request.user },
+                { inlineData: { mimeType: request.mimeType, data: request.dataBase64 } },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0,
+            maxOutputTokens: request.maxOutputTokens,
+            ...(withThinking && thinking ? { thinkingConfig: thinking } : {}),
           },
-        ],
-        generationConfig: { temperature: 0, maxOutputTokens: request.maxOutputTokens },
-      },
-    });
+        },
+      });
+
+    let response = await sendVision(Boolean(thinking));
+    if (!response.ok && response.status === 400 && /think/i.test(response.error ?? "")) {
+      response = await sendVision(false);
+    }
 
     const latency = elapsedMs(startedAt);
     if (!response.ok) {

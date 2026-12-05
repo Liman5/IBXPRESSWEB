@@ -30,7 +30,7 @@ import { loadAiSpendContext, recordAiUsage } from "./meter";
 import { estimateCallCeiling, estimateCost } from "./pricing";
 import { sanitizeModelText } from "./promptGuards";
 import { getProviderAdapter, listProviderAvailability } from "./providers/registry";
-import { routeAiTask } from "./router";
+import { availableProviders, resolveModel, routeAiTask } from "./router";
 import { loadAiPrices, loadAiSettings } from "./settingsService";
 import type { AiRunResult, AiServiceClient, AiUsageAmounts } from "./types";
 
@@ -204,11 +204,11 @@ export async function runAiTask(input: RunAiTaskInput): Promise<AiRunResult> {
     });
   }
 
-  const provider = decision.provider;
+  let provider = decision.provider;
   // Un modele peut etre impose pour CET appel (retouche d'image, par exemple) :
   // il s'applique apres le routage, sans toucher au choix de l'administration.
   const forcedModel = typeof input.modelOverride === "string" ? input.modelOverride.trim() : "";
-  const model = forcedModel.length > 0 ? forcedModel : decision.model;
+  let model = forcedModel.length > 0 ? forcedModel : decision.model;
 
   // 4) Garde-fou de budget : refus AVANT toute consommation.
   const { prices } = await loadAiPrices(input.supabase);
@@ -328,6 +328,36 @@ export async function runAiTask(input: RunAiTaskInput): Promise<AiRunResult> {
       maxOutputTokens,
       timeoutMs: input.timeoutMs,
     });
+
+    /* REPLI : si ce fournisseur échoue, un autre qui sait lire les images prend le relais. */
+    if (!call.ok) {
+      const alternates = availableProviders(
+        availability,
+        "vision",
+        settingsState.settings.enabledProviders,
+      ).filter((entry) => entry.provider !== provider);
+
+      for (const alternate of alternates.slice(0, 1)) {
+        const alternateAdapter = getProviderAdapter(alternate.provider);
+        const alternateModel = resolveModel(alternate, "vision", null);
+        if (!alternateAdapter?.completeVision || !alternateModel) continue;
+
+        const retry = await alternateAdapter.completeVision({
+          model: alternateModel,
+          system,
+          user: rawText,
+          mimeType: input.image.mimeType,
+          dataBase64: input.image.dataBase64,
+          maxOutputTokens,
+          timeoutMs: input.timeoutMs,
+        });
+        if (retry.ok) {
+          call = retry;
+          provider = alternate.provider;
+          model = alternateModel;
+        }
+      }
+    }
   } else {
     call = await adapter.completeText({
       model,

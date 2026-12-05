@@ -118,7 +118,7 @@ export async function searchProductsWithAi(input: SearchAgentInput): Promise<Sea
     userId: input.userId ?? null,
     surface: input.surface,
     image: input.image ?? null,
-    maxOutputTokens: 300,
+    maxOutputTokens: 500,
   });
 
   if (understood.ok && understood.text) {
