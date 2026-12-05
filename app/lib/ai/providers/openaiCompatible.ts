@@ -32,6 +32,12 @@ export interface ChatCompletionsRequest {
   timeoutMs?: number;
   /** Libelle du fournisseur, utilise dans les motifs lisibles. */
   providerLabel: string;
+  /**
+   * Champs SUPPLEMENTAIRES du corps (ex. `thinking` de DeepSeek). Vide par
+   * defaut : un fournisseur qui ne comprend pas un champ ne doit jamais le
+   * recevoir (erreur 400 = appel perdu).
+   */
+  extraBody?: Record<string, unknown>;
 }
 
 /**
@@ -57,6 +63,7 @@ export async function completeChatCompletions(
       max_tokens: request.maxOutputTokens,
       temperature: 0,
       stream: false,
+      ...(request.extraBody ?? {}),
     },
   });
 

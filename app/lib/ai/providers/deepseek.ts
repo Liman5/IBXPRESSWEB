@@ -10,7 +10,20 @@ import { completeChatCompletions } from "./openaiCompatible";
 import { readEnv, skippedResult, type AiProviderAdapter } from "./types";
 
 const ENDPOINT = "https://api.deepseek.com/v1/chat/completions";
-const DEFAULT_TEXT_MODEL = "deepseek-chat";
+const DEFAULT_TEXT_MODEL = "deepseek-flash";
+
+/**
+ * RAISONNEMENT DEEPSEEK : sur la famille V4 (`deepseek-flash`, `deepseek-v4-*`)
+ * le mode « thinking » est ACTIVE PAR DEFAUT. Les jetons de raisonnement sont
+ * decomptes dans `max_tokens` : avec un budget serre (classification JSON,
+ * 600 jetons) la reponse pouvait etre vide ou coupee, et chaque appel est plus
+ * lent et plus cher. Pour le chat commercial on le coupe, comme pour Gemini.
+ * Les autres noms (anciens modeles) ne recoivent PAS ce champ (erreur 400).
+ */
+export function deepseekThinkingFor(model: unknown): { type: "disabled" } | null {
+  if (typeof model !== "string") return null;
+  return /^deepseek-(flash|v4)/i.test(model.trim()) ? { type: "disabled" } : null;
+}
 
 export const deepseekAdapter: AiProviderAdapter = {
   name: AI_PROVIDERS.DEEPSEEK,
@@ -40,6 +53,10 @@ export const deepseekAdapter: AiProviderAdapter = {
       maxOutputTokens: request.maxOutputTokens,
       timeoutMs: request.timeoutMs,
       providerLabel: "DeepSeek",
+      extraBody: (() => {
+        const thinking = deepseekThinkingFor(request.model);
+        return thinking ? { thinking } : undefined;
+      })(),
     });
   },
 };
