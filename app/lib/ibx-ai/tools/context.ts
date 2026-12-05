@@ -210,8 +210,11 @@ const chatContext: IbxTool = {
           rows
             .map(
               (row) =>
-                `- ${clientNameById.get(String(row.buyer_id ?? "")) ?? "Client"} — ${String(row.status ?? "")} ` +
-                `— ${row.order_id ? "liée à une commande" : "sans commande"} — MAJ ${String(row.last_message_at ?? "").slice(0, 10)}`,
+                `- [conversation_id: ${String(row.id)}] ${clientNameById.get(String(row.buyer_id ?? "")) ?? "Client"} — ${String(row.status ?? "")} ` +
+                `— ${row.order_id ? "liée à une commande" : "sans commande"} — MAJ ${String(row.last_message_at ?? "").slice(0, 10)}` +
+                (previewById.get(String(row.id))
+                  ? ` — dernier message : ${quoteUntrusted("message client", previewById.get(String(row.id)), 160)}`
+                  : ""),
             )
             .join("\n"),
         payload: {

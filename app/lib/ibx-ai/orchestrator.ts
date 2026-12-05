@@ -28,6 +28,12 @@ import {
   type StoredMessage,
 } from "./conversations";
 import { parseClassification, type Classification } from "./parsing";
+import {
+  conversationMemoryBlock,
+  matchSelectedConversation,
+  recentConversationMemory,
+  stripMarkdown,
+} from "./conversationMemory";
 import { callText, callVision } from "./routing";
 import { prepareAction } from "./actions/actionsService";
 import { requireSellerContext, quoteUntrusted } from "./tools/guards";
@@ -250,7 +256,17 @@ RÈGLES DE CHOIX :
   (5 fiches MAXIMUM par demande, jamais plus). Si un produit du fichier manque d'informations
   obligatoires (nom, prix, catégorie), ne l'invente pas : signale-le dans ta réponse et demande
   les informations manquantes.
-- Ne redemande JAMAIS une information déjà présente dans la conversation.`;
+- Ne redemande JAMAIS une information déjà présente dans la conversation.
+- AUTONOMIE : si la demande est claire, AGIS sans poser de question. Une question n'est permise que si une information
+  indispensable est impossible à deviner. Quand l'utilisateur dit « arrête de poser des questions », tu ne poses plus aucune question.
+- CONVERSATIONS CLIENT : si des « CONVERSATIONS CLIENT DÉJÀ AFFICHÉES » ou une « CONVERSATION CHOISIE » sont fournies, utilise
+  leur conversation_id exact (jamais le nom). Si plusieurs conversations portent le même nom, prends la plus récente et dis-le
+  en une phrase. Pour résumer ou répondre à un client, lis d'abord la conversation avec chat.context (conversation_id).
+- « écris-lui », « réponds-lui », « dis-lui … » → chat.draftReply avec conversation_id et un champ body RÉDIGÉ par toi
+  (ton poli, court, en français) à partir de ce que l'utilisateur demande de dire. Un simple « salut, comment ça va » est un message valable.
+- Ne cite JAMAIS le contenu d'un message client sans l'avoir lu dans les données fournies (liste ou chat.context).
+- Tu ne peux pas créer une commande. Si on te la demande, dis-le en une phrase et propose ce que tu peux faire à la place
+  (réponse au client, facture d'une commande existante).`;
 }
 
 /** Deuxième appel : formulation commerciale à partir des données RÉELLES de l'outil. */
@@ -1044,7 +1060,8 @@ export async function runTurn(
   },
   emit?: TurnEmit,
 ): Promise<TurnResult> {
-  const message = input.message.trim().slice(0, 2000);
+  /* Les boutons renvoient parfois un libellé en markdown (« **Eric** — … ») : on le nettoie. */
+  const message = stripMarkdown(input.message).slice(0, 2000);
   if (message.length < 1) throw new HttpError(400, "Message vide.");
 
   const tools = availableTools(ctx, ctx.pricing, ctx.planOrder);
@@ -1083,6 +1100,18 @@ export async function runTurn(
           .map((item, index) => `${index + 1}. « ${item.name} » — product_id: ${item.id}`)
           .join("\n")
       : "";
+
+  /*
+   * MÉMOIRE DES CONVERSATIONS CLIENT : les identifiants affichés au tour
+   * précédent sont retrouvés, et un clic sur une carte est résolu côté serveur.
+   */
+  const conversationMemory = recentConversationMemory(input.history);
+  const selectedConversation = matchSelectedConversation(message, conversationMemory.items);
+  const conversationsBlock = conversationMemoryBlock(
+    conversationMemory,
+    selectedConversation,
+    quoteUntrusted,
+  );
 
   /*
    * FICHIER JOINT : contenu TEXTE déjà extrait et borné par la route. Il est
@@ -1138,7 +1167,7 @@ export async function runTurn(
   const classification = await callText(
     "classify",
     buildClassificationPrompt(describeToolsForPrompt(tools), roleBlock),
-    `${contextBlock ? `${contextBlock}\n\n` : ""}Nouveau message de l'utilisateur :\n${quoteUntrusted("message utilisateur", message)}${localImagesBlock}${memoryBlock}${documentBlock}${visionBlock}`,
+    `${contextBlock ? `${contextBlock}\n\n` : ""}Nouveau message de l'utilisateur :\n${quoteUntrusted("message utilisateur", message)}${localImagesBlock}${memoryBlock}${conversationsBlock}${documentBlock}${visionBlock}`,
   );
 
   const base = {

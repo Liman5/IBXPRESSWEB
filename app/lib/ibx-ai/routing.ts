@@ -24,7 +24,7 @@ interface ClassBudget {
 
 /** Budgets volontairement serrés : un agent ne doit pas produire un roman. */
 const CLASS_BUDGET: Record<ModelClass, ClassBudget> = {
-  classify: { maxOutputTokens: 220, timeoutMs: 15_000, capability: "text" },
+  classify: { maxOutputTokens: 600, timeoutMs: 15_000, capability: "text" },
   quick: { maxOutputTokens: 500, timeoutMs: 25_000, capability: "text" },
   standard: { maxOutputTokens: 900, timeoutMs: 35_000, capability: "text" },
   advanced: { maxOutputTokens: 1400, timeoutMs: 45_000, capability: "text" },
