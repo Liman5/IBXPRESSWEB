@@ -1,0 +1,182 @@
+"use client";
+
+import { useMemo, useState } from "react";
+
+import MainLayout from "../components/layout/MainLayout";
+import ExplorerHeader from "../components/marketplace/ExplorerHeader";
+import ProductCard from "../components/marketplace/ProductCard";
+import SkeletonCard from "../components/marketplace/SkeletonCard";
+import { useCart } from "../lib/CartContext";
+import { useMarketplaceCatalog } from "../lib/products/useMarketplaceCatalog";
+
+/**
+ * IBXpress – page PRODUITS INTERNATIONAUX (web).
+ *
+ * Articles dont le VENDEUR est dans un autre pays que celui de la plateforme
+ * (`seller_profiles.country`, seule donnée d'origine réellement disponible).
+ * En-tête DÉGRADÉ blanc → bleu → rouge.
+ */
+
+const HOME_COUNTRY = "TG";
+
+const COUNTRY_LABELS = {
+  TG: "Togo",
+  BJ: "Bénin",
+  BF: "Burkina Faso",
+  CI: "Côte d'Ivoire",
+  SN: "Sénégal",
+  ML: "Mali",
+  NE: "Niger",
+  GH: "Ghana",
+  NG: "Nigeria",
+  CM: "Cameroun",
+  FR: "France",
+  BE: "Belgique",
+  US: "États-Unis",
+  CA: "Canada",
+  CN: "Chine",
+  TR: "Turquie",
+  AE: "Émirats arabes unis",
+  IN: "Inde",
+  MA: "Maroc",
+  DZ: "Algérie",
+};
+
+const countryLabel = (code) => COUNTRY_LABELS[code] || code;
+
+export default function InternationalPage() {
+  const catalog = useMarketplaceCatalog();
+  const cart = useCart();
+  const [country, setCountry] = useState("all");
+  const [addedId, setAddedId] = useState(null);
+
+  /** Pays du vendeur pour chaque produit (jointure côté client, données réelles). */
+  const countryBySeller = useMemo(() => {
+    const map = new Map();
+    for (const seller of catalog.sellers || []) {
+      map.set(String(seller.id), String(seller.country || "").toUpperCase());
+    }
+    return map;
+  }, [catalog.sellers]);
+
+  const abroad = useMemo(
+    () =>
+      (catalog.products || []).filter((product) => {
+        const code = countryBySeller.get(String(product.sellerId));
+        return typeof code === "string" && code.length > 0 && code !== HOME_COUNTRY;
+      }),
+    [catalog.products, countryBySeller],
+  );
+
+  const countries = useMemo(() => {
+    const counts = new Map();
+    for (const product of abroad) {
+      const code = countryBySeller.get(String(product.sellerId));
+      if (!code) continue;
+      counts.set(code, (counts.get(code) || 0) + 1);
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([code, count]) => ({ code, count }));
+  }, [abroad, countryBySeller]);
+
+  const visible = useMemo(
+    () =>
+      country === "all"
+        ? abroad
+        : abroad.filter((product) => countryBySeller.get(String(product.sellerId)) === country),
+    [abroad, country, countryBySeller],
+  );
+
+  const addToCart = (product) => {
+    cart?.addItem?.(
+      {
+        id: product.id,
+        title: product.name,
+        image: product.image,
+        price: product.price,
+        currency: "XOF",
+        category: product.category || "Général",
+      },
+      1,
+    );
+    setAddedId(product.id);
+    setTimeout(() => setAddedId(null), 1600);
+  };
+
+  return (
+    <MainLayout>
+      <ExplorerHeader
+        title="Produits internationaux"
+        subtitle={`${abroad.length} article(s) de ${countries.length} pays`}
+        variant="world"
+        active="international"
+      />
+
+      <div className="mx-auto max-w-7xl px-2 py-3 sm:px-4">
+        {countries.length > 0 ? (
+          <div className="flex gap-2 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <button
+              type="button"
+              onClick={() => setCountry("all")}
+              className={`shrink-0 rounded-full px-3 py-1.5 text-[11.5px] font-extrabold transition ${
+                country === "all"
+                  ? "bg-orange-500 text-white"
+                  : "border border-gray-200 bg-white text-gray-600 hover:bg-orange-50"
+              }`}
+            >
+              Tous les pays
+            </button>
+            {countries.map((entry) => {
+              const active = country === entry.code;
+              return (
+                <button
+                  key={entry.code}
+                  type="button"
+                  onClick={() => setCountry(entry.code)}
+                  className={`shrink-0 rounded-full px-3 py-1.5 text-[11.5px] font-extrabold transition ${
+                    active
+                      ? "bg-orange-500 text-white"
+                      : "border border-gray-200 bg-white text-gray-600 hover:bg-orange-50"
+                  }`}
+                >
+                  {countryLabel(entry.code)} ({entry.count})
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+
+        {catalog.loading || catalog.isLoading ? (
+          <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+            {Array.from({ length: 4 }).map((_value, index) => (
+              <SkeletonCard key={`sk-${index}`} />
+            ))}
+          </div>
+        ) : visible.length === 0 ? (
+          <div className="mt-6 rounded-2xl border border-gray-100 bg-white p-8 text-center shadow-sm">
+            <span className="material-icons text-4xl text-gray-300" aria-hidden="true">
+              public_off
+            </span>
+            <p className="mt-2 text-sm font-extrabold text-gray-900">Aucun produit international</p>
+            <p className="mt-1 text-[12px] text-gray-500">
+              Aucun vendeur n&apos;a encore renseigné un autre pays que le vôtre. Cette sélection
+              se remplira dès qu&apos;un vendeur étranger publiera un article.
+            </p>
+          </div>
+        ) : (
+          <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+            {visible.map((product) => (
+              <ProductCard
+                key={product.id}
+                product={product}
+                onAddToCart={addToCart}
+                addedId={addedId}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    </MainLayout>
+  );
+}

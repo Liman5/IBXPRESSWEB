@@ -222,6 +222,28 @@ function DashboardContent() {
         </div>
       )}
 
+      {/* ACCÈS RAPIDE (entre la recherche et les rayons) : Catégories · International */}
+      <div className="mx-auto flex max-w-7xl items-center gap-2 px-2 pb-1 sm:px-4">
+        <Link
+          href="/categories"
+          className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-[11.5px] font-extrabold text-gray-800 shadow-sm transition hover:border-orange-300 hover:bg-orange-50"
+        >
+          <span className="material-icons text-[14px] text-orange-600" aria-hidden="true">
+            apps
+          </span>
+          Catégories
+        </Link>
+        <Link
+          href="/international"
+          className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-[11.5px] font-extrabold text-gray-800 shadow-sm transition hover:border-blue-300 hover:bg-blue-50"
+        >
+          <span className="material-icons text-[14px] text-blue-600" aria-hidden="true">
+            public
+          </span>
+          International
+        </Link>
+      </div>
+
       {/* Boutique = TOUS les produits. La barre affiche TOUTES les catégories, et
           chaque appui mène à la page de la catégorie (`/category/<slug>`), où le
           même bandeau s'ouvre avec la catégorie choisie centrée. */}
