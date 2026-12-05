@@ -10,6 +10,7 @@ import { HttpError } from "../../http";
 import { assertCapability } from "../permissions/permissionsService";
 import { capabilityForTool } from "../permissions/toolCapabilities";
 import type { IbxAiPlan } from "../subscriptions/types";
+import { BUYER_TOOLS } from "./buyer";
 import { CONTEXT_TOOLS } from "./context";
 import { MARKETPLACE_TOOLS } from "./marketplace";
 import { planAllowsTool, type ToolPricing } from "./pricing";
@@ -22,6 +23,7 @@ const WRITE_TOOL_NAMES = new Set(WRITE_TOOLS);
 
 export const ALL_TOOLS: readonly IbxTool[] = [
   ...MARKETPLACE_TOOLS,
+  ...BUYER_TOOLS,
   ...SELLER_TOOLS,
   ...CONTEXT_TOOLS,
 ];

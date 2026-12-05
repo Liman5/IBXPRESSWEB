@@ -22,7 +22,17 @@
  * réponses textuelles continuent de s'afficher normalement.
  */
 
-export type IbxAiOptionAction = "send_text" | "open_product" | "confirm" | "cancel";
+export type IbxAiOptionAction =
+  | "send_text"
+  | "open_product"
+  | "confirm"
+  | "cancel"
+  /** Ajoute `data.items` au panier LOCAL de l'application (un clic, sans repasser par le modèle). */
+  | "cart_add"
+  /** Ajoute `data.items` au panier puis ouvre la caisse (adresse, livraison, paiement). */
+  | "checkout"
+  /** Choisit la conversation `data.conversationId` (le texte `value` reste un repli équivalent). */
+  | "select_conversation";
 
 export interface IbxAiOption {
   /** Identifiant stable dans le tour (o1, o2…). */
@@ -97,12 +107,66 @@ export function extractOptions(answer: string, limit = 8): IbxAiOption[] {
  *   · payload déjà rempli  → options ajoutées sous la clé `options`
  *     (cartes produit + choix peuvent ainsi cohabiter).
  */
+/**
+ * CHOIX STRUCTURÉS fabriqués par le SERVEUR à partir de données réelles (jamais
+ * deviné dans le texte du modèle). Un client qui ne connaît pas un `actionType`
+ * le traite comme `send_text` : `value` reste une phrase compréhensible.
+ */
+export function structuredOptions(
+  payload: Record<string, unknown> | null | undefined,
+): IbxAiOption[] {
+  if (!payload || typeof payload !== "object") return [];
+
+  if (payload.kind === "cart_proposal" && Array.isArray(payload.items) && payload.items.length > 0) {
+    const items = (payload.items as unknown[]).slice(0, 5);
+    return [
+      {
+        id: "o1",
+        label: "Ajouter au panier",
+        value: "Ajoute ces produits à mon panier",
+        actionType: "cart_add",
+        data: { items },
+      },
+      {
+        id: "o2",
+        label: "Passer à la caisse",
+        value: "Je veux passer à la caisse",
+        actionType: "checkout",
+        data: { items },
+      },
+    ];
+  }
+
+  if (payload.kind === "conversations" && Array.isArray(payload.items) && payload.items.length > 0) {
+    return (payload.items as unknown[])
+      .map((entry) => (entry && typeof entry === "object" ? (entry as Record<string, unknown>) : null))
+      .filter((entry): entry is Record<string, unknown> => entry !== null && typeof entry.id === "string")
+      .slice(0, 8)
+      .map((entry, index) => {
+        const name = typeof entry.clientName === "string" && entry.clientName ? entry.clientName : "Client";
+        const date = typeof entry.dateLabel === "string" ? entry.dateLabel : "";
+        const withOrder = entry.orderId ? " — liée à une commande" : "";
+        const label = `${name}${date ? ` — ${date}` : ""}${withOrder}`.slice(0, MAX_LABEL);
+        return {
+          id: `o${index + 1}`,
+          label,
+          value: label,
+          actionType: "select_conversation" as const,
+          data: { conversationId: String(entry.id) },
+        };
+      });
+  }
+
+  return [];
+}
+
 export function mergeOptions(
   payload: Record<string, unknown> | null | undefined,
   answer: string,
   conversationId: string | null,
 ): Record<string, unknown> | null {
-  const items = extractOptions(answer);
+  const structured = structuredOptions(payload);
+  const items = structured.length > 0 ? structured : extractOptions(answer);
   if (items.length === 0) return (payload as Record<string, unknown> | null) ?? null;
 
   const block: IbxAiOptionsBlock = { kind: "options", conversationId, items };
