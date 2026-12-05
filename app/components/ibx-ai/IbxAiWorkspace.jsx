@@ -16,9 +16,11 @@
  */
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "../../lib/AuthContext";
+import { useCart } from "../../lib/CartContext";
 import { getAccessToken } from "../../lib/delivery/clientApi";
 import { useVoiceInput } from "../../lib/ibx-ai/useVoiceInput";
 import IbxAiActionCard from "./IbxAiActionCard";
@@ -48,6 +50,67 @@ function formatDate(value) {
   return Number.isNaN(date.getTime())
     ? ""
     : date.toLocaleDateString("fr-FR", { day: "2-digit", month: "short" });
+}
+
+/** Montant FCFA lisible : le montant vient du serveur, rien n'est recalculé ici. */
+function xof(value) {
+  const amount = Number(value);
+  return Number.isFinite(amount) ? `${Math.trunc(amount).toLocaleString("fr-FR")} FCFA` : "—";
+}
+
+/** CHOIX STRUCTURÉS fournis par le SERVEUR (aucune heuristique côté client). */
+function readOptions(payload) {
+  if (!payload || typeof payload !== "object") return [];
+  const direct = payload.kind === "options" && Array.isArray(payload.items) ? payload.items : null;
+  const nested =
+    payload.options && typeof payload.options === "object" ? payload.options.items : null;
+  const list = direct ?? (Array.isArray(nested) ? nested : null);
+  if (!list) return [];
+
+  return list
+    .filter((entry) => entry && typeof entry.label === "string" && typeof entry.value === "string")
+    .slice(0, 8)
+    .map((entry, index) => ({
+      id: String(entry.id ?? index),
+      label: String(entry.label),
+      value: String(entry.value),
+      actionType: typeof entry.actionType === "string" ? entry.actionType : "send_text",
+      data: entry.data && typeof entry.data === "object" ? entry.data : null,
+    }));
+}
+
+/**
+ * Boutons de choix. `cart_add` / `checkout` sont traités par l'écran (panier LOCAL
+ * puis caisse existante) ; tout le reste — `send_text`, `select_conversation`,
+ * actionType inconnu — renvoie `value` comme un message.
+ */
+function OptionsBar({ payload, onSelect, onAction }) {
+  const options = readOptions(payload);
+  if (options.length === 0) return null;
+
+  return (
+    <div className="mt-2 flex flex-col gap-1.5">
+      {options.map((option, index) => (
+        <button
+          key={option.id}
+          type="button"
+          onClick={() => {
+            if (onAction && onAction(option)) return;
+            if (onSelect) onSelect(option.value);
+          }}
+          className="flex w-full items-center gap-2 rounded-xl border border-orange-200 bg-white px-3 py-2 text-left text-[11.5px] font-semibold text-gray-700 transition hover:border-orange-400 hover:bg-orange-50"
+        >
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-orange-100 text-[10px] font-bold text-orange-600">
+            {index + 1}
+          </span>
+          <span className="flex-1">{option.label}</span>
+          <span className="material-icons text-[14px] text-gray-400" aria-hidden="true">
+            chevron_right
+          </span>
+        </button>
+      ))}
+    </div>
+  );
 }
 
 /** Petit bloc de données renvoyé par un outil (produits, commandes...). */
@@ -347,6 +410,94 @@ function DataCard({ payload, onSend, onEditProduct }) {
     );
   }
 
+  /* PANIER PROPOSÉ : prix et stock RÉELS ; l'ajout se fait par un bouton, jamais seul. */
+  if (payload.kind === "cart_proposal" && Array.isArray(payload.items) && payload.items.length > 0) {
+    const issues = Array.isArray(payload.issues)
+      ? payload.issues.filter((entry) => typeof entry === "string")
+      : [];
+
+    return (
+      <div className="mt-2 rounded-xl border border-gray-200 bg-white p-3">
+        <p className="text-[11px] font-bold text-gray-800">Votre panier proposé</p>
+        <div className="mt-2 flex flex-col gap-2">
+          {payload.items.slice(0, 5).map((item, index) => (
+            <div key={`${item.productId ?? index}-${index}`} className="flex items-center gap-2">
+              {item.image ? (
+                <img src={item.image} alt="" className="h-9 w-9 rounded-lg object-cover" />
+              ) : (
+                <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-gray-100">
+                  <span className="material-icons text-[14px] text-gray-400" aria-hidden="true">
+                    image
+                  </span>
+                </span>
+              )}
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[11px] font-semibold text-gray-800">
+                  {String(item.title ?? "Produit")}
+                </span>
+                <span className="block text-[10px] text-gray-500">
+                  × {Number(item.qty ?? 1)} · {xof(item.price)}
+                  {item.sellerName ? ` · ${String(item.sellerName)}` : ""}
+                </span>
+              </span>
+            </div>
+          ))}
+        </div>
+        <div className="mt-2 flex items-center justify-between border-t border-gray-100 pt-2">
+          <span className="text-[10.5px] font-bold text-gray-700">Sous-total</span>
+          <span className="text-[11.5px] font-extrabold text-gray-900">
+            {payload.subtotalLabel ?? xof(payload.subtotal)}
+          </span>
+        </div>
+        {issues.length > 0 ? (
+          <p className="mt-1 text-[10px] font-semibold text-amber-700">{issues.join(" · ")}</p>
+        ) : null}
+        <p className="mt-1 text-[9.5px] text-gray-400">
+          Adresse, livraison et paiement se choisissent dans la caisse.
+        </p>
+      </div>
+    );
+  }
+
+  /* AVIS CLIENTS : texte brut uniquement (aucun HTML, aucun lien exécuté). */
+  if (payload.kind === "reviews") {
+    const count = Number(payload.count ?? 0);
+    const average = Number(payload.average ?? 0);
+    const full = Math.max(0, Math.min(5, Math.round(average)));
+    const reviews = Array.isArray(payload.items) ? payload.items : [];
+
+    return (
+      <div className="mt-2 rounded-xl border border-gray-200 bg-white p-3">
+        <p className="text-[11px] font-bold text-gray-800">
+          {payload.name ? String(payload.name) : "Avis clients"}
+        </p>
+        <p className="mt-1 flex items-center gap-2">
+          <span className="text-[12px] font-extrabold text-amber-500">
+            {"★".repeat(full)}
+            {"☆".repeat(5 - full)}
+          </span>
+          <span className="text-[10px] text-gray-500">
+            {average.toFixed(1)}/5 · {count} avis
+          </span>
+        </p>
+        {reviews.length === 0 ? (
+          <p className="mt-1 text-[10px] text-gray-500">Aucun commentaire écrit pour le moment.</p>
+        ) : (
+          <div className="mt-1.5 flex flex-col gap-1.5">
+            {reviews.slice(0, 5).map((entry, index) => (
+              <div key={`review-${index}`}>
+                <p className="text-[10px] font-semibold text-gray-600">
+                  {Number(entry.rating ?? 0)}/5{entry.date ? ` · ${String(entry.date)}` : ""}
+                </p>
+                <p className="text-[10.5px] text-gray-600">{String(entry.comment ?? "")}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return null;
 }
 
@@ -356,12 +507,60 @@ export default function IbxAiWorkspace() {
   const [creditState, setCreditState] = useState({ loading: true, data: null, error: "" });
   const [conversations, setConversations] = useState([]);
   const [activeId, setActiveId] = useState(null);
+  const cart = useCart();
+  const router = useRouter();
   const [messages, setMessages] = useState([]);
   const [actions, setActions] = useState([]);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  /**
+   * ACTIONS STRUCTURÉES du parcours d'achat : ajout au panier LOCAL, puis caisse
+   * existante. Aucun prix n'est transmis au serveur pour payer — /api/checkout
+   * recalcule tout — et l'assistant ne déclenche jamais de paiement.
+   */
+  const handleOptionAction = useCallback(
+    (option) => {
+      if (!option || (option.actionType !== "cart_add" && option.actionType !== "checkout")) {
+        return false;
+      }
+
+      const raw = option.data && Array.isArray(option.data.items) ? option.data.items : [];
+      let added = 0;
+
+      for (const entry of raw) {
+        if (!entry || typeof entry !== "object") continue;
+        const productId = String(entry.productId ?? "");
+        if (!productId) continue;
+
+        const stock = Number(entry.stock ?? 0);
+        const asked = Number(entry.qty ?? 1);
+        const qty = Math.max(1, Math.min(Number.isFinite(asked) ? asked : 1, stock > 0 ? stock : 1));
+
+        cart?.addItem?.(
+          {
+            id: productId,
+            title: String(entry.title ?? "Produit"),
+            image: typeof entry.image === "string" ? entry.image : null,
+            price: Math.max(0, Math.round(Number(entry.priceSnapshot ?? entry.price ?? 0) || 0)),
+            currency: typeof entry.currency === "string" ? entry.currency : "XOF",
+            category: typeof entry.category === "string" ? entry.category : "Général",
+          },
+          qty,
+        );
+        added += 1;
+      }
+
+      if (added === 0) return false;
+
+      setNotice(added > 1 ? `${added} articles ajoutés au panier.` : "Ajouté au panier.");
+      if (option.actionType === "checkout") router.push("/cart");
+      return true;
+    },
+    [cart, router],
+  );
   const [showHistory, setShowHistory] = useState(false);
   const [busyAction, setBusyAction] = useState("");
   /** Panneau « Forfaits IBX AI » (achat via Wallet IBX). */
@@ -1414,6 +1613,14 @@ export default function IbxAiWorkspace() {
                     onEditProduct={user ? (id) => setSheetProductId(id) : undefined}
                   />
                 ) : null}
+
+                    {message.role === "assistant" ? (
+                      <OptionsBar
+                        payload={message.payload}
+                        onSelect={(text) => void send(text)}
+                        onAction={handleOptionAction}
+                      />
+                    ) : null}
 
                     {message.role === "assistant" && Number(message.credits) > 0 ? (
                       <p className="mt-1 text-[9.5px] text-gray-400">
