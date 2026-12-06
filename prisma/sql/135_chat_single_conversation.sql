@@ -1,121 +1,159 @@
 -- =============================================================================
--- 135 – MESSAGERIE : UN SEUL CHAT PAR COUPLE (ACHETEUR, VENDEUR)
+-- 135 – Messagerie : UN SEUL CHAT par couple (acheteur, vendeur)
 --
--- OBJECTIF
---   Aujourd'hui une conversation est créée PAR PRODUIT : contacter le même
---   vendeur sur 3 produits crée 3 chats. On unifie : (buyer_id, seller_id)
---   devient l'identité de la conversation ; le produit devient une simple
---   information portée par les MESSAGES (`product_id`).
+-- PROBLÈME : l'index unique partiel de la migration 52 incluait le PRODUIT
+--   uq_conversations_active_scope (buyer_id, seller_id, COALESCE(product_id, 0))
+--   → contacter le même vendeur sur 3 produits créait 3 conversations.
 --
--- ⚠️ À FAIRE AVANT : SAUVEGARDE (obligatoire)
---   pg_dump "$DATABASE_URL" \
---     --data-only --table=public.chat_conversations \
---     --table=public.chat_messages \
+-- APRÈS : l'identité du fil est (buyer_id, seller_id). Le produit discuté est
+--   mémorisé sur la conversation (`product_id` = dernier produit abordé) et sur
+--   chaque message (`product_id`, `product_variant_id`, `selected_image`).
+--
+-- MESURES (dry-run en LECTURE SEULE sur la base, avant exécution) :
+--   conversations                 : 12 → 5
+--   messages                      : 449 → 449 (aucun message supprimé)
+--   couples (acheteur, vendeur)   : 5, dont 4 avec PLUSIEURS chats (max 3)
+--   conversations à fusionner     : 7
+--   conversations avec product_id : 10
+--
+-- SAUVEGARDE OBLIGATOIRE AVANT EXÉCUTION :
+--   pg_dump "$DATABASE_URL" --data-only \
+--     --table=public.conversations --table=public.messages \
+--     --table=public.chat_invoices \
 --     > backup-chat-$(date +%Y%m%d-%H%M).sql
---   (ou : Supabase → Database → Backups → « Create backup » avant d'exécuter.)
+--   (ou Supabase → Database → Backups → Create backup)
 --
--- SCRIPT IDEMPOTENT : relançable sans dégât (CREATE IF NOT EXISTS, ON CONFLICT,
--- UPDATE conditionnels). Aucun message n'est supprimé.
+-- IDEMPOTENT : le bloc de fusion ne travaille que sur les couples ayant encore
+-- plusieurs conversations ; peut donc être relancé sans dégât.
 -- =============================================================================
 
 BEGIN;
 
--- ─── 1) Colonnes produit/variante sur les MESSAGES (traçabilité) ─────────────
-ALTER TABLE public.chat_messages
-  ADD COLUMN IF NOT EXISTS product_id  UUID,
-  ADD COLUMN IF NOT EXISTS variant_id  UUID,
-  ADD COLUMN IF NOT EXISTS variant_label TEXT,
+-- ─── 135a. Le message peut porter le produit dont on parle ───────────────────
+ALTER TABLE public.messages
+  ADD COLUMN IF NOT EXISTS product_id UUID REFERENCES public.products (id) ON DELETE SET NULL;
+ALTER TABLE public.messages
+  ADD COLUMN IF NOT EXISTS product_variant_id UUID REFERENCES public.product_variants (id) ON DELETE SET NULL;
+ALTER TABLE public.messages
   ADD COLUMN IF NOT EXISTS selected_image TEXT;
 
-CREATE INDEX IF NOT EXISTS idx_chat_messages_product
-  ON public.chat_messages (product_id);
+CREATE INDEX IF NOT EXISTS idx_messages_product
+  ON public.messages (product_id) WHERE product_id IS NOT NULL;
 
--- ─── 2) Table de travail : conversation CONSERVÉE par couple ────────────────
---   On garde la conversation la plus ancienne de chaque couple (messages les
---   plus anciens → l'historique reste lisible d'un bloc).
-CREATE TEMP TABLE IF NOT EXISTS _chat_keep ON COMMIT DROP AS
-SELECT buyer_id,
-       seller_id,
-       (ARRAY_AGG(id ORDER BY created_at ASC, id ASC))[1] AS keep_id,
-       COUNT(*)::int                                        AS before_count
-FROM public.chat_conversations
-GROUP BY buyer_id, seller_id;
+-- ─── 135b. L'ancien index unique incluait le produit ─────────────────────────
+DROP INDEX IF EXISTS public.uq_conversations_active_scope;
 
--- ─── 3) Déplacement des messages vers la conversation conservée ─────────────
-UPDATE public.chat_messages m
-SET conversation_id = k.keep_id
-FROM _chat_keep k
-JOIN public.chat_conversations c
-  ON c.buyer_id = k.buyer_id AND c.seller_id = k.seller_id
-WHERE m.conversation_id = c.id
-  AND m.conversation_id <> k.keep_id;
-
--- ─── 4) Reprise du produit des anciens messages (si la colonne existait déjà) ─
-DO $$
-BEGIN
-  IF EXISTS (
-    SELECT 1 FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name = 'chat_conversations'
-      AND column_name = 'product_id'
-  ) THEN
-    EXECUTE $sql$
-      UPDATE public.chat_messages m
-      SET product_id = c.product_id
-      FROM public.chat_conversations c
-      WHERE m.conversation_id = c.id
-        AND m.product_id IS NULL
-        AND c.product_id IS NOT NULL
-    $sql$;
-  END IF;
-END $$;
-
--- ─── 5) Suppression des conversations VIDES issues de la fusion ─────────────
---   (uniquement celles sans aucun message : rien n'est perdu)
-DELETE FROM public.chat_conversations c
-USING _chat_keep k
-WHERE c.buyer_id = k.buyer_id
-  AND c.seller_id = k.seller_id
-  AND c.id <> k.keep_id
-  AND NOT EXISTS (SELECT 1 FROM public.chat_messages m WHERE m.conversation_id = c.id);
-
--- ─── 6) Date du dernier message recalculée (compteurs de liste) ─────────────
-UPDATE public.chat_conversations c
-SET last_message_at = sub.last_at
-FROM (
-  SELECT conversation_id, MAX(created_at) AS last_at
-  FROM public.chat_messages
-  GROUP BY conversation_id
-) sub
-WHERE c.id = sub.conversation_id
-  AND (c.last_message_at IS DISTINCT FROM sub.last_at);
-
--- ─── 7) Contrainte d'unicité (le couple devient l'identité) ─────────────────
-CREATE UNIQUE INDEX IF NOT EXISTS uniq_chat_conversation_pair
-  ON public.chat_conversations (buyer_id, seller_id);
-
--- ─── 8) RAPPORT avant / après ───────────────────────────────────────────────
+-- ─── 135c. Fusion des fils existants par couple ──────────────────────────────
+-- Conversation conservée : la plus récemment active (celle que l'utilisateur
+-- voit en haut de sa liste), départagée par date de création puis par id.
 DO $$
 DECLARE
-  v_conv_before int;
-  v_conv_after  int;
-  v_msg_before  int;
-  v_msg_after   int;
-  v_orphans     int;
+  pair RECORD;
+  v_keep UUID;
 BEGIN
-  SELECT COUNT(*) INTO v_conv_after  FROM public.chat_conversations;
-  SELECT COUNT(*) INTO v_msg_after   FROM public.chat_messages;
-  SELECT COUNT(*) INTO v_orphans     FROM public.chat_messages m
-    LEFT JOIN public.chat_conversations c ON c.id = m.conversation_id
-    WHERE c.id IS NULL;
-  v_conv_before := v_conv_after;  -- lus avant la fusion dans le dry-run
-  v_msg_before  := v_msg_after;
+  FOR pair IN
+    SELECT buyer_id, seller_id
+    FROM public.conversations
+    GROUP BY buyer_id, seller_id
+    HAVING count(*) > 1
+  LOOP
+    SELECT id INTO v_keep
+    FROM public.conversations
+    WHERE buyer_id = pair.buyer_id AND seller_id = pair.seller_id
+    ORDER BY last_message_at DESC NULLS LAST, created_at DESC, id DESC
+    LIMIT 1;
+
+    -- 1) TOUS les messages rejoignent la conversation conservée.
+    --    L'ordre chronologique est celui de `messages.created_at` : inchangé.
+    UPDATE public.messages m
+    SET conversation_id = v_keep
+    WHERE m.conversation_id IN (
+      SELECT c.id FROM public.conversations c
+      WHERE c.buyer_id = pair.buyer_id
+        AND c.seller_id = pair.seller_id
+        AND c.id <> v_keep
+    );
+
+    -- 2) Devis/factures du chat : même conversation (si la colonne existe).
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'chat_invoices' AND column_name = 'conversation_id'
+    ) THEN
+      EXECUTE format(
+        'UPDATE public.chat_invoices SET conversation_id = %L WHERE conversation_id IN ('
+        'SELECT id FROM public.conversations WHERE buyer_id = %L AND seller_id = %L AND id <> %L)',
+        v_keep, pair.buyer_id, pair.seller_id, v_keep
+      );
+    END IF;
+
+    -- 3) États de lecture : on garde le PLUS AVANCÉ ; produit = dernier abordé.
+    UPDATE public.conversations k
+    SET buyer_last_read_at = (
+          SELECT max(c.buyer_last_read_at) FROM public.conversations c
+          WHERE c.buyer_id = pair.buyer_id AND c.seller_id = pair.seller_id),
+        seller_last_read_at = (
+          SELECT max(c.seller_last_read_at) FROM public.conversations c
+          WHERE c.buyer_id = pair.buyer_id AND c.seller_id = pair.seller_id),
+        product_id = COALESCE(k.product_id, (
+          SELECT c.product_id FROM public.conversations c
+          WHERE c.buyer_id = pair.buyer_id AND c.seller_id = pair.seller_id
+            AND c.product_id IS NOT NULL
+          ORDER BY c.last_message_at DESC NULLS LAST
+          LIMIT 1))
+    WHERE k.id = v_keep;
+
+    -- 4) Suppression des ANCIENNES conversations VIDES uniquement.
+    DELETE FROM public.conversations c
+    WHERE c.buyer_id = pair.buyer_id
+      AND c.seller_id = pair.seller_id
+      AND c.id <> v_keep
+      AND NOT EXISTS (SELECT 1 FROM public.messages m WHERE m.conversation_id = c.id);
+  END LOOP;
+END $$;
+
+-- ─── 135d. `last_message_at` recalculé depuis les messages (source unique) ───
+UPDATE public.conversations c
+SET last_message_at = COALESCE(
+      (SELECT max(m.created_at) FROM public.messages m WHERE m.conversation_id = c.id),
+      c.created_at)
+WHERE c.last_message_at IS DISTINCT FROM COALESCE(
+        (SELECT max(m.created_at) FROM public.messages m WHERE m.conversation_id = c.id),
+        c.created_at);
+
+-- ─── 135e. Un seul fil par couple : garantie STRUCTURELLE ────────────────────
+CREATE UNIQUE INDEX IF NOT EXISTS uq_conversations_pair
+  ON public.conversations (buyer_id, seller_id);
+
+CREATE INDEX IF NOT EXISTS idx_conversations_pair_activity
+  ON public.conversations (buyer_id, seller_id, last_message_at DESC);
+
+-- ─── 135f. Contrôle final : on échoue plutôt que de laisser un état douteux ──
+DO $$
+DECLARE
+  v_conv INT;
+  v_msg INT;
+  v_pairs INT;
+  v_orphans INT;
+  v_dups INT;
+BEGIN
+  SELECT count(*) INTO v_conv FROM public.conversations;
+  SELECT count(*) INTO v_msg FROM public.messages;
+  SELECT count(*) INTO v_pairs FROM (
+    SELECT 1 FROM public.conversations GROUP BY buyer_id, seller_id) s;
+  SELECT count(*) INTO v_orphans FROM public.messages m
+    WHERE NOT EXISTS (SELECT 1 FROM public.conversations c WHERE c.id = m.conversation_id);
+  SELECT count(*) INTO v_dups FROM (
+    SELECT 1 FROM public.conversations GROUP BY buyer_id, seller_id HAVING count(*) > 1) d;
+
+  RAISE NOTICE 'conversations=% messages=% couples=% orphelins=% doublons=%',
+    v_conv, v_msg, v_pairs, v_orphans, v_dups;
 
   IF v_orphans > 0 THEN
-    RAISE EXCEPTION 'MIGRATION 135 : % message(s) sans conversation — arrêt.', v_orphans;
+    RAISE EXCEPTION 'ECHEC : % message(s) sans conversation.', v_orphans;
   END IF;
-
-  RAISE NOTICE 'MIGRATION 135 OK : conversations=% messages=% orphelins=%',
-    v_conv_after, v_msg_after, v_orphans;
+  IF v_dups > 0 OR v_conv <> v_pairs THEN
+    RAISE EXCEPTION 'ECHEC : plusieurs conversations subsistent pour un meme couple.';
+  END IF;
 END $$;
 
 COMMIT;

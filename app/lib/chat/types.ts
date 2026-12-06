@@ -159,6 +159,21 @@ export interface ChatMessageMetadata {
    * aperçu BORNÉ du texte cité. Aucun contenu intégral n'est dupliqué.
    */
   replyTo?: ChatReplyReference;
+  /**
+   * CARTE PRODUIT : ajoutée automatiquement quand l'acheteur aborde un produit
+   * depuis sa fiche. C'est le lien visuel entre le fil unique et le produit.
+   */
+  productCard?: ChatProductCard;
+}
+
+/** Produit présenté dans le fil (photo, nom, prix, variante choisie). */
+export interface ChatProductCard {
+  productId: string;
+  name: string;
+  price: number;
+  currency: string;
+  image: string | null;
+  variantLabel: string | null;
 }
 
 /** Référence d'une réponse citée. */

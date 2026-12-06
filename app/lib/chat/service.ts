@@ -213,6 +213,8 @@ export interface FindConversationParams {
   sellerId?: string | null;
   /** Produit concerné (facultatif : conversation générale). */
   productId?: string | null;
+  /** Variante du produit concerné (couleur, taille…). */
+  productVariantId?: string | null;
   /** Flux vendeur → acheteur : identifiant du client à contacter. */
   buyerId?: string | null;
 }
@@ -228,6 +230,7 @@ export async function findOrCreateConversation(
 ): Promise<DbRow> {
   const { userId } = params;
   const productId = params.productId?.trim() || null;
+  const variantId = params.productVariantId?.trim() || null;
 
   let buyerId: string;
   let sellerId: string;
@@ -259,22 +262,38 @@ export async function findOrCreateConversation(
   }
 
   const findOpen = async (): Promise<DbRow | null> => {
-    let query = supabase
+    const query = supabase
       .from("conversations")
       .select("*")
       .eq("buyer_id", buyerId)
       .eq("seller_id", sellerId)
       .eq("status", "open");
 
-    query = productId ? query.eq("product_id", productId) : query.is("product_id", null);
-
+    /* Le fil est UNIQUE par couple : le produit ne filtre plus rien. */
     const { data, error } = await query.limit(1).maybeSingle();
     if (error) throw new HttpError(500, `Conversation illisible : ${error.message}`);
     return (data as DbRow | null) ?? null;
   };
 
   const existing = await findOpen();
-  if (existing) return existing;
+
+  if (existing) {
+    /*
+     * Produit différent de celui du fil : on met à jour le POINTEUR produit
+     * (carte affichée en tête du fil) au lieu d'ouvrir une nouvelle
+     * conversation. C'est ce qui garantit « un seul chat par couple ».
+     */
+    if (productId && asString(existing.product_id) !== productId) {
+      const { error: updateError } = await supabase
+        .from("conversations")
+        .update({ product_id: productId, product_variant_id: variantId })
+        .eq("id", asString(existing.id));
+      if (!updateError) {
+        return { ...existing, product_id: productId, product_variant_id: variantId };
+      }
+    }
+    return existing;
+  }
 
   const { data: created, error: insertError } = await supabase
     .from("conversations")
@@ -282,6 +301,7 @@ export async function findOrCreateConversation(
       buyer_id: buyerId,
       seller_id: sellerId,
       product_id: productId,
+      product_variant_id: variantId,
       channel: "internal",
       status: "open",
     })
@@ -1337,3 +1357,212 @@ export async function signChatAttachment(
 
   return signed;
 }
+/* ────────── Fil unique : carte produit et historique de la relation ────────── */
+
+export interface ProductCardInput {
+  conversationId: string;
+  buyerId: string;
+  productId: string;
+  productVariantId?: string | null;
+  selectedImage?: string | null;
+}
+
+/** Première image réelle d'un produit (`image_url`, sinon `images[]`). */
+function firstImageOf(row: DbRow): string | null {
+  const single = asNullableString(row.image_url);
+  if (single) return single;
+  const list = Array.isArray(row.images) ? (row.images as unknown[]) : [];
+  const found = list.find(
+    (entry): entry is string => typeof entry === "string" && entry.trim().length > 0,
+  );
+  return found ? found.trim() : null;
+}
+
+/**
+ * Poste une CARTE PRODUIT dans le fil quand l'acheteur aborde un produit.
+ *
+ * IDEMPOTENT : si la dernière carte du fil concerne déjà ce produit (même
+ * variante, même image), rien n'est ajouté. Recontacter le vendeur sur le même
+ * produit ne crée donc ni doublon de carte ni second chat.
+ */
+export async function postProductCard(
+  supabase: ServiceClient,
+  input: ProductCardInput,
+): Promise<boolean> {
+  const { data: lastCard } = await supabase
+    .from("messages")
+    .select("product_id, product_variant_id, selected_image")
+    .eq("conversation_id", input.conversationId)
+    .not("product_id", "is", null)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  const card = lastCard as DbRow | null;
+  if (
+    card &&
+    asString(card.product_id) === input.productId &&
+    asNullableString(card.product_variant_id) === (input.productVariantId ?? null) &&
+    asNullableString(card.selected_image) === (input.selectedImage ?? null)
+  ) {
+    return false;
+  }
+
+  const { data: product } = await supabase
+    .from("products")
+    .select("*")
+    .eq("id", input.productId)
+    .maybeSingle();
+  if (!product) return false;
+  const row = product as DbRow;
+
+  let variantLabel: string | null = null;
+  if (input.productVariantId) {
+    const { data: variant } = await supabase
+      .from("product_variants")
+      .select("*")
+      .eq("id", input.productVariantId)
+      .maybeSingle();
+    if (variant) {
+      const raw = variant as DbRow;
+      variantLabel = asNullableString(raw.label) ?? asNullableString(raw.name);
+    }
+  }
+
+  const name = asString(row.name, "Produit");
+  const image = input.selectedImage ?? firstImageOf(row);
+
+  const { error } = await supabase.from("messages").insert({
+    conversation_id: input.conversationId,
+    sender_id: input.buyerId,
+    sender_role: "buyer",
+    type: "text",
+    body: `À propos de ce produit : ${name}`,
+    product_id: input.productId,
+    product_variant_id: input.productVariantId ?? null,
+    selected_image: image,
+    metadata: {
+      productCard: {
+        productId: input.productId,
+        name,
+        price: Number(row.price) || 0,
+        currency: asString(row.currency, "XOF"),
+        image,
+        variantLabel,
+      },
+    },
+  });
+
+  return !error;
+}
+
+export interface PairHistoryItem {
+  orderId: string;
+  status: string;
+  createdAt: string;
+  productName: string;
+  quantity: number;
+  variantLabel: string | null;
+  imageUrl: string | null;
+  totalPrice: number;
+  currency: string;
+}
+
+export interface PairHistory {
+  orders: number;
+  totalSpent: number;
+  currency: string;
+  lastOrderAt: string | null;
+  items: PairHistoryItem[];
+}
+
+/** Commandes annulées / remboursées : hors « montant total dépensé ». */
+const CANCELLED_ORDER_STATUSES = ["cancelled", "refunded"];
+
+/**
+ * HISTORIQUE DE LA RELATION (acheteur ↔ vendeur), calculé À LA DEMANDE depuis
+ * la table des commandes : source unique, aucun compteur stocké qui pourrait
+ * diverger. Les commandes annulées/remboursées ne comptent pas dans le montant.
+ */
+export async function loadPairHistory(
+  supabase: ServiceClient,
+  buyerId: string,
+  sellerId: string,
+): Promise<PairHistory> {
+  const empty: PairHistory = {
+    orders: 0,
+    totalSpent: 0,
+    currency: "XOF",
+    lastOrderAt: null,
+    items: [],
+  };
+  if (!buyerId || !sellerId) return empty;
+
+  const { data: orders } = await supabase
+    .from("orders")
+    .select("id, status, created_at, currency")
+    .eq("user_id", buyerId)
+    .order("created_at", { ascending: false })
+    .limit(100);
+
+  const rows = (orders ?? []) as DbRow[];
+  if (rows.length === 0) return empty;
+
+  const byId = new Map<string, { status: string; createdAt: string; currency: string }>();
+  for (const row of rows) {
+    byId.set(asString(row.id), {
+      status: asString(row.status, "pending"),
+      createdAt: asIso(row.created_at),
+      currency: asString(row.currency, "XOF"),
+    });
+  }
+
+  const { data: items, error } = await supabase
+    .from("order_items")
+    .select("*")
+    .eq("seller_id", sellerId)
+    .in("order_id", [...byId.keys()]);
+  if (error) return empty;
+
+  const lines = (items ?? []) as DbRow[];
+  const kept = lines.filter((line) => {
+    const order = byId.get(asString(line.order_id));
+    return order ? !CANCELLED_ORDER_STATUSES.includes(order.status) : false;
+  });
+
+  let totalSpent = 0;
+  let currency = "XOF";
+  let lastOrderAt: string | null = null;
+  const orderIds = new Set<string>();
+
+  const result: PairHistoryItem[] = kept.map((line) => {
+    const order = byId.get(asString(line.order_id));
+    const total = Number(line.total_price) || 0;
+    totalSpent += total;
+    currency = asString(line.currency, order?.currency ?? "XOF");
+    const createdAt = order?.createdAt ?? "";
+    if (createdAt > (lastOrderAt ?? "")) lastOrderAt = createdAt;
+    orderIds.add(asString(line.order_id));
+    return {
+      orderId: asString(line.order_id),
+      status: order?.status ?? "pending",
+      createdAt,
+      productName: asString(line.product_name, "Produit"),
+      quantity: Number(line.quantity) || 0,
+      variantLabel: asNullableString(line.variant_label),
+      imageUrl: asNullableString(line.selected_image),
+      totalPrice: total,
+      currency: asString(line.currency, order?.currency ?? "XOF"),
+    };
+  });
+
+  return {
+    orders: orderIds.size,
+    totalSpent,
+    currency,
+    lastOrderAt,
+    items: result.slice(0, 40),
+  };
+}
+
+

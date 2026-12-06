@@ -16,7 +16,7 @@
 
 import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../../lib/http";
 import { createServiceClient, requireUser } from "../../../lib/supabaseServer";
-import { findOrCreateConversation, listConversations } from "../../../lib/chat/service";
+import { findOrCreateConversation, listConversations, postProductCard } from "../../../lib/chat/service";
 import { clampConversationLimit, encodeConversationCursor } from "../../../lib/chat/pagination";
 
 export const dynamic = "force-dynamic";
@@ -59,6 +59,10 @@ export async function POST(request: Request): Promise<Response> {
     const sellerId = typeof payload.sellerId === "string" ? payload.sellerId.trim() : null;
     const productId = typeof payload.productId === "string" ? payload.productId.trim() : null;
     const buyerId = typeof payload.buyerId === "string" ? payload.buyerId.trim() : null;
+    const productVariantId =
+      typeof payload.productVariantId === "string" ? payload.productVariantId.trim() : null;
+    const selectedImage =
+      typeof payload.selectedImage === "string" ? payload.selectedImage.trim() : null;
 
     if (!sellerId && !buyerId) {
       return jsonError(400, "Indiquez le vendeur à contacter (ou le client, côté vendeur).");
@@ -68,8 +72,27 @@ export async function POST(request: Request): Promise<Response> {
       userId: user.id,
       sellerId,
       productId,
+      productVariantId,
       buyerId,
     });
+
+    /*
+     * CARTE PRODUIT : le vendeur voit immédiatement de quel produit on parle.
+     * Le fil reste UNIQUE par couple — la carte s'ajoute au même chat, elle n'en
+     * ouvre pas un nouveau. Idempotent : même produit = aucune carte en double.
+     */
+    if (productId && conversation && typeof conversation.id === "string") {
+      const callerIsBuyer = typeof conversation.buyer_id === "string" && conversation.buyer_id === user.id;
+      if (callerIsBuyer) {
+        await postProductCard(supabase, {
+          conversationId: conversation.id,
+          buyerId: user.id,
+          productId,
+          productVariantId,
+          selectedImage,
+        }).catch(() => false);
+      }
+    }
 
     return jsonOk({ conversation }, 201);
   } catch (error) {

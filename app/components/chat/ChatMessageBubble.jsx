@@ -61,6 +61,8 @@ export default function ChatMessageBubble({
   onCancel,
 }) {
   const attachments = message.metadata?.attachments ?? [];
+  /** Carte produit : ajoutée par le serveur à l'ouverture du fil depuis une fiche. */
+  const productCard = message.metadata?.productCard ?? null;
   const messageInvoice = message.metadata?.invoice ?? null;
   // L'état vivant prime sur ce que le message portait à sa création.
   const invoice =
@@ -292,6 +294,36 @@ export default function ChatMessageBubble({
             onConfirm={onConfirm}
             onCancel={onCancel}
           />
+        )}
+
+        {/* CARTE PRODUIT : le vendeur voit de quel produit on parle (fil unique). */}
+        {productCard && (
+          <div className="flex items-center gap-2.5 rounded-xl bg-white/55 p-2">
+            {productCard.image ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={productCard.image}
+                alt={productCard.name}
+                className="h-[52px] w-[52px] flex-none rounded-lg object-cover"
+              />
+            ) : (
+              <div className="flex h-[52px] w-[52px] flex-none items-center justify-center rounded-lg bg-gray-100">
+                <span className="material-icons text-xl text-gray-500" aria-hidden="true">
+                  inventory_2
+                </span>
+              </div>
+            )}
+            <div className="min-w-0">
+              <p className="line-clamp-2 text-[13px] font-bold">{productCard.name}</p>
+              {productCard.variantLabel ? (
+                <p className="text-[11px] opacity-80">{productCard.variantLabel}</p>
+              ) : null}
+              <p className="text-xs font-extrabold">
+                {new Intl.NumberFormat("fr-FR").format(Math.round(Number(productCard.price) || 0))}{" "}
+                {productCard.currency === "XOF" ? "FCFA" : productCard.currency}
+              </p>
+            </div>
+          </div>
         )}
 
         {message.type === "order_reference" && (
