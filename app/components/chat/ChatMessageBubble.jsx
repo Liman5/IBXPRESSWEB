@@ -63,6 +63,8 @@ export default function ChatMessageBubble({
   const attachments = message.metadata?.attachments ?? [];
   /** Carte produit : ajoutée par le serveur à l'ouverture du fil depuis une fiche. */
   const productCard = message.metadata?.productCard ?? null;
+  /** Carte de commande : lignes figées (image choisie, variante, quantité). */
+  const orderRef = message.metadata?.order ?? {};
   const messageInvoice = message.metadata?.invoice ?? null;
   // L'état vivant prime sur ce que le message portait à sa création.
   const invoice =
@@ -327,12 +329,47 @@ export default function ChatMessageBubble({
         )}
 
         {message.type === "order_reference" && (
-          <p className="flex items-center gap-1.5 text-xs font-semibold">
-            <span className="material-icons text-base" aria-hidden="true">
-              local_shipping
-            </span>
-            Commande {message.metadata?.order?.reference ?? ""}
-          </p>
+          <div className="rounded-xl bg-white/35 p-2 text-xs">
+            <div className="flex items-center gap-1.5 font-extrabold">
+              <span className="material-icons text-base" aria-hidden="true">
+                local_shipping
+              </span>
+              <span className="flex-1 truncate">Commande {orderRef.reference ?? ""}</span>
+              {typeof orderRef.total_amount === "number" && (
+                <span>
+                  {new Intl.NumberFormat("fr-FR").format(Math.round(orderRef.total_amount))}{" "}
+                  {orderRef.currency === "XOF" ? "FCFA" : (orderRef.currency ?? "")}
+                </span>
+              )}
+            </div>
+            {(orderRef.items ?? []).map((line, index) => (
+              <div key={`${line.productId}-${index}`} className="mt-1.5 flex items-center gap-2">
+                {line.image ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={line.image}
+                    alt={line.name}
+                    className="h-[34px] w-[34px] flex-none rounded-lg object-cover"
+                  />
+                ) : (
+                  <div className="flex h-[34px] w-[34px] flex-none items-center justify-center rounded-lg bg-gray-100">
+                    <span className="material-icons text-sm text-gray-500" aria-hidden="true">
+                      inventory_2
+                    </span>
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[12px] font-semibold">{line.name}</p>
+                  <p className="text-[10.5px] opacity-80">
+                    {line.variantLabel ? `${line.variantLabel} · ` : ""}× {line.quantity}
+                  </p>
+                </div>
+                <span className="text-[11.5px] font-bold">
+                  {new Intl.NumberFormat("fr-FR").format(Math.round(line.totalPrice || 0))}
+                </span>
+              </div>
+            ))}
+          </div>
         )}
 
         {!deleted && (body || translatedText) && !showTranslation && (

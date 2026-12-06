@@ -36,6 +36,9 @@ export default function ChatModal({
   sellerName,
   productId,
   productName,
+  /** Variante + image choisies : le vendeur voit la carte du produit EXACT. */
+  productVariantId = null,
+  selectedImage = null,
   /**
    * Message PRÉ-REMPLI (ex. « Contacter le vendeur pour le prix de livraison »
    * depuis le panier). Il remplit le champ : il n'est jamais envoyé tout seul —
@@ -93,7 +96,7 @@ export default function ChatModal({
     let active = true;
 
     void (async () => {
-      const opened = await openConversation({ sellerId, productId });
+      const opened = await openConversation({ sellerId, productId, productVariantId, selectedImage });
       if (!active) return;
 
       if (!opened.ok || !opened.data?.conversation?.id) {
@@ -108,7 +111,7 @@ export default function ChatModal({
     return () => {
       active = false;
     };
-  }, [open, currentUserId, sellerId, productId]);
+  }, [open, currentUserId, sellerId, productId, productVariantId, selectedImage]);
 
   /* Défilement et focus à l'ouverture / à l'arrivée de messages. */
   useEffect(() => {

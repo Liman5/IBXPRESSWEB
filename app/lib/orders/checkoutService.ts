@@ -370,6 +370,31 @@ export async function createCheckout(
     if (error) console.warn(`[checkout] commande non rattachée au groupe : ${error.message}`);
   }
 
+  /*
+   * CARTES DE COMMANDE dans la messagerie : chaque commande dépose un message
+   * `order_reference` dans le fil UNIQUE du couple (acheteur, vendeur), avec
+   * l'image choisie, la variante, la quantité et le montant réels (lus dans
+   * `order_items`). Best-effort : un échec ne remet jamais la commande en cause.
+   */
+  try {
+    const { postOrderCard } = await import("../chat/service");
+    for (let index = 0; index < orders.length; index += 1) {
+      const sellerId = sellerIdsByOrder[index];
+      if (!sellerId) continue;
+      await postOrderCard(supabase, {
+        buyerId: input.userId,
+        sellerId,
+        orderId: orders[index].id,
+        totalAmount: orders[index].totalAmount,
+        currency: input.currency ?? "XOF",
+      });
+    }
+  } catch (error) {
+    console.warn(
+      `[checkout] carte de commande non ajoutée au chat : ${error instanceof Error ? error.message : "erreur"}`,
+    );
+  }
+
   const groupTotal = round(orders.reduce((sum, order) => sum + order.totalAmount, 0));
 
   const { error: totalError } = await supabase

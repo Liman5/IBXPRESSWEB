@@ -1565,4 +1565,86 @@ export async function loadPairHistory(
   };
 }
 
+export interface OrderCardInput {
+  buyerId: string;
+  sellerId: string;
+  orderId: string;
+  totalAmount: number;
+  currency: string;
+}
+
+/**
+ * CARTE DE COMMANDE dans le fil : à la création de chaque commande, un message
+ * `order_reference` rejoint la conversation UNIQUE du couple (acheteur, vendeur).
+ *
+ * Le contenu vient de `order_items` (source de vérité) : image choisie,
+ * variante, quantité, montant. Le vendeur voit donc, au même endroit que la
+ * discussion, exactement ce qu'il doit préparer.
+ *
+ * Best-effort : un échec ne bloque jamais la commande (elle est déjà créée).
+ */
+export async function postOrderCard(
+  supabase: ServiceClient,
+  input: OrderCardInput,
+): Promise<boolean> {
+  if (!input.buyerId || !input.sellerId || !input.orderId) return false;
+
+  const { data: lines } = await supabase
+    .from("order_items")
+    .select("*")
+    .eq("order_id", input.orderId);
+
+  const items = ((lines ?? []) as DbRow[]).map((line) => ({
+    productId: asString(line.product_id, ""),
+    name: asString(line.product_name, "Produit"),
+    quantity: Number(line.quantity) || 0,
+    totalPrice: Number(line.total_price) || 0,
+    variantLabel: asNullableString(line.variant_label),
+    image: asNullableString(line.selected_image),
+  }));
+
+  /* Fil du couple : on réutilise celui qui existe, sinon on en ouvre un. */
+  let conversationId: string | null = null;
+  const { data: existing } = await supabase
+    .from("conversations")
+    .select("id")
+    .eq("buyer_id", input.buyerId)
+    .eq("seller_id", input.sellerId)
+    .order("last_message_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (existing) conversationId = asString((existing as DbRow).id, "") || null;
+
+  if (!conversationId) {
+    const { data: created } = await supabase
+      .from("conversations")
+      .insert({ buyer_id: input.buyerId, seller_id: input.sellerId, channel: "internal", status: "open" })
+      .select("id")
+      .maybeSingle();
+    conversationId = created ? asString((created as DbRow).id, "") || null : null;
+  }
+  if (!conversationId) return false;
+
+  const reference = input.orderId.slice(0, 8).toUpperCase();
+  const { error } = await supabase.from("messages").insert({
+    conversation_id: conversationId,
+    sender_id: input.buyerId,
+    sender_role: "buyer",
+    type: "order_reference",
+    body: `Commande passée : ${reference}`,
+    metadata: {
+      order: {
+        order_id: input.orderId,
+        reference,
+        total_amount: input.totalAmount,
+        currency: input.currency,
+        items,
+      },
+    },
+  });
+
+  return !error;
+}
+
 

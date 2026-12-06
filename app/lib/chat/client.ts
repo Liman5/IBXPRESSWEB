@@ -111,6 +111,10 @@ export async function fetchConversations(): Promise<ApiResult<{ conversations: C
 export async function openConversation(params: {
   sellerId?: string | null;
   productId?: string | null;
+  /** Variante choisie sur la fiche (affichée sur la carte produit du fil). */
+  productVariantId?: string | null;
+  /** Image choisie sur la fiche (photo exacte dont on parle). */
+  selectedImage?: string | null;
   buyerId?: string | null;
 }): Promise<ApiResult<{ conversation: { id: string } }>> {
   return call<{ conversation: { id: string } }>("/api/chat/conversations", {
@@ -118,6 +122,8 @@ export async function openConversation(params: {
     body: {
       sellerId: params.sellerId ?? null,
       productId: params.productId ?? null,
+      productVariantId: params.productVariantId ?? null,
+      selectedImage: params.selectedImage ?? null,
       buyerId: params.buyerId ?? null,
     },
   });

@@ -980,6 +980,8 @@ export default function ProductDetailPage() {
           sellerName={seller.name}
           productId={product.id}
           productName={product.name}
+          productVariantId={selectedVariant?.id ?? null}
+          selectedImage={images.length > 1 ? selectedImage : (images[0] ?? null)}
         />
       )}
     </div>

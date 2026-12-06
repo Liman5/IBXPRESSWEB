@@ -147,6 +147,20 @@ export interface ChatInvoiceView extends ChatInvoice {
 export interface ChatOrderReference {
   order_id: string | null;
   reference: string | null;
+  /** Montant total de la commande (devise de la plateforme). */
+  total_amount?: number;
+  currency?: string;
+  /** Lignes figées : image choisie, variante, quantité, montant. */
+  items?: ChatOrderReferenceItem[];
+}
+
+export interface ChatOrderReferenceItem {
+  productId: string;
+  name: string;
+  quantity: number;
+  totalPrice: number;
+  variantLabel: string | null;
+  image: string | null;
 }
 
 /** Contenu structuré d'un message — jamais du texte libre. */
