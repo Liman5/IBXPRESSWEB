@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 
 import MainLayout from "../components/layout/MainLayout";
 import ExplorerHeader from "../components/marketplace/ExplorerHeader";
+import InternationalSceneOverlay from "../components/marketplace/InternationalSceneOverlay";
 import ProductCard from "../components/marketplace/ProductCard";
 import SkeletonCard from "../components/marketplace/SkeletonCard";
 import { useCart } from "../lib/CartContext";
@@ -130,12 +131,16 @@ export default function InternationalPage() {
 
   return (
     <MainLayout>
-      <ExplorerHeader
-        title="Produits internationaux"
-        subtitle={`${abroad.length} article(s) de ${countries.length} pays`}
-        variant="world"
-        active="international"
-      />
+      <div className="relative">
+        <ExplorerHeader
+          title="Produits internationaux"
+          subtitle={`${abroad.length} article(s) de ${countries.length} pays`}
+          variant="world"
+          active="international"
+        />
+        {/* SCÈNE composée dans l'admin : stickers + textes posés dans le dégradé. */}
+        <InternationalSceneOverlay />
+      </div>
 
       <div className="mx-auto max-w-7xl px-2 py-3 sm:px-4">
         {countries.length > 0 ? (
