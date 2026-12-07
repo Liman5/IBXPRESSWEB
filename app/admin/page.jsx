@@ -29,6 +29,7 @@ import AdminNotificationActivityPanel from "../components/admin/AdminNotificatio
 import AdminNotificationCategoryPanel from "../components/admin/AdminNotificationCategoryPanel";
 import AdminBlogPanel from "../components/admin/AdminBlogPanel";
 import AdminCategoriesPanel from "../components/admin/AdminCategoriesPanel";
+import AdminInternationalPanel from "../components/admin/AdminInternationalPanel";
 import AdminOrderHealthPanel from "../components/admin/AdminOrderHealthPanel";
 import AdminOverviewStats from "../components/admin/AdminOverviewStats";
 import AdminUsersPanel from "../components/admin/AdminUsersPanel";
@@ -43,6 +44,7 @@ const ADMIN_SECTIONS = [
   { id: "users", icon: "people", label: "Utilisateurs" },
   { id: "products", icon: "inventory_2", label: "Produits" },
   { id: "categories", icon: "category", label: "Catégories" },
+  { id: "international", icon: "travel_explore", label: "Page internationale" },
   { id: "orders", icon: "receipt_long", label: "Commandes" },
   { id: "order-health", icon: "report_problem", label: "Commandes à vérifier" },
   { id: "payments", icon: "payments", label: "Paiements" },
@@ -280,6 +282,7 @@ export default function AdminPage() {
             {/* BLOG – articles en base (migration 105) + visuel R2 (dossier `blog/`). */}
             {section === "blog" && <AdminBlogPanel />}
             {section === "categories" && <AdminCategoriesPanel />}
+            {section === "international" && <AdminInternationalPanel />}
 
             {/* BANNIÈRES & PUBLICITÉ DU MARKETPLACE – migration 42 */}
             {section === "promotion" && (
