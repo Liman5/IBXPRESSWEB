@@ -16,7 +16,11 @@ import { useState } from "react";
 
 const GRADIENTS = {
   blue: "bg-gradient-to-b from-white via-[#EAF2FF] to-[#DCE9FF]",
-  world: "bg-gradient-to-br from-white via-[#E8F0FF] to-[#FDE8E8]",
+  /**
+   * INTERNATIONAL : dégradé ROUGE qui part de la barre d'état et s'éteint vers le
+   * blanc au tiers de l'écran (min-h 33vh sur le conteneur, voir plus bas).
+   */
+  world: "bg-gradient-to-b from-[#F7C7C7] via-[#FBDDDD] to-white",
 };
 
 export default function ExplorerHeader({
@@ -35,7 +39,11 @@ export default function ExplorerHeader({
   };
 
   return (
-    <div className={`${GRADIENTS[variant] ?? GRADIENTS.blue} border-b border-gray-100`}>
+    <div
+      className={`${GRADIENTS[variant] ?? GRADIENTS.blue} border-b border-gray-100 ${
+        variant === "world" ? "min-h-[33vh] flex flex-col justify-end" : ""
+      }`}
+    >
       <div className="mx-auto max-w-7xl px-3 sm:px-4 pt-3 pb-3">
         <div className="flex items-center gap-2">
           <button

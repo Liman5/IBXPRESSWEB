@@ -44,6 +44,13 @@ const COUNTRY_LABELS = {
 
 const countryLabel = (code) => COUNTRY_LABELS[code] || code;
 
+/** Drapeau à partir du code ISO-2 (aucune image à maintenir). */
+const flagOf = (code) => {
+  const value = String(code ?? "").toUpperCase();
+  if (value.length !== 2) return "🌍";
+  return String.fromCodePoint(...[...value].map((letter) => 0x1f1e6 + letter.charCodeAt(0) - 65));
+};
+
 export default function InternationalPage() {
   const catalog = useMarketplaceCatalog();
   const cart = useCart();
@@ -86,6 +93,23 @@ export default function InternationalPage() {
         ? abroad
         : abroad.filter((product) => countryBySeller.get(String(product.sellerId)) === country),
     [abroad, country, countryBySeller],
+  );
+
+  /* PROMOTIONS : un prix barré réellement supérieur au prix courant. */
+  const promos = useMemo(
+    () => visible.filter((product) => Number(product.oldPrice) > Number(product.price)).slice(0, 8),
+    [visible],
+  );
+
+  /* RECOMMANDATIONS : les autres articles internationaux, les plus vendus d'abord. */
+  const recommendations = useMemo(
+    () =>
+      visible
+        .filter((product) => Number(product.oldPrice) <= Number(product.price))
+        .slice()
+        .sort((a, b) => Number(b.sold ?? 0) - Number(a.sold ?? 0))
+        .slice(0, 4),
+    [visible],
   );
 
   const addToCart = (product) => {
@@ -140,11 +164,55 @@ export default function InternationalPage() {
                       : "border border-gray-200 bg-white text-gray-600 hover:bg-orange-50"
                   }`}
                 >
-                  {countryLabel(entry.code)} ({entry.count})
+                  {flagOf(entry.code)} {countryLabel(entry.code)} ({entry.count})
                 </button>
               );
             })}
           </div>
+        ) : null}
+
+        {/* RECOMMANDATIONS : articles internationaux les plus vendus. */}
+        {!catalog.loading && recommendations.length > 0 ? (
+          <section className="mt-3">
+            <h2 className="mb-2 flex items-center gap-2 text-[13px] font-extrabold text-gray-900">
+              <span className="material-icons text-[18px] text-red-500" aria-hidden="true">
+                auto_awesome
+              </span>
+              Recommandés pour vous
+            </h2>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+              {recommendations.map((product) => (
+                <ProductCard
+                  key={`reco-${product.id}`}
+                  product={product}
+                  onAddToCart={addToCart}
+                  addedId={addedId}
+                />
+              ))}
+            </div>
+          </section>
+        ) : null}
+
+        {/* PROMOTIONS : seulement les articles qui ont un vrai prix barré. */}
+        {!catalog.loading && promos.length > 0 ? (
+          <section className="mt-4">
+            <h2 className="mb-2 flex items-center gap-2 text-[13px] font-extrabold text-gray-900">
+              <span className="material-icons text-[18px] text-red-500" aria-hidden="true">
+                local_fire_department
+              </span>
+              Promotions
+            </h2>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+              {promos.map((product) => (
+                <ProductCard
+                  key={`promo-${product.id}`}
+                  product={product}
+                  onAddToCart={addToCart}
+                  addedId={addedId}
+                />
+              ))}
+            </div>
+          </section>
         ) : null}
 
         {catalog.loading || catalog.isLoading ? (
