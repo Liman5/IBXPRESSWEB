@@ -57,7 +57,15 @@ function colorDistance(r1, g1, b1, r2, g2, b2) {
  * donc identique partout.
  */
 async function bakeImage(file, options) {
-  const { maxSize = 900, keyColor = null, tolerance = 40, feather = 0, fadeBottom = 0 } = options;
+  const {
+    maxSize = 900,
+    mode = "light",
+    keyColor = null,
+    tolerance = 40,
+    lightThreshold = 82,
+    feather = 20,
+    fadeBottom = 0,
+  } = options;
   const img = await loadImage(file);
 
   const ratio = Math.min(1, maxSize / Math.max(img.width, img.height));
@@ -71,25 +79,47 @@ async function bakeImage(file, options) {
   if (!ctx) throw new Error("canvas");
   ctx.drawImage(img, 0, 0, width, height);
 
-  if (keyColor) {
+  const data = ctx.getImageData(0, 0, width, height);
+  const pixels = data.data;
+
+  if (mode === "light") {
+    /*
+     * FOND CLAIR : un studio produit n'a presque jamais UNE couleur unie, mais
+     * un blanc/gris dégradé. On supprime donc tout pixel CLAIR et PEU SATURÉ
+     * (luminance haute, écart de saturation faible) avec un contour progressif.
+     */
+    const high = (lightThreshold / 100) * 255;
+    const low = Math.max(0, high - 28);
+    for (let i = 0; i < pixels.length; i += 4) {
+      const r = pixels[i];
+      const g = pixels[i + 1];
+      const b = pixels[i + 2];
+      const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+      const saturation = Math.max(r, g, b) - Math.min(r, g, b);
+      if (luminance >= high && saturation < 42) {
+        pixels[i + 3] = 0;
+      } else if (luminance >= low && saturation < 42) {
+        /* Zone d'atténuation : évite l'escalier sur les cheveux et les contours. */
+        const t = (luminance - low) / (high - low);
+        pixels[i + 3] = Math.round(pixels[i + 3] * (1 - t));
+      }
+    }
+  } else if (keyColor) {
     const target = keyColor.replace("#", "");
     const kr = parseInt(target.slice(0, 2), 16);
     const kg = parseInt(target.slice(2, 4), 16);
     const kb = parseInt(target.slice(4, 6), 16);
     const limit = (tolerance / 100) * 441;
 
-    const data = ctx.getImageData(0, 0, width, height);
-    const pixels = data.data;
     for (let i = 0; i < pixels.length; i += 4) {
       const distance = colorDistance(pixels[i], pixels[i + 1], pixels[i + 2], kr, kg, kb);
       if (distance <= limit) {
-        /* Contour progressif : plus on s'éloigne de la couleur, moins c'est transparent. */
         const soft = feather > 0 ? clamp(1 - distance / (limit || 1), 0, 1) : 1;
         pixels[i + 3] = Math.round(pixels[i + 3] * (1 - soft));
       }
     }
-    ctx.putImageData(data, 0, 0);
   }
+  ctx.putImageData(data, 0, 0);
 
   if (fadeBottom > 0) {
     /* Fondu vers le bas : la personne « sort » de l'écran sans coupure. */
@@ -140,8 +170,10 @@ export default function AdminInternationalPanel() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   /* Préparation d'image : détourage + adoucissement des bords. */
+  const [mode, setMode] = useState("light");
   const [keyColor, setKeyColor] = useState("#ffffff");
   const [tolerance, setTolerance] = useState(40);
+  const [lightThreshold, setLightThreshold] = useState(82);
   const [feather, setFeather] = useState(20);
   const [fadeBottom, setFadeBottom] = useState(0);
 
@@ -244,8 +276,10 @@ export default function AdminInternationalPanel() {
     try {
       const dataUrl = await bakeImage(file, {
         maxSize: 900,
+        mode,
         keyColor: target.chroma ? keyColor : null,
         tolerance,
+        lightThreshold,
         feather,
         fadeBottom,
       });
@@ -398,13 +432,36 @@ export default function AdminInternationalPanel() {
         {/* PRÉPARATION D'IMAGE : détourage + bords adoucis */}
         <div className="flex flex-wrap items-center gap-3 border-t border-gray-100 pt-3">
           <label className="text-[11px] font-bold text-gray-500 uppercase">Détourage</label>
-          <input
-            type="color"
-            value={keyColor}
-            onChange={(event) => setKeyColor(event.target.value)}
-            className="h-8 w-10 rounded-lg border border-gray-200"
-            title="Couleur du fond à supprimer"
-          />
+          <select
+            value={mode}
+            onChange={(event) => setMode(event.target.value)}
+            className="rounded-lg border border-gray-200 px-2 py-1 text-xs"
+          >
+            <option value="light">Fond clair (studio)</option>
+            <option value="chroma">Couleur précise</option>
+          </select>
+          {mode === "light" ? (
+            <label className="text-[11px] text-gray-600 flex items-center gap-2">
+              seuil
+              <input
+                type="range"
+                min="55"
+                max="99"
+                value={lightThreshold}
+                onChange={(event) => setLightThreshold(Number(event.target.value))}
+                className="w-24"
+              />
+              <span className="font-bold">{lightThreshold}</span>
+            </label>
+          ) : (
+            <input
+              type="color"
+              value={keyColor}
+              onChange={(event) => setKeyColor(event.target.value)}
+              className="h-8 w-10 rounded-lg border border-gray-200"
+              title="Couleur du fond à supprimer"
+            />
+          )}
           <label className="text-[11px] text-gray-600 flex items-center gap-2">
             tolérance
             <input
