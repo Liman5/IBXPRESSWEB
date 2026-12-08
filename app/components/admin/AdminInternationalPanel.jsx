@@ -176,6 +176,11 @@ export default function AdminInternationalPanel() {
   const [lightThreshold, setLightThreshold] = useState(82);
   const [feather, setFeather] = useState(20);
   const [fadeBottom, setFadeBottom] = useState(0);
+  /** Sources ORIGINALES (avant détourage) : permettent de réappliquer les effets. */
+  const [sources, setSources] = useState({});
+  /** Superpositions d'aperçu sur le canevas (voir où passent les éléments). */
+  const [showStrips, setShowStrips] = useState(true);
+  const [showProducts, setShowProducts] = useState(true);
 
   const canvasRef = useRef(null);
   const dragRef = useRef(null);
@@ -274,39 +279,110 @@ export default function AdminInternationalPanel() {
     if (!file) return;
     setBusy(true);
     try {
-      const dataUrl = await bakeImage(file, {
-        maxSize: 900,
-        mode,
-        keyColor: target.chroma ? keyColor : null,
-        tolerance,
-        lightThreshold,
-        feather,
-        fadeBottom,
+      /* On GARDE l'original : c'est lui qui permettra de réappliquer les effets
+         plus tard (nouveau seuil, nouveau contour…) sans re-téléverser. */
+      const original = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("lecture"));
+        reader.onload = () => resolve(String(reader.result));
+        reader.readAsDataURL(file);
       });
-      const uploaded = await deliveryApiFetch("/api/admin/international/asset", {
-        method: "POST",
-        body: JSON.stringify({ dataUrl }),
-      });
-      if (!uploaded.ok || !uploaded.data?.url) {
-        setError("Impossible d'envoyer l'image. Réessayez.");
-        return;
-      }
-      const url = uploaded.data.url;
-      if (target.layerId) patchLayer(target.layerId, { image: url });
-      else if (target.stripId) {
+
+      const url = await processImage(original, target.chroma !== false);
+
+      let id = target.layerId ?? target.stripId ?? null;
+
+      if (target.stripId) {
         setScene((current) => ({
           ...current,
           strips: current.strips.map((strip) =>
             strip.id === target.stripId ? { ...strip, image: url } : strip,
           ),
         }));
-      } else addLayer(newLayer("image", { image: url }));
+      } else if (target.layerId) {
+        patchLayer(target.layerId, { image: url });
+      } else {
+        id = `l${Date.now().toString(36)}`;
+        addLayer(newLayer("image", { id, image: url }));
+      }
+
+      if (id) {
+        setSources((previous) => ({ ...previous, [id]: original }));
+        try {
+          window.localStorage.setItem(`ibx-intl-src-${id}`, original);
+        } catch {
+          /* stockage local plein : les effets resteront modifiables dans la session */
+        }
+      }
+
       setError("");
       flash("Image prête.");
     } catch {
       setError("Impossible de préparer cette image.");
     } finally {
       setBusy(false);
+    }
+  };
+
+  /** Prépare une image (détourage optionnel + bords) et l'envoie au stockage. */
+  const processImage = async (source, chroma) => {
+    const dataUrl = await bakeImage(source, {
+      maxSize: 900,
+      mode,
+      keyColor: chroma ? keyColor : null,
+      tolerance,
+      lightThreshold,
+      feather,
+      fadeBottom,
+    });
+    const uploaded = await deliveryApiFetch("/api/admin/international/asset", {
+      method: "POST",
+      body: JSON.stringify({ dataUrl }),
+    });
+    if (!uploaded.ok || !uploaded.data?.url) throw new Error("upload");
+    return uploaded.data.url;
+  };
+
+  /**
+   * RÉAPPLIQUER les effets à un calque ou une vignette DÉJÀ enregistré :
+   * on repart de l'image d'origine (conservée) et on applique les réglages
+   * actuels du panneau (seuil, contour, fondu) puis on remplace l'image.
+   */
+  const reapplyImage = async (id, kind) => {
+    const source = sources[id] ?? readStoredSource(id);
+    if (!source) {
+      setError(
+        "Image d'origine indisponible pour cet élément : remplace-la (bouton « Remplacer ») pour pouvoir régler les effets.",
+      );
+      return;
+    }
+    setBusy(true);
+    try {
+      const url = await processImage(source, true);
+      if (kind === "strip") {
+        setScene((current) => ({
+          ...current,
+          strips: current.strips.map((strip) =>
+            strip.id === id ? { ...strip, image: url } : strip,
+          ),
+        }));
+      } else {
+        patchLayer(id, { image: url });
+      }
+      setError("");
+      flash("Effets appliqués. Pense à Publier.");
+    } catch {
+      setError("Impossible de réappliquer les effets.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const readStoredSource = (id) => {
+    try {
+      return window.localStorage.getItem(`ibx-intl-src-${id}`);
+    } catch {
+      return null;
     }
   };
 
@@ -574,6 +650,93 @@ export default function AdminInternationalPanel() {
           }}
           className="overflow-hidden rounded-xl border border-gray-200 select-none"
         >
+          {/* APERÇU SUPERPOSÉ : vignettes et cartes produits (comme dans l'app),
+              pour voir si un calque passe dessus ou à côté. */}
+          {showStrips && scene.strips.length > 0 ? (
+            <div
+              style={{
+                position: "absolute",
+                left: 10,
+                right: 10,
+                bottom: 10,
+                display: "flex",
+                gap: 8,
+                overflow: "hidden",
+                opacity: 0.9,
+                zIndex: 0,
+              }}
+            >
+              {scene.strips.slice(0, 4).map((strip) => (
+                <div
+                  key={`pv-${strip.id}`}
+                  style={{
+                    width: 104,
+                    height: 58,
+                    borderRadius: 10,
+                    background: strip.tone,
+                    color: "#fff",
+                    padding: 6,
+                    fontSize: 9,
+                    fontWeight: 800,
+                    position: "relative",
+                    overflow: "hidden",
+                  }}
+                >
+                  {strip.title}
+                  {strip.image && usableImage(strip.image) ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={strip.image}
+                      alt=""
+                      style={{
+                        position: "absolute",
+                        right: -4,
+                        bottom: -4,
+                        width: 38,
+                        height: 38,
+                        borderRadius: 8,
+                        objectFit: "cover",
+                      }}
+                    />
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          {showProducts ? (
+            <div
+              style={{
+                position: "absolute",
+                left: 10,
+                top: 10,
+                display: "flex",
+                gap: 6,
+                opacity: 0.75,
+                zIndex: 0,
+              }}
+            >
+              {[1, 2, 3].map((sample) => (
+                <div
+                  key={`pc-${sample}`}
+                  style={{
+                    width: 58,
+                    borderRadius: 8,
+                    background: "#fff",
+                    padding: 4,
+                    fontSize: 7,
+                    fontWeight: 800,
+                    color: "#dc2626",
+                    boxShadow: "0 2px 6px rgba(0,0,0,0.12)",
+                  }}
+                >
+                  <div style={{ height: 30, background: "#F3F4F6", borderRadius: 6 }} />
+                  {new Intl.NumberFormat("fr-FR").format(sample * 12500)}
+                </div>
+              ))}
+            </div>
+          ) : null}
+
           {[...scene.layers]
             .sort((a, b) => a.z - b.z)
             .map((layer) => {
@@ -681,6 +844,25 @@ export default function AdminInternationalPanel() {
               );
             })}
         </div>
+        <div className="mb-2 flex flex-wrap items-center gap-3 text-[11px] font-bold text-gray-600">
+          <label className="flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              checked={showStrips}
+              onChange={(event) => setShowStrips(event.target.checked)}
+            />
+            Afficher les vignettes
+          </label>
+          <label className="flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              checked={showProducts}
+              onChange={(event) => setShowProducts(event.target.checked)}
+            />
+            Afficher les cartes produits
+          </label>
+          <span className="text-gray-400">(aperçu seulement — rien n&apos;est enregistré)</span>
+        </div>
         <p className="mt-2 text-[11px] text-gray-500">
           Glissez pour déplacer • poignée orange (coin) pour redimensionner • poignée noire (haut)
           pour tourner.
@@ -781,6 +963,13 @@ export default function AdminInternationalPanel() {
                   }}
                   className="mt-0.5 w-full text-xs"
                 />
+                <button
+                  onClick={() => void reapplyImage(selected.id, "layer")}
+                  disabled={busy}
+                  className="mt-1 w-full text-[11px] font-bold px-2 py-1 rounded-lg bg-orange-500 text-white disabled:bg-gray-200"
+                >
+                  Réappliquer les effets (seuil, contour, fondu)
+                </button>
               </div>
             ) : (
               <>
@@ -938,6 +1127,13 @@ export default function AdminInternationalPanel() {
                   }}
                 />
               </label>
+              <button
+                onClick={() => void reapplyImage(strip.id, "strip")}
+                disabled={busy}
+                className="text-[11px] font-bold text-orange-600 disabled:text-gray-300"
+              >
+                Réappliquer
+              </button>
               <button
                 onClick={() =>
                   setScene((current) => ({
