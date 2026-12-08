@@ -50,8 +50,16 @@ export async function POST(request: Request): Promise<Response> {
       mimeType,
     });
 
-    const url = publicUrlFor(PUBLIC_BUCKET as never, objectKey);
-    if (!url) return jsonError(500, "Adresse publique du stockage indisponible.");
+    const rawUrl = publicUrlFor(PUBLIC_BUCKET as never, objectKey);
+    if (!rawUrl) return jsonError(500, "Adresse publique du stockage indisponible.");
+
+    /*
+     * URL ABSOLUE OBLIGATOIRE : si la configuration ne contient que le domaine
+     * (« pub-xxxx.r2.dev »), l'URL obtenue n'a pas de schéma et le navigateur
+     * répond `net::ERR_INVALID_URL`. On force donc https:// et on nettoie les
+     * doubles slashs.
+     */
+    const url = `https://${rawUrl.replace(/^https?:\/\//i, "").replace(/\/{2,}/g, "/")}`;
 
     return jsonOk({ url, objectKey, sizeBytes: bytes.length });
   } catch (error) {

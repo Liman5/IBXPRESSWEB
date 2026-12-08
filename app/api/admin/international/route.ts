@@ -42,6 +42,19 @@ const num = (value: unknown, fallback: number, min: number, max: number): number
 const str = (value: unknown, max: number): string =>
   typeof value === "string" ? value.trim().slice(0, max) : "";
 
+/**
+ * Une image n'est acceptée que si c'est une URL ABSOLUE (http/https) ou une data
+ * URL d'image. Toute autre valeur (chemin relatif, chaîne vide, ancienne valeur
+ * cassée) est ignorée : c'est ce qui provoquait `net::ERR_INVALID_URL`.
+ */
+function imageUrl(value: unknown): string | null {
+  const raw = str(value, 2000);
+  if (!raw) return null;
+  if (/^https?:\/\/[^\s]+$/i.test(raw)) return raw;
+  if (/^data:image\/(png|jpe?g|webp|gif);base64,/i.test(raw)) return raw;
+  return null;
+}
+
 /** Nettoie un calque : bornes strictes, jamais de HTML. */
 function cleanLayer(value: unknown, index: number): Json | null {
   if (!value || typeof value !== "object") return null;
@@ -62,7 +75,7 @@ function cleanLayer(value: unknown, index: number): Json | null {
     rot: num(raw.rot, 0, -180, 180),
     opacity: num(raw.opacity, 1, 0.05, 1),
     z: num(raw.z, index + 1, 1, 99),
-    image: str(raw.image, 500) || null,
+    image: imageUrl(raw.image),
     text: str(raw.text, 120),
     size: num(raw.size, 18, 8, 64),
     weight: WEIGHTS.has(weight) ? weight : "800",
@@ -95,7 +108,7 @@ function cleanScene(value: unknown): Json {
             id: str(row.id, 40) || `s${index + 1}`,
             title,
             subtitle: str(row.subtitle, 90) || null,
-            image: str(row.image, 500) || null,
+            image: imageUrl(row.image),
             tone: color(row.tone, "#f97316"),
             link: str(row.link, 300) || null,
             cta: str(row.cta, 30) || null,

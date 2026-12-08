@@ -28,6 +28,14 @@ const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const round = (value) => Math.round(value * 10) / 10;
 
 /**
+ * N'affiche que des images dont l'URL est EXPLOITABLE (absolue ou data URL).
+ * Une valeur cassée provoquait `net::ERR_INVALID_URL` sur la page admin.
+ */
+const usableImage = (value) =>
+  typeof value === "string" &&
+  (/^https?:\/\/\S+$/i.test(value) || /^data:image\//i.test(value));
+
+/**
  * Réduit une image dans le navigateur et renvoie une data URL.
  * Aucun envoi réseau : plus de dépendance au stockage pour la scène, donc plus
  * d'échec d'upload (400/403) et un rendu identique mobile / web.
@@ -373,7 +381,7 @@ export default function AdminInternationalPanel() {
                   outline: selectedId === layer.id ? "2px dashed #f97316" : "none",
                 }}
               >
-                {layer.type === "image" && layer.image ? (
+                {layer.type === "image" && usableImage(layer.image) ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
                     src={layer.image}
