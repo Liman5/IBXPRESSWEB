@@ -18,7 +18,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { deliveryApiFetch } from "../../lib/delivery/clientApi";
-import { uploadToStorage } from "../../lib/storage/clientUpload";
 
 const UPLOAD_ERROR = "Impossible d'envoyer l'image. Réessayez.";
 const SAVE_ERROR = "Enregistrement impossible. Réessayez dans un instant.";
@@ -27,6 +26,38 @@ const DEFAULT_GRADIENT = ["#f7c7c7", "#fbdddd", "#ffffff"];
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const round = (value) => Math.round(value * 10) / 10;
+
+/**
+ * Réduit une image dans le navigateur et renvoie une data URL.
+ * Aucun envoi réseau : plus de dépendance au stockage pour la scène, donc plus
+ * d'échec d'upload (400/403) et un rendu identique mobile / web.
+ */
+function resizeToDataUrl(file, maxSize, quality) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("lecture"));
+    reader.onload = () => {
+      const image = new Image();
+      image.onerror = () => reject(new Error("image"));
+      image.onload = () => {
+        const ratio = Math.min(1, maxSize / Math.max(image.width, image.height));
+        const width = Math.max(1, Math.round(image.width * ratio));
+        const height = Math.max(1, Math.round(image.height * ratio));
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext("2d");
+        if (!context) return reject(new Error("canvas"));
+        context.drawImage(image, 0, 0, width, height);
+        /* JPEG : plus léger qu'un PNG pour les photos ; le PNG garde la transparence. */
+        const isPng = file.type === "image/png";
+        resolve(canvas.toDataURL(isPng ? "image/png" : "image/jpeg", quality));
+      };
+      image.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 /** Calque neuf. */
 function newLayer(type, patch = {}) {
@@ -151,26 +182,28 @@ export default function AdminInternationalPanel() {
     dragRef.current = null;
   };
 
+  /**
+   * IMAGE : réduite DANS LE NAVIGATEUR puis stockée directement dans la scène
+   * (data URL). Aucun appel réseau, aucun échec d'upload possible, et le rendu
+   * est identique sur mobile et sur web.
+   */
   const uploadImage = async (target) => {
     const file = target?.file;
     if (!file) return;
-    setBusy(true);
-    const uploaded = await uploadToStorage({ file, scope: "blog_image" });
-    setBusy(false);
-    if (!uploaded.ok || !uploaded.publicUrl) {
+    try {
+      const dataUrl = await resizeToDataUrl(file, target.maxSize ?? 640, 0.82);
+      if (target.layerId) patchLayer(target.layerId, { image: dataUrl });
+      else if (target.stripId) {
+        setScene((current) => ({
+          ...current,
+          strips: current.strips.map((strip) =>
+            strip.id === target.stripId ? { ...strip, image: dataUrl } : strip,
+          ),
+        }));
+      } else addLayer(newLayer("image", { image: dataUrl }));
+      setError("");
+    } catch {
       setError(UPLOAD_ERROR);
-      return;
-    }
-    if (target.layerId) patchLayer(target.layerId, { image: uploaded.publicUrl });
-    else addLayer(newLayer("image", { image: uploaded.publicUrl }));
-
-    if (target.stripId) {
-      setScene((current) => ({
-        ...current,
-        strips: current.strips.map((strip) =>
-          strip.id === target.stripId ? { ...strip, image: uploaded.publicUrl } : strip,
-        ),
-      }));
     }
   };
 
@@ -403,6 +436,24 @@ export default function AdminInternationalPanel() {
               </label>
             ))}
 
+            {selected.type !== "image" ? (
+              <div className="col-span-3 flex flex-wrap gap-1">
+                {[
+                  { label: "Choc", size: 26, weight: "900", color: "#111827", shadow: false },
+                  { label: "Promo", size: 24, weight: "800", color: "#dc2626", shadow: false },
+                  { label: "Néon", size: 22, weight: "900", color: "#ffffff", shadow: true },
+                  { label: "Discret", size: 14, weight: "600", color: "#374151", shadow: false },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    onClick={() => patchLayer(selected.id, preset)}
+                    className="text-[10px] font-bold px-2 py-1 rounded-lg border border-gray-200 hover:bg-gray-50"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             {selected.type !== "image" ? (
               <div className="col-span-3">
                 <label className="text-[10px] font-bold text-gray-500 uppercase">texte</label>

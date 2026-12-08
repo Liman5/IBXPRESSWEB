@@ -133,7 +133,9 @@ export async function GET(request: Request): Promise<Response> {
   try {
     await requireAdmin(request);
     const row = await readRow();
-    if (!row) return jsonError(500, "Thème introuvable : appliquez les migrations 137 et 138.");
+    if (!row) {
+      await createServiceClient().from("international_settings").insert({ id: ROW_ID });
+    }
     return jsonOk({ theme: mapTheme(row) });
   } catch (error) {
     return handleApiError(error);
@@ -145,7 +147,10 @@ export async function PATCH(request: Request): Promise<Response> {
     await requireAdmin(request);
     const payload = await readJsonBody(request);
     const current = await readRow();
-    if (!current) return jsonError(500, "Thème introuvable : appliquez les migrations 137 et 138.");
+    /* La ligne unique peut manquer (migrations appliquées après coup) : on la crée. */
+    if (!current) {
+      await createServiceClient().from("international_settings").insert({ id: ROW_ID });
+    }
 
     const update: Json = {};
 
@@ -163,7 +168,7 @@ export async function PATCH(request: Request): Promise<Response> {
     if (payload.scene !== undefined) update.draft = cleanScene(payload.scene);
 
     /* PUBLICATION : le brouillon devient la version servie. */
-    if (payload.publish === true) update.published = update.draft ?? cleanScene(current.draft);
+    if (payload.publish === true) update.published = update.draft ?? cleanScene(current?.draft);
 
     if (Object.keys(update).length === 0) return jsonError(400, "Aucun changement fourni.");
 

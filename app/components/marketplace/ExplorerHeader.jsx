@@ -41,7 +41,7 @@ export default function ExplorerHeader({
   return (
     <div
       className={`${GRADIENTS[variant] ?? GRADIENTS.blue} border-b border-gray-100 ${
-        variant === "world" ? "min-h-[33vh] flex flex-col justify-end" : ""
+        variant === "world" ? "min-h-[46vh] flex flex-col justify-end" : ""
       }`}
     >
       <div className="mx-auto max-w-7xl px-3 sm:px-4 pt-3 pb-3">

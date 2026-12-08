@@ -16,7 +16,7 @@ import Link from "next/link";
 
 const EMPTY = { layers: [], strips: [] };
 
-export default function InternationalSceneOverlay({ heightClass = "h-[33vh]" }) {
+export default function InternationalSceneOverlay({ heightClass = "h-[46vh]" }) {
   const [scene, setScene] = useState(EMPTY);
 
   useEffect(() => {
