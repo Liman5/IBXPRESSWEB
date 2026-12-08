@@ -20,7 +20,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { deliveryApiFetch } from "../../lib/delivery/clientApi";
 
-const EMPTY_SCENE = { layers: [], strips: [] };
+const EMPTY_SCENE = { layers: [], strips: [], display: "replace" };
 const DEFAULT_GRADIENT = ["#f7c7c7", "#fbdddd", "#ffffff"];
 
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
@@ -350,6 +350,16 @@ export default function AdminInternationalPanel() {
     return uploaded.data.url;
   };
 
+  /** Envoie une image DÉJÀ préparée (data URL) vers le stockage. */
+  const uploadBaked = async (dataUrl) => {
+    const uploaded = await deliveryApiFetch("/api/admin/international/asset", {
+      method: "POST",
+      body: JSON.stringify({ dataUrl }),
+    });
+    if (!uploaded.ok || !uploaded.data?.url) throw new Error("upload");
+    return uploaded.data.url;
+  };
+
   /**
    * RÉAPPLIQUER les effets à un calque ou une vignette DÉJÀ enregistré :
    * on repart de l'image d'origine (conservée) et on applique les réglages
@@ -365,7 +375,34 @@ export default function AdminInternationalPanel() {
     }
     setBusy(true);
     try {
-      const url = await processImage(source, true);
+      /*
+       * 1) APERÇU LOCAL IMMÉDIAT : le détourage est calculé dans le navigateur et
+       *    affiché tout de suite (aucun aller-retour réseau) → réglage fluide.
+       * 2) L'envoi vers le stockage se fait ensuite et remplace l'aperçu par
+       *    l'URL définitive.
+       */
+      const preview = await bakeImage(source, {
+        maxSize: 900,
+        mode,
+        keyColor,
+        tolerance,
+        lightThreshold,
+        feather,
+        fadeBottom,
+      });
+
+      if (kind === "strip") {
+        setScene((current) => ({
+          ...current,
+          strips: current.strips.map((strip) =>
+            strip.id === id ? { ...strip, image: preview } : strip,
+          ),
+        }));
+      } else {
+        patchLayer(id, { image: preview });
+      }
+
+      const url = await uploadBaked(preview);
       if (kind === "strip") {
         setScene((current) => ({
           ...current,
@@ -461,7 +498,7 @@ export default function AdminInternationalPanel() {
     const layer = sceneRef.current.layers.find((entry) => entry.id === selectedId);
     if (!layer || layer.type !== "image") return;
     if (!(sources[selectedId] ?? readStoredSource(selectedId))) return;
-    const timer = setTimeout(() => void reapplyImage(selectedId, "layer"), 900);
+    const timer = setTimeout(() => void reapplyImage(selectedId, "layer"), 400);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, keyColor, tolerance, lightThreshold, feather, fadeBottom, selectedId]);
@@ -512,6 +549,20 @@ export default function AdminInternationalPanel() {
           >
             Enregistrer le dégradé
           </button>
+          <label className="text-[11px] font-bold text-gray-500 uppercase">
+            Cartes produits
+            <select
+              value={scene.display ?? "replace"}
+              onChange={(event) =>
+                setScene((current) => ({ ...current, display: event.target.value }))
+              }
+              className="ml-2 rounded-lg border border-gray-200 px-2 py-1 text-xs normal-case"
+            >
+              <option value="replace">À la place des vignettes</option>
+              <option value="above">Au-dessus des vignettes</option>
+              <option value="after">Après les vignettes</option>
+            </select>
+          </label>
           <div className="ml-auto flex items-center gap-1">
             {[360, 720].map((width) => (
               <button

@@ -118,7 +118,10 @@ function cleanScene(value: unknown): Json {
         .slice(0, 8) as Json[]
     : [];
 
-  return { layers, strips };
+  const displayRaw = str(raw.display, 10);
+  const display = ["above", "replace", "after"].includes(displayRaw) ? displayRaw : "replace";
+
+  return { layers, strips, display };
 }
 
 function mapTheme(row: DbRow | null) {
