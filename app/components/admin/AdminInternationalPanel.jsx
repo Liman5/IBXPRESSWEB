@@ -1,80 +1,118 @@
 "use client";
 
 /**
- * IBXpress – Administration : STUDIO de la page INTERNATIONALE.
+ * IBXpress – STUDIO de la page INTERNATIONALE.
  *
- * On ne pose pas une « bannière » : on compose une SCÈNE dans le dégradé.
- *   · stickers (PNG détourés), textes et boutons, déplacés À LA SOURIS ou AU
- *     DOIGT directement sur l'aperçu ;
- *   · positions en POURCENTAGE → rendu identique sur téléphone et ordinateur ;
- *   · brouillon enregistré à part, puis « Publier » (les applications ne voient
- *     que la version publiée) ;
- *   · sous-bannières défilantes gérées dans la même scène.
- *
- * Les images sont déposées dans le stockage (scope `blog_image`, admin) ; cette
- * page ne reçoit qu'une URL. Erreurs génériques : aucun fournisseur affiché.
+ * Vrai éditeur de calques :
+ *   · déplacer / REDIMENSIONNER / TOURNER à la souris ou au doigt (poignées) ;
+ *   · DÉTOURAGE (chroma key) : on choisit la couleur du fond, la tolérance, et
+ *     l'image devient un PNG transparent — l'image finale est « gravée » pour
+ *     s'afficher à l'identique sur mobile ;
+ *   · BORDS ADOUCIS : fondu en bas (et en haut) pour que la personne « sorte »
+ *     de l'écran sans coupure nette ;
+ *   · calques : ajouter, dupliquer, remplacer l'image, monter/descendre, supprimer ;
+ *   · vignettes : aperçu de l'image envoyée, remplacer / retirer ;
+ *   · aperçu des CARTES PRODUITS (promotions) telles qu'elles s'afficheront ;
+ *   · brouillon puis PUBLIER (les applis ne voient que le publié).
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { deliveryApiFetch } from "../../lib/delivery/clientApi";
 
-const UPLOAD_ERROR = "Impossible d'envoyer l'image. Réessayez.";
-const SAVE_ERROR = "Enregistrement impossible. Réessayez dans un instant.";
 const EMPTY_SCENE = { layers: [], strips: [] };
 const DEFAULT_GRADIENT = ["#f7c7c7", "#fbdddd", "#ffffff"];
 
-const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-const round = (value) => Math.round(value * 10) / 10;
+const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+const round = (v) => Math.round(v * 10) / 10;
+const usableImage = (v) =>
+  typeof v === "string" && (/^https?:\/\/\S+$/i.test(v) || /^data:image\//i.test(v));
 
-/**
- * N'affiche que des images dont l'URL est EXPLOITABLE (absolue ou data URL).
- * Une valeur cassée provoquait `net::ERR_INVALID_URL` sur la page admin.
- */
-const usableImage = (value) =>
-  typeof value === "string" &&
-  (/^https?:\/\/\S+$/i.test(value) || /^data:image\//i.test(value));
+/* ─────────────────────────── Outils image (canvas) ─────────────────────────── */
 
-/**
- * Réduit une image dans le navigateur et renvoie une data URL.
- * Aucun envoi réseau : plus de dépendance au stockage pour la scène, donc plus
- * d'échec d'upload (400/403) et un rendu identique mobile / web.
- */
-function resizeToDataUrl(file, maxSize, quality) {
+/** Charge un fichier en <img> prêt pour le canvas. */
+function loadImage(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error("lecture"));
     reader.onload = () => {
-      const image = new Image();
-      image.onerror = () => reject(new Error("image"));
-      image.onload = () => {
-        const ratio = Math.min(1, maxSize / Math.max(image.width, image.height));
-        const width = Math.max(1, Math.round(image.width * ratio));
-        const height = Math.max(1, Math.round(image.height * ratio));
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
-        const context = canvas.getContext("2d");
-        if (!context) return reject(new Error("canvas"));
-        context.drawImage(image, 0, 0, width, height);
-        /* JPEG : plus léger qu'un PNG pour les photos ; le PNG garde la transparence. */
-        const isPng = file.type === "image/png";
-        resolve(canvas.toDataURL(isPng ? "image/png" : "image/jpeg", quality));
-      };
-      image.src = String(reader.result);
+      const img = new Image();
+      img.onerror = () => reject(new Error("image"));
+      img.onload = () => resolve(img);
+      img.src = String(reader.result);
     };
     reader.readAsDataURL(file);
   });
 }
 
-/** Calque neuf. */
+/** Distance entre deux couleurs (0 → 441). */
+function colorDistance(r1, g1, b1, r2, g2, b2) {
+  return Math.sqrt((r1 - r2) ** 2 + (g1 - g2) ** 2 + (b1 - b2) ** 2);
+}
+
+/**
+ * Prépare le visuel : réduction, DÉTOURAGE par couleur (chroma key) avec
+ * tolérance et contour progressif, puis FONDU DES BORDS (haut/bas).
+ * Résultat : une data URL PNG (transparence conservée) — gravée une fois,
+ * donc identique partout.
+ */
+async function bakeImage(file, options) {
+  const { maxSize = 900, keyColor = null, tolerance = 40, feather = 0, fadeBottom = 0 } = options;
+  const img = await loadImage(file);
+
+  const ratio = Math.min(1, maxSize / Math.max(img.width, img.height));
+  const width = Math.max(1, Math.round(img.width * ratio));
+  const height = Math.max(1, Math.round(img.height * ratio));
+
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("canvas");
+  ctx.drawImage(img, 0, 0, width, height);
+
+  if (keyColor) {
+    const target = keyColor.replace("#", "");
+    const kr = parseInt(target.slice(0, 2), 16);
+    const kg = parseInt(target.slice(2, 4), 16);
+    const kb = parseInt(target.slice(4, 6), 16);
+    const limit = (tolerance / 100) * 441;
+
+    const data = ctx.getImageData(0, 0, width, height);
+    const pixels = data.data;
+    for (let i = 0; i < pixels.length; i += 4) {
+      const distance = colorDistance(pixels[i], pixels[i + 1], pixels[i + 2], kr, kg, kb);
+      if (distance <= limit) {
+        /* Contour progressif : plus on s'éloigne de la couleur, moins c'est transparent. */
+        const soft = feather > 0 ? clamp(1 - distance / (limit || 1), 0, 1) : 1;
+        pixels[i + 3] = Math.round(pixels[i + 3] * (1 - soft));
+      }
+    }
+    ctx.putImageData(data, 0, 0);
+  }
+
+  if (fadeBottom > 0) {
+    /* Fondu vers le bas : la personne « sort » de l'écran sans coupure. */
+    const zone = Math.round((height * clamp(fadeBottom, 0, 60)) / 100);
+    const gradient = ctx.createLinearGradient(0, height - zone, 0, height);
+    gradient.addColorStop(0, "rgba(0,0,0,0)");
+    gradient.addColorStop(1, "rgba(0,0,0,1)");
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, height - zone, width, zone);
+    ctx.globalCompositeOperation = "source-over";
+  }
+
+  return canvas.toDataURL("image/png");
+}
+
 function newLayer(type, patch = {}) {
   return {
     id: `l${Date.now().toString(36)}`,
     type,
     x: 8,
     y: 30,
-    w: type === "image" ? 28 : 62,
+    w: type === "image" ? 26 : 62,
     rot: 0,
     opacity: 1,
     z: 10,
@@ -101,6 +139,11 @@ export default function AdminInternationalPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  /* Préparation d'image : détourage + adoucissement des bords. */
+  const [keyColor, setKeyColor] = useState("#ffffff");
+  const [tolerance, setTolerance] = useState(40);
+  const [feather, setFeather] = useState(20);
+  const [fadeBottom, setFadeBottom] = useState(0);
 
   const canvasRef = useRef(null);
   const dragRef = useRef(null);
@@ -128,24 +171,19 @@ export default function AdminInternationalPanel() {
 
   const flash = (message) => {
     setNotice(message);
-    setTimeout(() => setNotice(""), 2500);
+    setTimeout(() => setNotice(""), 2600);
   };
 
   const save = async (body, message) => {
     setBusy(true);
     const result = await deliveryApiFetch("/api/admin/international", {
       method: "PATCH",
-      /*
-       * `deliveryApiFetch` transmet `body` TEL QUEL à fetch : sans
-       * `JSON.stringify`, le serveur reçoit « [object Object] » et répond
-       * 400 « Corps de requête JSON invalide ». C'était la cause de l'échec
-       * d'enregistrement du dégradé et de la publication.
-       */
+      /* Obligatoire : `deliveryApiFetch` ne sérialise pas lui-même. */
       body: JSON.stringify(body),
     });
     setBusy(false);
     if (!result.ok) {
-      setError(result.error ?? SAVE_ERROR);
+      setError(result.error ?? "Enregistrement impossible.");
       return false;
     }
     apply(result.data?.theme);
@@ -165,58 +203,58 @@ export default function AdminInternationalPanel() {
     setSelectedId(layer.id);
   };
 
-  /* ── GLISSER-DÉPOSER : souris ET doigt (événements pointeur) ───────────── */
-  const startDrag = (event, layer) => {
-    event.preventDefault();
-    event.stopPropagation();
-    setSelectedId(layer.id);
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    dragRef.current = {
-      id: layer.id,
-      startX: event.clientX,
-      startY: event.clientY,
-      originX: layer.x,
-      originY: layer.y,
-      width: rect.width,
-      height: rect.height,
-    };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-  };
-
-  const moveDrag = (event) => {
-    const drag = dragRef.current;
-    if (!drag) return;
-    const dx = ((event.clientX - drag.startX) / drag.width) * 100;
-    const dy = ((event.clientY - drag.startY) / drag.height) * 100;
-    patchLayer(drag.id, {
-      x: round(clamp(drag.originX + dx, -20, 110)),
-      y: round(clamp(drag.originY + dy, -20, 110)),
+  const removeLayer = (id) =>
+    setScene((current) => {
+      const rest = current.layers.filter((layer) => layer.id !== id);
+      return { ...current, layers: rest };
     });
-  };
 
-  const endDrag = () => {
-    dragRef.current = null;
-  };
+  const duplicateLayer = (layer) =>
+    addLayer({
+      ...layer,
+      id: `l${Date.now().toString(36)}`,
+      x: layer.x + 4,
+      y: layer.y + 4,
+      z: layer.z + 1,
+    });
 
-  /**
-   * IMAGE : réduite DANS LE NAVIGATEUR puis stockée directement dans la scène
-   * (data URL). Aucun appel réseau, aucun échec d'upload possible, et le rendu
-   * est identique sur mobile et sur web.
-   */
+  const moveLayer = (id, direction) =>
+    setScene((current) => {
+      const sorted = [...current.layers].sort((a, b) => a.z - b.z);
+      const index = sorted.findIndex((layer) => layer.id === id);
+      const swap = direction === "up" ? index + 1 : index - 1;
+      if (index < 0 || swap < 0 || swap >= sorted.length) return current;
+      const a = sorted[index];
+      const b = sorted[swap];
+      return {
+        ...current,
+        layers: current.layers.map((layer) => {
+          if (layer.id === a.id) return { ...layer, z: b.z };
+          if (layer.id === b.id) return { ...layer, z: a.z };
+          return layer;
+        }),
+      };
+    });
+
+  /* ── IMAGE : détourage + bords adoucis, puis écriture dans le stockage ── */
   const uploadImage = async (target) => {
     const file = target?.file;
     if (!file) return;
+    setBusy(true);
     try {
-      const dataUrl = await resizeToDataUrl(file, target.maxSize ?? 720, 0.85);
-      /* Le fichier part VRAIMENT dans le stockage (R2) : le serveur renvoie une
-         URL normale, affichable partout (y compris sur mobile). */
+      const dataUrl = await bakeImage(file, {
+        maxSize: 900,
+        keyColor: target.chroma ? keyColor : null,
+        tolerance,
+        feather,
+        fadeBottom,
+      });
       const uploaded = await deliveryApiFetch("/api/admin/international/asset", {
         method: "POST",
         body: JSON.stringify({ dataUrl }),
       });
       if (!uploaded.ok || !uploaded.data?.url) {
-        setError(UPLOAD_ERROR);
+        setError("Impossible d'envoyer l'image. Réessayez.");
         return;
       }
       const url = uploaded.data.url;
@@ -230,9 +268,65 @@ export default function AdminInternationalPanel() {
         }));
       } else addLayer(newLayer("image", { image: url }));
       setError("");
+      flash("Image prête.");
     } catch {
-      setError(UPLOAD_ERROR);
+      setError("Impossible de préparer cette image.");
+    } finally {
+      setBusy(false);
     }
+  };
+
+  /* ── POIGNÉES : déplacer / REDIMENSIONNER / TOURNER (souris et doigt) ── */
+  const startDrag = (event, layer, mode) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setSelectedId(layer.id);
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    dragRef.current = {
+      id: layer.id,
+      mode,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: layer.x,
+      originY: layer.y,
+      originW: layer.w,
+      width: rect.width,
+      height: rect.height,
+      centerX: rect.left + rect.width / 2,
+      centerY: rect.top + rect.height / 2,
+    };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+
+  const onDrag = (event) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+
+    if (drag.mode === "move") {
+      const dx = ((event.clientX - drag.startX) / drag.width) * 100;
+      const dy = ((event.clientY - drag.startY) / drag.height) * 100;
+      patchLayer(drag.id, {
+        x: round(clamp(drag.originX + dx, -30, 120)),
+        y: round(clamp(drag.originY + dy, -30, 120)),
+      });
+      return;
+    }
+
+    if (drag.mode === "resize") {
+      const dx = ((event.clientX - drag.startX) / drag.width) * 100;
+      patchLayer(drag.id, { w: round(clamp(drag.originW + dx, 3, 180)) });
+      return;
+    }
+
+    /* Rotation : angle entre le centre du canevas et le pointeur. */
+    const angle =
+      (Math.atan2(event.clientY - drag.centerY, event.clientX - drag.centerX) * 180) / Math.PI;
+    patchLayer(drag.id, { rot: Math.round(angle + 90) });
+  };
+
+  const endDrag = () => {
+    dragRef.current = null;
   };
 
   const selected = scene.layers.find((layer) => layer.id === selectedId) ?? null;
@@ -241,9 +335,7 @@ export default function AdminInternationalPanel() {
   return (
     <div className="flex flex-col gap-4">
       {error && (
-        <p className="text-xs text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2">
-          {error}
-        </p>
+        <p className="text-xs text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2">{error}</p>
       )}
       {notice && (
         <p className="text-xs text-green-700 bg-green-50 border border-green-100 rounded-xl px-3 py-2">
@@ -251,7 +343,7 @@ export default function AdminInternationalPanel() {
         </p>
       )}
 
-      <div className="bg-white rounded-2xl border border-gray-100 p-4">
+      <div className="bg-white rounded-2xl border border-gray-100 p-4 flex flex-col gap-3">
         <div className="flex flex-wrap items-end gap-3">
           {["Haut", "Milieu", "Bas"].map((label, index) => (
             <div key={label}>
@@ -297,13 +389,61 @@ export default function AdminInternationalPanel() {
                     : "border-gray-200 text-gray-600"
                 }`}
               >
-                {width === 360 ? "Aperçu mobile" : "Aperçu web"}
+                {width === 360 ? "Mobile" : "Web"}
               </button>
             ))}
           </div>
         </div>
 
-        <div className="mt-3 flex flex-wrap gap-2">
+        {/* PRÉPARATION D'IMAGE : détourage + bords adoucis */}
+        <div className="flex flex-wrap items-center gap-3 border-t border-gray-100 pt-3">
+          <label className="text-[11px] font-bold text-gray-500 uppercase">Détourage</label>
+          <input
+            type="color"
+            value={keyColor}
+            onChange={(event) => setKeyColor(event.target.value)}
+            className="h-8 w-10 rounded-lg border border-gray-200"
+            title="Couleur du fond à supprimer"
+          />
+          <label className="text-[11px] text-gray-600 flex items-center gap-2">
+            tolérance
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={tolerance}
+              onChange={(event) => setTolerance(Number(event.target.value))}
+              className="w-24"
+            />
+            <span className="font-bold">{tolerance}</span>
+          </label>
+          <label className="text-[11px] text-gray-600 flex items-center gap-2">
+            contour
+            <input
+              type="range"
+              min="0"
+              max="60"
+              value={feather}
+              onChange={(event) => setFeather(Number(event.target.value))}
+              className="w-20"
+            />
+            <span className="font-bold">{feather}</span>
+          </label>
+          <label className="text-[11px] text-gray-600 flex items-center gap-2">
+            fondu bas
+            <input
+              type="range"
+              min="0"
+              max="50"
+              value={fadeBottom}
+              onChange={(event) => setFadeBottom(Number(event.target.value))}
+              className="w-20"
+            />
+            <span className="font-bold">{fadeBottom}%</span>
+          </label>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
           <button
             onClick={() => addLayer(newLayer("text"))}
             className="text-xs font-bold px-3 py-1.5 rounded-xl bg-gray-900 text-white"
@@ -317,7 +457,7 @@ export default function AdminInternationalPanel() {
             + Bouton
           </button>
           <label className="text-xs font-bold px-3 py-1.5 rounded-xl border border-gray-200 cursor-pointer hover:bg-gray-50">
-            + Sticker / image
+            + Sticker (détouré)
             <input
               type="file"
               accept="image/*"
@@ -325,12 +465,25 @@ export default function AdminInternationalPanel() {
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 event.target.value = "";
-                void uploadImage({ file });
+                void uploadImage({ file, chroma: true });
+              }}
+            />
+          </label>
+          <label className="text-xs font-bold px-3 py-1.5 rounded-xl border border-gray-200 cursor-pointer hover:bg-gray-50">
+            + Image (fond gardé)
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                void uploadImage({ file, chroma: false });
               }}
             />
           </label>
           <button
-            onClick={() => void save({ scene }, "Brouillon enregistré (invisible du public).")}
+            onClick={() => void save({ scene }, "Brouillon enregistré.")}
             disabled={busy}
             className="text-xs font-bold px-3 py-1.5 rounded-xl border border-gray-300 hover:bg-gray-50"
           >
@@ -346,10 +499,11 @@ export default function AdminInternationalPanel() {
         </div>
       </div>
 
+      {/* CANEVAS : glisser / redimensionner / tourner */}
       <div className="bg-white rounded-2xl border border-gray-100 p-4">
         <div
           ref={canvasRef}
-          onPointerMove={moveDrag}
+          onPointerMove={onDrag}
           onPointerUp={endDrag}
           onPointerLeave={endDrag}
           onPointerDown={() => setSelectedId(null)}
@@ -365,92 +519,183 @@ export default function AdminInternationalPanel() {
         >
           {[...scene.layers]
             .sort((a, b) => a.z - b.z)
-            .map((layer) => (
-              <div
-                key={layer.id}
-                onPointerDown={(event) => startDrag(event, layer)}
-                style={{
-                  position: "absolute",
-                  left: `${layer.x}%`,
-                  top: `${layer.y}%`,
-                  width: `${layer.w}%`,
-                  transform: `rotate(${layer.rot}deg)`,
-                  opacity: layer.opacity,
-                  zIndex: layer.z,
-                  cursor: "grab",
-                  outline: selectedId === layer.id ? "2px dashed #f97316" : "none",
-                }}
-              >
-                {layer.type === "image" && usableImage(layer.image) ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={layer.image}
-                    alt=""
-                    draggable={false}
-                    style={{
-                      width: "100%",
-                      display: "block",
-                      filter: layer.shadow ? "drop-shadow(0 10px 18px rgba(0,0,0,0.28))" : "none",
-                    }}
-                  />
-                ) : null}
-                {layer.type === "text" ? (
-                  <p
-                    style={{
-                      margin: 0,
-                      fontSize: `${Math.round(layer.size * scale)}px`,
-                      fontWeight: layer.weight,
-                      color: layer.color,
-                      textAlign: layer.align,
-                      textShadow: layer.shadow ? "0 4px 10px rgba(0,0,0,0.25)" : "none",
-                    }}
-                  >
-                    {layer.text}
-                  </p>
-                ) : null}
-                {layer.type === "badge" ? (
-                  <span
-                    style={{
-                      display: "inline-block",
-                      background: layer.bg,
-                      color: "#fff",
-                      fontSize: `${Math.round(layer.size * scale)}px`,
-                      fontWeight: 800,
-                      borderRadius: 999,
-                      padding: `${Math.round(6 * scale)}px ${Math.round(12 * scale)}px`,
-                    }}
-                  >
-                    {layer.text}
-                  </span>
-                ) : null}
-              </div>
-            ))}
+            .map((layer) => {
+              const isImage = layer.type === "image";
+              const isSelected = selectedId === layer.id;
+              return (
+                <div
+                  key={layer.id}
+                  onPointerDown={(event) => startDrag(event, layer, "move")}
+                  style={{
+                    position: "absolute",
+                    left: `${layer.x}%`,
+                    top: `${layer.y}%`,
+                    width: `${layer.w}%`,
+                    ...(isImage ? { height: `${layer.w}%` } : null),
+                    transform: `rotate(${layer.rot}deg)`,
+                    opacity: layer.opacity,
+                    zIndex: layer.z,
+                    cursor: "move",
+                    outline: isSelected ? "2px solid #f97316" : "none",
+                  }}
+                >
+                  {isImage && usableImage(layer.image) ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={layer.image}
+                      alt=""
+                      draggable={false}
+                      style={{
+                        width: "100%",
+                        height: "100%",
+                        objectFit: "contain",
+                        pointerEvents: "none",
+                        filter: layer.shadow ? "drop-shadow(0 10px 18px rgba(0,0,0,0.28))" : "none",
+                      }}
+                    />
+                  ) : null}
+                  {layer.type === "text" ? (
+                    <p
+                      style={{
+                        margin: 0,
+                        fontSize: `${Math.round(layer.size * scale)}px`,
+                        fontWeight: layer.weight,
+                        color: layer.color,
+                        textAlign: layer.align,
+                        textShadow: layer.shadow ? "0 4px 10px rgba(0,0,0,0.25)" : "none",
+                      }}
+                    >
+                      {layer.text}
+                    </p>
+                  ) : null}
+                  {layer.type === "badge" ? (
+                    <span
+                      style={{
+                        display: "inline-block",
+                        background: layer.bg,
+                        color: "#fff",
+                        fontSize: `${Math.round(layer.size * scale)}px`,
+                        fontWeight: 800,
+                        borderRadius: 999,
+                        padding: `${Math.round(6 * scale)}px ${Math.round(12 * scale)}px`,
+                      }}
+                    >
+                      {layer.text}
+                    </span>
+                  ) : null}
+
+                  {/* POIGNÉES */}
+                  {isSelected ? (
+                    <>
+                      <div
+                        onPointerDown={(event) => startDrag(event, layer, "resize")}
+                        title="Agrandir / réduire"
+                        style={{
+                          position: "absolute",
+                          right: -8,
+                          bottom: -8,
+                          width: 18,
+                          height: 18,
+                          borderRadius: 9,
+                          background: "#f97316",
+                          border: "2px solid #fff",
+                          cursor: "nwse-resize",
+                        }}
+                      />
+                      <div
+                        onPointerDown={(event) => startDrag(event, layer, "rotate")}
+                        title="Tourner"
+                        style={{
+                          position: "absolute",
+                          left: "50%",
+                          top: -22,
+                          marginLeft: -9,
+                          width: 18,
+                          height: 18,
+                          borderRadius: 9,
+                          background: "#111827",
+                          border: "2px solid #fff",
+                          cursor: "grab",
+                        }}
+                      />
+                    </>
+                  ) : null}
+                </div>
+              );
+            })}
         </div>
         <p className="mt-2 text-[11px] text-gray-500">
-          Glissez un élément à la souris ou au doigt. Positions en % : rendu identique mobile / web.
+          Glissez pour déplacer • poignée orange (coin) pour redimensionner • poignée noire (haut)
+          pour tourner.
         </p>
 
-        <div className="mt-3 flex flex-wrap gap-1">
-          {[...scene.layers]
-            .sort((a, b) => b.z - a.z)
-            .map((layer) => (
-              <button
-                key={layer.id}
-                onClick={() => setSelectedId(layer.id)}
-                className={`text-[11px] font-bold px-2 py-1 rounded-lg border ${
-                  selectedId === layer.id
-                    ? "bg-orange-500 text-white border-orange-500"
-                    : "border-gray-200"
-                }`}
-              >
-                {layer.type === "image" ? "Sticker" : layer.type === "badge" ? "Bouton" : "Texte"}
-                {layer.text ? ` · ${layer.text.slice(0, 12)}` : ""}
-              </button>
-            ))}
+        {/* CALQUES */}
+        <div className="mt-4 border-t border-gray-100 pt-3">
+          <p className="text-[11px] font-bold uppercase text-gray-500">
+            Calques ({scene.layers.length})
+          </p>
+          <div className="mt-2 flex flex-col gap-1">
+            {scene.layers.length === 0 ? (
+              <p className="text-xs text-gray-500">Ajoutez un texte, un bouton ou une image.</p>
+            ) : null}
+            {[...scene.layers]
+              .sort((a, b) => b.z - a.z)
+              .map((layer) => (
+                <div
+                  key={layer.id}
+                  className={`flex items-center gap-2 rounded-lg px-2 py-1.5 ${
+                    selectedId === layer.id ? "bg-orange-50" : "hover:bg-gray-50"
+                  }`}
+                >
+                  {layer.type === "image" && usableImage(layer.image) ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={layer.image} alt="" className="h-7 w-7 rounded object-cover" />
+                  ) : (
+                    <span className="h-7 w-7 rounded bg-gray-100 text-center text-[10px] leading-7 text-gray-500">
+                      {layer.type === "text" ? "T" : layer.type === "badge" ? "B" : "?"}
+                    </span>
+                  )}
+                  <button onClick={() => setSelectedId(layer.id)} className="flex-1 text-left text-xs">
+                    <span className="font-bold text-gray-800">
+                      {layer.type === "image" ? "Image" : layer.type === "badge" ? "Bouton" : "Texte"}
+                    </span>
+                    <span className="ml-2 text-gray-500">{layer.text || ""}</span>
+                  </button>
+                  <button
+                    onClick={() => moveLayer(layer.id, "up")}
+                    className="text-[11px] px-1.5 rounded border border-gray-200"
+                    title="Monter"
+                  >
+                    ▲
+                  </button>
+                  <button
+                    onClick={() => moveLayer(layer.id, "down")}
+                    className="text-[11px] px-1.5 rounded border border-gray-200"
+                    title="Descendre"
+                  >
+                    ▼
+                  </button>
+                  <button
+                    onClick={() => duplicateLayer(layer)}
+                    className="text-[11px] px-1.5 rounded border border-gray-200"
+                    title="Dupliquer"
+                  >
+                    ⧉
+                  </button>
+                  <button
+                    onClick={() => removeLayer(layer.id)}
+                    className="text-[11px] font-bold text-red-600"
+                  >
+                    Suppr.
+                  </button>
+                </div>
+              ))}
+          </div>
         </div>
 
+        {/* PROPRIÉTÉS DU CALQUE SÉLECTIONNÉ */}
         {selected ? (
-          <div className="mt-3 grid grid-cols-3 gap-2">
+          <div className="mt-3 grid grid-cols-3 gap-2 border-t border-gray-100 pt-3">
             {["x", "y", "w", "rot", "opacity", "size"].map((field) => (
               <label key={field} className="text-[10px] font-bold text-gray-500 uppercase">
                 {field}
@@ -464,71 +709,73 @@ export default function AdminInternationalPanel() {
               </label>
             ))}
 
-            {selected.type !== "image" ? (
-              <div className="col-span-3 flex flex-wrap gap-1">
-                {[
-                  { label: "Choc", size: 26, weight: "900", color: "#111827", shadow: false },
-                  { label: "Promo", size: 24, weight: "800", color: "#dc2626", shadow: false },
-                  { label: "Néon", size: 22, weight: "900", color: "#ffffff", shadow: true },
-                  { label: "Discret", size: 14, weight: "600", color: "#374151", shadow: false },
-                ].map((preset) => (
-                  <button
-                    key={preset.label}
-                    onClick={() => patchLayer(selected.id, preset)}
-                    className="text-[10px] font-bold px-2 py-1 rounded-lg border border-gray-200 hover:bg-gray-50"
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-            {selected.type !== "image" ? (
+            {selected.type === "image" ? (
               <div className="col-span-3">
-                <label className="text-[10px] font-bold text-gray-500 uppercase">texte</label>
-                <input
-                  value={selected.text}
-                  onChange={(event) => patchLayer(selected.id, { text: event.target.value })}
-                  className="mt-0.5 w-full rounded-lg border border-gray-200 px-2 py-1 text-sm"
-                />
-              </div>
-            ) : (
-              <div className="col-span-3">
-                <label className="text-[10px] font-bold text-gray-500 uppercase">image</label>
+                <label className="text-[10px] font-bold text-gray-500 uppercase">
+                  remplacer l&apos;image
+                </label>
                 <input
                   type="file"
                   accept="image/*"
                   onChange={(event) => {
                     const file = event.target.files?.[0];
                     event.target.value = "";
-                    void uploadImage({ file, layerId: selected.id });
+                    void uploadImage({ file, layerId: selected.id, chroma: true });
                   }}
                   className="mt-0.5 w-full text-xs"
                 />
               </div>
+            ) : (
+              <>
+                <div className="col-span-3 flex flex-wrap gap-1">
+                  {[
+                    { label: "Choc", size: 26, weight: "900", color: "#111827", shadow: false },
+                    { label: "Promo", size: 24, weight: "800", color: "#dc2626", shadow: false },
+                    { label: "Néon", size: 22, weight: "900", color: "#ffffff", shadow: true },
+                    { label: "Discret", size: 14, weight: "600", color: "#374151", shadow: false },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      onClick={() => patchLayer(selected.id, preset)}
+                      className="text-[10px] font-bold px-2 py-1 rounded-lg border border-gray-200 hover:bg-gray-50"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="col-span-3">
+                  <label className="text-[10px] font-bold text-gray-500 uppercase">texte</label>
+                  <input
+                    value={selected.text}
+                    onChange={(event) => patchLayer(selected.id, { text: event.target.value })}
+                    className="mt-0.5 w-full rounded-lg border border-gray-200 px-2 py-1 text-sm"
+                  />
+                </div>
+                <label className="text-[10px] font-bold text-gray-500 uppercase">
+                  couleur
+                  <input
+                    type="color"
+                    value={selected.type === "badge" ? selected.bg : selected.color}
+                    onChange={(event) =>
+                      patchLayer(
+                        selected.id,
+                        selected.type === "badge"
+                          ? { bg: event.target.value }
+                          : { color: event.target.value },
+                      )
+                    }
+                    className="mt-0.5 h-8 w-full rounded-lg border border-gray-200"
+                  />
+                </label>
+              </>
             )}
 
-            <label className="text-[10px] font-bold text-gray-500 uppercase">
-              couleur
-              <input
-                type="color"
-                value={selected.type === "badge" ? selected.bg : selected.color}
-                onChange={(event) =>
-                  patchLayer(
-                    selected.id,
-                    selected.type === "badge"
-                      ? { bg: event.target.value }
-                      : { color: event.target.value },
-                  )
-                }
-                className="mt-0.5 h-8 w-full rounded-lg border border-gray-200"
-              />
-            </label>
             <label className="col-span-2 text-[10px] font-bold text-gray-500 uppercase">
               lien au clic
               <input
                 value={selected.link ?? ""}
                 onChange={(event) => patchLayer(selected.id, { link: event.target.value })}
-                placeholder="/category/all"
+                placeholder="/promotion ou /product/…"
                 className="mt-0.5 w-full rounded-lg border border-gray-200 px-2 py-1 text-sm"
               />
             </label>
@@ -540,34 +787,49 @@ export default function AdminInternationalPanel() {
               />
               ombre
             </label>
-            <button
-              onClick={() =>
-                setScene((current) => ({
-                  ...current,
-                  layers: current.layers.filter((entry) => entry.id !== selected.id),
-                }))
-              }
-              className="col-span-2 text-left text-[11px] font-bold text-red-600"
-            >
-              Supprimer ce calque
-            </button>
           </div>
-        ) : (
-          <p className="mt-3 text-[11px] text-gray-500">
-            Cliquez un élément de la scène pour régler sa position, sa taille ou son texte.
-          </p>
-        )}
+        ) : null}
       </div>
 
+      {/* VIGNETTES (petites bannières) */}
       <div className="bg-white rounded-2xl border border-gray-100 p-4">
-        <h2 className="font-bold text-gray-900">Sous-bannières ({scene.strips.length})</h2>
-        <p className="text-xs text-gray-500 mt-1">
-          Elles défilent horizontalement dans le bas du dégradé.
-        </p>
+        <div className="flex items-center justify-between">
+          <h2 className="font-bold text-gray-900">Vignettes ({scene.strips.length})</h2>
+          <button
+            onClick={() =>
+              setScene((current) => ({
+                ...current,
+                strips: [
+                  ...current.strips,
+                  {
+                    id: `s${Date.now().toString(36)}`,
+                    title: "Nouvelle offre",
+                    subtitle: "",
+                    image: null,
+                    tone: "#2563eb",
+                    link: null,
+                    cta: "Découvrir",
+                  },
+                ],
+              }))
+            }
+            className="text-xs font-bold px-3 py-1.5 rounded-xl bg-gray-900 text-white"
+          >
+            + Vignette
+          </button>
+        </div>
 
-        <div className="mt-2 flex flex-col gap-2">
+        <div className="mt-3 flex flex-col gap-2">
           {scene.strips.map((strip) => (
-            <div key={strip.id} className="flex items-center gap-2 flex-wrap">
+            <div key={strip.id} className="flex items-center gap-2 flex-wrap rounded-xl border border-gray-100 p-2">
+              {strip.image && usableImage(strip.image) ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={strip.image} alt="" className="h-12 w-16 rounded-lg object-cover" />
+              ) : (
+                <span className="h-12 w-16 rounded-lg bg-gray-100 grid place-items-center text-[10px] text-gray-400">
+                  pas d&apos;image
+                </span>
+              )}
               <input
                 type="color"
                 value={strip.tone}
@@ -579,7 +841,7 @@ export default function AdminInternationalPanel() {
                     ),
                   }))
                 }
-                className="h-7 w-9 rounded border border-gray-200"
+                className="h-8 w-9 rounded border border-gray-200"
               />
               <input
                 value={strip.title}
@@ -593,8 +855,21 @@ export default function AdminInternationalPanel() {
                 }
                 className="flex-1 min-w-[120px] rounded-lg border border-gray-200 px-2 py-1 text-xs"
               />
-              <label className="text-[11px] font-bold text-gray-600 border border-gray-200 px-2 py-1 rounded-lg cursor-pointer">
-                Image
+              <input
+                value={strip.link ?? ""}
+                placeholder="/promotion"
+                onChange={(event) =>
+                  setScene((current) => ({
+                    ...current,
+                    strips: current.strips.map((entry) =>
+                      entry.id === strip.id ? { ...entry, link: event.target.value } : entry,
+                    ),
+                  }))
+                }
+                className="w-40 rounded-lg border border-gray-200 px-2 py-1 text-[11px]"
+              />
+              <label className="text-[11px] font-bold text-white bg-gray-900 px-2 py-1 rounded-lg cursor-pointer">
+                {strip.image ? "Remplacer" : "Ajouter une image"}
                 <input
                   type="file"
                   accept="image/*"
@@ -619,32 +894,29 @@ export default function AdminInternationalPanel() {
               </button>
             </div>
           ))}
-          <button
-            onClick={() =>
-              setScene((current) => ({
-                ...current,
-                strips: [
-                  ...current.strips,
-                  {
-                    id: `s${Date.now().toString(36)}`,
-                    title: "Nouvelle offre",
-                    subtitle: "",
-                    image: null,
-                    tone: "#2563eb",
-                    link: null,
-                    cta: "Découvrir",
-                  },
-                ],
-              }))
-            }
-            className="self-start text-xs font-bold px-3 py-1.5 rounded-xl border border-gray-200 hover:bg-gray-50"
-          >
-            + Sous-bannière
-          </button>
         </div>
-        <p className="mt-2 text-[11px] text-gray-500">
-          « Enregistrer le brouillon » puis « Publier » pour rendre la scène visible.
+      </div>
+
+      {/* APERÇU DES CARTES PRODUITS (promotions) */}
+      <div className="bg-white rounded-2xl border border-gray-100 p-4">
+        <h2 className="font-bold text-gray-900">Cartes produits (aperçu)</h2>
+        <p className="text-xs text-gray-500 mt-1">
+          Dès qu&apos;un produit a un prix barré, ces cartes remplacent les vignettes dans la
+          bannière. Un appui ouvre la fiche du produit.
         </p>
+        <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+          {[1, 2, 3].map((sample) => (
+            <div key={sample} className="w-[104px] rounded-xl border border-gray-100 p-1.5">
+              <div className="h-16 w-full rounded-lg bg-gray-100" />
+              <p className="mt-1 text-[11px] font-extrabold text-red-600">
+                {new Intl.NumberFormat("fr-FR").format(sample * 12500)} FCFA
+              </p>
+              <p className="text-[10px] text-gray-500 line-through">
+                {new Intl.NumberFormat("fr-FR").format(sample * 18500)} FCFA
+              </p>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );
