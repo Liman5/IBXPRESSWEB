@@ -302,12 +302,17 @@ export default function AdminInternationalPanel() {
       let id = target.layerId ?? target.stripId ?? null;
 
       if (target.stripId) {
-        setScene((current) => ({
-          ...current,
-          strips: current.strips.map((strip) =>
+        const nextScene = {
+          ...sceneRef.current,
+          strips: sceneRef.current.strips.map((strip) =>
             strip.id === target.stripId ? { ...strip, image: url } : strip,
           ),
-        }));
+        };
+        setScene(nextScene);
+        /* ENREGISTREMENT AUTOMATIQUE : plus besoin d'un second clic. */
+        if (target.autoSave) {
+          await save({ scene: nextScene }, "Vignette enregistrée.");
+        }
       } else if (target.layerId) {
         patchLayer(target.layerId, { image: url });
       } else {
@@ -507,14 +512,19 @@ export default function AdminInternationalPanel() {
 
   return (
     <div className="flex flex-col gap-4">
-      {error && (
-        <p className="text-xs text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2">{error}</p>
-      )}
-      {notice && (
-        <p className="text-xs text-green-700 bg-green-50 border border-green-100 rounded-xl px-3 py-2">
-          {notice}
-        </p>
-      )}
+      {/* Zone de messages à HAUTEUR FIXE : sans cela, chaque message affiché
+          puis retiré décalait toute la page (l'écran « sautait »). */}
+      <div className="min-h-[40px]">
+        {error ? (
+          <p className="text-xs text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2">
+            {error}
+          </p>
+        ) : notice ? (
+          <p className="text-xs text-green-700 bg-green-50 border border-green-100 rounded-xl px-3 py-2">
+            {notice}
+          </p>
+        ) : null}
+      </div>
 
       <div className="bg-white rounded-2xl border border-gray-100 p-4 flex flex-col gap-3">
         <div className="flex flex-wrap items-end gap-3">
@@ -1269,17 +1279,12 @@ export default function AdminInternationalPanel() {
                   onChange={(event) => {
                     const file = event.target.files?.[0];
                     event.target.value = "";
-                    void uploadImage({ file, stripId: strip.id });
+                    /* VIGNETTE : on GARDE le fond (pas de détourage) et on
+                       enregistre tout de suite — aucun bouton supplémentaire. */
+                    void uploadImage({ file, stripId: strip.id, chroma: false, autoSave: true });
                   }}
                 />
               </label>
-              <button
-                onClick={() => void reapplyImage(strip.id, "strip")}
-                disabled={busy}
-                className="text-[11px] font-bold text-orange-600 disabled:text-gray-300"
-              >
-                Réappliquer
-              </button>
               <button
                 onClick={() =>
                   setScene((current) => ({
