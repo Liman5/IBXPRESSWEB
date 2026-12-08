@@ -178,6 +178,7 @@ export default function AdminInternationalPanel() {
   const [notice, setNotice] = useState("");
   /* Préparation d'image : détourage + adoucissement des bords. */
   const [mode, setMode] = useState("light");
+  const [drafts, setDrafts] = useState([]);
   const [keyColor, setKeyColor] = useState("#ffffff");
   const [tolerance, setTolerance] = useState(40);
   const [lightThreshold, setLightThreshold] = useState(82);
@@ -196,6 +197,7 @@ export default function AdminInternationalPanel() {
     if (!theme) return;
     setGradient(theme.gradient ?? DEFAULT_GRADIENT);
     setScene(theme.draft ?? EMPTY_SCENE);
+    setDrafts(Array.isArray(theme.drafts) ? theme.drafts : []);
   }, []);
 
   const load = useCallback(async () => {
@@ -691,7 +693,7 @@ export default function AdminInternationalPanel() {
             />
           </label>
           <button
-            onClick={() => void save({ scene }, "Brouillon enregistré.")}
+            onClick={() => void save({ scene, pushDraft: true }, "Brouillon enregistré (ajouté à l'historique).")}
             disabled={busy}
             className="text-xs font-bold px-3 py-1.5 rounded-xl border border-gray-300 hover:bg-gray-50"
           >
@@ -1122,6 +1124,52 @@ export default function AdminInternationalPanel() {
         ) : null}
       </div>
 
+      {/* HISTORIQUE DES BROUILLONS */}
+      <div className="bg-white rounded-2xl border border-gray-100 p-4">
+        <h2 className="font-bold text-gray-900">Historique des brouillons ({drafts.length})</h2>
+        <p className="text-xs text-gray-500 mt-1">
+          Chaque « Enregistrer le brouillon » ajoute une version datée (10 maximum). Restaure-la pour
+          la modifier, ou publie-la directement.
+        </p>
+        <div className="mt-3 flex flex-col gap-2">
+          {drafts.length === 0 ? (
+            <p className="text-xs text-gray-400">Aucune version enregistrée pour l&apos;instant.</p>
+          ) : null}
+          {drafts.map((entry, index) => (
+            <div
+              key={`${entry.at}-${index}`}
+              className="flex items-center gap-2 flex-wrap rounded-xl border border-gray-100 p-2"
+            >
+              <span className="text-xs font-bold text-gray-800">
+                {new Date(entry.at).toLocaleString("fr-FR")}
+              </span>
+              <span className="text-[11px] text-gray-500">
+                {(entry.scene?.layers?.length ?? 0)} calque(s) · {(entry.scene?.strips?.length ?? 0)}{" "}
+                vignette(s)
+              </span>
+              <button
+                onClick={() => {
+                  setScene(entry.scene);
+                  flash("Version restaurée dans l'éditeur.");
+                }}
+                className="ml-auto text-[11px] font-bold px-2 py-1 rounded-lg border border-gray-200 hover:bg-gray-50"
+              >
+                Restaurer
+              </button>
+              <button
+                onClick={() =>
+                  void save({ publishScene: entry.scene }, "Cette version est publiée.")
+                }
+                disabled={busy}
+                className="text-[11px] font-bold px-2 py-1 rounded-lg bg-green-600 text-white disabled:bg-gray-200"
+              >
+                Publier
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+
       {/* VIGNETTES (petites bannières) */}
       <div className="bg-white rounded-2xl border border-gray-100 p-4">
         <div className="flex items-center justify-between">
@@ -1198,6 +1246,19 @@ export default function AdminInternationalPanel() {
                   }))
                 }
                 className="w-40 rounded-lg border border-gray-200 px-2 py-1 text-[11px]"
+              />
+              <input
+                value={strip.cta ?? ""}
+                placeholder="Bouton (facultatif)"
+                onChange={(event) =>
+                  setScene((current) => ({
+                    ...current,
+                    strips: current.strips.map((entry) =>
+                      entry.id === strip.id ? { ...entry, cta: event.target.value } : entry,
+                    ),
+                  }))
+                }
+                className="w-32 rounded-lg border border-gray-200 px-2 py-1 text-[11px]"
               />
               <label className="text-[11px] font-bold text-white bg-gray-900 px-2 py-1 rounded-lg cursor-pointer">
                 {strip.image ? "Remplacer" : "Ajouter une image"}

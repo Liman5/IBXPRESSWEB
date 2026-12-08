@@ -131,8 +131,10 @@ function mapTheme(row: DbRow | null) {
       typeof row?.gradient_middle === "string" ? row.gradient_middle : "#fbdddd",
       typeof row?.gradient_end === "string" ? row.gradient_end : "#ffffff",
     ],
-    draft: (row?.draft as Json | null) ?? { layers: [], strips: [] },
-    published: (row?.published as Json | null) ?? { layers: [], strips: [] },
+    draft: (row?.draft as Json | null) ?? { layers: [], strips: [], display: "replace" },
+    published: (row?.published as Json | null) ?? { layers: [], strips: [], display: "replace" },
+    /* Historique : du plus récent au plus ancien. */
+    drafts: Array.isArray(row?.drafts) ? (row.drafts as Json[]) : [],
   };
 }
 
@@ -182,6 +184,21 @@ export async function PATCH(request: Request): Promise<Response> {
 
     /* BROUILLON : enregistré sans être visible par les applications. */
     if (payload.scene !== undefined) update.draft = cleanScene(payload.scene);
+
+    /* HISTORIQUE : « Enregistrer le brouillon » ajoute une version datée. */
+    if (payload.pushDraft === true) {
+      const entry = {
+        at: new Date().toISOString(),
+        scene: update.draft ?? cleanScene(current?.draft),
+      };
+      const previous = Array.isArray(current?.drafts) ? (current.drafts as Json[]) : [];
+      update.drafts = [entry, ...previous].slice(0, 10);
+    }
+
+    /* PUBLIER UNE VERSION CHOISIE dans l'historique. */
+    if (payload.publishScene !== undefined) {
+      update.published = cleanScene(payload.publishScene);
+    }
 
     /* PUBLICATION : le brouillon devient la version servie. */
     if (payload.publish === true) update.published = update.draft ?? cleanScene(current?.draft);
