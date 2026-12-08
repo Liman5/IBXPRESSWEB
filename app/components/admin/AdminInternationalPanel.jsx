@@ -30,18 +30,25 @@ const usableImage = (v) =>
 
 /* ─────────────────────────── Outils image (canvas) ─────────────────────────── */
 
-/** Charge un fichier en <img> prêt pour le canvas. */
-function loadImage(file) {
+/** Charge un fichier OU une data URL en <img> prêt pour le canvas. */
+function loadImage(source) {
   return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onerror = () => reject(new Error("image"));
+    image.onload = () => resolve(image);
+
+    if (typeof source === "string") {
+      /* Réapplication des effets : on repart de la data URL d'origine. */
+      image.src = source;
+      return;
+    }
+
     const reader = new FileReader();
     reader.onerror = () => reject(new Error("lecture"));
     reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error("image"));
-      img.onload = () => resolve(img);
-      img.src = String(reader.result);
+      image.src = String(reader.result);
     };
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(source);
   });
 }
 
@@ -442,6 +449,23 @@ export default function AdminInternationalPanel() {
   const selected = scene.layers.find((layer) => layer.id === selectedId) ?? null;
   const scale = canvasWidth / 360;
 
+  /* APPLICATION AUTOMATIQUE : 900 ms après le dernier réglage, le calque image
+     sélectionné est retraité et remplacé — AUCUN bouton à presser. */
+  const sceneRef = useRef(scene);
+  useEffect(() => {
+    sceneRef.current = scene;
+  }, [scene]);
+
+  useEffect(() => {
+    if (!selectedId || busy) return;
+    const layer = sceneRef.current.layers.find((entry) => entry.id === selectedId);
+    if (!layer || layer.type !== "image") return;
+    if (!(sources[selectedId] ?? readStoredSource(selectedId))) return;
+    const timer = setTimeout(() => void reapplyImage(selectedId, "layer"), 900);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, keyColor, tolerance, lightThreshold, feather, fadeBottom, selectedId]);
+
   return (
     <div className="flex flex-col gap-4">
       {error && (
@@ -709,7 +733,8 @@ export default function AdminInternationalPanel() {
               style={{
                 position: "absolute",
                 left: 10,
-                top: 10,
+                right: 10,
+                bottom: 74,
                 display: "flex",
                 gap: 6,
                 opacity: 0.75,
@@ -935,15 +960,24 @@ export default function AdminInternationalPanel() {
         {/* PROPRIÉTÉS DU CALQUE SÉLECTIONNÉ */}
         {selected ? (
           <div className="mt-3 grid grid-cols-3 gap-2 border-t border-gray-100 pt-3">
-            {["x", "y", "w", "rot", "opacity", "size"].map((field) => (
-              <label key={field} className="text-[10px] font-bold text-gray-500 uppercase">
-                {field}
+            {[
+              ["x", -20, 110, 1],
+              ["y", -20, 110, 1],
+              ["w", 3, 180, 1],
+              ["rot", -180, 180, 1],
+              ["opacity", 0.1, 1, 0.05],
+              ["size", 8, 64, 1],
+            ].map(([field, min, max, step]) => (
+              <label key={field} className="col-span-3 text-[10px] font-bold text-gray-500 uppercase">
+                {field} <span className="text-orange-500">{selected[field]}</span>
                 <input
-                  type="number"
-                  step={field === "opacity" ? "0.1" : "1"}
+                  type="range"
+                  min={min}
+                  max={max}
+                  step={step}
                   value={selected[field]}
                   onChange={(event) => patchLayer(selected.id, { [field]: Number(event.target.value) })}
-                  className="mt-0.5 w-full rounded-lg border border-gray-200 px-2 py-1 text-sm"
+                  className="mt-0.5 w-full"
                 />
               </label>
             ))}
