@@ -125,7 +125,16 @@ export default function AdminInternationalPanel() {
 
   const save = async (body, message) => {
     setBusy(true);
-    const result = await deliveryApiFetch("/api/admin/international", { method: "PATCH", body });
+    const result = await deliveryApiFetch("/api/admin/international", {
+      method: "PATCH",
+      /*
+       * `deliveryApiFetch` transmet `body` TEL QUEL à fetch : sans
+       * `JSON.stringify`, le serveur reçoit « [object Object] » et répond
+       * 400 « Corps de requête JSON invalide ». C'était la cause de l'échec
+       * d'enregistrement du dégradé et de la publication.
+       */
+      body: JSON.stringify(body),
+    });
     setBusy(false);
     if (!result.ok) {
       setError(result.error ?? SAVE_ERROR);
