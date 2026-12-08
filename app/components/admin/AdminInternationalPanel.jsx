@@ -200,16 +200,27 @@ export default function AdminInternationalPanel() {
     const file = target?.file;
     if (!file) return;
     try {
-      const dataUrl = await resizeToDataUrl(file, target.maxSize ?? 640, 0.82);
-      if (target.layerId) patchLayer(target.layerId, { image: dataUrl });
+      const dataUrl = await resizeToDataUrl(file, target.maxSize ?? 720, 0.85);
+      /* Le fichier part VRAIMENT dans le stockage (R2) : le serveur renvoie une
+         URL normale, affichable partout (y compris sur mobile). */
+      const uploaded = await deliveryApiFetch("/api/admin/international/asset", {
+        method: "POST",
+        body: JSON.stringify({ dataUrl }),
+      });
+      if (!uploaded.ok || !uploaded.data?.url) {
+        setError(UPLOAD_ERROR);
+        return;
+      }
+      const url = uploaded.data.url;
+      if (target.layerId) patchLayer(target.layerId, { image: url });
       else if (target.stripId) {
         setScene((current) => ({
           ...current,
           strips: current.strips.map((strip) =>
-            strip.id === target.stripId ? { ...strip, image: dataUrl } : strip,
+            strip.id === target.stripId ? { ...strip, image: url } : strip,
           ),
         }));
-      } else addLayer(newLayer("image", { image: dataUrl }));
+      } else addLayer(newLayer("image", { image: url }));
       setError("");
     } catch {
       setError(UPLOAD_ERROR);
