@@ -110,6 +110,9 @@ function cleanScene(value: unknown): Json {
             subtitle: str(row.subtitle, 90) || null,
             image: imageUrl(row.image),
             tone: color(row.tone, "#f97316"),
+            border: color(row.border, "#ffffff"),
+            showName: row.showName !== false,
+            showCta: row.showCta !== false,
             link: str(row.link, 300) || null,
             cta: str(row.cta, 30) || null,
           };
@@ -118,10 +121,34 @@ function cleanScene(value: unknown): Json {
         .slice(0, 8) as Json[]
     : [];
 
+  /* CARTES PRODUITS : soit automatiques (promotions du catalogue), soit
+     épinglées à la main depuis l'administration. */
+  const cardsSource = str(raw.cardsSource, 10) === "manual" ? "manual" : "auto";
+  const cards = Array.isArray(raw.cards)
+    ? (raw.cards
+        .map((entry, index) => {
+          const row = (entry ?? {}) as DbRow;
+          const productId = str(row.productId, 60);
+          const name = str(row.name, 80);
+          if (!productId || !name) return null;
+          return {
+            id: str(row.id, 40) || `c${index + 1}`,
+            productId,
+            name,
+            price: num(row.price, 0, 0, 999999999),
+            originalPrice: num(row.originalPrice, 0, 0, 999999999),
+            image: imageUrl(row.image),
+            border: color(row.border, "#ffffff"),
+          };
+        })
+        .filter((entry) => entry !== null)
+        .slice(0, 12) as Json[])
+    : [];
+
   const displayRaw = str(raw.display, 10);
   const display = ["above", "replace", "after"].includes(displayRaw) ? displayRaw : "replace";
 
-  return { layers, strips, display };
+  return { layers, strips, display, cardsSource, cards };
 }
 
 function mapTheme(row: DbRow | null) {
