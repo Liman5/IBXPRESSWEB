@@ -18,6 +18,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 import LiveStage from "../components/live/LiveStage";
+import PresentationFeed from "../components/live/PresentationFeed";
 import { startPolling } from "../lib/client/polling";
 import { loadLives } from "../lib/live/client";
 
@@ -95,7 +96,19 @@ export default function LiveFeedPage() {
   /* Aucun live : message calme, sans crispation, et la liste se met à jour seule. */
   if (lives.length === 0) {
     return (
-      <div className="fixed inset-0 z-40 flex flex-col items-center justify-center gap-3 bg-gradient-to-b from-zinc-900 via-black to-black px-8 text-center text-white">
+      <div className="min-h-screen w-full overflow-y-auto bg-white">
+        {/*
+          AUCUN DIRECT : les PRÉSENTATIONS PRODUIT (vidéos enregistrées) occupent
+          la section. Elles ne sont jamais présentées comme un direct.
+        */}
+        <div className="px-4 pt-4">
+          <h1 className="text-base font-extrabold text-gray-900">Présentations produit</h1>
+          <p className="text-[12px] text-gray-500">
+            Aucun direct en ce moment — voici les vidéos produit publiées par les vendeurs.
+          </p>
+        </div>
+        <PresentationFeed />
+        <div className="flex flex-col items-center justify-center gap-3 bg-zinc-900 px-8 py-10 text-center text-white">
         <span className="flex h-16 w-16 items-center justify-center rounded-full bg-white/10">
           <span className="material-icons text-3xl text-orange-400">live_tv</span>
         </span>
@@ -124,6 +137,7 @@ export default function LiveFeedPage() {
           </Link>
         </div>
         <p className="text-[10px] text-white/35">Cette page se met à jour automatiquement.</p>
+        </div>
       </div>
     );
   }
