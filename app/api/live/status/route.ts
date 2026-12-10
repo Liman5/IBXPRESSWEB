@@ -28,8 +28,49 @@ export async function GET(): Promise<Response> {
       configured: isLiveKitConfigured(),
       maxParticipants: config?.maxParticipants ?? null,
       anonymousViewerLimit: config?.anonymousViewerLimit ?? null,
+      /*
+       * DISPONIBILITÉ RÉELLE DU SERVEUR DE DIFFUSION.
+       *
+       * `configured` dit seulement que les clés existent. Si le cluster LiveKit
+       * n'est pas encore raccordé (ou tombe), la scène restait bloquée sur
+       * « Connexion à la vidéo… » indéfiniment. On sonde donc l'hôte LiveKit
+       * (1,2 s max, résultat gardé 60 s) : l'application sait qu'elle doit
+       * afficher les PRÉSENTATIONS PRODUIT au lieu d'un direct impossible.
+       */
+      livekitReachable: config ? await probeLiveKit(config.url) : false,
     });
   } catch (error) {
     return handleApiError(error);
   }
+}
+
+/** Cache court : évite de sonder LiveKit à chaque ouverture de l'application. */
+let probeCache: { at: number; reachable: boolean } | null = null;
+const PROBE_TTL_MS = 60_000;
+
+/**
+ * Le serveur LiveKit répond-il ? On interroge son endpoint HTTP(S) : livekit.cloud
+ * répond à la racine. Toute erreur ou tout délai dépassé = non joignable.
+ */
+async function probeLiveKit(signalingUrl: string): Promise<boolean> {
+  if (probeCache && Date.now() - probeCache.at < PROBE_TTL_MS) return probeCache.reachable;
+
+  const httpUrl = String(signalingUrl)
+    .replace(/^wss:/i, "https:")
+    .replace(/^ws:/i, "http:");
+
+  let reachable = false;
+  try {
+    const response = await fetch(httpUrl, {
+      method: "GET",
+      cache: "no-store",
+      signal: AbortSignal.timeout(1200),
+    });
+    reachable = response.status < 500;
+  } catch {
+    reachable = false;
+  }
+
+  probeCache = { at: Date.now(), reachable };
+  return reachable;
 }
