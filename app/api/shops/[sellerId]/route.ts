@@ -82,7 +82,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
       ? await supabase.from("profiles").select("avatar_url, full_name").eq("id", userId).maybeSingle()
       : { data: null };
 
-    const [productsRes, followersRes] = await Promise.all([
+    const [productsRes, followersRes, zonesRes, deliverySettingsRes] = await Promise.all([
       supabase
         .from("products")
         .select("id, name, price, image_url, images, rating, sold, stock, category, is_active")
@@ -90,6 +90,20 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
         .eq("is_active", true)
         .limit(200),
       supabase.from("seller_follows").select("user_id", { count: "exact", head: true }).eq("seller_id", sellerId),
+      /*
+       * COUVERTURE DE LIVRAISON (chantier panier) : les zones réellement
+       * configurées par le vendeur. Requête TOLÉRANTE : si la table ou une
+       * colonne manque, la fiche boutique continue de fonctionner.
+       */
+      supabase
+        .from("delivery_zones")
+        .select("country_code, coverage_level, is_active")
+        .eq("seller_id", sellerId),
+      supabase
+        .from("delivery_settings")
+        .select("supports_local, supports_national, supports_international, country_code")
+        .eq("seller_id", sellerId)
+        .maybeSingle(),
     ]);
 
     const rawProducts = (productsRes.data ?? []) as Array<Record<string, unknown>>;
@@ -158,6 +172,29 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
         stock: Number(item.stock ?? 0),
       }));
 
+    /*
+     * PAYS DESSERVIS : union des zones ACTIVES du vendeur et de son pays de
+     * base. Aucun pays n'est ajouté d'office : un vendeur sans zone ne livre
+     * nulle part, et le panier doit le dire clairement.
+     */
+    const zoneRows = zonesRes.error ? [] : ((zonesRes.data ?? []) as Array<Record<string, unknown>>);
+    const deliverySettings = (deliverySettingsRes.error ? null : deliverySettingsRes.data) as Record<
+      string,
+      unknown
+    > | null;
+
+    const served = new Set<string>();
+    for (const zone of zoneRows) {
+      if (zone.is_active === false) continue;
+      const code = String(zone.country_code ?? "").trim().toUpperCase();
+      if (/^[A-Z]{2}$/.test(code)) served.add(code);
+    }
+    const baseCountry = String(deliverySettings?.country_code ?? row.application_country ?? "")
+      .trim()
+      .toUpperCase();
+    if (/^[A-Z]{2}$/.test(baseCountry)) served.add(baseCountry);
+    const deliveryCountries = [...served].sort();
+
     return jsonOk({
       shop: {
         id: String(row.id),
@@ -182,6 +219,17 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
         productCount: products.length,
         totalSold,
         followers: Number(followersRes.count ?? 0),
+      },
+      /*
+       * COUVERTURE DE LIVRAISON exposée aux deux plateformes : le panier s'en
+       * sert pour avertir AVANT le paiement, vendeur par vendeur.
+       */
+      delivery: {
+        countries: deliveryCountries,
+        configured: deliveryCountries.length > 0,
+        supportsLocal: deliverySettings?.supports_local === true,
+        supportsNational: deliverySettings?.supports_national === true,
+        supportsInternational: deliverySettings?.supports_international === true,
       },
       topProducts,
     });

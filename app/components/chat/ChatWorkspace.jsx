@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+
+import ChatSafetyPanel from "./ChatSafetyPanel";
+import ChatBackground from "./ChatBackground";
 import Link from "next/link";
 
 import ChatMessageBubble from "./ChatMessageBubble";
@@ -79,6 +82,8 @@ export default function ChatWorkspace({
   emptyListHint = "Aucune conversation. Contactez un vendeur depuis une fiche produit.",
 }) {
   const [search, setSearch] = useState("");
+  /** Règles de sécurité (bouton du header). */
+  const [safetyOpen, setSafetyOpen] = useState(false);
   const [activeId, setActiveId] = useState(initialConversationId ?? null);
   const [text, setText] = useState("");
 
@@ -586,6 +591,20 @@ export default function ChatWorkspace({
                   </span>
                 </button>
               )}
+
+              {/* BOUTON SÉCURITÉ : règles IBXpress accessibles à tout moment,
+                  à côté de l'appel et de la boutique. */}
+              <button
+                type="button"
+                onClick={() => setSafetyOpen(true)}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/20 text-white hover:bg-white/30"
+                aria-label="Règles de sécurité IBXpress"
+                title="Règles de sécurité IBXpress"
+              >
+                <span className="material-icons text-xl" aria-hidden="true">
+                  verified_user
+                </span>
+              </button>
             </div>
 
             <div
@@ -593,8 +612,15 @@ export default function ChatWorkspace({
               onScroll={() => {
                 if (newMessageHint && isNearBottom()) setNewMessageHint(false);
               }}
-              className="flex-1 overflow-y-auto px-4 py-4 space-y-3 bg-gray-50"
+              className="relative flex-1 overflow-y-auto px-4 py-4 space-y-3"
             >
+              {/* FOND DE CONVERSATION : motif discret derrière les bulles. */}
+              <ChatBackground />
+              {/* RÈGLES DE SÉCURITÉ + rappel du premier contact (une fois). */}
+              <ChatSafetyPanel open={safetyOpen} variant="rules" onClose={() => setSafetyOpen(false)} />
+              {viewerSide === "buyer" && active?.sellerId ? (
+                <ChatSafetyPanel variant="notice" sellerId={active.sellerId} />
+              ) : null}
               {thread.loading && <p className="text-xs text-gray-400">Chargement…</p>}
               {thread.error && (
                 <div className="text-xs text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2">

@@ -91,7 +91,14 @@ export default function ChatAudioRecorder({ visible, onClose, onSend }) {
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          /* Priorité à la voix : le gain est ajusté automatiquement pour que la
+             personne reste audible même loin du micro, sans saturer. */
+          autoGainControl: true,
+        },
       });
       streamRef.current = stream;
 

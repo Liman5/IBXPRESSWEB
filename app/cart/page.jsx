@@ -22,6 +22,7 @@ import {
   getAccessToken,
 } from "../lib/delivery/clientApi";
 import { isProvisionalPrice } from "../lib/delivery/deliveryOptions";
+import { isCountryServed, loadCoverages } from "../lib/delivery/sellerCoverage";
 import { supabase } from "../lib/supabaseClient";
 import { walletFundingCheck } from "../lib/wallet/rules";
 import SearchSelect, { normalizeSearch } from "../components/delivery/SearchSelect";
@@ -156,6 +157,8 @@ export default function CartPage() {
   const [zoneQuery, setZoneQuery] = useState("");
   /** Pays de livraison choisi par le client, par vendeur (spec §6). */
   const [sellerCountries, setSellerCountries] = useState({});
+  /** COUVERTURE PAR VENDEUR : pays réellement desservis (chantier panier). */
+  const [coverages, setCoverages] = useState([]);
   /** Pays que l'application connaît (table `delivery_countries`). */
   const [countries, setCountries] = useState([]);
   /** Destination calculée par le serveur (pays + ville de l'adresse). */
@@ -826,13 +829,55 @@ export default function CartPage() {
    * l'empêche de payer, au lieu de créer une commande sans solution (le serveur
    * refuse de toute façon : voir `createCheckout`).
    */
+  /**
+   * COUVERTURE PAR VENDEUR : chargée une fois par liste de vendeurs.
+   * Sert à AFFICHER les pays desservis AVANT le paiement.
+   */
+  useEffect(() => {
+    const ids = deliverySellers.map((entry) => entry.sellerId);
+    if (ids.length === 0) return;
+    let active = true;
+    void loadCoverages(ids).then((value) => {
+      if (active) setCoverages(value);
+    });
+    return () => {
+      active = false;
+    };
+  }, [deliverySellers]);
+
+  /**
+   * VENDEURS QUI NE LIVRENT PAS dans le pays choisi.
+   * Le serveur reste la référence (`servesDestination`) ; à défaut, la
+   * couverture publiée de la boutique. Vérification INDÉPENDANTE par vendeur.
+   */
+  const blockedSellers = deliverySellers
+    .filter((entry) => {
+      const code =
+        sellerCountries[entry.sellerId] ??
+        deliveryAddress?.country ??
+        entry.countryCode ??
+        "";
+      if (!code) return false;
+      if (typeof entry.servesDestination === "boolean") return entry.servesDestination === false;
+      const coverage = coverages.find((item) => item.sellerId === entry.sellerId) ?? null;
+      return !isCountryServed(coverage, code);
+    })
+    .map((entry) => ({
+      sellerId: entry.sellerId,
+      shopName: entry.shopName ?? "Boutique",
+      countryCode:
+        sellerCountries[entry.sellerId] ?? deliveryAddress?.country ?? entry.countryCode ?? "",
+    }));
+
   const canOrder =
     items.length > 0 &&
     demoItems.length === 0 &&
     addressProblem === null &&
     !deliveryNeedsZone &&
     !deliveryMissingChoice &&
-    deliveryNotice.length === 0;
+    deliveryNotice.length === 0 &&
+    /* Livraison impossible vers le pays choisi, pour AU MOINS un vendeur. */
+    blockedSellers.length === 0;
 
   /** Message pré-rempli quand le client veut convenir du prix avec un vendeur. */
   function deliveryRequestMessage(seller, group) {
@@ -1274,6 +1319,63 @@ export default function CartPage() {
                             />
                           </div>
                         )}
+
+                        {/* ── PAYS DESSERVIS (chantier panier) : visible AVANT
+                            le paiement, avec explication et contact vendeur. ── */}
+                        {(() => {
+                          const coverage =
+                            coverages.find((entry) => entry.sellerId === seller.sellerId) ?? null;
+                          const blocked =
+                            blockedSellers.find((entry) => entry.sellerId === seller.sellerId) ??
+                            null;
+                          return (
+                            <div className="mt-2 space-y-2">
+                              <p className="flex items-start gap-1.5 text-[11px] text-gray-500">
+                                <span
+                                  className="material-icons text-[13px] text-gray-400"
+                                  aria-hidden="true"
+                                >
+                                  local_shipping
+                                </span>
+                                <span>
+                                  {coverage && coverage.configured && coverage.countries.length > 0
+                                    ? `Livre à : ${coverage.countries
+                                        .map((code) => countryName(code))
+                                        .join(", ")}`
+                                    : "Aucune zone de livraison publiée par ce vendeur"}
+                                </span>
+                              </p>
+
+                              {blocked && (
+                                <div className="rounded-xl border border-red-200 bg-red-50 p-3">
+                                  <p className="text-[12px] font-extrabold text-red-700">
+                                    Livraison impossible vers {countryName(blocked.countryCode)}
+                                  </p>
+                                  <p className="mt-1 text-[11px] leading-relaxed text-red-800">
+                                    Cette boutique ne livre pas dans ce pays. Demandez-lui une
+                                    solution ou un devis : la commande reste bloquée tant
+                                    qu&apos;il n&apos;a pas ajouté ce pays à ses zones.
+                                  </p>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setChatTarget({
+                                        sellerId: blocked.sellerId,
+                                        shopName: blocked.shopName,
+                                      })
+                                    }
+                                    className="mt-2 inline-flex items-center gap-1 rounded-lg bg-orange-500 px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-orange-600"
+                                  >
+                                    <span className="material-icons text-[13px]" aria-hidden="true">
+                                      chat
+                                    </span>
+                                    Contacter le vendeur
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
 
                         {/* ── Paiement à la livraison : il se convient avec le
                             VENDEUR dans la messagerie. Il envoie alors une facture
