@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { deliveryApiFetch } from "../../lib/delivery/clientApi";
+import { useMarketplaceCatalog } from "../../lib/products/useMarketplaceCatalog";
 
 const EMPTY_SCENE = { layers: [], strips: [], display: "replace" };
 const DEFAULT_GRADIENT = ["#f7c7c7", "#fbdddd", "#ffffff"];
@@ -179,6 +180,9 @@ export default function AdminInternationalPanel() {
   /* Préparation d'image : détourage + adoucissement des bords. */
   const [mode, setMode] = useState("light");
   const [drafts, setDrafts] = useState([]);
+  /* Catalogue de la plateforme : permet d'épingler n'importe quel produit. */
+  const catalog = useMarketplaceCatalog();
+  const [productSearch, setProductSearch] = useState("");
   const [keyColor, setKeyColor] = useState("#ffffff");
   const [tolerance, setTolerance] = useState(40);
   const [lightThreshold, setLightThreshold] = useState(82);
@@ -1180,7 +1184,153 @@ export default function AdminInternationalPanel() {
         </div>
       </div>
 
+      {/* ═════════ ZONE 2 : CARTES PRODUITS & VIGNETTES ═════════ */}
+      <div className="bg-white rounded-2xl border border-gray-100 p-4">
+        <h2 className="font-bold text-gray-900">Cartes produits</h2>
+        <p className="text-xs text-gray-500 mt-1">
+          « Automatique » = produits en promotion. « Épinglés » = produits choisis ci-dessous.
+        </p>
+
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <select
+            value={scene.cardsSource ?? "auto"}
+            onChange={(event) =>
+              setScene((current) => ({ ...current, cardsSource: event.target.value }))
+            }
+            className="rounded-lg border border-gray-200 px-2 py-1 text-xs"
+          >
+            <option value="auto">Automatique (promotions)</option>
+            <option value="manual">Produits épinglés</option>
+          </select>
+          <input
+            value={productSearch}
+            onChange={(event) => setProductSearch(event.target.value)}
+            placeholder="Rechercher un produit de la plateforme…"
+            className="flex-1 min-w-[200px] rounded-lg border border-gray-200 px-2 py-1 text-xs"
+          />
+        </div>
+
+        {productSearch.trim().length >= 2 ? (
+          <div className="mt-2 flex max-h-56 flex-col gap-1 overflow-auto">
+            {(catalog.products ?? [])
+              .filter((product) =>
+                String(product.name ?? "")
+                  .toLowerCase()
+                  .includes(productSearch.trim().toLowerCase()),
+              )
+              .slice(0, 8)
+              .map((product) => (
+                <div
+                  key={product.id}
+                  className="flex items-center gap-2 rounded-lg border border-gray-100 p-1.5"
+                >
+                  {product.image ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={product.image} alt="" className="h-8 w-8 rounded object-cover" />
+                  ) : null}
+                  <span className="flex-1 truncate text-xs">{product.name}</span>
+                  <button
+                    onClick={() => {
+                      setScene((current) => ({
+                        ...current,
+                        cardsSource: "manual",
+                        cards: [
+                          ...(current.cards ?? []),
+                          {
+                            id: `c${Date.now().toString(36)}`,
+                            productId: product.id,
+                            name: product.name,
+                            price: Number(product.price) || 0,
+                            originalPrice: Number(product.oldPrice ?? product.price) || 0,
+                            image: product.image ?? null,
+                            border: "#ffffff",
+                          },
+                        ],
+                      }));
+                      flash("Produit épinglé.");
+                    }}
+                    className="text-[11px] font-bold bg-gray-900 text-white px-2 py-1 rounded-lg"
+                  >
+                    Épingler
+                  </button>
+                </div>
+              ))}
+          </div>
+        ) : null}
+
+        <div className="mt-3 flex flex-col gap-2">
+          {(scene.cards ?? []).length === 0 ? (
+            <p className="text-xs text-gray-400">Aucun produit épinglé pour l&apos;instant.</p>
+          ) : null}
+          {(scene.cards ?? []).map((card, index) => (
+            <div
+              key={card.id}
+              className="flex items-center gap-2 flex-wrap rounded-xl border border-gray-100 p-2"
+            >
+              <input
+                type="color"
+                value={card.border}
+                onChange={(event) =>
+                  setScene((current) => ({
+                    ...current,
+                    cards: current.cards.map((entry) =>
+                      entry.id === card.id ? { ...entry, border: event.target.value } : entry,
+                    ),
+                  }))
+                }
+                className="h-7 w-9 rounded border border-gray-200"
+                title="Couleur de la bordure"
+              />
+              {card.image ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={card.image} alt="" className="h-8 w-8 rounded object-cover" />
+              ) : null}
+              <span className="flex-1 min-w-[120px] text-xs font-bold">{card.name}</span>
+              <button
+                onClick={() =>
+                  setScene((current) => {
+                    const list = [...(current.cards ?? [])];
+                    if (index > 0) [list[index - 1], list[index]] = [list[index], list[index - 1]];
+                    return { ...current, cards: list };
+                  })
+                }
+                className="text-[11px] border border-gray-200 px-1.5 rounded"
+                title="Monter"
+              >
+                ▲
+              </button>
+              <button
+                onClick={() =>
+                  setScene((current) => {
+                    const list = [...(current.cards ?? [])];
+                    if (index < list.length - 1)
+                      [list[index + 1], list[index]] = [list[index], list[index + 1]];
+                    return { ...current, cards: list };
+                  })
+                }
+                className="text-[11px] border border-gray-200 px-1.5 rounded"
+                title="Descendre"
+              >
+                ▼
+              </button>
+              <button
+                onClick={() =>
+                  setScene((current) => ({
+                    ...current,
+                    cards: (current.cards ?? []).filter((entry) => entry.id !== card.id),
+                  }))
+                }
+                className="text-[11px] font-bold text-red-600"
+              >
+                Retirer
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+
       {/* VIGNETTES (petites bannières) */}
+
       <div className="bg-white rounded-2xl border border-gray-100 p-4">
         <div className="flex items-center justify-between">
           <h2 className="font-bold text-gray-900">Vignettes ({scene.strips.length})</h2>
@@ -1269,6 +1419,52 @@ export default function AdminInternationalPanel() {
                   }))
                 }
                 className="w-32 rounded-lg border border-gray-200 px-2 py-1 text-[11px]"
+              />
+              <label className="text-[10px] font-bold text-gray-600 flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={strip.showName !== false}
+                  onChange={(event) =>
+                    setScene((current) => ({
+                      ...current,
+                      strips: current.strips.map((entry) =>
+                        entry.id === strip.id
+                          ? { ...entry, showName: event.target.checked }
+                          : entry,
+                      ),
+                    }))
+                  }
+                />
+                nom
+              </label>
+              <label className="text-[10px] font-bold text-gray-600 flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  checked={strip.showCta !== false}
+                  onChange={(event) =>
+                    setScene((current) => ({
+                      ...current,
+                      strips: current.strips.map((entry) =>
+                        entry.id === strip.id ? { ...entry, showCta: event.target.checked } : entry,
+                      ),
+                    }))
+                  }
+                />
+                bouton
+              </label>
+              <input
+                type="color"
+                value={strip.border ?? "#ffffff"}
+                onChange={(event) =>
+                  setScene((current) => ({
+                    ...current,
+                    strips: current.strips.map((entry) =>
+                      entry.id === strip.id ? { ...entry, border: event.target.value } : entry,
+                    ),
+                  }))
+                }
+                className="h-7 w-9 rounded border border-gray-200"
+                title="Bordure de la vignette"
               />
               <label className="text-[11px] font-bold text-white bg-gray-900 px-2 py-1 rounded-lg cursor-pointer">
                 {strip.image ? "Remplacer" : "Ajouter une image"}

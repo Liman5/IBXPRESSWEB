@@ -47,6 +47,8 @@ export default function InternationalSceneOverlay({ heightClass = "h-[46vh]" }) 
             left: `${layer.x ?? 0}%`,
             top: `${layer.y ?? 0}%`,
             width: `${layer.w ?? 40}%`,
+            /* Sans hauteur, une image absolue mesure 0 px : invisible. */
+            ...(layer.type === "image" ? { height: `${layer.w ?? 40}%` } : null),
             transform: `rotate(${layer.rot ?? 0}deg)`,
             opacity: layer.opacity ?? 1,
             zIndex: layer.z ?? 1,
@@ -110,6 +112,95 @@ export default function InternationalSceneOverlay({ heightClass = "h-[46vh]" }) 
             </div>
           );
         })}
+
+      {/* CARTES PRODUITS & VIGNETTES (même rendu que sur mobile) */}
+      {(scene.cards?.length ?? 0) > 0 || (scene.strips?.length ?? 0) > 0 ? (
+        <div
+          className="pointer-events-auto absolute inset-x-3 bottom-3 flex gap-2 overflow-hidden"
+        >
+          {(scene.cards?.length ?? 0) > 0
+            ? scene.cards.map((card) => (
+                <Link
+                  key={card.id}
+                  href={`/marketplace/product/${card.productId}`}
+                  style={{
+                    width: 118,
+                    background: "#fff",
+                    border: `2px solid ${card.border ?? "#ffffff"}`,
+                    borderRadius: 12,
+                    padding: 6,
+                  }}
+                >
+                  <p
+                    style={{
+                      margin: 0,
+                      fontSize: 10,
+                      fontWeight: 800,
+                      color: "#111827",
+                      display: "-webkit-box",
+                      WebkitLineClamp: 2,
+                      WebkitBoxOrient: "vertical",
+                      overflow: "hidden",
+                    }}
+                  >
+                    {card.name}
+                  </p>
+                  {card.image ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={card.image}
+                      alt=""
+                      style={{ width: "100%", height: 58, objectFit: "contain", marginTop: 4 }}
+                    />
+                  ) : null}
+                </Link>
+              ))
+            : (scene.strips ?? []).map((strip) => (
+                <Link
+                  key={strip.id}
+                  href={strip.link ?? "/promotion"}
+                  style={{
+                    width: 118,
+                    height: 70,
+                    borderRadius: 12,
+                    overflow: "hidden",
+                    position: "relative",
+                    background: strip.tone,
+                    border: `2px solid ${strip.border ?? "#ffffff"}`,
+                  }}
+                >
+                  {strip.image ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={strip.image}
+                      alt=""
+                      style={{
+                        position: "absolute",
+                        inset: 0,
+                        width: "100%",
+                        height: "100%",
+                        objectFit: "cover",
+                      }}
+                    />
+                  ) : null}
+                  {strip.showName !== false ? (
+                    <span
+                      style={{
+                        position: "relative",
+                        display: "block",
+                        padding: 6,
+                        color: "#fff",
+                        fontSize: 10,
+                        fontWeight: 800,
+                      }}
+                    >
+                      {strip.title}
+                    </span>
+                  ) : null}
+                </Link>
+              ))}
+        </div>
+      ) : null}
     </div>
   );
 }
