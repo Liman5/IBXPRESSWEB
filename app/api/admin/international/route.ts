@@ -99,16 +99,19 @@ function cleanScene(value: unknown): Json {
     : [];
 
   const strips = Array.isArray(raw.strips)
-    ? raw.strips
+    ? (raw.strips
         .map((entry, index) => {
           const row = (entry ?? {}) as DbRow;
           const title = str(row.title, 60);
-          if (!title) return null;
+          const image = imageUrl(row.image);
+          /* Une vignette SANS NOM reste valable si elle a une image :
+             supprimer le nom ne doit jamais supprimer la vignette. */
+          if (!title && !image) return null;
           return {
             id: str(row.id, 40) || `s${index + 1}`,
             title,
             subtitle: str(row.subtitle, 90) || null,
-            image: imageUrl(row.image),
+            image,
             tone: color(row.tone, "#f97316"),
             border: color(row.border, "#ffffff"),
             showName: row.showName !== false,
@@ -118,7 +121,7 @@ function cleanScene(value: unknown): Json {
           };
         })
         .filter((entry) => entry !== null)
-        .slice(0, 8) as Json[]
+        .slice(0, 8) as Json[])
     : [];
 
   /* CARTES PRODUITS : soit automatiques (promotions du catalogue), soit
@@ -148,7 +151,7 @@ function cleanScene(value: unknown): Json {
   const displayRaw = str(raw.display, 10);
   const display = ["above", "replace", "after"].includes(displayRaw) ? displayRaw : "replace";
 
-  return { layers, strips, display, cardsSource, cards };
+  return { layers, strips, display, cardsSource, cards, demoCards: raw.demoCards === true };
 }
 
 function mapTheme(row: DbRow | null) {
@@ -220,6 +223,12 @@ export async function PATCH(request: Request): Promise<Response> {
       };
       const previous = Array.isArray(current?.drafts) ? (current.drafts as Json[]) : [];
       update.drafts = [entry, ...previous].slice(0, 10);
+    }
+
+    /* SUPPRIMER UNE VERSION de l'historique. */
+    if (typeof payload.removeDraftAt === "number") {
+      const previous = Array.isArray(current?.drafts) ? (current.drafts as Json[]) : [];
+      update.drafts = previous.filter((_entry, index) => index !== payload.removeDraftAt);
     }
 
     /* PUBLIER UNE VERSION CHOISIE dans l'historique. */

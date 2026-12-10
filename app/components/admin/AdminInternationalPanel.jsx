@@ -1171,13 +1171,19 @@ export default function AdminInternationalPanel() {
                 Restaurer
               </button>
               <button
-                onClick={() =>
-                  void save({ publishScene: entry.scene }, "Cette version est publiée.")
-                }
+                onClick={() => void save({ publishScene: entry.scene }, "Cette version est publiée.")}
                 disabled={busy}
                 className="text-[11px] font-bold px-2 py-1 rounded-lg bg-green-600 text-white disabled:bg-gray-200"
               >
                 Publier
+              </button>
+              <button
+                onClick={() => void save({ removeDraftAt: index }, "Version supprimée de l'historique.")}
+                disabled={busy}
+                className="text-[11px] font-bold text-red-600 hover:underline"
+                title="Supprimer cette version"
+              >
+                Supprimer
               </button>
             </div>
           ))}
@@ -1208,6 +1214,16 @@ export default function AdminInternationalPanel() {
             placeholder="Rechercher un produit de la plateforme…"
             className="flex-1 min-w-[200px] rounded-lg border border-gray-200 px-2 py-1 text-xs"
           />
+          <label className="flex items-center gap-1.5 text-[11px] font-bold text-gray-600">
+            <input
+              type="checkbox"
+              checked={scene.demoCards === true}
+              onChange={(event) =>
+                setScene((current) => ({ ...current, demoCards: event.target.checked }))
+              }
+            />
+            Cartes d&apos;exemple
+          </label>
         </div>
 
         {productSearch.trim().length >= 2 ? (
