@@ -162,40 +162,8 @@ export default function InternationalPage() {
       </div>
 
       <div className="mx-auto max-w-7xl px-2 py-3 sm:px-4">
-        <div className="flex gap-2 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          <button
-            type="button"
-            onClick={() => setCountry("all")}
-            className={`shrink-0 rounded-full px-3 py-1.5 text-[11.5px] font-extrabold transition ${
-              country === "all"
-                ? "bg-orange-500 text-white"
-                : "border border-gray-200 bg-white text-gray-600 hover:bg-orange-50"
-            }`}
-          >
-            Tous les pays
-          </button>
-          {countryFilters.map((entry) => {
-            const active = country === entry.code;
-            return (
-              <button
-                key={entry.code}
-                type="button"
-                onClick={() => {
-                  setCountry(entry.code);
-                  router.push(`/local/${entry.code}`);
-                }}
-                className={`shrink-0 rounded-full px-3 py-1.5 text-[11.5px] font-extrabold transition ${
-                  active
-                    ? "bg-orange-500 text-white"
-                    : "border border-gray-200 bg-white text-gray-600 hover:bg-orange-50"
-                }`}
-              >
-                {flagOf(entry.code)} {countryLabel(entry.code)}
-                {entry.count > 0 ? ` (${entry.count})` : ""}
-              </button>
-            );
-          })}
-        </div>
+        {/* Les filtres par pays sont placés PLUS BAS, sous les sections :
+            ils ne font pas partie de l'en-tête. */}
 
         {/* RECOMMANDATIONS : articles internationaux les plus vendus. */}
         {!catalog.loading && recommendations.length > 0 ? (
@@ -240,6 +208,51 @@ export default function InternationalPage() {
             </div>
           </section>
         ) : null}
+
+        {/* FILTRES PAR PAYS : sous les sections, jamais dans l'en-tête.
+            Un appui ouvre la page des produits locaux du pays. */}
+        <section className="mt-4">
+          <h2 className="mb-2 flex items-center gap-2 text-[13px] font-extrabold text-gray-900">
+            <span className="material-icons text-[18px] text-red-500" aria-hidden="true">
+              flag
+            </span>
+            Acheter dans un pays
+          </h2>
+          <div className="flex gap-2 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <button
+              type="button"
+              onClick={() => setCountry("all")}
+              className={`shrink-0 rounded-full px-3 py-1.5 text-[11.5px] font-extrabold transition ${
+                country === "all"
+                  ? "bg-orange-500 text-white"
+                  : "border border-gray-200 bg-white text-gray-600 hover:bg-orange-50"
+              }`}
+            >
+              Tous
+            </button>
+            {countryFilters.map((entry) => {
+              const active = country === entry.code;
+              return (
+                <button
+                  key={entry.code}
+                  type="button"
+                  onClick={() => {
+                    setCountry(entry.code);
+                    router.push(`/local/${entry.code}`);
+                  }}
+                  className={`shrink-0 rounded-full px-3 py-1.5 text-[11.5px] font-extrabold transition ${
+                    active
+                      ? "bg-orange-500 text-white"
+                      : "border border-gray-200 bg-white text-gray-600 hover:bg-orange-50"
+                  }`}
+                >
+                  {flagOf(entry.code)} {countryLabel(entry.code)}
+                  {entry.count > 0 ? ` (${entry.count})` : ""}
+                </button>
+              );
+            })}
+          </div>
+        </section>
 
         {catalog.loading || catalog.isLoading ? (
           <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
