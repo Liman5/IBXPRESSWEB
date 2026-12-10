@@ -86,6 +86,9 @@ export default function PresentationFeed() {
                   controls
                   playsInline
                   preload="none"
+                  autoPlay
+                  muted
+                  loop
                   className="h-56 w-full object-cover"
                 />
                 <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-1 text-[10px] font-extrabold text-white">

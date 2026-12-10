@@ -41,6 +41,12 @@ export default function LiveFeedPage() {
   const [activeIndex, setActiveIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  /**
+   * Le VENDEUR seul voit « Passer au live ». Un visiteur ne voit que les lives
+   * et les présentations. La vérification est faite par le serveur
+   * (`/api/live/mine` répond 200 uniquement pour un vendeur connecté).
+   */
+  const [canStart, setCanStart] = useState(false);
   const scrollRef = useRef(null);
 
   const refresh = useCallback(async () => {
@@ -58,6 +64,21 @@ export default function LiveFeedPage() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  /* Statut vendeur : détermine si le bouton « Passer au live » est proposé. */
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/live/mine", { cache: "no-store" })
+      .then((response) => {
+        if (active) setCanStart(response.ok);
+      })
+      .catch(() => {
+        if (active) setCanStart(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   /*
    * Rafraîchissement UNIQUEMENT quand il n'y a rien à regarder : dès qu'un live
@@ -129,12 +150,14 @@ export default function LiveFeedPage() {
           >
             Continuer mes achats
           </Link>
-          <Link
-            href="/live/start"
-            className="rounded-xl bg-orange-500 px-3 py-2 text-xs font-bold hover:bg-orange-600"
-          >
-            Démarrer un live
-          </Link>
+          {canStart ? (
+            <Link
+              href="/live/start"
+              className="rounded-xl bg-orange-500 px-3 py-2 text-xs font-bold hover:bg-orange-600"
+            >
+              Passer au live
+            </Link>
+          ) : null}
         </div>
         <p className="text-[10px] text-white/35">Cette page se met à jour automatiquement.</p>
         </div>
@@ -184,6 +207,20 @@ export default function LiveFeedPage() {
         <p className="pointer-events-none absolute inset-x-0 bottom-2 z-50 text-center text-[10px] font-semibold text-white/45">
           Glissez vers le haut pour le live suivant
         </p>
+      ) : null}
+
+      {/* VENDEUR uniquement : passage au direct par un geste explicite. */}
+      {canStart ? (
+        <Link
+          href="/live/start"
+          prefetch={false}
+          className="absolute right-3 top-3 z-50 inline-flex items-center gap-1 rounded-full bg-white/15 px-3 py-2 text-[11px] font-bold text-white backdrop-blur hover:bg-white/25"
+        >
+          <span className="material-icons text-[15px]" aria-hidden="true">
+            videocam
+          </span>
+          Passer au live
+        </Link>
       ) : null}
     </div>
   );

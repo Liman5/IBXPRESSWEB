@@ -176,7 +176,7 @@ export default function TopNavbar() {
                 Bouton LIVE : visible seulement si LIVE_ENABLED est actif.
                 Vendeur → démarre un live ; acheteur → ouvre la liste des lives.
               */}
-              <LiveButton variant={isSeller ? "start" : "watch"} compact />
+              <LiveButton variant="watch" compact />
 
               {/* Panier */}
               <Link href="/cart" className="relative p-2 rounded-xl hover:bg-gray-100 transition-colors group" aria-label={`Panier, ${cartCount} articles`}>
