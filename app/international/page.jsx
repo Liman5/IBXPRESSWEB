@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 
 import MainLayout from "../components/layout/MainLayout";
 import ExplorerHeader from "../components/marketplace/ExplorerHeader";
@@ -40,10 +41,17 @@ const COUNTRY_LABELS = {
   AE: "Émirats arabes unis",
   IN: "Inde",
   MA: "Maroc",
+  GN: "Guinée",
   DZ: "Algérie",
 };
 
 const countryLabel = (code) => COUNTRY_LABELS[code] || code;
+
+/**
+ * PAYS PROPOSÉS EN FILTRE : les 12 pays demandés sont TOUJOURS visibles, même
+ * sans produit. Un appui ouvre la page dédiée « produits locaux » du pays.
+ */
+const LOCAL_COUNTRIES = ["TG", "BJ", "CI", "BF", "ML", "GH", "NG", "SN", "CM", "NE", "GN", "FR"];
 
 /** Drapeau à partir du code ISO-2 (aucune image à maintenir). */
 const flagOf = (code) => {
@@ -55,6 +63,7 @@ const flagOf = (code) => {
 export default function InternationalPage() {
   const catalog = useMarketplaceCatalog();
   const cart = useCart();
+  const router = useRouter();
   const [country, setCountry] = useState("all");
   const [addedId, setAddedId] = useState(null);
 
@@ -87,6 +96,16 @@ export default function InternationalPage() {
       .sort((a, b) => b[1] - a[1])
       .map(([code, count]) => ({ code, count }));
   }, [abroad, countryBySeller]);
+
+  /** Les 12 pays demandés, complétés par ceux réellement présents dans la base. */
+  const countryFilters = useMemo(() => {
+    const counts = new Map(countries.map((entry) => [entry.code, entry.count]));
+    const list = LOCAL_COUNTRIES.map((code) => ({ code, count: counts.get(code) || 0 }));
+    for (const entry of countries) {
+      if (!LOCAL_COUNTRIES.includes(entry.code)) list.push(entry);
+    }
+    return list;
+  }, [countries]);
 
   const visible = useMemo(
     () =>
@@ -143,38 +162,40 @@ export default function InternationalPage() {
       </div>
 
       <div className="mx-auto max-w-7xl px-2 py-3 sm:px-4">
-        {countries.length > 0 ? (
-          <div className="flex gap-2 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            <button
-              type="button"
-              onClick={() => setCountry("all")}
-              className={`shrink-0 rounded-full px-3 py-1.5 text-[11.5px] font-extrabold transition ${
-                country === "all"
-                  ? "bg-orange-500 text-white"
-                  : "border border-gray-200 bg-white text-gray-600 hover:bg-orange-50"
-              }`}
-            >
-              Tous les pays
-            </button>
-            {countries.map((entry) => {
-              const active = country === entry.code;
-              return (
-                <button
-                  key={entry.code}
-                  type="button"
-                  onClick={() => setCountry(entry.code)}
-                  className={`shrink-0 rounded-full px-3 py-1.5 text-[11.5px] font-extrabold transition ${
-                    active
-                      ? "bg-orange-500 text-white"
-                      : "border border-gray-200 bg-white text-gray-600 hover:bg-orange-50"
-                  }`}
-                >
-                  {flagOf(entry.code)} {countryLabel(entry.code)} ({entry.count})
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
+        <div className="flex gap-2 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <button
+            type="button"
+            onClick={() => setCountry("all")}
+            className={`shrink-0 rounded-full px-3 py-1.5 text-[11.5px] font-extrabold transition ${
+              country === "all"
+                ? "bg-orange-500 text-white"
+                : "border border-gray-200 bg-white text-gray-600 hover:bg-orange-50"
+            }`}
+          >
+            Tous les pays
+          </button>
+          {countryFilters.map((entry) => {
+            const active = country === entry.code;
+            return (
+              <button
+                key={entry.code}
+                type="button"
+                onClick={() => {
+                  setCountry(entry.code);
+                  router.push(`/local/${entry.code}`);
+                }}
+                className={`shrink-0 rounded-full px-3 py-1.5 text-[11.5px] font-extrabold transition ${
+                  active
+                    ? "bg-orange-500 text-white"
+                    : "border border-gray-200 bg-white text-gray-600 hover:bg-orange-50"
+                }`}
+              >
+                {flagOf(entry.code)} {countryLabel(entry.code)}
+                {entry.count > 0 ? ` (${entry.count})` : ""}
+              </button>
+            );
+          })}
+        </div>
 
         {/* RECOMMANDATIONS : articles internationaux les plus vendus. */}
         {!catalog.loading && recommendations.length > 0 ? (
