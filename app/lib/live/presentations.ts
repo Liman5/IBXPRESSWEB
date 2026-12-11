@@ -31,6 +31,10 @@ export interface ProductPresentation {
   sellerName: string;
   sellerVerified: boolean;
   commentCount: number;
+  /** Vues uniques réelles (une par appareil). */
+  views: number;
+  /** J'aime réels (un par appareil). */
+  likes: number;
 }
 
 interface Row {
@@ -106,20 +110,33 @@ export async function listProductPresentations(
 
   /* Nombre de commentaires visibles par produit (une seule requête). */
   const counts = new Map<string, number>();
-  const { data: comments } = await supabase
-    .from("live_presentation_comments")
-    .select("product_id")
-    .in(
-      "product_id",
-      visible.map((row) => String(row.id)),
-    )
-    .eq("status", "visible")
-    .limit(2000);
+  const ids = visible.map((row) => String(row.id));
 
-  for (const comment of (comments ?? []) as Row[]) {
-    const key = String(comment.product_id);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
+  const [commentsRes, viewsRes, likesRes] = await Promise.all([
+    supabase
+      .from("live_presentation_comments")
+      .select("product_id")
+      .in("product_id", ids)
+      .eq("status", "visible")
+      .limit(2000),
+    supabase.from("live_presentation_views").select("product_id").in("product_id", ids).limit(5000),
+    supabase.from("live_presentation_likes").select("product_id").in("product_id", ids).limit(5000),
+  ]);
+
+  const tally = (rows: unknown[] | null, target: Map<string, number>) => {
+    for (const entry of (rows ?? []) as Row[]) {
+      const key = String(entry.product_id);
+      target.set(key, (target.get(key) ?? 0) + 1);
+    }
+  };
+
+  tally(commentsRes.error ? null : commentsRes.data, counts);
+
+  const views = new Map<string, number>();
+  tally(viewsRes.error ? null : viewsRes.data, views);
+
+  const likes = new Map<string, number>();
+  tally(likesRes.error ? null : likesRes.data, likes);
 
   return visible.slice(0, limit).map((row) => {
     const seller = sellerMap.get(String(row.seller_id));
@@ -139,6 +156,10 @@ export async function listProductPresentations(
       sellerName: seller?.name ?? "Boutique",
       sellerVerified: seller?.verified === true,
       commentCount: counts.get(String(row.id)) ?? 0,
+      /** Vues UNIQUES réelles (une par appareil), pas un compteur gonflé. */
+      views: views.get(String(row.id)) ?? 0,
+      /** J'aime réels (un par appareil). */
+      likes: likes.get(String(row.id)) ?? 0,
     };
   });
 }
