@@ -91,17 +91,18 @@ export async function listProductPresentations(
 
   const { data: sellers } = await supabase
     .from("seller_profiles")
-    .select("id, shop_name, is_verified, application_status, is_banned")
+    .select("id, shop_name, logo_url, is_verified, application_status, is_banned")
     .in("id", sellerIds);
 
   /* Vendeur public uniquement (même règle que le catalogue). */
-  const sellerMap = new Map<string, { name: string; verified: boolean }>();
+  const sellerMap = new Map<string, { name: string; verified: boolean; logoUrl: string | null }>();
   for (const seller of (sellers ?? []) as Row[]) {
     const approved = String(seller.application_status ?? "") === "approved";
     if (!approved || seller.is_banned === true) continue;
     sellerMap.set(String(seller.id), {
       name: String(seller.shop_name ?? "Boutique"),
       verified: seller.is_verified === true,
+      logoUrl: typeof seller.logo_url === "string" ? seller.logo_url : null,
     });
   }
 
@@ -155,6 +156,8 @@ export async function listProductPresentations(
       sellerId: String(row.seller_id),
       sellerName: seller?.name ?? "Boutique",
       sellerVerified: seller?.verified === true,
+      /** Photo de profil de la boutique (affichée dans l'en-tête du flux). */
+      sellerLogoUrl: seller?.logoUrl ?? null,
       commentCount: counts.get(String(row.id)) ?? 0,
       /** Vues UNIQUES réelles (une par appareil), pas un compteur gonflé. */
       views: views.get(String(row.id)) ?? 0,
