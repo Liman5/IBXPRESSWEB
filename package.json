@@ -34,7 +34,8 @@
     "react-helmet-async": "^2.0.5",
     "react-i18next": "^15.6.1",
     "react-router-dom": "^7.7.1",
-    "react-select": "^5.10.2"
+    "react-select": "^5.10.2",
+    "sharp": "^0.35.4"
   },
   "optionalDependencies": {
     "html2canvas": "^1.4.1",

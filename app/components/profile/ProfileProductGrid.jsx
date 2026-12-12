@@ -15,11 +15,11 @@ export default function ProfileProductGrid({ products, emptyLabel, onRemove }) {
   }
 
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+    <div className={onRemove?"flex gap-2 overflow-x-auto pb-2":"grid grid-cols-2 gap-2 sm:grid-cols-4"}>
       {products.map((product) => (
         <div
           key={product.id}
-          className="relative min-w-0"
+          className={onRemove?"relative w-32 shrink-0":"relative min-w-0"}
         >
           <ProductCard compact minimal product={product} />
           {onRemove ? (

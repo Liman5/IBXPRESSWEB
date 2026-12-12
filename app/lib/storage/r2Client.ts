@@ -101,6 +101,7 @@ export interface ObjectHead {
 
 /** Écrit un objet (cas des petits fichiers transmis à l'API). */
 export async function putObject(params: {
+  exclusive?: boolean;
   bucket: StorageBucketId | string;
   objectKey: string;
   body: ArrayBuffer | Uint8Array;
@@ -112,6 +113,7 @@ export async function putObject(params: {
   try {
     await client().send(
       new PutObjectCommand({
+        ...(params.exclusive ? {IfNoneMatch:'*'} : {}),
         Bucket: target.name,
         Key: key,
         Body: params.body instanceof Uint8Array ? params.body : new Uint8Array(params.body),

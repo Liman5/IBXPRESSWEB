@@ -16,6 +16,7 @@
  *   · brouillon puis PUBLIER (les applis ne voient que le publié).
  */
 
+import {templates,defaults} from "../../lib/products/campaigns";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { deliveryApiFetch } from "../../lib/delivery/clientApi";
@@ -170,6 +171,7 @@ function newLayer(type, patch = {}) {
 
 export default function AdminInternationalPanel() {
   const [gradient, setGradient] = useState(DEFAULT_GRADIENT);
+  const patchStrip=(id,patch)=>setScene(c=>({...c,strips:c.strips.map(s=>s.id===id?{...s,...patch}:s)}));
   const [scene, setScene] = useState(EMPTY_SCENE);
   const [selectedId, setSelectedId] = useState(null);
   const [canvasWidth, setCanvasWidth] = useState(360);
@@ -1349,7 +1351,7 @@ export default function AdminInternationalPanel() {
 
       <div className="bg-white rounded-2xl border border-gray-100 p-4">
         <div className="flex items-center justify-between">
-          <h2 className="font-bold text-gray-900">Vignettes ({scene.strips.length})</h2>
+          <button className="text-xs font-bold text-orange-700" type="button" onClick={()=>setScene(c=>({...c,strips:[...c.strips,...defaults.filter(t=>!c.strips.some(s=>s.kind===t.kind))]}))}>Ajouter les modèles manquants</button><h2 className="font-bold text-gray-900">Vignettes ({scene.strips.length})</h2>
           <button
             onClick={() =>
               setScene((current) => ({
@@ -1376,7 +1378,13 @@ export default function AdminInternationalPanel() {
 
         <div className="mt-3 flex flex-col gap-2">
           {scene.strips.map((strip) => (
-            <div key={strip.id} className="flex items-center gap-2 flex-wrap rounded-xl border border-gray-100 p-2">
+            <div key={strip.id} className="flex items-center gap-2 flex-wrap rounded-xl border border-gray-100 p-2"><div className="w-full flex flex-wrap gap-2 items-center text-xs">
+<select aria-label="Sélection" value={strip.kind||""} onChange={e=>patchStrip(strip.id,{kind:e.target.value})}><option value="">Lien personnalisé</option>{Object.entries(templates).map(([key,[label]])=><option key={key} value={key}>{label}</option>)}</select>
+{[["enabled","Active"],["autoScroll","Défilement"],["animate","Animation"],["manual","Produits manuels"]].map(([key,label])=><label key={key}><input type="checkbox" checked={key==="manual"?!!strip.manual:strip[key]!==false} onChange={e=>patchStrip(strip.id,{[key]:e.target.checked})}/> {label}</label>)}
+{["starts","ends"].map(k=><label key={k}>{k==="starts"?"Début":"Fin"} UTC <input type="datetime-local" value={strip[k]?.slice(0,16)||""} onChange={e=>patchStrip(strip.id,{[k]:e.target.value?e.target.value+":00Z":""})}/></label>)}
+{strip.manual&&<label>Produits éligibles<select className="block max-w-xs rounded border p-1" multiple value={strip.productIds??[]} onChange={e=>patchStrip(strip.id,{productIds:Array.from(e.target.selectedOptions,o=>o.value)})}>{catalog.products.filter(p=>!p.isDemo).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
+{[-1,1].map(direction=><button key={direction} type="button" aria-label={direction<0?"Monter":"Descendre"} onClick={()=>setScene(c=>{const strips=c.strips.slice();const i=strips.findIndex(s=>s.id===strip.id);if(strips[i+direction]){[strips[i],strips[i+direction]]=[strips[i+direction],strips[i]]}return {...c,strips}})}>{direction<0?"↑":"↓"}</button>)}
+</div>
               {strip.image && usableImage(strip.image) ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={strip.image} alt="" className="h-12 w-16 rounded-lg object-cover" />

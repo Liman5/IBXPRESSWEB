@@ -35,6 +35,7 @@ import { loadAiPrices, loadAiSettings } from "./settingsService";
 import type { AiRunResult, AiServiceClient, AiUsageAmounts } from "./types";
 
 export interface RunAiTaskInput {
+  categoryQuote?: {provider:string;model:string;usd:number};
   task: AiTaskName;
   /** Texte transmis au modele (deja la demande de l'utilisateur). */
   text: string;
@@ -212,6 +213,10 @@ export async function runAiTask(input: RunAiTaskInput): Promise<AiRunResult> {
 
   // 4) Garde-fou de budget : refus AVANT toute consommation.
   const { prices } = await loadAiPrices(input.supabase);
+  if(input.categoryQuote && (provider!==input.categoryQuote.provider || model!==input.categoryQuote.model ||
+    !prices.some(p=>p.isActive && p.provider===provider && p.model===model && p.perImageUsd===input.categoryQuote?.usd))){
+    throw Error("Tarif ou modèle modifié");
+  }
   const spend = await loadAiSpendContext(input.supabase, { userId, now: new Date() });
   const maxOutputTokens = Math.max(
     1,
@@ -304,7 +309,7 @@ export async function runAiTask(input: RunAiTaskInput): Promise<AiRunResult> {
           latencyMs: null,
         });
       }
-      call = await adapter.completeImage({ model, prompt: rawText, timeoutMs: input.timeoutMs });
+      call = await adapter.completeImage({ ...(input.categoryQuote?{transparent:true}:{}), model, prompt: rawText, timeoutMs: input.timeoutMs });
     }
   } else if (input.image) {
     if (!adapter.completeVision) {

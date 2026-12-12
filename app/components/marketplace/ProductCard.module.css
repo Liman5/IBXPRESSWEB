@@ -91,7 +91,7 @@
 }
 .ribbon time { font-variant-numeric: tabular-nums; font-size: 10px; }
 .pattern { position: absolute; inset: 0; height: 100%; width: 100%; z-index: -1; }
-.card[data-compact="true"] .media { aspect-ratio: 1.17; }
+.card[data-compact="true"]:not([data-mini="true"]) .media { aspect-ratio: 1; }
 .card[data-mini="true"] .media { height: 98px; aspect-ratio: auto; }
 .card[data-compact="true"] .body { padding: 8px; gap: 4px; }
 .card[data-compact="true"] .title { font-size: 12px; }
@@ -119,3 +119,15 @@
   0%, 14%, 100% { transform: none; }
   7% { transform: var(--gesture); }
 }
+
+.ribbon[data-special][data-visible] { min-height:0; height:20px; flex:none; flex-wrap:nowrap; border-radius:6px; font-size:11px; padding:0 5px; line-height:1.1; }
+.ribbon[data-special=false][data-visible]{justify-content:flex-start;padding:0}
+.ribbon[data-special] span:last-of-type{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.info:empty,.meta:empty{display:none}
+.card .body{padding:12px;gap:6px}
+.card .price{margin-top:0}
+.card .title{min-height:0;line-height:1.375}
+.card .actions{margin-top:auto}
+.card .media img{object-fit:cover}
+.card .meta>span{background:#fff7ed;border-radius:20px;padding:2px 6px;font-size:10px}
+@media(max-width:639px){.card .body{padding:6px;gap:4px}.card .reviews{display:none}.card .title{font-size:11px}.card .price strong{font-size:12px}.card .actions>*{min-height:0;padding:6px;font-size:10px}}

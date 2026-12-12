@@ -154,7 +154,7 @@ export const openaiAdapter: AiProviderAdapter = {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}` },
       timeoutMs: request.timeoutMs ?? AI_LIMITS.CALL_TIMEOUT_MS,
-      body: { model: request.model, prompt: request.prompt, n: 1, size: "1024x1024" },
+      body: { model: request.model, prompt: request.prompt, n: 1, size: "1024x1024", ...(request.transparent ? {background:"transparent",output_format:"png"}:{}) },
     });
 
     const latency = elapsedMs(startedAt);

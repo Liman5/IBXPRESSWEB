@@ -110,6 +110,9 @@ function cleanScene(value: unknown): Json {
           return {
             id: str(row.id, 40) || `s${index + 1}`,
             title,
+            kind:str(row.kind,24),enabled:row.enabled!==false,manual:row.manual===true,
+            starts:str(row.starts,32),ends:str(row.ends,32),autoScroll:row.autoScroll!==false,animate:row.animate!==false,
+            productIds:Array.isArray(row.productIds)?row.productIds.slice(0,200).map(id=>str(id,100).trim()).filter(Boolean):[],
             subtitle: str(row.subtitle, 90) || null,
             image,
             tone: color(row.tone, "#f97316"),
@@ -121,7 +124,7 @@ function cleanScene(value: unknown): Json {
           };
         })
         .filter((entry) => entry !== null)
-        .slice(0, 8) as Json[])
+        .slice(0, 32) as Json[])
     : [];
 
   /* CARTES PRODUITS : soit automatiques (promotions du catalogue), soit

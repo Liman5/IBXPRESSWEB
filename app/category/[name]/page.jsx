@@ -7,6 +7,7 @@ import CategoryBar from "../../components/marketplace/CategoryBar";
 import ProductCard from "../../components/marketplace/ProductCard";
 import SkeletonCard from "../../components/marketplace/SkeletonCard";
 import HomeSections from "../../components/marketplace/HomeSections";
+import { useCategoryTree } from "../../lib/marketplace/categoryImages";
 import { CATEGORIES } from "../../lib/mockMarketplace";
 import { useMarketplaceCatalog } from "../../lib/products/useMarketplaceCatalog";
 import { useMarketplaceBanners } from "../../lib/products/useMarketplaceBanners";
@@ -56,11 +57,12 @@ function CategoryContent() {
   /** Devise d'affichage : le montant du filtre suit le choix de l'acheteur. */
   const { money } = useDisplayCurrency();
 
+  const department=useCategoryTree().find(c=>c.id===name);
   const cat = CATEGORIES.find((c) => c.slug === name);
-  const catValue = cat?.value || decodeURIComponent(name || "");
+  const catValue = cat?.value || department?.name || decodeURIComponent(name || "");
   // « /category/all » (l'entrée « Catégories » de la navigation) montre TOUT le
   // catalogue — et non une catégorie qui s'appellerait « Tous ».
-  const catLabel = name === "all" ? "Tous les produits" : cat?.label || catValue;
+  const catLabel = name === "all" ? "Tous les produits" : department?.name || cat?.label || catValue;
   /**
    * Valeur canonique visée. Une ancienne adresse (`/category/Électronique`,
    * `/category/electronics`) reste donc valide, et la comparaison ci-dessous est
@@ -115,7 +117,7 @@ function CategoryContent() {
     () =>
       mockProducts
         .filter((p) => {
-          const matchCat = !catCible || normalizeShopCategory(p.category) === catCible;
+          const matchCat = catCible ? normalizeShopCategory(p.category) === catCible : !department || p.category === department.id || p.category === department.name;
           const matchQ = !q || p.name?.toLowerCase().includes(q.toLowerCase());
           const matchRating = !minRating || (p.rating || 0) >= minRating;
           // Le prix ne filtre QUE si l'acheteur a bougé le curseur.
@@ -130,7 +132,7 @@ function CategoryContent() {
           if (sort === "rating") return (b.rating || 0) - (a.rating || 0);
           return (b.sold || b.reviewCount || 0) - (a.sold || a.reviewCount || 0);
         }),
-    [mockProducts, name, catValue, catLabel, q, minRating, priceTouched, priceMax, maxDelivery, sort],
+    [mockProducts, department, catCible, q, minRating, priceTouched, priceMax, maxDelivery, sort],
   );
 
   const handleAddToCart = (product) => {

@@ -158,7 +158,7 @@ export default function InternationalPage() {
           active="international"
         />
         {/* SCÈNE composée dans l'admin : stickers + textes posés dans le dégradé. */}
-        <InternationalSceneOverlay />
+        <InternationalSceneOverlay products={visible}/>
       </div>
 
       <div className="mx-auto max-w-7xl px-2 py-3 sm:px-4">

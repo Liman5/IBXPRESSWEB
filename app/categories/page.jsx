@@ -6,60 +6,62 @@ import { useMemo, useState } from "react";
 import MainLayout from "../components/layout/MainLayout";
 import ExplorerHeader from "../components/marketplace/ExplorerHeader";
 import { CATEGORIES } from "../lib/mockMarketplace";
-import { categoryImage } from "../lib/marketplace/categoryImages";
-import { subcategoriesOf } from "../lib/marketplace/subcategories";
+import { useCategoryTree } from "../lib/marketplace/categoryImages";
 import { useMarketplaceCatalog } from "../lib/products/useMarketplaceCatalog";
 import { useDisplayCurrency } from "../lib/useDisplayCurrency";
 
-/**
- * IBXpress – page CATÉGORIES (web).
- *
- * Même principe que la version mobile : rail des rayons à gauche, « À la une »
- * puis les sous-catégories en tuiles à droite. En-tête DÉGRADÉ blanc → bleu.
- *
- * Les données sont RÉELLES (`useMarketplaceCatalog`) : aucune catégorie vide
- * n'est proposée quand le catalogue contient des produits.
- */
 export default function CategoriesPage() {
   const catalog = useMarketplaceCatalog();
   const { money } = useDisplayCurrency();
 
-  const main = useMemo(() => {
-    const all = CATEGORIES.filter((category) => category.value !== "All");
-    const counts = new Map();
-    for (const product of catalog.products) {
-      const key = product.category || "";
-      if (!key) continue;
-      counts.set(key, (counts.get(key) || 0) + 1);
-    }
-    const filled = all.filter((category) => (counts.get(category.value) || 0) > 0);
-    return filled.length > 0 ? filled : all;
-  }, [catalog.products]);
-
+  const tree = useCategoryTree();
   const [selected, setSelected] = useState(null);
-  const activeValue = selected ?? main[0]?.value ?? "Electronics";
-  const activeCategory = main.find((category) => category.value === activeValue) ?? main[0];
-
+  const routes = {
+    computers: "electronics",
+    "womens-fashion": "fashion",
+    "mens-fashion": "fashion",
+    shoes: "fashion",
+    bags: "accessories",
+    beauty: "cosmetics",
+    health: "beauty-health",
+    home: "home-furniture",
+    kitchen: "home-furniture",
+    appliances: "home-furniture",
+    tools: "home-garden",
+    jewelry: "accessories",
+    office: "accessories",
+  };
+  const main = tree.map((c) => {
+    const target = CATEGORIES.find(
+      (item) => item.slug === (routes[c.id] ?? c.id),
+    );
+    return {
+      ...c,
+      label: c.name,
+      value: c.id,
+      slug: target?.slug ?? c.id,
+      productValue: target?.value ?? c.name,
+    };
+  });
+  const activeCategory = main.find((c) => c.id === selected) ?? main[0];
+  const activeValue = activeCategory?.id;
+  const productValue = activeCategory?.productValue;
   const ofCategory = useMemo(
-    () => catalog.products.filter((product) => product.category === activeValue),
-    [catalog.products, activeValue],
+    () =>
+      catalog.products.filter(
+        (product) =>
+          product.category === productValue || product.category === activeValue,
+      ),
+    [catalog.products, activeValue, productValue],
   );
 
   const highlight = useMemo(
-    () => [...ofCategory].sort((a, b) => (b.sold || 0) - (a.sold || 0)).slice(0, 8),
+    () =>
+      [...ofCategory].sort((a, b) => (b.sold || 0) - (a.sold || 0)).slice(0, 8),
     [ofCategory],
   );
 
-  const subcategories = subcategoriesOf(activeValue);
-
-  const imageFor = (keyword) => {
-    const needle = String(keyword || "").toLowerCase();
-    const match = ofCategory.find((product) =>
-      String(product.name || "").toLowerCase().includes(needle),
-    );
-    return match?.image || match?.images?.[0] || ofCategory[0]?.image || null;
-  };
-
+  const subcategories = activeCategory?.subcategories ?? [];
   return (
     <MainLayout>
       <ExplorerHeader
@@ -99,8 +101,12 @@ export default function CategoriesPage() {
         <section className="min-w-0 flex-1">
           <div className="rounded-2xl border border-gray-100 bg-white p-3 shadow-sm sm:p-4">
             <div className="flex items-baseline gap-2">
-              <h2 className="text-[13.5px] font-extrabold text-orange-600">À la une</h2>
-              <p className="text-[10.5px] text-gray-500">Sélections, tendances et plus encore</p>
+              <h2 className="text-[13.5px] font-extrabold text-orange-600">
+                À la une
+              </h2>
+              <p className="text-[10.5px] text-gray-500">
+                Sélections, tendances et plus encore
+              </p>
             </div>
 
             {highlight.length > 0 ? (
@@ -140,7 +146,9 @@ export default function CategoriesPage() {
 
           <div className="mt-3 rounded-2xl border border-gray-100 bg-white p-3 shadow-sm sm:p-4">
             <div className="flex items-center">
-              <h2 className="flex-1 text-[13px] font-extrabold text-gray-900">Sous-catégories</h2>
+              <h2 className="flex-1 text-[13px] font-extrabold text-gray-900">
+                Sous-catégories
+              </h2>
               <Link
                 href={`/category/${activeCategory?.slug ?? "all"}`}
                 className="text-[11px] font-extrabold text-orange-600 hover:underline"
@@ -151,40 +159,53 @@ export default function CategoriesPage() {
 
             <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6">
               {subcategories.map((sub) => {
-                const url = imageFor(sub.keyword) || categoryImage(activeCategory);
+                const url = sub.image;
                 return (
                   <Link
-                    key={sub.label}
+                    key={sub.id}
                     href={`/category/${activeCategory?.slug ?? "all"}`}
                     className="group text-center"
                   >
-                    <span className="block aspect-square w-full overflow-hidden rounded-xl bg-gray-100">
+                    <span className="block aspect-square w-full overflow-hidden rounded-full bg-gray-100 p-[8%]">
                       {url ? (
                         /* eslint-disable-next-line @next/next/no-img-element */
                         <img
+                          key={url}
                           src={url}
+                          onError={(event) => {
+                            event.currentTarget.hidden = true;
+                          }}
                           alt=""
                           loading="lazy"
-                          className="h-full w-full object-cover transition group-hover:scale-105"
+                          className="h-full w-full object-contain transition group-hover:scale-105"
                         />
                       ) : (
                         <span className="flex h-full w-full items-center justify-center">
-                          <span className="material-icons text-gray-300" aria-hidden="true">
-                            category
+                          <span
+                            className="font-semibold text-gray-500"
+                            aria-hidden="true"
+                          >
+                            {sub.name.slice(0, 2)}
                           </span>
                         </span>
                       )}
                     </span>
                     <span className="mt-1 block text-[10.5px] font-semibold leading-tight text-gray-700">
-                      {sub.label}
+                      {sub.name}
                     </span>
                   </Link>
                 );
               })}
 
-              <Link href={`/category/${activeCategory?.slug ?? "all"}`} className="text-center">
+              <Link
+                href={`/category/${activeCategory?.slug ?? "all"}`}
+                className="text-center"
+              >
                 <span className="flex aspect-square w-full items-center justify-center rounded-xl border border-dashed border-gray-300 bg-gray-50">
-                  <span className="material-icons text-gray-500" aria-hidden="true">
+                  <span
+                    className="material-icons text-gray-500"
+                    aria-hidden="true"
+                  >
                     more_horiz
                   </span>
                 </span>

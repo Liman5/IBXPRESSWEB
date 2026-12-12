@@ -126,7 +126,9 @@ export function resolveProductBadges({
   const resolved: ResolvedBadge[] = [];
 
   for (const preset of BADGE_PRESETS) {
-    const own = settings.find((setting) => setting.presetId === preset.id) ?? null;
+    // A product override belongs to its target only. Other products use the seller default.
+    const own = settings.find(s=>s.presetId===preset.id && s.scope==="product" && s.productId===product.id)
+      ?? settings.find(s=>s.presetId===preset.id && s.scope==="all") ?? null;
 
     // Un bandeau désactivé reste désactivé, même s'il est automatique.
     if (own && own.enabled === false) continue;

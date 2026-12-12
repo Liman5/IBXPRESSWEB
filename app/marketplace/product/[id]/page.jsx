@@ -507,7 +507,7 @@ export default function ProductDetailPage() {
           {/* Bandeaux dynamiques (promotion, livraison offerte, stock faible…) :
               même effet que la vitrine, sans fond. */}
           {Array.isArray(product.badges) && product.badges.length > 0 && (
-            <DynamicBadges badges={product.badges} size="lg" />
+            <DynamicBadges product={product} size="lg" />
           )}
 
           {/* Title + favori */}

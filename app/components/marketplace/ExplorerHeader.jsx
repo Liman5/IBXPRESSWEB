@@ -8,7 +8,7 @@ import { useState } from "react";
  * IBXpress – EN-TÊTE DÉGRADÉ des pages d'exploration web.
  *
  *   · `variant="blue"`  → blanc → bleu clair (page Catégories)
- *   · `variant="world"` → blanc → bleu → rouge pâle (Produits internationaux)
+ *   · `variant="world"` → violet → blanc (Produits internationaux)
  *
  * Il contient le retour, le titre, la RECHERCHE (qui mène au catalogue filtré)
  * et les pastilles d'accès rapide « Catégories / International ».
@@ -20,7 +20,7 @@ const GRADIENTS = {
    * INTERNATIONAL : dégradé ROUGE qui part de la barre d'état et s'éteint vers le
    * blanc au tiers de l'écran (min-h 33vh sur le conteneur, voir plus bas).
    */
-  world: "bg-gradient-to-b from-[#F7C7C7] via-[#FBDDDD] to-white",
+  world: "bg-gradient-to-b from-[#5031a5] via-[#8057d6] to-white",
 };
 
 export default function ExplorerHeader({
@@ -41,10 +41,10 @@ export default function ExplorerHeader({
   return (
     <div
       className={`${GRADIENTS[variant] ?? GRADIENTS.blue} border-b border-gray-100 ${
-        variant === "world" ? "min-h-[46vh] flex flex-col justify-end" : ""
+        variant === "world" ? "min-h-[max(46vh,320px)] flex flex-col justify-end" : ""
       }`}
     >
-      <div className="mx-auto max-w-7xl px-3 sm:px-4 pt-3 pb-3">
+      <div className={variant === "world" ? "relative z-30 mx-auto w-full max-w-2xl rounded-t-2xl bg-white/95 px-3 py-2 shadow-sm sm:px-4" : "mx-auto max-w-7xl px-3 sm:px-4 pt-3 pb-3"}>
         <div className="flex items-center gap-2">
           <button
             type="button"

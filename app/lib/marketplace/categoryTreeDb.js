@@ -4,7 +4,7 @@
  * SOURCE DE VÉRITÉ : `categories` / `subcategories` (migration 136), alimentées
  * par l'administration (nom, visuel, ordre, activation).
  *
- * REPLI : si les tables n'existent pas ou sont vides, on renvoie l'arbre
+ * REPLI : si les tables n'existent pas, on renvoie l'arbre
  * statique déjà utilisé par le web et le mobile. Aucune page ne casse, et le
  * déploiement peut précéder la migration sans incident.
  */
@@ -38,8 +38,7 @@ function mapSubs(rows) {
  * Lit l'arbre en base. `supabase` peut être le client service (serveur) ou un
  * client public : la lecture est autorisée par la politique RLS.
  */
-export async function loadCategoryTree(supabase) {
-  const fallback = staticTree();
+export async function loadCategoryTree(supabase, fallback = staticTree()) {
 
   try {
     const { data: categoryRows, error: categoryError } = await supabase
@@ -47,17 +46,18 @@ export async function loadCategoryTree(supabase) {
       .select("id, name, image_url, position, is_active")
       .order("position", { ascending: true });
 
-    if (categoryError || !Array.isArray(categoryRows) || categoryRows.length === 0) {
+    if (categoryError || !Array.isArray(categoryRows)) {
       return fallback;
     }
 
-    const { data: subRows } = await supabase
+    const { data: subRows, error: subError } = await supabase
       .from("subcategories")
       .select("id, category_id, name, image_url, position, is_active")
       .order("position", { ascending: true });
 
+    if (subError || !subRows) return fallback;
     const byCategory = new Map();
-    for (const sub of mapSubs(subRows)) {
+    for (const sub of mapSubs(subRows.filter(row=>row.is_active!==false))) {
       byCategory.set(sub.categoryId, [...(byCategory.get(sub.categoryId) ?? []), sub]);
     }
 
@@ -70,7 +70,7 @@ export async function loadCategoryTree(supabase) {
         subcategories: byCategory.get(String(row.id)) ?? [],
       }));
 
-    return tree.length > 0 ? tree : fallback;
+    return tree;
   } catch {
     return fallback;
   }

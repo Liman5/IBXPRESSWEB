@@ -122,7 +122,7 @@ export async function listAuditLog(
   }));
 }
 
-async function writeAudit(
+export async function writeAudit(
   supabase: ServiceClient,
   params: {
     actorId: string;

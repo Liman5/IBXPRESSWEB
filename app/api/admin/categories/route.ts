@@ -3,18 +3,23 @@
  *
  * GET    /api/admin/categories
  *   → { categories: [{ id, name, imageUrl, position, isActive, subcategories }] }
- * POST   /api/admin/categories   { type: "category" | "subcategory", name, imageUrl, categoryId? }
- * PATCH  /api/admin/categories   { type, id, name?, imageUrl?, position?, isActive? }
+ * POST   /api/admin/categories   { type: "category" | "subcategory", name, categoryId? }
+ * PATCH  /api/admin/categories   { type, id, name?, position?, isActive? }
  * DELETE /api/admin/categories?type=category|subcategory&id=…
  *
- * Le VISUEL est déposé directement par le navigateur dans le stockage (scope
- * `blog_image`, réservé à l'administration) : cette route ne reçoit qu'une URL.
+ * Import et restauration via /api/admin/categories/images.
  *
  * Les identifiants sont des TEXT : ceux déjà utilisés par le web et le mobile
  * (`phones`, `electronics`…) sont conservés, aucun lien existant ne casse.
  */
 
-import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../../lib/http";
+import { writeAudit } from "../../../lib/admin/adminService";
+import {
+  handleApiError,
+  jsonError,
+  jsonOk,
+  readJsonBody,
+} from "../../../lib/http";
 import { createServiceClient, requireAdmin } from "../../../lib/supabaseServer";
 
 export const dynamic = "force-dynamic";
@@ -22,7 +27,6 @@ export const dynamic = "force-dynamic";
 type DbRow = Record<string, unknown>;
 
 const MAX_NAME = 60;
-const MAX_URL = 500;
 
 function text(value: unknown, max = MAX_NAME): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
@@ -45,15 +49,27 @@ export async function GET(request: Request): Promise<Response> {
     const supabase = createServiceClient();
 
     const [categories, subcategories] = await Promise.all([
-      supabase.from("categories").select("*").order("position", { ascending: true }),
-      supabase.from("subcategories").select("*").order("position", { ascending: true }),
+      supabase
+        .from("categories")
+        .select("*")
+        .order("position", { ascending: true }),
+      supabase
+        .from("subcategories")
+        .select("*")
+        .order("position", { ascending: true }),
     ]);
 
     if (categories.error) {
-      return jsonError(500, "Catégories illisibles : la migration 136 est-elle appliquée ?");
+      return jsonError(
+        500,
+        "Catégories illisibles : la migration 136 est-elle appliquée ?",
+      );
     }
     if (subcategories.error) {
-      return jsonError(500, "Sous-catégories illisibles : la migration 136 est-elle appliquée ?");
+      return jsonError(
+        500,
+        "Sous-catégories illisibles : la migration 136 est-elle appliquée ?",
+      );
     }
 
     const byCategory = new Map<string, DbRow[]>();
@@ -86,21 +102,26 @@ export async function GET(request: Request): Promise<Response> {
 
 export async function POST(request: Request): Promise<Response> {
   try {
-    await requireAdmin(request);
+    const actor = await requireAdmin(request);
     const payload = await readJsonBody(request);
     const supabase = createServiceClient();
 
     const type = text(payload.type, 20) || "category";
     const name = text(payload.name);
-    if (name.length < 2) return jsonError(400, "Le nom est obligatoire (2 caractères minimum).");
+    if (name.length < 2)
+      return jsonError(400, "Le nom est obligatoire (2 caractères minimum).");
 
-    const imageUrl = text(payload.imageUrl, MAX_URL) || null;
+    if (payload.imageUrl)
+      return jsonError(400, "Utilisez le gestionnaire de visuels.");
 
     if (type === "subcategory") {
-      const categoryId = text(payload.categoryId, 60);
-      if (!categoryId) return jsonError(400, "Choisissez la catégorie parente.");
+      const categoryId = text(payload.categoryId, 120);
+      if (!categoryId)
+        return jsonError(400, "Choisissez la catégorie parente.");
 
-      const id = text(payload.id, 80) || `${categoryId}-${slugify(name)}`;
+      const id = text(payload.id, 120) || `${categoryId}-${slugify(name)}`;
+      if (!/^[a-z0-9_-]+$/i.test(id) || id === "cover")
+        return jsonError(400, "Identifiant invalide.");
       const { data: last } = await supabase
         .from("subcategories")
         .select("position")
@@ -113,15 +134,28 @@ export async function POST(request: Request): Promise<Response> {
         id,
         category_id: categoryId,
         name,
-        image_url: imageUrl,
+        image_url: null,
         position: Number((last as DbRow | null)?.position ?? -1) + 1,
       });
 
-      if (error) return jsonError(400, `Création impossible : ${error.message}`);
+      if (error)
+        return jsonError(400, `Création impossible : ${error.message}`);
+      await writeAudit(supabase, {
+        actorId: actor.id,
+        actorEmail: actor.email,
+        action: "other",
+        metadata: {
+          event: "category." + request.method.toLowerCase(),
+          type,
+          id,
+        },
+      });
       return jsonOk({ id }, 201);
     }
 
     const id = text(payload.id, 60) || slugify(name);
+    if (!/^[a-z0-9_-]+$/i.test(id))
+      return jsonError(400, "Identifiant invalide.");
     if (id.length < 2) return jsonError(400, "Identifiant invalide.");
 
     const { data: last } = await supabase
@@ -134,11 +168,17 @@ export async function POST(request: Request): Promise<Response> {
     const { error } = await supabase.from("categories").insert({
       id,
       name,
-      image_url: imageUrl,
+      image_url: null,
       position: Number((last as DbRow | null)?.position ?? -1) + 1,
     });
 
     if (error) return jsonError(400, `Création impossible : ${error.message}`);
+    await writeAudit(supabase, {
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: "other",
+      metadata: { event: "category." + request.method.toLowerCase(), type, id },
+    });
     return jsonOk({ id }, 201);
   } catch (error) {
     return handleApiError(error);
@@ -147,12 +187,12 @@ export async function POST(request: Request): Promise<Response> {
 
 export async function PATCH(request: Request): Promise<Response> {
   try {
-    await requireAdmin(request);
+    const actor = await requireAdmin(request);
     const payload = await readJsonBody(request);
     const supabase = createServiceClient();
 
     const type = text(payload.type, 20) || "category";
-    const id = text(payload.id, 80);
+    const id = text(payload.id, 120);
     if (!id) return jsonError(400, "Élément non précisé.");
 
     /* Seuls les champs réellement fournis sont modifiés. */
@@ -162,20 +202,31 @@ export async function PATCH(request: Request): Promise<Response> {
       if (name.length < 2) return jsonError(400, "Le nom est obligatoire.");
       update.name = name;
     }
-    if (typeof payload.imageUrl === "string" || payload.imageUrl === null) {
-      update.image_url = text(payload.imageUrl, MAX_URL) || null;
-    }
-    if (typeof payload.position === "number" && Number.isFinite(payload.position)) {
+    if ("imageUrl" in payload)
+      return jsonError(400, "Utilisez le gestionnaire de visuels.");
+    if (
+      typeof payload.position === "number" &&
+      Number.isFinite(payload.position)
+    ) {
       update.position = Math.max(0, Math.trunc(payload.position));
     }
-    if (typeof payload.isActive === "boolean") update.is_active = payload.isActive;
+    if (typeof payload.isActive === "boolean")
+      update.is_active = payload.isActive;
 
-    if (Object.keys(update).length === 0) return jsonError(400, "Aucun changement fourni.");
+    if (Object.keys(update).length === 0)
+      return jsonError(400, "Aucun changement fourni.");
 
     const table = type === "subcategory" ? "subcategories" : "categories";
     const { error } = await supabase.from(table).update(update).eq("id", id);
-    if (error) return jsonError(400, `Modification impossible : ${error.message}`);
+    if (error)
+      return jsonError(400, `Modification impossible : ${error.message}`);
 
+    await writeAudit(supabase, {
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: "other",
+      metadata: { event: "category." + request.method.toLowerCase(), type, id },
+    });
     return jsonOk({ id });
   } catch (error) {
     return handleApiError(error);
@@ -184,7 +235,7 @@ export async function PATCH(request: Request): Promise<Response> {
 
 export async function DELETE(request: Request): Promise<Response> {
   try {
-    await requireAdmin(request);
+    const actor = await requireAdmin(request);
     const url = new URL(request.url);
     const type = url.searchParams.get("type") ?? "category";
     const id = (url.searchParams.get("id") ?? "").trim();
@@ -193,8 +244,22 @@ export async function DELETE(request: Request): Promise<Response> {
     const supabase = createServiceClient();
 
     if (type === "subcategory") {
-      const { error } = await supabase.from("subcategories").delete().eq("id", id);
-      if (error) return jsonError(400, `Suppression impossible : ${error.message}`);
+      const { error } = await supabase
+        .from("subcategories")
+        .delete()
+        .eq("id", id);
+      if (error)
+        return jsonError(400, `Suppression impossible : ${error.message}`);
+      await writeAudit(supabase, {
+        actorId: actor.id,
+        actorEmail: actor.email,
+        action: "other",
+        metadata: {
+          event: "category." + request.method.toLowerCase(),
+          type,
+          id,
+        },
+      });
       return jsonOk({ id });
     }
 
@@ -212,7 +277,14 @@ export async function DELETE(request: Request): Promise<Response> {
     }
 
     const { error } = await supabase.from("categories").delete().eq("id", id);
-    if (error) return jsonError(400, `Suppression impossible : ${error.message}`);
+    if (error)
+      return jsonError(400, `Suppression impossible : ${error.message}`);
+    await writeAudit(supabase, {
+      actorId: actor.id,
+      actorEmail: actor.email,
+      action: "other",
+      metadata: { event: "category." + request.method.toLowerCase(), type, id },
+    });
     return jsonOk({ id });
   } catch (error) {
     return handleApiError(error);

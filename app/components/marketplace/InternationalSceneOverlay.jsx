@@ -12,34 +12,68 @@
  */
 
 import { useEffect, useState } from "react";
+import Campaigns from "./Campaigns";
 import Link from "next/link";
 
-const EMPTY = { layers: [], strips: [] };
-
-export default function InternationalSceneOverlay({ heightClass = "h-[46vh]" }) {
-  const [scene, setScene] = useState(EMPTY);
+export default function InternationalSceneOverlay({
+  products = [],
+  heightClass = "h-[max(46vh,320px)]",
+}) {
+  const [scene, setScene] = useState(null);
 
   useEffect(() => {
     let active = true;
     fetch("/api/international", { cache: "no-store" })
       .then((response) => (response.ok ? response.json() : null))
       .then((payload) => {
-        if (active && payload?.data?.scene) setScene(payload.data.scene);
+        if (active)
+          setScene(payload?.data?.scene ?? { layers: [], strips: [] });
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (active) setScene({ layers: [], strips: [] });
+      });
     return () => {
       active = false;
     };
   }, []);
 
-  if (!Array.isArray(scene.layers) || scene.layers.length === 0) return null;
-
+  if (!scene) return null;
   return (
     <div
       className={`pointer-events-none absolute inset-x-0 top-0 ${heightClass} overflow-hidden`}
-      aria-hidden="true"
     >
-      {[...scene.layers]
+      {!scene.layers?.length && (
+        <div className="absolute inset-x-6 top-4 flex items-center justify-between text-white">
+          <div>
+            <p className="text-sm font-semibold uppercase tracking-wider">
+              IBXpress
+            </p>
+            <p className="text-2xl font-bold">International</p>
+          </div>
+          <svg
+            viewBox="0 0 150 100"
+            height="96"
+            fill="none"
+            stroke="white"
+            strokeWidth="1.5"
+            aria-hidden="true"
+          >
+            <circle cx="75" cy="50" r="43" />
+            <ellipse cx="75" cy="50" rx="21" ry="43" />
+            <path d="M32 50h86M39 26Q75 41 111 26M39 74Q75 59 111 74M75 7v86" />
+            <ellipse
+              transform="rotate(-24 75 50)"
+              cx="75"
+              cy="50"
+              rx="73"
+              ry="15"
+              stroke="#ffce84"
+            />
+            <circle cx="126" cy="19" r="5" fill="#ff953e" />
+          </svg>
+        </div>
+      )}
+      {[...(scene.layers || [])]
         .sort((a, b) => (a.z ?? 1) - (b.z ?? 1))
         .map((layer) => {
           const box = {
@@ -48,7 +82,9 @@ export default function InternationalSceneOverlay({ heightClass = "h-[46vh]" }) 
             top: `${layer.y ?? 0}%`,
             width: `${layer.w ?? 40}%`,
             /* Sans hauteur, une image absolue mesure 0 px : invisible. */
-            ...(layer.type === "image" ? { height: `${layer.w ?? 40}%` } : null),
+            ...(layer.type === "image"
+              ? { height: `${layer.w ?? 40}%` }
+              : null),
             transform: `rotate(${layer.rot ?? 0}deg)`,
             opacity: layer.opacity ?? 1,
             zIndex: layer.z ?? 1,
@@ -64,7 +100,9 @@ export default function InternationalSceneOverlay({ heightClass = "h-[46vh]" }) 
                   style={{
                     width: "100%",
                     display: "block",
-                    filter: layer.shadow ? "drop-shadow(0 10px 18px rgba(0,0,0,0.28))" : "none",
+                    filter: layer.shadow
+                      ? "drop-shadow(0 10px 18px rgba(0,0,0,0.28))"
+                      : "none",
                   }}
                 />
               ) : null}
@@ -76,7 +114,9 @@ export default function InternationalSceneOverlay({ heightClass = "h-[46vh]" }) 
                     fontWeight: layer.weight ?? 800,
                     color: layer.color ?? "#111827",
                     textAlign: layer.align ?? "left",
-                    textShadow: layer.shadow ? "0 4px 10px rgba(0,0,0,0.25)" : "none",
+                    textShadow: layer.shadow
+                      ? "0 4px 10px rgba(0,0,0,0.25)"
+                      : "none",
                   }}
                 >
                   {layer.text}
@@ -113,94 +153,9 @@ export default function InternationalSceneOverlay({ heightClass = "h-[46vh]" }) 
           );
         })}
 
-      {/* CARTES PRODUITS & VIGNETTES (même rendu que sur mobile) */}
-      {(scene.cards?.length ?? 0) > 0 || (scene.strips?.length ?? 0) > 0 ? (
-        <div
-          className="pointer-events-auto absolute inset-x-3 bottom-3 flex gap-2 overflow-hidden"
-        >
-          {(scene.cards?.length ?? 0) > 0
-            ? scene.cards.map((card) => (
-                <Link
-                  key={card.id}
-                  href={`/marketplace/product/${card.productId}`}
-                  style={{
-                    width: 118,
-                    background: "#fff",
-                    border: `2px solid ${card.border ?? "#ffffff"}`,
-                    borderRadius: 12,
-                    padding: 6,
-                  }}
-                >
-                  <p
-                    style={{
-                      margin: 0,
-                      fontSize: 10,
-                      fontWeight: 800,
-                      color: "#111827",
-                      display: "-webkit-box",
-                      WebkitLineClamp: 2,
-                      WebkitBoxOrient: "vertical",
-                      overflow: "hidden",
-                    }}
-                  >
-                    {card.name}
-                  </p>
-                  {card.image ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={card.image}
-                      alt=""
-                      style={{ width: "100%", height: 58, objectFit: "contain", marginTop: 4 }}
-                    />
-                  ) : null}
-                </Link>
-              ))
-            : (scene.strips ?? []).map((strip) => (
-                <Link
-                  key={strip.id}
-                  href={strip.link ?? "/promotion"}
-                  style={{
-                    width: 118,
-                    height: 70,
-                    borderRadius: 12,
-                    overflow: "hidden",
-                    position: "relative",
-                    background: strip.tone,
-                    border: `2px solid ${strip.border ?? "#ffffff"}`,
-                  }}
-                >
-                  {strip.image ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={strip.image}
-                      alt=""
-                      style={{
-                        position: "absolute",
-                        inset: 0,
-                        width: "100%",
-                        height: "100%",
-                        objectFit: "cover",
-                      }}
-                    />
-                  ) : null}
-                  {strip.showName !== false ? (
-                    <span
-                      style={{
-                        position: "relative",
-                        display: "block",
-                        padding: 6,
-                        color: "#fff",
-                        fontSize: 10,
-                        fontWeight: 800,
-                      }}
-                    >
-                      {strip.title}
-                    </span>
-                  ) : null}
-                </Link>
-              ))}
-        </div>
-      ) : null}
+      <div className="absolute inset-x-4 bottom-[154px] z-40">
+        <Campaigns scene={scene} products={products} />
+      </div>
     </div>
   );
 }

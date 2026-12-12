@@ -21,7 +21,7 @@ import Link from "next/link";
 import ProductCard from "./ProductCard";
 import SellerCard from "./SellerCard";
 import MarketplaceBanner from "./MarketplaceBanner";
-import { categoryImage } from "../../lib/marketplace/categoryImages";
+import { categoryImage, useCategoryTree } from "../../lib/marketplace/categoryImages";
 import { useDisplayCurrency } from "../../lib/useDisplayCurrency";
 import {
   discountPercent,
@@ -364,13 +364,14 @@ function ProductRow({ items, onAddToCart }) {
 
 /** Tuiles de catégories : visuel + nom + nombre réel de produits. */
 function CategoryTiles({ categories, showImages = true, images = {}, tileStyle = "card" }) {
+  const tree = useCategoryTree();
   /* CARTE PHOTO (façon grand marketplace) : grande image carrée, nom lisible
      par-dessus. Repli automatique en pastille si aucune photo n'est disponible. */
   if (tileStyle === "card") {
     return (
       <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 scrollbar-none -mx-1 px-1">
         {categories.map((category) => {
-          const image = showImages ? categoryImage(category, images?.[category.slug]) : null;
+          const image = showImages ? categoryImage(category, images?.[category.slug],tree) : null;
 
           if (!image) {
             return (
@@ -406,7 +407,7 @@ function CategoryTiles({ categories, showImages = true, images = {}, tileStyle =
                   src={image}
                   alt=""
                   loading="lazy"
-                  className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  className="absolute inset-0 w-full h-full object-contain p-2 group-hover:scale-105 transition-transform duration-300"
                 />
                 {/* Voile sombre : le nom reste lisible sur n'importe quelle photo. */}
                 <span
@@ -430,8 +431,8 @@ function CategoryTiles({ categories, showImages = true, images = {}, tileStyle =
   return (
     <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 scrollbar-none -mx-1 px-1">
       {categories.map((category) => {
-        // Visuel enregistré par l'administration, sinon maquette de test.
-        const image = showImages ? categoryImage(category, images?.[category.slug]) : null;
+        // Visuel enregistré par l'administration, sinon illustration du catalogue.
+        const image = showImages ? categoryImage(category, images?.[category.slug],tree) : null;
         return (
           <Link
             key={category.value}
@@ -445,7 +446,7 @@ function CategoryTiles({ categories, showImages = true, images = {}, tileStyle =
                   src={image}
                   alt=""
                   loading="lazy"
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  className="w-full h-full object-contain p-2 group-hover:scale-105 transition-transform duration-300"
                 />
               </span>
             ) : (

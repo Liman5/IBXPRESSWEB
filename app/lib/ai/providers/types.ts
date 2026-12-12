@@ -70,6 +70,7 @@ export interface ProviderImage {
 
 /** Demande de GENERATION / EDITION d'image. */
 export interface ProviderImageRequest {
+  transparent?: boolean;
   model: string;
   /** Description de l'image voulue (ou consigne d'edition). */
   prompt: string;

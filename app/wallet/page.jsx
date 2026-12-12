@@ -690,7 +690,7 @@ export default function WalletPage() {
 
   const summary = dashboard?.summary ?? null;
   const currency = dashboard?.currency ?? "XOF";
-  const transactions = dashboard?.transactions ?? [];
+  const transactions = (dashboard?.transactions ?? []).filter(t=>tab==="refunds"?t.txType==="refund":tab==="payments"?t.txType==="purchase":true);
   const withdrawals = dashboard?.withdrawals ?? [];
   const disputes = dashboard?.disputes ?? [];
 
@@ -724,7 +724,7 @@ export default function WalletPage() {
     ...(!isEarningWallet && unpaidOrders.length > 0
       ? [{ id: "orders", label: `À régler (${unpaidOrders.length})`, icon: "receipt_long" }]
       : []),
-    { id: "movements", label: "Mouvements", icon: "swap_vert" },
+    { id: "movements", label: "Transactions", icon: "swap_vert" },{id:"payments",label:"Paiements",icon:"payments"},{id:"refunds",label:"Remboursements",icon:"undo"},
     ...(isEarningWallet
       ? [{ id: "withdrawals", label: `Retraits (${withdrawals.length})`, icon: "arrow_upward" }]
       : []),
@@ -790,7 +790,7 @@ export default function WalletPage() {
               <span className="material-icons text-orange-500" aria-hidden="true">
                 account_balance_wallet
               </span>
-              Mon portefeuille
+              Portefeuille et paiements
             </h1>
             <p className="text-sm text-gray-500">
               {isEarningWallet
@@ -903,11 +903,10 @@ export default function WalletPage() {
         {summary && (
           <>
             {/* ── CARTE PRINCIPALE : le solde, en grand ───────────────────── */}
-            <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-orange-500 via-orange-600 to-amber-600 text-white shadow-lg">
-              <div className="absolute -right-10 -top-14 w-48 h-48 bg-white/10 rounded-full" />
-              <div className="absolute -right-2 top-16 w-24 h-24 bg-white/10 rounded-full" />
-
+            <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#585e6b] via-[#333640] to-[#181a22] text-white shadow-lg">
+              <svg className="absolute inset-0 w-full h-full" aria-hidden="true" viewBox="0 0 340 200" preserveAspectRatio="none">{Array.from({length:26},(_,i)=><path key={i} d={`M${120+i*4} 210 Q${195+i*2} ${-25+i*4} 370 ${75+i*4}`} fill="none" stroke="white" strokeWidth=".6" opacity=".09"/>)}</svg>
               <div className="relative p-5 sm:p-6 flex flex-col gap-4">
+                <strong className="text-xl"><span className="text-orange-400">IBX</span>press Card</strong>
                 <div className="flex items-center justify-between gap-3">
                   <span className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-white/80">
                     <span className="material-icons text-base" aria-hidden="true">
@@ -1137,10 +1136,10 @@ export default function WalletPage() {
             )}
 
             {/* ── Mouvements ──────────────────────────────────────────────── */}
-            {tab === "movements" && (
+            {["movements","payments","refunds"].includes(tab) && (
               <div className="bg-white rounded-2xl border border-gray-100 overflow-hidden">
                 <h2 className="font-bold text-gray-900 p-4 border-b border-gray-100">
-                  Mouvements ({transactions.length})
+                  {tab==="refunds"?"Remboursements":tab==="payments"?"Paiements":"Transactions récentes"} ({transactions.length})
                 </h2>
 
                 {transactions.length === 0 && (

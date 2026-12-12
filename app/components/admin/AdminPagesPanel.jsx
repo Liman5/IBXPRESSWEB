@@ -19,7 +19,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { getAccessToken } from "../../lib/delivery/clientApi";
 import { CATEGORIES } from "../../lib/mockMarketplace";
-import { CATEGORY_IMAGES, CATEGORY_IMAGES_ARE_MOCK } from "../../lib/marketplace/categoryImages";
+import { categoryImage, useCategoryTree } from "../../lib/marketplace/categoryImages";
 import { SHOP_CATEGORY_OPTIONS } from "../../lib/products/categories";
 import MarketplaceBanner from "../marketplace/MarketplaceBanner";
 import { HeroBento } from "../marketplace/HomeSections";
@@ -992,7 +992,7 @@ function SectionEditor({ section, banners, products = [], page = "home", onSave,
  * (voir `lib/marketplace/categoryImages.js`). Ici, l'administration colle
  * l'adresse de l'image DÉFINITIVE d'une catégorie : dès qu'elle est enregistrée,
  * elle s'affiche partout (barre des catégories et page d'accueil), sans
- * modification du code. Vider le champ = retour à la maquette.
+ * modification du code. Vider le champ = retour à l’illustration du catalogue.
  */
 function CategoryImagesEditor({ images = {}, authHeaders, onSaved, onError }) {
   const [draft, setDraft] = useState({});
@@ -1003,8 +1003,8 @@ function CategoryImagesEditor({ images = {}, authHeaders, onSaved, onError }) {
   );
 
   const valueOf = (slug) => (draft[slug] !== undefined ? draft[slug] : images[slug] ?? "");
-  const mockOf = (slug) => CATEGORY_IMAGES[slug] ?? "";
-  const preview = (slug) => valueOf(slug) || mockOf(slug) || "";
+  const tree=useCategoryTree();
+  const preview = (slug) => valueOf(slug) || categoryImage({slug},null,tree) || undefined;
 
   const save = async (category) => {
     setSaving(category.slug);
@@ -1041,16 +1041,11 @@ function CategoryImagesEditor({ images = {}, authHeaders, onSaved, onError }) {
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
         <p className="text-[11px] text-gray-500">
           <b>{Object.keys(images).length}</b> catégorie(s) avec un visuel définitif — les autres
-          affichent la maquette de test.
+          affichent le visuel du catalogue.
         </p>
       </div>
 
-      {CATEGORY_IMAGES_ARE_MOCK && (
-        <p className="text-[11px] text-amber-700 bg-amber-50 px-3 py-2">
-          Maquette de test en cours : les images affichées ne sont pas encore celles de la
-          plateforme. Enregistrez une adresse pour passer au visuel définitif.
-        </p>
-      )}
+
 
       {list.map((category) => {
         const url = valueOf(category.slug);
@@ -1082,7 +1077,7 @@ function CategoryImagesEditor({ images = {}, authHeaders, onSaved, onError }) {
                 <p className="text-[10px] text-green-600 mt-1">Visuel définitif enregistré.</p>
               ) : (
                 <p className="text-[10px] text-gray-400 mt-1">
-                  Aucun visuel définitif : la maquette de test est affichée.
+                  Visuel du catalogue par défaut.
                 </p>
               )}
             </div>
@@ -1734,8 +1729,8 @@ export default function AdminPagesPanel() {
       <div className="pt-1">
         <p className="text-xs font-semibold text-gray-600 mb-1">Visuels des catégories</p>
         <p className="text-[11px] text-gray-500 mb-3">
-          Une image enregistrée ici remplace la maquette partout : barre des catégories et
-          page d&apos;accueil. Videz le champ pour revenir à la maquette.
+          Une image enregistrée ici remplace l’illustration du catalogue partout : barre des catégories et
+          page d&apos;accueil. Videz le champ pour revenir à l’illustration du catalogue.
         </p>
         <CategoryImagesEditor
           images={categoryImages}
@@ -1746,7 +1741,7 @@ export default function AdminPagesPanel() {
               type: "success",
               text: imageUrl
                 ? "Visuel de catégorie enregistré."
-                : "Visuel retiré : la maquette de test reprend.",
+                : "Visuel retiré : retour au visuel du catalogue.",
             });
           }}
           onError={(message) => setNotice({ type: "error", text: message })}

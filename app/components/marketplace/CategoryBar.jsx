@@ -2,17 +2,14 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { CATEGORIES } from "../../lib/mockMarketplace";
-import { categoryImage } from "../../lib/marketplace/categoryImages";
+import { categoryImage, useCategoryTree } from "../../lib/marketplace/categoryImages";
 
 /**
  * Visuel d'une catégorie : IMAGE quand elle est disponible, sinon l'icône.
  *
- * Les images sont pour l'instant des visuels de TEST (voir
- * `lib/marketplace/categoryImages.js`). Si une image ne se charge pas, on
- * retombe AUTOMATIQUEMENT sur l'icône : aucune vignette cassée à l'écran.
  */
-function CategoryVisual({ category, imageUrl, isActive }) {
-  const url = categoryImage(category, imageUrl);
+function CategoryVisual({ category, imageUrl, isActive, tree }) {
+  const url = categoryImage(category, imageUrl, tree);
   const [failed, setFailed] = useState(false);
   const showImage = Boolean(url) && !failed;
 
@@ -61,11 +58,12 @@ export default function CategoryBar({
   categories = CATEGORIES,
   /**
    * Visuels définitifs des catégories (`slug → url`), enregistrés par
-   * l'administration. Absents = les images de maquette restent affichées.
+   * l'administration.
    */
   images = {},
 }) {
   const scrollRef = useRef(null);
+  const tree = useCategoryTree();
 
   /**
    * Amène la catégorie ACTIVE au milieu de la barre.
@@ -124,7 +122,7 @@ export default function CategoryBar({
                   : "text-gray-600 hover:bg-orange-50 hover:text-orange-500"
               }`}
             >
-              <CategoryVisual category={cat} imageUrl={images?.[cat.slug]} isActive={isActive} />
+              <CategoryVisual tree={tree} key={categoryImage(cat,images?.[cat.slug],tree)} category={cat} imageUrl={images?.[cat.slug]} isActive={isActive} />
               <span className="leading-tight text-center">{cat.label}</span>
             </span>
           );

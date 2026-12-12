@@ -1,6 +1,7 @@
 ﻿"use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import {deliveryApiFetch} from "../lib/delivery/clientApi";
 import { useAuth } from "../lib/AuthContext";
 import MainLayout from "../components/layout/MainLayout";
 import { fetchMyAvatar } from "../lib/storage/clientProfile";
@@ -15,6 +16,8 @@ import { useMarketplaceCatalog } from "../lib/products/useMarketplaceCatalog";
 import { useAllFavoriteProducts, toggleFavorite } from "../lib/products/favorites";
 import { buildRecommendations } from "../lib/products/recommendations";
 import { useCardLanguage, setCardLanguage } from "../lib/products/cardLanguage";
+import {Rail} from "../components/marketplace/Campaigns";
+import ServiceIcon from "../components/profile/ServiceIcon";
 import ProfileProductGrid from "../components/profile/ProfileProductGrid";
 
 /**
@@ -30,6 +33,15 @@ const TABS = ["service", "commande", "paramètres"];
 
 export default function ProfilePage() {
   const { user, logout, saveProfile } = useAuth() || {};
+  const [history,setHistory]=useState(null);
+  const orders=user?.id && history?.id===user.id?history.orders:null;
+  useEffect(()=>{
+    let current=true;
+    if(user?.id)void deliveryApiFetch("/api/orders").then(result=>{
+      if(current&&result.ok&&Array.isArray(result.data.orders))setHistory({id:user.id,orders:result.data.orders});
+    });
+    return ()=>{current=false};
+  },[user?.id]);
   const [tab, setTab] = useState("service");
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
@@ -86,7 +98,7 @@ export default function ProfilePage() {
    * Section « Mes produits favoris » : 2 produits MAXIMUM, puis « Voir tout ».
    * Un favori devenu indisponible garde sa carte, avec le badge « Indisponible ».
    */
-  const favoriteCards = favorites.items.slice(0, 2).map((item) =>
+  const favoriteCards = favorites.items.slice(0, 8).map((item) =>
     item.product
       ? { ...item.product, unavailable: !item.available }
       : { id: item.id, name: "Produit retiré", price: 0, image: "", unavailable: true }
@@ -422,7 +434,7 @@ export default function ProfilePage() {
                 tab === t ? "bg-white text-gray-900 shadow-sm" : "text-gray-500 hover:text-gray-700"
               }`}
             >
-              {t}
+              {t==="commande"?"Mes commandes"+(orders?" ("+orders.length+")":""):t==="service"?"Services":t}
             </button>
           ))}
         </div>
@@ -434,37 +446,9 @@ export default function ProfilePage() {
           <div className="flex flex-col gap-6">
             {/* ── SERVICES : tuiles de fonctionnalités ── */}
             <section>
-              <h2 className="mb-3 text-sm font-extrabold text-gray-900">Services</h2>
+              <Rail step={342}>{[["/ai","Essayez le Mode IA","Trouvez et comparez les produits"],["/wallet","Mon portefeuille IBX","Consultez vos opérations"],["/addresses","Mes adresses","Gérez vos lieux de livraison"]].map(([href,title,hint])=><Link className="block snap-start shrink-0 w-[330px] max-w-full bg-gradient-to-r from-orange-50 to-indigo-50 p-4 rounded-xl" key={href} href={href}><strong className="text-orange-700">{title}</strong><p className="text-sm">{hint}</p></Link>)}</Rail><h2 className="my-3 text-sm font-extrabold text-gray-900">Services IBXpress</h2>
 
-              {/* IBX AI — entrée dédiée. Phase 0 : coquille visuelle, aucune IA
-                  branchée (l'atelier s'ouvre sur /ai). */}
-              <Link
-                href="/ai"
-                className="group mb-2 flex items-center gap-3 rounded-2xl border border-orange-200 bg-gradient-to-r from-orange-50 via-white to-white p-3 transition-colors hover:border-orange-300"
-              >
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-500 shadow-sm">
-                  <span className="material-icons text-[22px] text-white" aria-hidden="true">
-                    auto_awesome
-                  </span>
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2">
-                    <span className="truncate text-[13px] font-extrabold text-gray-900">IBX AI</span>
-                    <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-orange-600">
-                      Nouveau
-                    </span>
-                  </span>
-                  <span className="mt-0.5 block text-[11px] leading-4 text-gray-500">
-                    Votre assistant intelligent pour développer votre activité sur IBX.
-                  </span>
-                </span>
-                <span
-                  className="material-icons shrink-0 text-gray-300 transition-colors group-hover:text-orange-500"
-                  aria-hidden="true"
-                >
-                  chevron_right
-                </span>
-              </Link>
+
 
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
                 {[
@@ -482,12 +466,7 @@ export default function ProfilePage() {
                     href={link.href}
                     className="group flex flex-col items-center gap-1.5 rounded-2xl border border-gray-100 bg-white px-2 py-3 transition-all hover:border-orange-200 hover:shadow-md"
                   >
-                    <span
-                      className="material-icons text-[22px] text-gray-400 transition-colors group-hover:text-orange-500"
-                      aria-hidden="true"
-                    >
-                      {link.icon}
-                    </span>
+                    <ServiceIcon name={link.icon}/>
                     <span className="text-center text-[11px] font-semibold leading-tight text-gray-600">
                       {link.label}
                     </span>
@@ -496,12 +475,10 @@ export default function ProfilePage() {
                 {sellerApproved ? (
                   <Link
                     href="/seller-dashboard"
-                    className="flex flex-col items-center gap-1.5 rounded-2xl border border-green-500 bg-green-500 px-2 py-3 transition-all hover:border-green-600 hover:bg-green-600"
+                    className="flex flex-col items-center gap-1.5 rounded-2xl border border-gray-100 bg-white px-2 py-3 hover:border-orange-200"
                   >
-                    <span className="material-icons text-[22px] text-white" aria-hidden="true">
-                      storefront
-                    </span>
-                    <span className="text-center text-[11px] font-bold leading-tight text-white">
+                    <ServiceIcon name="storefront"/>
+                    <span className="text-center text-[11px] font-bold leading-tight text-gray-700">
                       Espace vendeur
                     </span>
                   </Link>
@@ -566,7 +543,11 @@ export default function ProfilePage() {
               <span className="material-icons text-4xl text-gray-300 mb-3 block" aria-hidden="true">
                 receipt_long
               </span>
-              <h3 className="font-bold text-gray-700 mb-2">Suivez vos commandes</h3>
+              <h3 className="font-bold text-gray-700 mb-2">Mes commandes</h3>
+              {orders&&<div className="flex justify-center flex-wrap gap-2 mb-3">{Object.entries({pending:"En attente",confirmed:"Confirmées",paid:"Payées",shipped:"Expédiées",delivered:"Livrées",cancelled:"Annulées",refunded:"Remboursées",ready_for_pickup:"À retirer",picked_up:"Récupérées"}).map(([key,label])=>{
+                const n=orders.filter(order=>order.status===key).length;
+                return n?<span className="rounded-xl bg-orange-50 text-orange-800 px-3 py-2 text-xs" key={key}>{label} · {n}</span>:null;
+              })}</div>}
               <p className="text-gray-400 text-sm mb-6">
                 Consultez le statut de vos achats et suivez la livraison.
               </p>

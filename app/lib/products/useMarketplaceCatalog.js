@@ -18,6 +18,7 @@ import {
   fetchCatalogFromDatabase,
 } from "./marketplaceCatalog";
 
+let revisionId=0;
 let cache = null;
 let pending = null;
 
@@ -43,7 +44,9 @@ function readCache() {
 
 /** Force un rechargement (après publication d'un produit par exemple). */
 export function invalidateCatalog() {
+  revisionId++;
   cache = null;
+  if(typeof window!=='undefined')window.dispatchEvent(new Event('ibx-products'));
   pending = null;
 }
 
@@ -91,6 +94,8 @@ async function fetchDemoCatalogFromApi() {
 }
 
 export function useMarketplaceCatalog() {
+  const [revision,refresh]=useState(0);
+  useEffect(()=>{const reload=()=>refresh(n=>n+1);window.addEventListener("ibx-products",reload);return ()=>window.removeEventListener("ibx-products",reload)},[]);
   const [state, setState] = useState(() => ({
     ...readCache(),
     loading: cache === null,
@@ -107,6 +112,7 @@ export function useMarketplaceCatalog() {
     }
 
     if (!pending) {
+      const version=revisionId;
       pending = (async () => {
         // 1. Mode démonstration demandé explicitement : on ne lit pas la base.
         if (isDemoForced()) {
@@ -150,6 +156,7 @@ export function useMarketplaceCatalog() {
 
         return result;
       })().then((value) => {
+        if(version!==revisionId)return value;
         cache = value;
         pending = null;
         return cache;
@@ -163,7 +170,7 @@ export function useMarketplaceCatalog() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [revision]);
 
   return {
     products: state.products,
