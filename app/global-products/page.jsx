@@ -1,15 +1,12 @@
 "use client";
 import { useState } from "react";
-import Link from "next/link";
+import ProductCard from "../components/marketplace/ProductCard";
 import MainLayout from "../components/layout/MainLayout";
-import { useDisplayCurrency } from "../lib/useDisplayCurrency";
 import { mockProducts } from "../lib/mockMarketplace";
 
 const GLOBAL_SOURCES = ["Tous", "AliExpress", "Amazon", "Jumia", "Cdiscount"];
 
 export default function GlobalProductsPage() {
-  /** Produits enregistrés en FCFA : affichés dans la devise choisie. */
-  const { money } = useDisplayCurrency();
   const [source, setSource] = useState("Tous");
   const [search, setSearch] = useState("");
 
@@ -21,7 +18,7 @@ export default function GlobalProductsPage() {
     .map((p, i) => ({
       ...p,
       source: GLOBAL_SOURCES[1 + (i % (GLOBAL_SOURCES.length - 1))],
-      originalPrice: (p.price * 1.25).toFixed(2),
+      isDemo: true,
     }));
 
   const filtered = source === "Tous" ? products : products.filter((p) => p.source === source);
@@ -68,29 +65,7 @@ export default function GlobalProductsPage() {
 
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
           {filtered.map((p) => (
-            <Link
-              key={p.id}
-              href={`/marketplace/product/${p.id}`}
-              className="bg-white rounded-2xl border border-gray-100 hover:border-blue-200 hover:shadow-lg transition-all group overflow-hidden"
-            >
-              <div className="aspect-square overflow-hidden bg-gray-50 relative">
-                <img
-                  src={p.images?.[0] || p.image}
-                  alt={p.title}
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                />
-                <span className="absolute top-2 left-2 bg-blue-600 text-white text-xs font-bold px-2 py-0.5 rounded-full">
-                  {p.source}
-                </span>
-              </div>
-              <div className="p-3">
-                <div className="text-xs font-medium text-gray-700 line-clamp-2 mb-2">{p.title}</div>
-                <div className="flex items-center gap-1">
-                  <span className="text-orange-500 font-extrabold text-sm">{money(p.price, p.currency)}</span>
-                  <span className="text-gray-400 text-xs line-through">{money(p.originalPrice, p.currency)}</span>
-                </div>
-              </div>
-            </Link>
+            <ProductCard key={p.id} product={p} />
           ))}
         </div>
       </div>

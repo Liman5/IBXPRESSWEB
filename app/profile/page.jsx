@@ -14,6 +14,7 @@ import { useDisplayCurrency } from "../lib/useDisplayCurrency";
 import { useMarketplaceCatalog } from "../lib/products/useMarketplaceCatalog";
 import { useAllFavoriteProducts, toggleFavorite } from "../lib/products/favorites";
 import { buildRecommendations } from "../lib/products/recommendations";
+import { useCardLanguage, setCardLanguage } from "../lib/products/cardLanguage";
 import ProfileProductGrid from "../components/profile/ProfileProductGrid";
 
 /**
@@ -39,7 +40,7 @@ export default function ProfilePage() {
    */
   const [isDriver, setIsDriver] = useState(false);
   const [sellerProfile, setSellerProfile] = useState(null);
-  const [language, setLanguage] = useState("fr");
+  const language = useCardLanguage();
   const [orderAlerts, setOrderAlerts] = useState(true);
   const [promoEmails, setPromoEmails] = useState(false);
   /** Photo de profil enregistrée dans `profiles.avatar_url` (bucket R2 public). */
@@ -547,7 +548,7 @@ export default function ProfilePage() {
             <div className="rounded-2xl border border-gray-100 bg-white p-4">
               <h2 className="mb-3 flex items-center gap-2 text-sm font-extrabold text-gray-900">
                 <span aria-hidden="true" className="material-icons text-orange-500 text-base">
-                  auto_awesome
+                  shopping_bag
                 </span>
                 Recommandations pour vous
               </h2>
@@ -632,7 +633,7 @@ export default function ProfilePage() {
             <div className="bg-white rounded-2xl border border-gray-100 p-6">
               <h2 className="font-bold text-gray-900 mb-4 flex items-center gap-2">
                 <span aria-hidden="true" className="material-icons text-orange-500">
-                  auto_awesome
+                  shopping_bag
                 </span>
                 Recommandations pour vous
               </h2>
@@ -757,7 +758,7 @@ export default function ProfilePage() {
                 </div>
                 <select
                   value={language}
-                  onChange={(e) => setLanguage(e.target.value)}
+                  onChange={(e) => setCardLanguage(e.target.value)}
                   className="text-sm border border-gray-200 rounded-xl px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-orange-400 bg-white"
                 >
                   <option value="fr">Français</option>

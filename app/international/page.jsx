@@ -117,7 +117,7 @@ export default function InternationalPage() {
 
   /* PROMOTIONS : un prix barré réellement supérieur au prix courant. */
   const promos = useMemo(
-    () => visible.filter((product) => Number(product.oldPrice) > Number(product.price)).slice(0, 8),
+    () => visible.filter((product) => Number(product.originalPrice ?? product.oldPrice) > Number(product.price)).slice(0, 8),
     [visible],
   );
 
@@ -125,7 +125,7 @@ export default function InternationalPage() {
   const recommendations = useMemo(
     () =>
       visible
-        .filter((product) => Number(product.oldPrice) <= Number(product.price))
+        .filter((product) => Number(product.originalPrice ?? product.oldPrice) <= Number(product.price))
         .slice()
         .sort((a, b) => Number(b.sold ?? 0) - Number(a.sold ?? 0))
         .slice(0, 4),
@@ -170,7 +170,7 @@ export default function InternationalPage() {
           <section className="mt-3">
             <h2 className="mb-2 flex items-center gap-2 text-[13px] font-extrabold text-gray-900">
               <span className="material-icons text-[18px] text-red-500" aria-hidden="true">
-                auto_awesome
+                shopping_bag
               </span>
               Recommandés pour vous
             </h2>

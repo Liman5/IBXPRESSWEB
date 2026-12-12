@@ -7,7 +7,7 @@
  * quand `onRemove` est fourni (section Favoris).
  */
 
-import Link from "next/link";
+import ProductCard from "../marketplace/ProductCard";
 
 export default function ProfileProductGrid({ products, emptyLabel, onRemove }) {
   if (!products || products.length === 0) {
@@ -19,40 +19,9 @@ export default function ProfileProductGrid({ products, emptyLabel, onRemove }) {
       {products.map((product) => (
         <div
           key={product.id}
-          className="group relative overflow-hidden rounded-xl border border-gray-100 bg-white"
+          className="relative min-w-0"
         >
-          <Link href={`/marketplace/product/${product.id}`} className="block">
-            <span className="block h-24 overflow-hidden bg-gray-50">
-              {product.image ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={product.image}
-                  alt={product.name}
-                  className={`h-full w-full object-cover transition-transform group-hover:scale-105 ${
-                    product.unavailable ? "opacity-60" : ""
-                  }`}
-                />
-              ) : (
-                <span className="flex h-full w-full items-center justify-center text-gray-300">
-                  <span className="material-icons" aria-hidden="true">
-                    image
-                  </span>
-                </span>
-              )}
-            </span>
-            <span className="block p-2">
-              <span className="block truncate text-[11px] font-semibold text-gray-800">
-                {product.name}
-              </span>
-              {product.unavailable ? (
-                <span className="mt-0.5 block text-[10px] font-bold text-red-500">Indisponible</span>
-              ) : (
-                <span className="mt-0.5 block text-[11px] font-bold text-orange-600">
-                  {Number(product.price || 0).toLocaleString("fr-FR")}
-                </span>
-              )}
-            </span>
-          </Link>
+          <ProductCard compact minimal product={product} />
           {onRemove ? (
             <button
               type="button"

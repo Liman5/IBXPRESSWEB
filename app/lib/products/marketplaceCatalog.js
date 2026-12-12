@@ -17,6 +17,7 @@ import { mockProducts, mockSellers } from "../mockMarketplace";
 import { indexVariantsByProduct } from "./variantIndex";
 import { totalStockOf } from "./stock";
 import { isPublicProduct, publicationBlockers, sellerIsPublic } from "./visibility";
+import { activeFlash, flashDeadline } from "./commercialCard";
 import { resolveProductBadges } from "../badges/resolve";
 import { countryName } from "../countryNames";
 
@@ -132,6 +133,8 @@ export function mapProductRow(row, media = { images: [], video: null }, variants
     sku: row.sku ?? null,
     subcategory: row.subcategory ?? null,
     deliveryDays: optionalNum(row.delivery_days) ?? 5,
+    isSponsored: row.is_sponsored === true && row.is_active === true,
+    sponsoredUntil: row.sponsored_until ?? null,
     freeShipping: row.free_shipping === true,
     shippingCost: num(row.shipping_cost),
     videoUrl: media.video?.url ?? row.video_url ?? null,
@@ -199,6 +202,7 @@ export function applyShopSettings(seller, shop) {
 
   return {
     ...seller,
+    featuredIds: Array.isArray(shop.featured_ids) ? shop.featured_ids.map(String) : [],
     logo: shop.logo_url || seller.logo,
     banner: shop.banner_url || seller.banner,
     tagline: shop.tagline ?? "",
@@ -364,7 +368,7 @@ export async function fetchCatalogFromDatabase() {
       const promo = promoRows.find(
         (item) =>
           String(item.seller_id) === sellerId &&
-          item.is_active !== false &&
+          activeFlash(item) &&
           (Array.isArray(item.product_ids) && item.product_ids.length > 0
             ? item.product_ids.map(String).includes(String(row.id))
             : true),
@@ -376,6 +380,9 @@ export async function fetchCatalogFromDatabase() {
         // (la colonne `products.rating` n'est alimentée par personne).
         rating: ratingByProduct.get(String(row.id))?.rating ?? 0,
         reviewCount: ratingByProduct.get(String(row.id))?.count ?? 0,
+        featured: sellerById.get(sellerId)?.featuredIds?.includes(mapped.id) ?? false,
+        flashDiscount: Number(promo?.discount) || 0,
+        flashEnd: flashDeadline(promo?.end_date),
         badges: resolveProductBadges({
           product: {
             id: String(row.id),
@@ -509,7 +516,7 @@ export async function fetchCatalogProductById(productId) {
 /** Repli : catalogue de démonstration (jamais présenté comme réel). */
 export function demoCatalog() {
   return {
-    products: mockProducts,
+    products: mockProducts.map(product => ({ ...product, isDemo: true })),
     sellers: mockSellers,
     source: CATALOG_SOURCES.DEMO,
     error: null,

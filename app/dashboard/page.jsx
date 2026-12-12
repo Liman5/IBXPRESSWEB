@@ -124,6 +124,8 @@ function DashboardContent() {
     [mockProducts]
   );
 
+  const trendingIds = new Set(trending.filter(p => !p.isDemo && p.sold > 0).map(p => p.id));
+
   // Recommended = les mieux notés
   const recommended = useMemo(
     () => [...mockProducts].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0)).slice(0, 6),
@@ -365,7 +367,7 @@ function DashboardContent() {
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
                 {filtered.map((p) => (
-                  <ProductCard key={p.id} product={p} onAddToCart={handleAddToCart} />
+                  <ProductCard key={p.id} product={trendingIds.has(p.id) ? { ...p, trending: true } : p} onAddToCart={handleAddToCart} />
                 ))}
               </div>
             )}
@@ -376,8 +378,8 @@ function DashboardContent() {
       {/* ── Recommended for you ── */}
       <section>
         <div className="flex items-center gap-2 mb-3">
-          <span aria-hidden="true" className="material-icons text-purple-500 text-lg">auto_awesome</span>
-          <h2 className="text-base font-bold text-gray-900">Recommended for You</h2>
+          <span aria-hidden="true" className="material-icons text-purple-500 text-lg">shopping_bag</span>
+          <h2 className="text-base font-bold text-gray-900">Recommandés pour vous</h2>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-6 gap-3">
           {loading
@@ -396,7 +398,7 @@ function DashboardContent() {
           <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none">
             {recentProducts.map((p) => (
               <div key={p.id} className="flex-shrink-0 w-44">
-                <ProductCard product={p} onAddToCart={handleAddToCart} />
+                <ProductCard compact product={p} onAddToCart={handleAddToCart} />
               </div>
             ))}
           </div>

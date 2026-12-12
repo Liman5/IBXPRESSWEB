@@ -1,13 +1,29 @@
 "use client";
-import Link from "next/link";
+import { useEffect, useState } from "react";
+import ProductCard from "../components/marketplace/ProductCard";
 import MainLayout from "../components/layout/MainLayout";
-import { useDisplayCurrency } from "../lib/useDisplayCurrency";
-import { getRecommendedProducts } from "../lib/mockMarketplace";
+import { useMarketplaceCatalog } from "../lib/products/useMarketplaceCatalog";
+import { buildRecommendations } from "../lib/products/recommendations";
+import { useAllFavoriteProducts } from "../lib/products/favorites";
 
 export default function RecommendedPage() {
-  /** Produits enregistrés en FCFA : affichés dans la devise choisie. */
-  const { money } = useDisplayCurrency();
-  const products = getRecommendedProducts();
+  const catalog = useMarketplaceCatalog();
+  const favorites = useAllFavoriteProducts();
+  const [recentIds, setRecentIds] = useState([]);
+  useEffect(() => {
+    try {
+      const ids = JSON.parse(localStorage.getItem("ibx_recent") || "[]");
+      if (Array.isArray(ids)) setRecentIds(ids.slice(0, 8));
+    } catch {
+      setRecentIds([]);
+    }
+  }, []);
+  const products = buildRecommendations({
+    products: catalog.products.filter(product => !product.isDemo),
+    favoriteIds: favorites.ids,
+    recentIds,
+    limit: 20,
+  });
 
   return (
     <MainLayout>
@@ -20,31 +36,10 @@ export default function RecommendedPage() {
           </div>
         </div>
 
+        {!catalog.loading && !products.length && <p>Aucune recommandation pour le moment.</p>}
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
           {products.map((p) => (
-            <Link
-              key={p.id}
-              href={`/marketplace/product/${p.id}`}
-              className="bg-white rounded-2xl border border-gray-100 hover:border-orange-200 hover:shadow-lg transition-all group overflow-hidden"
-            >
-              <div className="aspect-square overflow-hidden bg-gray-50">
-                <img
-                  src={p.images?.[0] || p.image}
-                  alt={p.title}
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                />
-              </div>
-              <div className="p-3">
-                <div className="text-xs font-medium text-gray-700 line-clamp-2 mb-2">{p.title}</div>
-                <div className="flex items-center justify-between">
-                  <span className="text-orange-500 font-extrabold text-sm">{money(p.price, p.currency)}</span>
-                  <div className="flex items-center gap-0.5">
-                    <span className="material-icons text-yellow-400 text-xs" aria-hidden="true">star</span>
-                    <span className="text-xs text-gray-500">{typeof p.rating === "number" ? p.rating.toFixed(1) : ""}</span>
-                  </div>
-                </div>
-              </div>
-            </Link>
+            <ProductCard key={p.id} product={p} />
           ))}
         </div>
       </div>

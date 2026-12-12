@@ -16,6 +16,7 @@ export function indexVariantsByProduct(variantRows) {
 
     map.get(productId).push({
       id: String(row.id),
+      ...(row.image_url ? { imageUrl: row.image_url } : {}),
       sku: row.sku ?? null,
       option1Name: row.option1_name ?? null,
       option1Value: row.option1_value ?? null,

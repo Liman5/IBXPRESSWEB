@@ -355,7 +355,7 @@ function ProductRow({ items, onAddToCart }) {
     <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-none -mx-1 px-1">
       {items.map((product) => (
         <div key={product.id} className="flex-shrink-0 w-44">
-          <ProductCard product={product} onAddToCart={onAddToCart} />
+          <ProductCard compact product={product} onAddToCart={onAddToCart} />
         </div>
       ))}
     </div>
@@ -626,7 +626,10 @@ export default function HomeSections({
 
           /* ── Produits (grille ou rangée) ─────────────────────────────────── */
           case "products": {
-            const items = pickProducts(section, products, { sponsoredIds });
+            const selected = pickProducts(section, products, { sponsoredIds });
+            const items = settings.productSource === "trending"
+              ? selected.map((product, index) => ({ ...product, rank: index + 1 }))
+              : selected;
             if (!sectionHasContent(section, { products: items })) return null;
 
             const entry =
