@@ -347,6 +347,7 @@ export async function savePlacement(
 /* ─────────────────────────── 3. Campagnes ─────────────────────────────────── */
 
 export interface CampaignView {
+  archived:boolean; revision:string|null;
   paymentRecorded: boolean;
   id: string;
   kind: string;
@@ -405,8 +406,9 @@ export function mapCampaignRow(
     badge: optStr(row.badge),
     imageUrl: str(row.image_url),
     isDynamic: bool(row.is_dynamic),
+    archived:Boolean(row.archived_at),revision:optStr(row.updated_at),
     paymentRecorded: Boolean(row.wallet_transaction_id),
-    studioReview: (row.studio_review as Record<string,unknown> | null)?.decision === "human" ? {decision:"human", reason:"Votre visuel attend une vérification. Vous pouvez relancer l’analyse sans débit."} : row.studio_review ? {...(row.studio_review as Record<string,unknown>),reason:undefined} : null,
+    studioReview: row.studio_review ? {...(row.studio_review as Record<string,unknown>),reason:undefined,fingerprint:undefined} : null,
     days: int(row.days, 1),
     startsAt: optStr(row.starts_at),
     endsAt: optStr(row.ends_at),
@@ -567,6 +569,7 @@ export async function priceForCampaign(
 }
 
 export interface CreateCampaignParams {
+  editId?:string;revision?:string;
   payerId: string;
   sellerId: string | null;
   kind: "seller" | "admin";
@@ -628,9 +631,7 @@ export async function createCampaign(
     await productDiscountFor(supabase, value.objective, value.productId),
   );
 
-  const { data, error } = await supabase
-    .from("banner_campaigns")
-    .insert({
+  const fields = {
       kind: params.kind,
       seller_id: params.sellerId,
       payer_id: params.payerId,
@@ -658,10 +659,18 @@ export async function createCampaign(
       idempotency_key: idempotencyKey,
       is_sandbox: params.isSandbox,
       admin_note: params.adminNote ?? null,
-    })
+    };
+  const table=supabase.from("banner_campaigns");
+  const query=params.editId ? table.update({...fields,reviewed_at:null,reviewed_by:null})
+    .eq("id",params.editId).eq("payer_id",params.payerId).eq("seller_id",params.sellerId)
+    .eq("kind","seller").eq("updated_at",params.revision).is("wallet_transaction_id",null)
+    .in("status",["draft","pending_payment","rejected"])
+    :table.insert(fields);
+  const { data,error }=await query
     .select("*")
     .maybeSingle();
 
+  if(params.editId&&!data) throw new HttpError(409,"Ce brouillon a changé ou a déjà été réglé. Actualisez la liste.");
   if (error) throw new HttpError(500, "Campagne non créée. Réessayez dans un instant.");
 
   const campaign = await getCampaign(supabase, str((data as Row | null)?.id));
@@ -693,6 +702,7 @@ export async function payCampaign(
   campaignId: string,
   payerId: string,
   publishOnly = false,
+  quote?:{revision:string;wallet:string},
 ): Promise<PayResult> {
   const { data: row, error: readError } = await supabase
     .from("banner_campaigns")
@@ -754,7 +764,9 @@ export async function payCampaign(
 
   const price = num(campaignRow.price);
 
-  const { data: charged, error: payError } = await supabase.rpc("finalize_banner_wallet_payment", {
+  if(quote && (quote.revision!==campaignRow.updated_at||quote.wallet!==choice.walletType)) throw new HttpError(409,"Le devis ou le portefeuille a changé. Actualisez avant de confirmer.");
+  const { data: charged, error: payError } = await supabase.rpc(quote?"confirm_banner_quote":"finalize_banner_wallet_payment", {
+    ...(quote?{p_revision:quote.revision}:{}),
     p_campaign_id: campaignId,
     p_payer_id: payerId,
     p_wallet_type: publishOnly ? "publish_only" : choice.walletType,
@@ -864,7 +876,7 @@ export async function applyCampaignAction(
     }
     // Une campagne DÉJÀ RÉGLÉE ne s'annule pas depuis l'espace vendeur :
     // l'argent a été encaissé, seul IBXpress peut trancher (remboursement).
-    if (action === "cancel" && status !== "pending_payment") {
+    if (action === "cancel" && (status !== "pending_payment" || campaignRow.wallet_transaction_id)) {
       throw new HttpError(403, "Une campagne réglée ne peut plus être annulée depuis votre espace.");
     }
   }
@@ -900,7 +912,8 @@ export async function applyCampaignAction(
   if (typeof note === "string" && note.trim().length > 0) patch.admin_note = note.trim().slice(0, 500);
   if (action === "resume") patch.queue_position = null;
 
-  const { error: updateError } = await supabase.from("banner_campaigns").update(patch).eq("id", campaignId);
+  const { data:changed,error: updateError } = await supabase.from("banner_campaigns").update(patch).eq("id", campaignId).eq("updated_at",campaignRow.updated_at).select("id").maybeSingle();
+  if(!changed) throw new HttpError(409,"La campagne a changé. Rechargez la liste.");
   if (updateError) throw new HttpError(500, "Action impossible. Réessayez dans un instant.");
 
   await runTick(supabase);
@@ -1022,6 +1035,7 @@ export interface CampaignStats {
   productViews: number;
   orders: number;
   ctr: number;
+  partial?:boolean;
   daily: { date: string; impressions: number; clicks: number }[];
 }
 
@@ -1040,12 +1054,13 @@ export async function campaignStats(
       .maybeSingle(),
     supabase
       .from("banner_campaign_events")
-      .select("kind, created_at")
+      .select("kind, created_at",{count:"exact"})
       .eq("campaign_id", campaignId)
       .gte("created_at", since)
-      .limit(20000),
+      .order("created_at",{ascending:false}).limit(20000),
   ]);
 
+  if(eventsRes.error) throw new HttpError(503,"Historique indisponible.");
   if (campaignRes.error) {
     throw new HttpError(500, "Statistiques indisponibles. Réessayez dans un instant.");
   }
@@ -1069,6 +1084,7 @@ export async function campaignStats(
     productViews: num(counters.product_views),
     orders: num(counters.orders_count),
     ctr: impressions > 0 ? Math.round((clicks / impressions) * 10000) / 100 : 0,
+    partial:(eventsRes.count??0)>(eventsRes.data?.length??0),
     daily: [...byDay.entries()]
       .sort((a, b) => a[0].localeCompare(b[0]))
       .map(([date, bucket]) => ({ date, ...bucket })),

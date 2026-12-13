@@ -84,7 +84,7 @@ const shorten = (value: string, n: number) =>
         .join("") + "…"
     : value;
 const maps = {
-  split: [57, 8, 38, 84, 7, 34, 45],
+  split: [57, 3, 41, 94, 2, 41, 53],
   center: [35, 28, 30, 42, 5, 13, 90],
   diagonal: [49, 8, 46, 84, 6, 46, 41],
   price: [50, 11, 43, 78, 7, 31, 41],
@@ -130,7 +130,7 @@ export function studioSvg(
   const serif = ["editorial", "menu"].includes(template.layout);
   const size = Math.min(64, height * 0.119, width * 0.085);
   const labelSize = Math.max(10, size * 0.57);
-  const step = size * 1.12;
+  const step = size * (template.layout==="split" ? .93 : 1.12);
   const textX = width * (centered ? 0.5 : tx / 100);
   const textY = (height * ty) / 100;
   const photoList = images.filter(Boolean).slice(0, stacked ? 3 : 1);
@@ -141,10 +141,7 @@ export function studioSvg(
   const ctaY = centered
     ? height * 0.9
     : Math.min(height * 0.89, textY + step * (price ? 3.05 : 2.15));
-  const titleLimit = Math.max(
-    8,
-    Math.floor((width * tw) / 100 / (size * 0.58)),
-  );
+  const titleLimit = Math.max(12,Math.floor((width*tw/100)/(size*.29)));
   const reference = "ads-" + template.id + "-" + width + "-" + height + "-";
   const photoAlign =
     design.position === 0
@@ -186,11 +183,13 @@ export function studioSvg(
     .join("");
   const buttonWidth = Math.min(
     (width * tw) / 100,
-    Math.max(size * 2.25, cta.length * labelSize * 0.64),
+    Math.max(width * tw / 100 * .98, cta.length * labelSize * .72),
   );
   const buttonX = centered ? textX - buttonWidth / 2 : textX;
   const line = (value: string, x: number, y: number, size: number, width: number, ink: string, centered: boolean, bold = false) => {
     if (!value.trim()) return "";
+    value=value.normalize("NFC").replace(/[\p{Zs}\p{Cc}]/gu," ");
+    size=Math.min(size,width/(Math.max(1,Array.from(value).length)*.56));
     if (paintText) return paintText({ value, x, y, size, width, ink, centered, bold });
     return '<text x="' + x + '" y="' + y + '" text-anchor="' + (centered ? "middle" : "start") +
       '" font-family="' + (serif ? "Georgia,serif" : "sans-serif") + '" font-size="' + size +
@@ -202,10 +201,10 @@ export function studioSvg(
  <rect width="100%" height="100%" fill="${background}"/><g transform="scale(${width / 1000} ${height / 600})" fill="${accent}" stroke="${accent}" opacity=".18">${marks[template.motif]}</g>
  ${bit}
  ${template.layout === "panorama" ? `<rect width="${width * 0.43}" height="${height}" fill="${background}" opacity="${opacity}"/>` : ""}
- ${line(paintText ? design.title : shorten(design.title, titleLimit), textX, textY, size, column, ink, centered, true)}
- ${line(paintText ? design.subtitle : shorten(design.subtitle, titleLimit * 2), textX, textY + step * 0.74, labelSize, column, ink, centered)}
+ ${line(shorten(design.title, titleLimit), textX, textY, size, column, ink, centered, true)}
+ ${line(shorten(design.subtitle, titleLimit * 2), textX, textY + step * 0.74, labelSize, column, ink, centered)}
  ${price ? line(price, textX, centered ? height * 0.78 : textY + step * 1.55, size * (template.layout === "price" ? 1.08 : 0.69), column, ink, centered, true) : ""}
- ${cta ? `<rect x="${buttonX}" y="${ctaY - size * 0.62}" width="${buttonWidth}" height="${size * 0.9}" rx="${size * 0.23}" fill="${accent}"/>${line(cta, buttonX + buttonWidth / 2, ctaY, labelSize * 0.82, buttonWidth * 0.92, "#ffffff", true, true)}` : ""}
+ ${cta ? `<rect x="${buttonX}" y="${ctaY - size * 0.62}" width="${buttonWidth}" height="${size * 0.9}" rx="${size * 0.23}" fill="${accent}"/>${line(cta, buttonX + buttonWidth * .45, ctaY, labelSize * 0.82, buttonWidth * .77, "#ffffff", true, true)}<path transform="translate(${buttonX+buttonWidth*.87} ${ctaY-size*.18}) scale(${size*.017})" d="M-10 0H9M2 -7L9 0L2 7" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>` : ""}
 </svg>`;
 }
 

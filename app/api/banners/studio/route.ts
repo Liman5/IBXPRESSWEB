@@ -145,12 +145,12 @@ export async function POST(request: Request) {
       const title = text(body.title, 85);
       if (title.length < 3) throw new HttpError(400, "Renseignez un titre.");
       const transparent = mode === "transparent";
-      if (transparent && !sourceKey?.startsWith("banners/" + user.id + "/"))
+      if ((transparent || mode==="replacement") && !sourceKey?.startsWith("banners/" + user.id + "/"))
         throw new HttpError(400, "Importez votre fichier transparent.");
       const keys = (objective === "url" ? [] : (products ?? []))
         .map((p) => objectKey(p.image_url))
         .filter((key): key is string => !!key);
-      if (transparent && sourceKey) keys.unshift(sourceKey);
+      if ((transparent || mode==="replacement") && sourceKey) keys.splice(0,1,sourceKey);
       if (objective === "product" && !keys.length)
         throw new HttpError(
           400,

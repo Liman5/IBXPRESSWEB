@@ -1,3 +1,5 @@
+import { totalStockOf } from "../products/stock";
+import { createHash } from "node:crypto";
 /**
  * IBXpress – Live : PRÉSENTATIONS PRODUIT (vidéos enregistrées).
  *
@@ -30,7 +32,8 @@ export interface ProductPresentation {
   sellerId: string;
   sellerName: string;
   sellerVerified: boolean;
-  commentCount: number;
+  videoKey: string;
+  hasVariants: boolean;
   /** Vues uniques réelles (une par appareil). */
   views: number;
   /** J'aime réels (un par appareil). */
@@ -49,7 +52,8 @@ function firstImage(row: Row): string | null {
   if (single) return single;
   if (Array.isArray(row.images)) {
     const found = (row.images as unknown[]).find(
-      (entry): entry is string => typeof entry === "string" && entry.trim().length > 0,
+      (entry): entry is string =>
+        typeof entry === "string" && entry.trim().length > 0,
     );
     if (found) return found.trim();
   }
@@ -63,7 +67,12 @@ function firstImage(row: Row): string | null {
  */
 export async function listProductPresentations(
   supabase: ServiceClient,
-  options: { limit?: number; sellerId?: string } = {},
+  options: {
+    limit?: number;
+    sellerId?: string;
+    productId?: string;
+    skipCounts?: boolean;
+  } = {},
 ): Promise<ProductPresentation[]> {
   const limit = Math.min(Math.max(options.limit ?? 20, 1), 40);
 
@@ -75,6 +84,7 @@ export async function listProductPresentations(
     .order("created_at", { ascending: false })
     .limit(limit * 3);
 
+  if (options.productId) query = query.eq("id", options.productId);
   if (options.sellerId) query = query.eq("seller_id", options.sellerId);
 
   const { data, error } = await query;
@@ -91,11 +101,16 @@ export async function listProductPresentations(
 
   const { data: sellers } = await supabase
     .from("seller_profiles")
-    .select("id, shop_name, logo_url, is_verified, application_status, is_banned")
+    .select(
+      "id, shop_name, logo_url, is_verified, application_status, is_banned",
+    )
     .in("id", sellerIds);
 
   /* Vendeur public uniquement (même règle que le catalogue). */
-  const sellerMap = new Map<string, { name: string; verified: boolean; logoUrl: string | null }>();
+  const sellerMap = new Map<
+    string,
+    { name: string; verified: boolean; logoUrl: string | null }
+  >();
   for (const seller of (sellers ?? []) as Row[]) {
     const approved = String(seller.application_status ?? "") === "approved";
     if (!approved || seller.is_banned === true) continue;
@@ -106,39 +121,46 @@ export async function listProductPresentations(
     });
   }
 
-  const visible = rows.filter((row) => sellerMap.has(String(row.seller_id)));
-  if (visible.length === 0) return [];
-
-  /* Nombre de commentaires visibles par produit (une seule requête). */
-  const counts = new Map<string, number>();
-  const ids = visible.map((row) => String(row.id));
-
-  const [commentsRes, viewsRes, likesRes] = await Promise.all([
-    supabase
-      .from("live_presentation_comments")
-      .select("product_id")
-      .in("product_id", ids)
-      .eq("status", "visible")
-      .limit(2000),
-    supabase.from("live_presentation_views").select("product_id").in("product_id", ids).limit(5000),
-    supabase.from("live_presentation_likes").select("product_id").in("product_id", ids).limit(5000),
-  ]);
-
-  const tally = (rows: unknown[] | null, target: Map<string, number>) => {
-    for (const entry of (rows ?? []) as Row[]) {
-      const key = String(entry.product_id);
-      target.set(key, (target.get(key) ?? 0) + 1);
+  const eligible = rows.filter((row) => sellerMap.has(String(row.seller_id)));
+  if (!eligible.length) return [];
+  const ids = eligible.map((r) => String(r.id));
+  const media = await supabase
+    .from("product_media")
+    .select("product_id,public_url,media_type")
+    .in("product_id", ids)
+    .order("position");
+  if (media.error) throw media.error;
+  const variants = await supabase
+    .from("product_variants")
+    .select("product_id,stock")
+    .in("product_id", ids)
+    .eq("is_active", true);
+  if (variants.error) throw variants.error;
+  const visible = eligible.filter((r) => {
+    const sources = media.data.filter((m) => m.product_id === r.id);
+    if (
+      sources.some(
+        (m) =>
+          m.media_type === "video" &&
+          m.public_url &&
+          m.public_url !== String(r.video_url).trim(),
+      )
+    )
+      return false;
+    const photo = sources.find((m) => m.media_type === "image" && m.public_url);
+    if (!firstImage(r) && photo) r.image_url = photo.public_url;
+    return !!firstImage(r);
+  });
+  const views = new Map<string, number>(),
+    likes = new Map<string, number>();
+  if (!options.skipCounts) {
+    const { data, error } = await supabase.rpc("presentation_counts", { ids });
+    if (error) throw error;
+    for (const row of data) {
+      views.set(row.pid, Number(row.views));
+      likes.set(row.pid, Number(row.likes));
     }
-  };
-
-  tally(commentsRes.error ? null : commentsRes.data, counts);
-
-  const views = new Map<string, number>();
-  tally(viewsRes.error ? null : viewsRes.data, views);
-
-  const likes = new Map<string, number>();
-  tally(likesRes.error ? null : likesRes.data, likes);
-
+  }
   return visible.slice(0, limit).map((row) => {
     const seller = sellerMap.get(String(row.seller_id));
     const oldPrice = Number(row.old_price ?? 0);
@@ -151,14 +173,20 @@ export async function listProductPresentations(
       imageUrl: firstImage(row),
       videoUrl: String(row.video_url ?? ""),
       category: String(row.category ?? ""),
-      stock: Number(row.stock ?? 0),
+      stock: totalStockOf(
+        Number(row.stock ?? 0),
+        variants.data.filter((v) => v.product_id === row.id),
+      ),
+      hasVariants: variants.data.some((v) => v.product_id === row.id),
       sold: Number(row.sold ?? 0),
       sellerId: String(row.seller_id),
       sellerName: seller?.name ?? "Boutique",
       sellerVerified: seller?.verified === true,
       /** Photo de profil de la boutique (affichée dans l'en-tête du flux). */
       sellerLogoUrl: seller?.logoUrl ?? null,
-      commentCount: counts.get(String(row.id)) ?? 0,
+      videoKey: createHash("md5")
+        .update(String(row.video_url).trim())
+        .digest("hex"),
       /** Vues UNIQUES réelles (une par appareil), pas un compteur gonflé. */
       views: views.get(String(row.id)) ?? 0,
       /** J'aime réels (un par appareil). */

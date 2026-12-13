@@ -23,7 +23,7 @@ export async function GET(request: Request): Promise<Response> {
     const sellerId = url.searchParams.get("sellerId") ?? undefined;
 
     const supabase = createServiceClient();
-    const items = await listProductPresentations(supabase, { limit, sellerId });
+    const items = await listProductPresentations(supabase, { limit, sellerId, productId:url.searchParams.get("productId")||undefined });
 
     return jsonOk({ items, count: items.length });
   } catch (error) {

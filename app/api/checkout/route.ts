@@ -173,6 +173,22 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     await completeOperation(supabase, user.id, idempotencyKey, result);
+    // Attribution facultative après succès. Une panne analytique ne doit jamais relancer le paiement.
+    const receipts = rawItems
+      .map(row => (row as { presentationReceipt?: string })?.presentationReceipt)
+      .filter(id => typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id));
+    if (receipts.length) {
+      try {
+        const { error } = await supabase.rpc("presentation_checkout", {
+          uid: user.id,
+          order_ids: result.orders.map(order => order.id),
+          receipts: [...new Set(receipts)],
+        });
+        if (error) console.warn("presentation_checkout", error.code);
+      } catch {
+        console.warn("presentation_checkout unavailable");
+      }
+    }
 
     return jsonOk(result, 201);
   } catch (error) {

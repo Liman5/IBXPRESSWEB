@@ -36,6 +36,7 @@ export interface BannerView {
   imageUrl: string;
   linkUrl: string | null;
   sellerId: string | null;
+  sellerLogo?:string|null; productId?:string|null; shopId?:string|null; objective?:string|null;
   sellerName: string | null;
   position: number;
   /** Régie publicitaire (migration 82) : identifie la campagne à créditer. */
@@ -149,12 +150,20 @@ export async function loadBanners(
   const sellerIds = [...new Set(rows.map((row) => row.seller_id).filter(Boolean).map(String))];
 
   const names = new Map<string, string>();
+  const logos = new Map<string,string>();
+  const ids=rows.map(row=>row.banner_campaign_id).filter(Boolean);
+  const destinations=new Map<string,Row>();
+  if(ids.length){
+    const {data}=await supabase.from("banner_campaigns").select("id,objective,product_id,shop_id,target_url").eq("status","active").in("id",ids);
+    for(const item of data??[])destinations.set(item.id,item);
+  }
   if (sellerIds.length > 0) {
     const { data: sellers } = await supabase
       .from("seller_profiles")
-      .select("id, shop_name")
+      .select("id, shop_name, logo_url")
       .in("id", sellerIds);
     for (const seller of sellers ?? []) {
+      if(seller.logo_url)logos.set(String(seller.id),seller.logo_url);
       names.set(String(seller.id), String(seller.shop_name ?? "Boutique IBXpress"));
     }
   }
@@ -162,6 +171,14 @@ export async function loadBanners(
   const grouped: Record<string, BannerView[]> = {};
   for (const row of rows) {
     const banner = mapBannerRow(row as Row, row.seller_id ? names.get(String(row.seller_id)) ?? null : null);
+    const destination=destinations.get(String(row.banner_campaign_id));
+    banner.sellerLogo=logos.get(String(row.seller_id))??null;
+    if(destination){
+      banner.objective=String(destination.objective);
+      banner.productId=destination.product_id?String(destination.product_id):null;
+      banner.shopId=destination.shop_id?String(destination.shop_id):null;
+      if(destination.objective==="url")banner.linkUrl=String(destination.target_url??"");
+    }
     if (!banner.imageUrl) continue;
     if (!grouped[banner.placement]) grouped[banner.placement] = [];
     grouped[banner.placement].push(banner);
