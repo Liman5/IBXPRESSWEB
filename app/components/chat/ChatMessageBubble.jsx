@@ -239,15 +239,15 @@ export default function ChatMessageBubble({
           audioOnly
             ? `max-w-[80%] rounded-2xl px-2.5 py-2 ${
                 mine
-                  ? "bg-orange-500 text-white rounded-br-md"
-                  : "bg-white text-gray-800 border border-gray-100 rounded-bl-md"
+                  ? "bg-[var(--chat-sent)] text-white rounded-br-md"
+                  : "bg-[var(--chat-surface)] text-[var(--chat-ink)] border border-[var(--chat-border)] rounded-bl-md"
               }`
             : mediaOnly
               ? "max-w-[80%] bg-transparent p-0"
               : `max-w-[80%] px-4 py-2.5 rounded-2xl text-sm shadow-sm ${
                   mine
-                    ? "bg-orange-500 text-white rounded-br-sm"
-                    : "bg-white text-gray-800 border border-gray-100 rounded-bl-sm"
+                    ? "bg-[var(--chat-sent)] text-white rounded-br-sm"
+                    : "bg-[var(--chat-surface)] text-[var(--chat-ink)] border border-[var(--chat-border)] rounded-bl-sm"
                 }`
         }
       >

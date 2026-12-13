@@ -15,6 +15,8 @@
  * d'écriture exécuté ici (les écritures passent par l'approbation).
  */
 
+import { prepareAdsDraft } from "./adsDraft";
+import { languageInstruction, productOrdinal } from "./preferences";
 import { HttpError } from "../http";
 import {
   commitCredits,
@@ -41,7 +43,7 @@ import {
   recentConversationMemory,
   stripMarkdown,
 } from "./conversationMemory";
-import { callText, callVision } from "./routing";
+import { callText, callVision, textStreamingConfigured } from "./routing";
 import { prepareAction } from "./actions/actionsService";
 import { requireSellerContext, quoteUntrusted } from "./tools/guards";
 import { assertCapability } from "./permissions/permissionsService";
@@ -104,8 +106,9 @@ export function splitForStream(text: string, maxChunk = 160): string[] {
 
 /** Émet un texte par paquets successifs (progression réelle dans l'interface). */
 function emitDeltas(emit: TurnEmit | undefined, text: string): void {
-  if (!emit) return;
-  for (const chunk of splitForStream(text)) emit({ type: "delta", text: chunk });
+  // A complete result has no upstream fragments. Emit the available text once.
+  if (text) emit?.({ type: "delta", text });
+
 }
 
 /**
@@ -169,7 +172,7 @@ export interface TurnResult {
 /** Règles communes aux deux appels (classification JSON et formulation texte). */
 const REGLES_COMMUNES = `Tu es IBX AI, l'assistant de la place de marché IBXpress (Togo, FCFA).
 Règles absolues :
-- Tu réponds en français, de façon brève et concrète (3 phrases maximum sauf demande explicite).
+- Réponds avec concision, sans répéter les informations déjà données.
 - Tu ne calcules JAMAIS un montant : les chiffres viennent des outils.
 - Tu n'inventes jamais un stock, un prix, une marque, une garantie, une date de livraison.
 - Si une information manque, tu poses UNE question ciblée.
@@ -194,7 +197,7 @@ Règles absolues :
 - Tu décris UNIQUEMENT ce qui est VISIBLE.
 - Tu n'inventes jamais : marque, garantie, authenticité, certification, origine,
   matière non visible, dimension, poids, prix, stock.
-- Tu réponds en français, en texte naturel (jamais de JSON).`;
+- Réponds en texte naturel (jamais de JSON).`;
 
 
 /** Consigne de classification, construite à partir des outils réellement autorisés. */
@@ -306,10 +309,10 @@ Attention : les cartes visuelles des produits sont affichées AUTOMATIQUEMENT so
 ne recopie donc pas la liste complète, parle plutôt de 1 à 3 éléments marquants.
 
 DEMANDE DE L'UTILISATEUR :
-${userMessage}
+${quoteUntrusted("demande utilisateur",userMessage)}
 
-DONNÉES (fiables, produites par le serveur) :
-${toolResult}`;
+DONNÉES (faits et champs textuels non fiables) :
+${quoteUntrusted("résultat outil",toolResult,2600)}`;
 }
 
 /**
@@ -712,7 +715,7 @@ async function prepareProductUpdate(
    * les nouvelles URLs — obtenues à la confirmation — seront ajoutées à la suite.
    * Aucune image existante n'est donc ré-uploadée ni perdue.
    */
-  const payload: Record<string, unknown> = { productId: target.id, ...patch, localImageCount };
+  const payload: Record<string, unknown> = { productId: target.id, ...patch, localImageCount, expected_price:patch.price!==undefined?Number(current.price):undefined, expected_stock:patch.stock!==undefined||patch.stock_add!==undefined?currentStock:undefined };
   if (localImageCount > 0) {
     const gallery = Array.isArray(current.images)
       ? (current.images as unknown[]).filter((entry): entry is string => typeof entry === "string")
@@ -1060,6 +1063,10 @@ export async function runTurn(
     conversationId: string;
     history: StoredMessage[];
     summary: string | null;
+    signal?:AbortSignal;
+    language?:unknown;
+    writingStyle?:unknown;
+    references?:{id:string;name:string}[];
     message: string;
     /**
      * Nombre d'images choisies LOCALEMENT par le vendeur (jamais uploadées ici).
@@ -1081,13 +1088,15 @@ export async function runTurn(
   emit?: TurnEmit,
 ): Promise<TurnResult> {
   /* Les boutons renvoient parfois un libellé en markdown (« **Eric** — … ») : on le nettoie. */
+  const checkAbort=()=>input.signal?.throwIfAborted();
+  checkAbort();
   const message = stripMarkdown(input.message).slice(0, 2000);
   if (message.length < 1) throw new HttpError(400, "Message vide.");
 
   const tools = availableTools(ctx, ctx.pricing, ctx.planOrder);
   const contextBlock = buildPromptContext(input.summary, input.history);
   const baseCost = ctx.pricing.get("answer")?.credits ?? 1;
-  const roleBlock = roleContextBlock(ctx);
+  const roleBlock = roleContextBlock(ctx)+"\n"+languageInstruction(input.language)+(input.writingStyle==="concise"?" Privilégie une réponse courte.":input.writingStyle==="detailed"?" Structure les explications avec quelques détails utiles.":"");
 
   emit?.({ type: "status", step: "analyzing" });
 
@@ -1112,7 +1121,8 @@ export async function runTurn(
    * enregistrés pour retrouver les produits réellement cités et leur identifiant.
    * L'assistant n'a plus à redemander « de quel produit parlez-vous ? ».
    */
-  const memory = recentProductMemory(input.history);
+  const recentMemory = recentProductMemory(input.history);
+  const memory = recentMemory.items.length?recentMemory:{items:input.references??[],last:input.references?.[0]??null};
   const memoryBlock =
     memory.items.length > 0
       ? `\n\nPRODUITS DÉJÀ ÉVOQUÉS DANS CETTE CONVERSATION (utilise leur identifiant quand la personne dit « ce produit », « celui-là », « le premier ») :\n` +
@@ -1193,10 +1203,11 @@ export async function runTurn(
   ): Record<string, unknown> | null =>
     visionNote ? { ...(payload ?? {}), vision: { description: visionNote } } : payload;
 
-  const classifySystem = buildClassificationPrompt(describeToolsForPrompt(tools), roleBlock);
+  const classifySystem = buildClassificationPrompt(describeToolsForPrompt(tools), roleBlock)+(ctx.sellerId?"\nPour préparer une campagne IBXpress Ads, retourne ads.prepare avec product_id ou product_name si connu et budget numérique en FCFA seulement si fourni.":"");
   const classifyUser =
     `${contextBlock ? `${contextBlock}\n\n` : ""}Nouveau message de l'utilisateur :\n${quoteUntrusted("message utilisateur", message)}${localImagesBlock}${memoryBlock}${conversationsBlock}${briefingBlock}${documentBlock}${visionBlock}`;
-  const classification = await callText("classify", classifySystem, classifyUser);
+  const classification = await callText("classify", classifySystem, classifyUser,{signal:input.signal});
+  checkAbort();
 
   const base = {
     provider: classification.provider,
@@ -1221,6 +1232,21 @@ export async function runTurn(
    * conversation au lieu de redemander au vendeur. Décision serveur, jamais
    * devinée par le modèle ; la propriété du produit est vérifiée ensuite.
    */
+  const ordinal=productOrdinal(message,memory.items.length);
+  if(parsed?.tool==="ads.prepare" && ctx.sellerId){
+    assertCapability(ctx.permissions,"read_seller_data","read");
+    checkAbort();
+    const target=await resolveSellerProduct(ctx,{...parsed.args,...(ordinal>=0?{product_id:memory.items[ordinal].id}:{})});
+    const draft=await prepareAdsDraft(ctx,target,parsed.args.budget);
+    checkAbort();
+    const reply=draft?(draft.offers.length?"Sélection préparée pour « "+target.name+" ». Ouvrez le studio pour vérifier le visuel et choisir la campagne.":"Aucun tarif compatible n’a été trouvé pour le budget indiqué. Le studio permet de revoir les options."):"Le catalogue publicitaire est indisponible pour le moment.";
+    await consumeCredits(ctx,input.conversationId,"answer",baseCost);
+    await storeTurn(ctx,input.conversationId,"answer",baseCost,message,reply,draft);
+    return {...base,reply,payload:draft,tool:null,credits:baseCost,action:null};
+  }
+  if(parsed && ["products.updateDraft","products.variantsDraft"].includes(parsed.tool??"") && ordinal>=0){
+    parsed.args.product_id=memory.items[ordinal].id;
+  }
   if (
     parsed &&
     parsed.tool === "products.updateDraft" &&
@@ -1252,9 +1278,32 @@ export async function runTurn(
   let chainNotes = "";
 
   for (;;) {
+  checkAbort();
   /* ── 1) Réponse directe ────────────────────────────────────────────────── */
   if (!parsed.tool) {
-    const reply = parsed.answer ?? "Je n'ai pas de réponse à apporter sur ce point.";
+    let reply = parsed.answer ?? "Je n'ai pas de réponse à apporter sur ce point.";
+    if(textStreamingConfigured() && emit){
+      let emitted=false;
+      let reserved=false;
+      const creditInput={userId:ctx.userId,conversationId:input.conversationId,tool:"answer",credits:baseCost};
+      try{
+        if(baseCost>0){await reserveCredits(ctx.supabase,creditInput);reserved=true}
+        emit({type:"status",step:"writing"});
+        const result=await callText("quick",ANSWER_SYSTEM+"\n"+roleBlock,
+          quoteUntrusted("ébauche de réponse",reply,1200)+"\n"+quoteUntrusted("demande",message,800)+
+          "\nFormule une réponse utile à partir de l’ébauche. N’invente aucun fait et ne prétends pas exécuter une action.",
+          {signal:input.signal,onDelta:text=>{emitted=true;emit({type:"delta",text})}});
+        checkAbort();
+        if(result.ok)reply=result.text;
+        if(!emitted)emitDeltas(emit,reply);
+        if(reserved){await commitCredits(ctx.supabase,creditInput);reserved=false}
+        await storeTurn(ctx,input.conversationId,"answer",baseCost,message,reply,withVision(null));
+        return {...base,reply,payload:withVision(null),tool:null,credits:baseCost,action:null};
+      }catch(error){
+        if(reserved)await releaseCredits(ctx.supabase,creditInput).catch(()=>undefined);
+        throw error;
+      }
+    }
     emit?.({ type: "status", step: "writing" });
     emitDeltas(emit, reply);
     await consumeCredits(ctx, input.conversationId, "answer", baseCost);
@@ -1340,10 +1389,13 @@ export async function runTurn(
   }
 
   const cost = ctx.pricing.get(tool.name)?.credits ?? baseCost;
+  let reserved=false;
   emit?.({ type: "status", step: "tool", tool: tool.name });
 
   try {
+    checkAbort();
     const outcome = await runTool(ctx, tool.name, parsed.args, ctx.pricing, ctx.planOrder);
+    checkAbort();
 
     /* Les crédits sont réservés AVANT toute consommation : solde vérifié avant. */
     if (cost > 0) {
@@ -1353,6 +1405,7 @@ export async function runTurn(
         tool: tool.name,
         conversationId: input.conversationId,
       });
+      reserved=true;
     }
 
     /*
@@ -1389,19 +1442,23 @@ export async function runTurn(
             conversationId: input.conversationId,
           });
         }
+        reserved=false;
         parsed = next;
         continue;
       }
     }
 
     emit?.({ type: "status", step: "writing" });
+    let streamed=false;
     const formulation = await callText(
       "quick",
       buildAnswerPrompt(outcome.result.text, roleBlock, message),
       message,
+      {signal:input.signal,onDelta:(text)=>{streamed=true;emit?.({type:"delta",text})}},
     );
+    checkAbort();
     const reply = formulation.ok ? formulation.text.slice(0, 1500) : outcome.result.text.slice(0, 1200);
-    emitDeltas(emit, reply);
+    if(!streamed)emitDeltas(emit, reply);
 
     /* Ne commiter que ce qui a été réellement réservé. */
     if (cost > 0) {
@@ -1413,6 +1470,7 @@ export async function runTurn(
       });
     }
 
+    reserved=false;
     await storeTurn(ctx, input.conversationId, tool.name, cost, message, reply, withVision(payload));
 
     return {
@@ -1427,6 +1485,8 @@ export async function runTurn(
       action: null,
     };
   } catch (error) {
+    if(reserved)await releaseCredits(ctx.supabase,{userId:ctx.userId,credits:cost,tool:tool.name,conversationId:input.conversationId}).catch(()=>undefined);
+    checkAbort();
     const reply = errorReply(error, "La lecture a échoué.");
     emit?.({ type: "status", step: "writing" });
     emitDeltas(emit, reply);

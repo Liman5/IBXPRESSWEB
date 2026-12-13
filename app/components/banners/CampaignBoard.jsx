@@ -51,7 +51,9 @@ const ACTION_LABELS = {
   end: "Terminer",
 };
 
-export default function CampaignBoard({ campaigns, onRefresh }) {
+export default function CampaignBoard({ campaigns, onRefresh, onDuplicate }) {
+  const [period,setPeriod]=useState(7);
+  const [status,setStatus]=useState("");
   const [busyId, setBusyId] = useState(null);
   const [openStats, setOpenStats] = useState(null);
   const [stats, setStats] = useState({});
@@ -59,6 +61,8 @@ export default function CampaignBoard({ campaigns, onRefresh }) {
 
   const act = useCallback(
     async (campaignId, action) => {
+      const selected=campaigns.find(c=>c.id===campaignId);
+      if(action==="pay"&&!window.confirm("Confirmer le paiement de "+Number(selected?.price??0).toLocaleString("fr-FR")+" "+(selected?.currency??"FCFA")+" avec IBX Wallet ?"))return;
       setBusyId(campaignId);
       setMessage(null);
       try {
@@ -81,7 +85,7 @@ export default function CampaignBoard({ campaigns, onRefresh }) {
         setBusyId(null);
       }
     },
-    [onRefresh],
+    [onRefresh,campaigns],
   );
 
   const loadStats = useCallback(
@@ -136,7 +140,22 @@ export default function CampaignBoard({ campaigns, onRefresh }) {
         </div>
       )}
 
-      {campaigns.map((campaign) => {
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Stat label="Impressions" value={campaigns.reduce((sum,c)=>sum+c.impressions,0)}/>
+        <Stat label="Clics" value={campaigns.reduce((sum,c)=>sum+c.clicks,0)}/>
+        <Stat label="Commandes attribuées" value={campaigns.some(c=>c.ordersCount>0)?campaigns.reduce((sum,c)=>sum+c.ordersCount,0):"Suivi indisponible"}/>
+        <Stat label="Période du détail" value={period+" jours"}/>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <select aria-label="Statut" value={status} onChange={event=>setStatus(event.target.value)} className="rounded-lg border p-2 text-sm">
+          <option value="">Tous les statuts</option>
+          {[...new Set(campaigns.map(c=>c.status))].map(key=><option key={key} value={key}>{BANNER_STATUS_LABELS[key]??key}</option>)}
+        </select>
+        <select aria-label="Période" value={period} onChange={event=>setPeriod(Number(event.target.value))} className="rounded-lg border p-2 text-sm">
+          <option value={7}>7 jours</option><option value={14}>14 jours</option>
+        </select>
+      </div>
+      {campaigns.filter(c=>!status||c.status===status).map((campaign) => {
         const actions = actionsFor(campaign.status);
         const ctr = campaign.impressions > 0 ? (campaign.clicks / campaign.impressions) * 100 : 0;
 
@@ -219,15 +238,22 @@ export default function CampaignBoard({ campaigns, onRefresh }) {
               </div>
             </div>
 
+            {onDuplicate&&<button type="button" className="mt-2 text-xs font-bold text-orange-800" onClick={()=>onDuplicate(campaign)}>{campaign.status==="rejected"?"Corriger ma publicité":campaign.status==="expired"?"Préparer un renouvellement":"Dupliquer"}</button>}
+            {campaign.studioReview && <div className="mt-2 rounded-xl bg-slate-50 p-3 text-xs leading-relaxed text-slate-700">
+              <p className="font-bold">{["approved","human_approved"].includes(campaign.studioReview.decision)?"Votre publicité respecte les standards de qualité IBXpress.":campaign.studioReview.decision==="corrections"?"Corrections demandées":"Vérification humaine"} {typeof campaign.studioReview.score==="number"?" · "+campaign.studioReview.score+"/100":""}</p>
+              {campaign.studioReview.reason && <p>{campaign.studioReview.reason}</p>}
+              {Object.entries(campaign.studioReview.criteria??{}).map(([key,score])=><p key={key}>{key} · {score}/100</p>)}
+              {[...(campaign.studioReview.issues??[]),...(campaign.studioReview.recommendations??[]),campaign.studioReview.note].filter(Boolean).map((text,i)=><p key={i}>{text}</p>)}
+            </div>}
             {openStats === campaign.id && (
               <div className="mt-3 pt-3 border-t border-gray-100">
                 {stats[campaign.id] ? (
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                  <div><div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                     <Stat label="Impressions" value={stats[campaign.id].impressions} />
                     <Stat label="Clics" value={stats[campaign.id].clicks} />
                     <Stat label="Taux de clic" value={`${stats[campaign.id].ctr.toFixed(2)} %`} />
                     <Stat label="Vues produit" value={stats[campaign.id].productViews} />
-                  </div>
+                  </div><StatsGraph daily={stats[campaign.id].daily.slice(-period)}/></div>
                 ) : (
                   <p className="text-xs text-gray-400">Chargement des statistiques…</p>
                 )}
@@ -249,4 +275,15 @@ function Stat({ label, value }) {
       </p>
     </div>
   );
+}
+
+function StatsGraph({daily}){
+  if (!daily.length) return null;
+  const max=Math.max(1,...daily.map(day=>day.impressions));
+  return <div className="mt-3">
+    <p className="mb-2 text-xs font-bold text-slate-700">Impressions par jour</p>
+    <div className="flex h-24 items-end gap-2" role="img" aria-label={daily.map(day=>day.date+" "+day.impressions).join(", ")}>
+      {daily.map(day=><div key={day.date} title={day.date+" · "+day.impressions+" impressions"} className="flex-1 rounded-t bg-orange-500" style={{height:Math.max(1,day.impressions*100/max)+"%"}}/>)}
+    </div>
+  </div>;
 }

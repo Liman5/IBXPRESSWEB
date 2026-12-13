@@ -1,0 +1,33 @@
+
+export type LiaScene = {id:string;label:string;title:string;description:string;prompt:string;colors:[string,string]};
+const scene = (id:string,label:string,title:string,description:string,prompt:string,colors:[string,string]):LiaScene=>({id,label,title,description,prompt,colors});
+const sellerScenes=[
+ scene("publish","Publication","Publiez en quelques mots.","Transformez vos photos et vos notes en fiches produits.","Aide-moi à préparer une nouvelle fiche produit.",["#FFF0E7","#E5DEFF"]),
+ scene("sales","Analyse des ventes","Vos chiffres deviennent clairs.","Explorez les ventes et les produits qui contribuent à vos résultats.","Analyse mes ventes des 30 derniers jours.",["#EFF6FF","#DFEAFE"]),
+ scene("ads","IBXpress Ads","Faites connaître vos produits.","Préparez un brouillon de campagne et choisissez votre emplacement.","Aide-moi à préparer une publicité IBXpress Ads.",["#F4EAFE","#FFE9F3"]),
+ scene("messages","Relation client","Répondez avec assurance.","Rédigez une réponse que vous pouvez relire et adapter.","Aide-moi à répondre à un client.",["#EBE6FF","#E0EBFF"]),
+ scene("stock","Catalogue","Gardez le contrôle du stock.","Repérez les ruptures et préparez les réapprovisionnements.","Quels sont mes produits bientôt en rupture ?",["#E2F8FA","#E8E4FF"]),
+];
+const buyerScenes=[
+ scene("publish","Recherche","Trouvez le bon produit.","Décrivez ce que vous cherchez, de la taille au budget.","Aide-moi à trouver un produit dans mon budget.",["#EAF1FF","#F8E9FD"]),
+ scene("sales","Comparaison","Comparez avant de choisir.","Examinez les prix et les caractéristiques du catalogue.","Aide-moi à comparer deux produits.",["#EEF6FC","#E0E8FF"]),
+ scene("stock","Commandes","Retrouvez vos commandes.","Consultez les informations de suivi disponibles sur votre compte.","Quelles sont mes commandes en cours ?",["#E2F8FA","#E8E4FF"]),
+];
+const vision=scene("vision","Analyse visuelle","Montrez-moi ce que vous voyez.","Joignez une image pour décrire ou retrouver un produit.","Aide-moi à identifier le produit sur la photo que je vais joindre.",["#F1E6FD","#FFDDF3"]);
+export function welcomeScenes(isSeller:boolean,canSeeImages:boolean){
+ return [...(isSeller?sellerScenes:buyerScenes),...(canSeeImages?[vision]:[])];
+}
+const illustrations:Record<string,string>={
+ publish:'<g transform="rotate(-13 95 72)"><rect x="60" y="16" width="76" height="124" rx="15" fill="#5553AE"/><rect x="66" y="22" width="64" height="110" rx="11" fill="#E6E8FF"/><rect x="85" y="27" width="27" height="4" rx="2" fill="#5553AE"/><rect x="74" y="41" width="48" height="29" rx="6" fill="#FFF"/><rect x="81" y="47" width="14" height="18" rx="3" fill="#8981FA"/><path d="M100 50h17m-17 7h14m-37 23h42m-42 8h34m-34 8h26" stroke="#7371C0" stroke-width="3" stroke-linecap="round"/><rect x="79" y="108" width="38" height="13" rx="5" fill="#5862D6"/></g><rect x="120" y="48" width="43" height="38" rx="9" fill="white"/><path d="m133 66 5 5 11-12" stroke="#148172" stroke-width="4" fill="none" stroke-linecap="round"/>',
+ sales:'<path d="M25 121 90 95l84 18-57 32z" fill="#7D81D4"/><rect x="32" y="28" width="129" height="92" rx="13" fill="#AABFFC"/><rect x="26" y="23" width="129" height="91" rx="13" fill="#FFF"/><path d="M39 45h59m-59 9h34" stroke="#C3CCEB" stroke-width="4" stroke-linecap="round"/><path d="M44 99V79m19 20V69m19 30V81m19 18V61m19 38V55" stroke="#7478EC" stroke-width="10" stroke-linecap="round"/><circle cx="143" cy="30" r="22" fill="#ECE9FF"/><path d="m133 36 13-13m-8 0h8v8" fill="none" stroke="#6A58D6" stroke-width="3" stroke-linecap="round"/>',
+ ads:'<g transform="rotate(12 90 79)"><rect x="38" y="47" width="121" height="72" rx="12" fill="#A58CEC"/><rect x="34" y="40" width="121" height="72" rx="12" fill="#FFF5F8"/><rect x="44" y="50" width="47" height="52" rx="7" fill="#F4D4EF"/><path d="M53 68h30l-2 25H56z" fill="#EA7F25"/><path d="M61 68v-3a7 7 0 0 1 14 0v3" stroke="#A93D3F" stroke-width="3" fill="none"/><path d="M101 59h40m-40 8h29" stroke="#8554AB" stroke-width="4" stroke-linecap="round"/><rect x="99" y="79" width="42" height="13" rx="6" fill="#A75BC3"/></g><path d="M45 39V23m-8 8h16m97 97v-17m-8 8h16" stroke="#F49A81" stroke-width="3" stroke-linecap="round"/>',
+ messages:'<g transform="rotate(12 106 77)"><rect x="67" y="19" width="76" height="119" rx="16" fill="#746AC5"/><rect x="73" y="25" width="65" height="106" rx="11" fill="#F6F3FF"/></g><path d="M29 42h86a8 8 0 0 1 8 8v22H42l-11 8v-8h-2a8 8 0 0 1-8-8V50a8 8 0 0 1 8-8" fill="#A386EC"/><path d="M62 82h88a8 8 0 0 1 8 8v16a8 8 0 0 1-8 8h-3v8l-10-8H62a8 8 0 0 1-8-8V90a8 8 0 0 1 8-8" fill="#7F9CEF"/><path d="M33 54h71m-71 8h46m-12 34h70m-70 8h47" stroke="white" stroke-width="3" stroke-linecap="round"/>',
+ stock:'<path d="m22 78 44-21 53 16-43 24z" fill="#A3DEEF"/><path d="m22 78 54 19v46l-54-21z" fill="#55AACB"/><path d="m76 97 43-24v42l-43 28z" fill="#2A83B0"/><path d="m45 67 52 18v11l-11 5V91L34 72z" fill="#E5FCFF"/><rect x="119" y="32" width="51" height="79" rx="10" fill="#746DCC"/><rect x="113" y="25" width="51" height="79" rx="10" fill="#EAE7FF"/><path d="m122 48 4 4 7-8m-11 21 4 4 7-8m-11 21 4 4 7-8m8-30h14m-14 17h14m-14 17h14" stroke="#675BC9" stroke-width="3" fill="none" stroke-linecap="round"/>',
+ vision:'<rect x="30" y="19" width="86" height="123" rx="15" fill="#5051A1"/><rect x="36" y="26" width="74" height="107" rx="9" fill="#F7F3FF"/><rect x="43" y="47" width="60" height="50" rx="6" fill="#E6D8FF"/><path d="m47 79 17-11 12 3 12-12 13 22-6 8H50z" fill="#8265DC"/><path d="M45 58v-8h9m41 0h8v8m0 29v8h-8m-41 0h-9v-8" fill="none" stroke="#4F4DBE" stroke-width="2"/><rect x="110" y="61" width="63" height="49" rx="12" fill="#FFF"/><path d="m122 86 7 7 17-19m-22 27h36" stroke="#7570E6" stroke-width="4" fill="none" stroke-linecap="round"/>',
+};
+export function liaIllustration(id:string){
+ return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 190 154"><ellipse cx="99" cy="137" rx="70" ry="8" fill="#8B80CA" opacity=".14"/>'+(illustrations[id]??illustrations.publish)+'</svg>';
+}
+export function liaOrb(){
+ return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 76 76"><defs><linearGradient id="lia-orb-fill" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#497CF2"/><stop offset=".56" stop-color="#8B5BEF"/><stop offset="1" stop-color="#F291C8"/></linearGradient></defs><ellipse cx="38" cy="38" rx="34" ry="18" transform="rotate(-27 38 38)" fill="none" stroke="#A99FEC" stroke-width="2"/><circle cx="38" cy="38" r="24" fill="url(#lia-orb-fill)"/><path d="M38 24Q39 36 51 38 39 40 38 52 36 40 25 38 36 36 38 24" fill="#fff"/><circle cx="64" cy="22" r="4" fill="#E9A5D5"/></svg>';
+}

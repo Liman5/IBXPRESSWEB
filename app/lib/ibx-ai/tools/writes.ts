@@ -145,6 +145,8 @@ async function publishProduct(
 
     base = existing as Record<string, unknown>;
     currentStock = Math.trunc(Number(base.stock ?? 0));
+    if(payload.expected_stock!==undefined&&currentStock!==Number(payload.expected_stock)) throw new HttpError(409,"Le stock a changé. Actualisez le brouillon avant de confirmer.");
+    if(payload.expected_price!==undefined&&Number(base.price)!==Number(payload.expected_price)) throw new HttpError(409,"Le prix a changé. Actualisez le brouillon avant de confirmer.");
   }
 
   /* Fusion : la valeur existante sert de socle, le changement l'écrase. */
@@ -208,7 +210,11 @@ async function publishProduct(
   if (tags.length > 0) values.tags = tags;
 
   if (productId) {
-    const { error } = await ctx.supabase.from("products").update(values).eq("id", productId);
+    let update=ctx.supabase.from("products").update(values).eq("id",productId).eq("seller_id",sellerId);
+    if(payload.expected_stock!==undefined)update=base.stock==null?update.is("stock",null):update.eq("stock",base.stock);
+    if(payload.expected_price!==undefined)update=update.eq("price",base.price);
+    const { data:updated,error } = await update.select("id").maybeSingle();
+    if(!error&&!updated)throw new HttpError(409,"Le produit a changé pendant la confirmation. Actualisez le brouillon.");
     if (error) throw new HttpError(500, `Mise à jour impossible : ${error.message}`);
 
     /* Vérification RÉELLE après écriture : on ne suppose jamais le succès. */

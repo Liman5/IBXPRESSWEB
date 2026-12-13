@@ -20,7 +20,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 
 import MainLayout from "../components/layout/MainLayout";
-import BannerStudio from "../components/banners/BannerStudio";
+import { AdsStudio } from "../components/banners/AdsStudio";
+import { STUDIO_RULES, placementSvg } from "../lib/banners/studio";
 import CampaignBoard from "../components/banners/CampaignBoard";
 import { getAccessToken } from "../lib/delivery/clientApi";
 import {
@@ -76,8 +77,21 @@ export default function PromotionPage() {
   const [wallets, setWallets] = useState({ customer: 0, seller: 0 });
   const [products, setProducts] = useState([]);
   const [tab, setTab] = useState("new");
+  useEffect(()=>{if(new URLSearchParams(window.location.search).has("campaign"))setTab("campaigns")},[]);
   const [step, setStep] = useState(1);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [query,setQuery]=useState("");
+  const [acceptRules,setAcceptRules]=useState(false);
+  const [restored,setRestored]=useState(null);
+  useEffect(()=>{
+    if(!sellerId || restored===sellerId)return;
+    try {const saved=localStorage.getItem("ibx-ads-v1-"+sellerId); setForm(saved?{...EMPTY_FORM,...JSON.parse(saved)}:EMPTY_FORM);}catch{}
+    setRestored(sellerId);
+  },[sellerId,restored]);
+  useEffect(()=>{
+    if(!sellerId||restored!==sellerId)return;
+    try {localStorage.setItem("ibx-ads-v1-"+sellerId,JSON.stringify(form));}catch{}
+  },[sellerId,restored,form]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(null);
 
@@ -124,6 +138,20 @@ export default function PromotionPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const [liaPrefilled,setLiaPrefilled]=useState(false);
+  useEffect(()=>{
+    if(liaPrefilled||!sellerId||loading||!catalog)return;
+    const params=new URLSearchParams(window.location.search);
+    const product=products.find(item=>String(item.id)===params.get("product"));
+    if(product){
+      const placement=catalog.placements?.find(item=>item.code===params.get("placement"));
+      const days=placement?.pricing?.find(item=>item.days===Number(params.get("days")))?.days;
+      setForm({...EMPTY_FORM,productId:String(product.id),title:product.title??product.name??"",
+        placementCode:placement?.code??"",days:days??1,templateId:catalog.studioTemplates?.find(item=>item.id===params.get("template"))?.id});
+    }
+    setLiaPrefilled(true);
+  },[catalog,liaPrefilled,loading,products,sellerId]);
 
   const placements = catalog?.placements ?? [];
   const placementsReady = Boolean(catalog?.available) && placements.length > 0;
@@ -180,10 +208,15 @@ export default function PromotionPage() {
   );
   const window = useMemo(() => formatWindow(form.startsAt, form.days), [form.startsAt, form.days]);
 
-  const patch = useCallback((next) => setForm((prev) => ({ ...prev, ...next })), []);
+  const patch = useCallback((next) => setForm(prev=>({...prev,...((next.productId!==undefined||next.objective!==undefined||next.placementCode!==undefined||next.targetUrl!==undefined) ? {imageUrl:"",imageKey:"",receipt:""} : {}),...next})), []);
+  const target={productId:form.objective==="product"?form.productId:null,shopId:form.objective==="shop"?sellerId:null,targetUrl:form.objective==="url"?form.targetUrl:null};
+  const product=products.find(p=>String(p.id)===String(form.productId));
+  const productPhoto=p=>p?.image_url||p?.imageUrl||p?.images?.[0]||"";
+  const photos=form.objective==="product"?[productPhoto(product)]:form.objective==="shop"?products.slice(0,3).map(productPhoto):[];
 
   /** Envoie la campagne : le serveur revalide tout, calcule le prix et débite. */
-  async function submit() {
+  async function submit(humanReview = false) {
+    if(!acceptRules || !form.receipt || busy)return;
     setBusy(true);
     setNotice(null);
     try {
@@ -210,6 +243,7 @@ export default function PromotionPage() {
           ctaType: form.ctaType,
           imageUrl: form.imageUrl,
           imageKey: form.imageKey,
+          receipt: form.receipt, renderedPrice:form.renderedPrice??null, submitForReview:true, acceptRules, humanReview,
         }),
       });
 
@@ -238,7 +272,7 @@ export default function PromotionPage() {
   const canContinue = [
     form.objective === "product" ? Boolean(form.productId) : form.objective === "shop" ? Boolean(sellerId) : /^https?:\/\/\S+$/i.test(form.targetUrl),
     Boolean(form.placementCode),
-    Boolean(form.imageUrl) && String(form.title || "").trim().length >= 3,
+    Boolean(form.imageUrl && form.receipt) && String(form.title || "").trim().length >= 3,
     true,
   ];
 
@@ -330,7 +364,11 @@ export default function PromotionPage() {
         {loading && <p className="text-sm text-gray-400">Chargement…</p>}
 
         {!loading && tab === "campaigns" && (
-          <CampaignBoard campaigns={campaigns} sellerId={sellerId} onRefresh={load} />
+          <CampaignBoard campaigns={campaigns} onRefresh={load} onDuplicate={campaign=>{
+            setForm({...EMPTY_FORM,objective:campaign.objective,productId:campaign.productId??"",targetUrl:campaign.targetUrl??"",placementCode:campaign.placementCode,days:campaign.days,
+              title:campaign.title,subtitle:campaign.subtitle??"",ctaType:campaign.ctaType,mode:campaign.imageUrl?"full":"original",uploadUrl:campaign.imageUrl??""});
+            setAcceptRules(false);setStep(1);setTab("new");
+          }}/>
         )}
 
         {!loading && tab === "new" && placementsReady && (
@@ -466,7 +504,7 @@ export default function PromotionPage() {
                         type="button"
                         disabled={blocked}
                         onClick={() => patch({ placementCode: placement.code })}
-                        className={`rounded-2xl border p-4 text-left transition-colors ${
+                        className={`relative rounded-2xl border p-4 pl-20 text-left transition-colors ${
                           form.placementCode === placement.code
                             ? "border-orange-400 bg-orange-50"
                             : blocked
@@ -474,9 +512,11 @@ export default function PromotionPage() {
                             : "border-gray-100 hover:border-orange-200"
                         }`}
                       >
+                        <span className="absolute left-3 top-3" aria-hidden="true" dangerouslySetInnerHTML={{__html:placementSvg(placement.code)}}/>
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <p className="font-bold text-gray-900 text-sm truncate">{placement.label}</p>
+                            <p className="text-xs text-slate-600">{placement.description}</p>
                             <p className="text-xs text-gray-500">
                               {placement.width} × {placement.height} · {placement.capacity} place(s)
                             </p>
@@ -518,7 +558,7 @@ export default function PromotionPage() {
             {step === 3 && (
               <div className="grid grid-cols-1 gap-4">
                 <h2 className="text-lg font-bold text-gray-900">Votre visuel</h2>
-                <BannerStudio placement={selectedPlacement} value={form} onChange={patch} />
+                <AdsStudio placement={selectedPlacement} value={form} patch={patch} photos={photos} price={product?money(product.price):""} target={target} availableTemplates={catalog?.studioTemplates}/>
               </div>
             )}
 
@@ -616,21 +656,20 @@ export default function PromotionPage() {
                     </div>
                   )}
 
+                  {form.imageUrl&&<img src={form.imageUrl} alt="Visuel final" className="mt-3 w-full rounded-xl"/>}
+                  <label className="mt-3 block text-xs text-slate-700"><input type="checkbox" checked={acceptRules} onChange={event=>setAcceptRules(event.target.checked)}/> {STUDIO_RULES}</label>
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={busy || !acceptRules}
                     onClick={() => void submit()}
                     className={`mt-4 w-full py-3 rounded-full font-bold text-white transition-colors ${
                       busy ? "bg-gray-300 cursor-not-allowed" : "bg-orange-500 hover:bg-orange-600"
                     }`}
                   >
-                    {busy ? "Traitement…" : `Confirmer et payer ${money(price)}`}
+                    {busy ? "Vérification…" : "Analyser ma publicité"}
                   </button>
 
-                  <p className="text-[11px] text-gray-400 mt-2 text-center">
-                    Le débit est enregistré au registre IBXpress avec une clé d&apos;idempotence :
-                    un second appui ne débitera jamais deux fois.
-                  </p>
+                  <button type="button" onClick={()=>void submit(true)} disabled={busy||!acceptRules} className="mt-2 w-full text-xs font-bold text-orange-800">Demander une vérification humaine</button>
                 </div>
               </div>
             )}

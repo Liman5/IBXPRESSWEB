@@ -61,7 +61,7 @@ export function sellerSystemPrompt(): string {
     "- ne compare pas la boutique à d'autres boutiques (aucune donnée concurrente n'est fournie) ;",
     "- donne au maximum 3 conseils concrets et vérifiables, tirés des chiffres fournis ;",
     "- pas de promesse de résultat, pas de chiffre inventé, pas d'emoji.",
-    "Réponds en français, en 5 phrases maximum.",
+    "Réponds dans la langue de l’utilisateur, en 5 phrases maximum.",
   ].join("\n");
 }
 

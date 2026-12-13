@@ -71,31 +71,37 @@ export default function MarketplaceBanner({
     [banners],
   );
 
-  /** Campagnes déjà comptées : une impression par affichage, jamais par rendu. */
   const tracked = useRef(new Set());
-
-  useEffect(() => {
-    if (!track) return;
-    for (const banner of list) {
-      if (!banner.bannerCampaignId || tracked.current.has(banner.bannerCampaignId)) continue;
-      tracked.current.add(banner.bannerCampaignId);
-
-      void fetch("/api/banners/events", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          campaignId: banner.bannerCampaignId,
-          kind: "impression",
-          placementCode: banner.placementCode ?? null,
-          page: typeof window !== "undefined" ? window.location.pathname : null,
-        }),
-      }).catch(() => {});
-    }
-  }, [list]);
-
-  /** Bannière affichée par la rotation. */
+  const section = useRef(null);
   const [active, setActive] = useState(0);
-
+  const [visible, setVisible] = useState(false);
+  const [reduced, setReduced] = useState(false);
+  const currentCampaign = list[active % list.length];
+  const campaignId = currentCampaign?.bannerCampaignId;
+  const placementCode = currentCampaign?.placementCode;
+  useEffect(()=>{
+    if(!list.length||!section.current||typeof IntersectionObserver==="undefined")return;
+    const observer=new IntersectionObserver(([entry])=>setVisible(entry.isIntersecting&&entry.intersectionRatio>=0.5),{threshold:0.5});
+    observer.observe(section.current);
+    const preference=window.matchMedia("(prefers-reduced-motion: reduce)");
+    const sync=()=>setReduced(preference.matches);
+    sync();
+    preference.addEventListener("change",sync);
+    return ()=>{observer.disconnect();preference.removeEventListener("change",sync)};
+  },[list.length]);
+  useEffect(()=>{
+    if(!track||!visible||!campaignId||tracked.current.has(campaignId))return;
+    let timer;
+    function deliver(){
+      if(document.hidden || tracked.current.has(campaignId))return;
+      tracked.current.add(campaignId);
+      void fetch("/api/banners/events",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({campaignId,placementCode:placementCode??null,kind:"impression",page:window.location.pathname})}).catch(()=>{tracked.current.delete(campaignId)});
+    }
+    timer=setTimeout(deliver,500);
+    document.addEventListener("visibilitychange",deliver);
+    return ()=>{clearTimeout(timer);document.removeEventListener("visibilitychange",deliver)};
+  },[track,visible,campaignId,placementCode]);
   /** Vrai pendant un survol : la rotation laisse le temps de lire la bannière. */
   const paused = useRef(false);
 
@@ -110,7 +116,7 @@ export default function MarketplaceBanner({
    * complet au lieu d'être coupé la seconde suivante.
    */
   useEffect(() => {
-    if (list.length < 2) return undefined;
+    if (list.length < 2 || !visible || reduced) return undefined;
     // Animation « aucune » : pas de rotation automatique du tout (l'acheteur
     // garde la main avec les points). On n'impose donc jamais un défilement.
     if (animation === "none") return undefined;
@@ -120,12 +126,12 @@ export default function MarketplaceBanner({
       : BANNER_ROTATE_MS;
 
     const timer = setInterval(() => {
-      if (paused.current) return;
+      if (paused.current || document.hidden) return;
       setActive((current) => (current + 1) % list.length);
     }, delay);
 
     return () => clearInterval(timer);
-  }, [list.length, active, animation, rotationMs]);
+  }, [list.length, active, animation, rotationMs, visible, reduced]);
 
   if (list.length === 0) return null;
 
@@ -175,6 +181,7 @@ export default function MarketplaceBanner({
          * La largeur est explicitement fixée à 100 % : le navigateur ne peut donc
          * pas la réduire, il ne peut que borner la hauteur.
          */
+        const studio = /\/banners\/[^/]+\/studio-[^/]+[.]webp(?:$|[?])/.test(banner.imageUrl);
         const width = Number(banner.width);
         const height = Number(banner.height);
         const format = fill
@@ -209,16 +216,16 @@ export default function MarketplaceBanner({
               className="relative w-full h-full object-contain transition-transform duration-500 group-hover:scale-105"
             />
             <span className="absolute top-2 left-2 bg-gray-900/70 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
-              {banner.kind === "seller_campaign"
+              {banner.bannerCampaignId || banner.kind === "seller_campaign"
                 ? `Sponsorisé${banner.sellerName ? ` · ${banner.sellerName}` : ""}`
                 : "Publicité"}
             </span>
-            {banner.badge && (
+            {!studio && banner.badge && (
               <span className="absolute top-2 right-2 bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
                 {banner.badge}
               </span>
             )}
-            {(banner.title || banner.subtitle) && (
+            {!studio && (banner.title || banner.subtitle) && (
               <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-gray-900/80 to-transparent px-4 sm:px-6 py-3 sm:py-4">
                 {banner.title && (
                   <span className="block text-white font-bold text-sm sm:text-lg truncate">
@@ -267,8 +274,8 @@ export default function MarketplaceBanner({
   }
 
   return (
-    <section
-      className={fill ? "h-full" : undefined}
+    <section ref={section}
+      className={(fill ? "h-full " : "")+"motion-reduce:[&_*]:!transition-none"}
       onMouseEnter={() => {
         // Au survol, on laisse la bannière affichée à l'écran.
         paused.current = true;

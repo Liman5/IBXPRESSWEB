@@ -79,6 +79,8 @@ export const openaiAdapter: AiProviderAdapter = {
     return completeChatCompletions({
       url: CHAT_ENDPOINT,
       apiKey,
+      signal: request.signal,
+      onDelta: request.onDelta,
       model: request.model,
       system: request.system,
       user: request.user,

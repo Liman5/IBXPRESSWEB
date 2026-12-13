@@ -13,6 +13,8 @@ import { AI_STATUS, type AiCapability, type AiProviderName } from "../constants"
 
 /** Demande de generation de texte, deja nettoyee par l'AI Core. */
 export interface ProviderTextRequest {
+  signal?: AbortSignal;
+  onDelta?: (text: string) => void;
   model: string;
   /** Consigne systeme : elle porte le role et les interdictions. */
   system: string;

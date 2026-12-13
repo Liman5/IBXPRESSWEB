@@ -6,6 +6,7 @@
  * normalise, un modele peut etre corrige ou remplace sans toucher aux agents.
  */
 
+import { eventData } from "./sse";
 import { AI_LIMITS } from "../constants";
 import { requestProviderJson } from "./http";
 import {
@@ -23,6 +24,8 @@ interface ChatCompletionsPayload {
 }
 
 export interface ChatCompletionsRequest {
+  signal?: AbortSignal;
+  onDelta?: (text: string) => void;
   url: string;
   apiKey: string;
   model: string;
@@ -53,12 +56,14 @@ export async function completeChatCompletions(
   request: ChatCompletionsRequest,
 ): Promise<ProviderCallResult> {
   const startedAt = Date.now();
+  if (request.onDelta && !request.imageDataUrl) return streamText(request, startedAt);
 
   const response = await requestProviderJson<ChatCompletionsPayload>({
     url: request.url,
     method: "POST",
     headers: { Authorization: `Bearer ${request.apiKey}` },
     timeoutMs: request.timeoutMs ?? AI_LIMITS.CALL_TIMEOUT_MS,
+    signal:request.signal,
     body: {
       model: request.model,
       messages: [
@@ -101,4 +106,42 @@ export async function completeChatCompletions(
     tokensOut: safeTokenCount(response.payload?.usage?.completion_tokens),
     latencyMs: latency,
   });
+}
+
+async function streamText(request: ChatCompletionsRequest, startedAt: number): Promise<ProviderCallResult> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  request.signal?.addEventListener("abort", abort, {once:true});
+  if (request.signal?.aborted) abort();
+  const timer = setTimeout(abort, request.timeoutMs ?? AI_LIMITS.CALL_TIMEOUT_MS);
+  let text = "";
+  let usage: ChatCompletionsPayload["usage"];
+  try {
+    const response = await fetch(request.url, {
+      method:"POST",redirect:"error",signal:controller.signal,
+      headers:{Authorization:"Bearer "+request.apiKey,"Content-Type":"application/json",Accept:"text/event-stream"},
+      body:JSON.stringify({...request.extraBody,model:request.model,messages:[{role:"system",content:request.system},{role:"user",content:request.user}],max_tokens:request.maxOutputTokens,temperature:0,stream:true,stream_options:{include_usage:true}}),
+    });
+    if(!response.ok || !response.body) return failedResult(request.providerLabel+" : flux indisponible ("+response.status+").",elapsedMs(startedAt));
+    let completed=false;
+    for await(const data of eventData(response.body)){
+      if(data==="[DONE]"){completed=true;break;}
+      const event=JSON.parse(data) as {choices?:{delta?:{content?:unknown};finish_reason?:string}[];usage?:ChatCompletionsPayload["usage"];error?:unknown};
+      if(event.error) throw new Error("Erreur du flux.");
+      const chunk=event.choices?.[0]?.delta?.content;
+      usage=event.usage??usage;
+      if(typeof chunk==="string" && chunk){
+        text+=chunk;
+        if(text.length>24_000) throw new Error("Réponse trop longue.");
+        request.onDelta?.(chunk);
+      }
+    }
+    if(!completed || !text.trim()) return failedResult("Réponse interrompue ou vide.",elapsedMs(startedAt));
+    return successResult({text,tokensIn:safeTokenCount(usage?.prompt_tokens),tokensOut:safeTokenCount(usage?.completion_tokens),latencyMs:elapsedMs(startedAt)});
+  }catch{
+    return failedResult(controller.signal.aborted?"Génération interrompue.":"Le flux du fournisseur a été interrompu.",elapsedMs(startedAt));
+  }finally{
+    clearTimeout(timer);
+    request.signal?.removeEventListener("abort",abort);
+  }
 }

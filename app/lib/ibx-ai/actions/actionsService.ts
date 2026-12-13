@@ -212,6 +212,7 @@ export async function approveAndExecute(
    * (R2) — uniquement au moment de la confirmation. Vide s'il n'y en a pas.
    */
   newImages: string[] = [],
+  edit?: unknown,
 ): Promise<ExecutionOutcome> {
   const current = await getOwnedAction(ctx, actionId);
   const action = mapAction(current);
@@ -269,6 +270,14 @@ export async function approveAndExecute(
    * incomplète ne doit pas « griller » le brouillon — le vendeur doit pouvoir
    * ajouter les photos manquantes puis confirmer de nouveau.
    */
+  const confirmedFields: Record<string,number> = {};
+  if(edit!==undefined){
+    if(!expectedHash||!isUpdate||!edit||typeof edit!=="object"||Array.isArray(edit)) throw new HttpError(400,"Changement de confirmation invalide.");
+    for(const [key,value] of Object.entries(edit)){
+      if(!["price","stock_add"].includes(key)||typeof action.payload?.[key]!=="number"||typeof value!=="number"||!Number.isSafeInteger(value)||value<1||value>1_000_000_000) throw new HttpError(400,"Montant ou quantité invalide.");
+      confirmedFields[key]=value;
+    }
+  }
   const pendingCount = Math.max(0, Math.trunc(Number(action.payload?.localImageCount ?? 0)));
   const uploaded = (Array.isArray(newImages) ? newImages : [])
     .filter((url): url is string => typeof url === "string")
@@ -298,7 +307,7 @@ export async function approveAndExecute(
   if (!claimed) throw new HttpError(409, "Cette action a déjà été traitée.", { code: "already_executed" });
 
   await logEvent(ctx.supabase, actionId, ctx.userId, "approved", {
-    hash: action.payloadHash,
+    hash: action.payloadHash, confirmedFields,
   });
 
   const credits = Math.max(0, action.creditEstimate);
@@ -309,12 +318,13 @@ export async function approveAndExecute(
       )
     : [];
 
-  const finalPayload: Record<string, unknown> = { ...action.payload };
+  const finalPayload: Record<string, unknown> = { ...action.payload, ...confirmedFields };
   delete finalPayload.localImageCount;
   if (pendingCount > 0 || existingImages.length > 0) {
     finalPayload.images = [...existingImages, ...uploaded];
   }
 
+  try {
   if (credits > 0) {
     await reserveCredits(ctx.supabase, {
       userId: ctx.userId,
@@ -322,6 +332,11 @@ export async function approveAndExecute(
       tool: action.tool,
       conversationId: (current.conversation_id as string | null) ?? null,
     });
+  }
+
+  }catch(error){
+    await ctx.supabase.from("ibx_ai_actions").update({status:"prepared",approved_at:null}).eq("id",actionId).eq("user_id",ctx.userId).eq("status","approved");
+    throw error;
   }
 
   try {

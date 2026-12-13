@@ -23,6 +23,8 @@ import {
 } from "../../../lib/banners/bannerService";
 import { buildPricingGrid, explicitPricesFromSettings } from "../../../lib/banners/pricing";
 
+import { configuredTemplates } from "../../../lib/banners/studio";
+
 export const dynamic = "force-dynamic";
 
 export async function GET(): Promise<Response> {
@@ -83,6 +85,7 @@ export async function GET(): Promise<Response> {
         discount7dPercent: settings.discount7dPercent,
       },
       placements: enriched,
+      studioTemplates: configuredTemplates(settings.studioTemplates).filter(template=>template.enabled),
     });
   } catch (error) {
     return handleApiError(error);

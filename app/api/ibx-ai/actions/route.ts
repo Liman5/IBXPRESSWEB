@@ -79,6 +79,7 @@ export async function POST(request: Request): Promise<Response> {
       actionId,
       typeof body.hash === "string" && body.hash ? body.hash : null,
       images,
+      body.edit,
     );
 
     return jsonOk({

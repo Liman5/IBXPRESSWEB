@@ -54,6 +54,7 @@ const optNum = (value: unknown): number | null =>
 /* ─────────────────────────── 1. Réglages ──────────────────────────────────── */
 
 export interface BannerSettings {
+  studioTemplates?: unknown;
   currency: string;
   basePrice24h: number;
   price1d: number | null;
@@ -113,6 +114,7 @@ export function mapSettingsRow(row: Row | null): BannerSettings {
     allowFutureBooking: bool(row.allow_future_booking, BANNER_DEFAULTS.allowFutureBooking),
     maxDays: int(row.max_days, BANNER_DEFAULTS.maxDays),
     sandboxEnabled: bool(row.sandbox_enabled, BANNER_DEFAULTS.sandboxEnabled),
+    studioTemplates: row.studio_templates,
     offeredDays: offered.length > 0 ? offered : BANNER_DEFAULTS.offeredDays,
     updatedAt: str(row.updated_at) || null,
   };
@@ -362,6 +364,7 @@ export interface CampaignView {
   badge: string | null;
   imageUrl: string;
   isDynamic: boolean;
+  studioReview?: Record<string, unknown> | null;
   days: number;
   startsAt: string | null;
   endsAt: string | null;
@@ -401,6 +404,7 @@ export function mapCampaignRow(
     badge: optStr(row.badge),
     imageUrl: str(row.image_url),
     isDynamic: bool(row.is_dynamic),
+    studioReview: (row.studio_review as Record<string,unknown> | null) ?? null,
     days: int(row.days, 1),
     startsAt: optStr(row.starts_at),
     endsAt: optStr(row.ends_at),
@@ -570,6 +574,7 @@ export interface CreateCampaignParams {
   adminNote?: string | null;
   /** Une campagne créée par l'administration peut être offerte (prix forcé). */
   forcedPrice?: number | null;
+  studioReview?: Record<string, unknown>;
 }
 
 /**
@@ -646,7 +651,8 @@ export async function createCampaign(
       ends_at: value.endsAt,
       price,
       currency: settings.currency,
-      status: "pending_payment",
+      status: params.studioReview && params.studioReview.decision !== "approved" ? "draft" : "pending_payment",
+      ...(params.studioReview ? {studio_review: params.studioReview} : {}),
       idempotency_key: idempotencyKey,
       is_sandbox: params.isSandbox,
       admin_note: params.adminNote ?? null,
@@ -705,6 +711,16 @@ export async function payCampaign(
    * portefeuille VENDEUR. On choisit exactement comme la base (migration 83),
    * sinon l'écran annoncerait un solde que le registre refuserait.
    */
+  const review = campaignRow.studio_review as Record<string, unknown> | null;
+  if (campaignRow.status === "draft" || (review && !["approved","human_approved"].includes(String(review.decision)))) {
+    throw new HttpError(409,"La publicité doit être validée avant son règlement.");
+  }
+  if (review?.renderedPrice != null && campaignRow.status === "pending_payment") {
+    const {data,error}=await supabase.from("products").select("price").eq("id",str(campaignRow.product_id)).maybeSingle();
+    if(error || !data || Number(data.price)!==Number(review.renderedPrice)) {
+      throw new HttpError(409,"Le prix du produit a changé. Préparez une nouvelle publicité avant le débit.");
+    }
+  }
   const wallets = await payerWalletBalances(supabase, payerId);
   const choice = selectPaymentWallet({
     customerAvailable: wallets.customer,
@@ -752,7 +768,7 @@ export async function payCampaign(
     throw new HttpError(400, `Règlement impossible : ${payError.message}`);
   }
 
-  const nextStatus = autoApprove ? "scheduled" : "pending_review";
+  const nextStatus = (review?.decision === "human_approved" || autoApprove) ? "scheduled" : "pending_review";
 
   const { error: updateError } = await supabase
     .from("banner_campaigns")

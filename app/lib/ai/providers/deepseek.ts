@@ -51,6 +51,8 @@ export const deepseekAdapter: AiProviderAdapter = {
     return completeChatCompletions({
       url: ENDPOINT,
       apiKey,
+      signal: request.signal,
+      onDelta: request.onDelta,
       model: request.model,
       system: request.system,
       user: request.user,

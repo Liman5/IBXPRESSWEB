@@ -21,6 +21,8 @@ import { mergeMessages } from "../../lib/chat/validation";
 import { replyReferenceFor } from "../../lib/chat/replyPreview";
 import { formatPresence } from "../../lib/chat/presence";
 import { toDialablePhone } from "../../lib/chat/phoneDial";
+import ConversationMenu from "./ConversationMenu";
+import {chatThemes,chatThemeStorage,themeFor} from "../../lib/chat/themes";
 import { joinConversationPresence } from "../../lib/chat/presenceChannel";
 import { playChatSound } from "../../lib/chat/sounds";
 import {
@@ -86,6 +88,29 @@ export default function ChatWorkspace({
   const [safetyOpen, setSafetyOpen] = useState(false);
   const [activeId, setActiveId] = useState(initialConversationId ?? null);
   const [text, setText] = useState("");
+  const [optionsOpen,setOptionsOpen]=useState(false);
+  const [themeKey,setThemeKey]=useState("orange");
+  const [preview,setPreview]=useState(null);
+  const [filterMode,setFilterMode]=useState("");
+  const [threadQuery,setThreadQuery]=useState("");
+  const theme=chatThemes[preview??themeKey];
+  useEffect(()=>{
+    setOptionsOpen(false);setPreview(null);setFilterMode("");setThreadQuery("");
+    if(!currentUserId){setThemeKey("orange");return;}
+    try{setThemeKey(themeFor(localStorage.getItem(chatThemeStorage(currentUserId,activeId)),localStorage.getItem(chatThemeStorage(currentUserId))));}catch{setThemeKey("orange")}
+  },[activeId,currentUserId]);
+  function applyTheme(global){
+    const key=preview??themeKey;
+    if(currentUserId)try{
+      if(global){
+        const prefix=chatThemeStorage(currentUserId).slice(0,-6);
+        for(let i=localStorage.length-1;i>=0;i--){const item=localStorage.key(i);if(item?.startsWith(prefix))localStorage.removeItem(item)}
+      }
+      localStorage.setItem(chatThemeStorage(currentUserId,global?null:activeId),key);
+    }catch{}
+    setThemeKey(key);setPreview(null);setOptionsOpen(false);
+  }
+
 
   /**
    * Visionneuse d'image DANS le fil : appuyer sur une photo l'agrandit sur
@@ -416,7 +441,7 @@ export default function ChatWorkspace({
   };
 
   return (
-    <div className={`grid grid-cols-1 lg:grid-cols-[320px_1fr_280px] gap-3 ${heightClass}`}>
+    <div style={{"--chat-sent":theme.sent,"--chat-ink":theme.ink,"--chat-surface":theme.surface,"--chat-border":theme.border}} className={`relative grid grid-cols-1 lg:grid-cols-[320px_1fr_280px] gap-3 ${heightClass}`}>
       {/* ── Liste des conversations ── */}
       <aside
         className={`bg-white rounded-2xl border border-gray-100 flex-col overflow-hidden ${
@@ -519,7 +544,7 @@ export default function ChatWorkspace({
 
         {activeId && (
           <>
-            <div className="flex items-center gap-2 px-3 py-2.5 bg-orange-500 text-white">
+            <div className="flex items-center gap-2 px-3 py-2.5 bg-[var(--chat-sent)] text-white">
               <button
                 type="button"
                 onClick={() => setActiveId(null)}
@@ -537,7 +562,7 @@ export default function ChatWorkspace({
                   type="button"
                   disabled={viewerSide !== "buyer" || !active?.sellerId}
                   onClick={() => {
-                    if (active?.sellerId) window.open(`/boutique/${active.sellerId}`, "_blank", "noopener");
+                    if (active?.sellerId) window.location.assign(`/boutique/${active.sellerId}`);
                   }}
                   className="shrink-0 rounded-full disabled:cursor-default"
                   aria-label="Informations sur la boutique"
@@ -605,6 +630,8 @@ export default function ChatWorkspace({
                   verified_user
                 </span>
               </button>
+              <button type="button" aria-label="Options de conversation" className="h-8 w-8 rounded-full bg-white/20 text-white" onClick={()=>{setOptionsOpen(!optionsOpen);setPreview(null)}}>⋮</button>
+              {optionsOpen&&<ConversationMenu theme={themeKey} preview={preview} onPreview={setPreview} onApply={applyTheme} onClose={()=>{setOptionsOpen(false);setPreview(null)}} onMode={mode=>{setFilterMode(mode);setOptionsOpen(false)}} shop={viewerSide==="buyer"&&active?.sellerId?"/boutique/"+active.sellerId:null} contact={active?.counterpartName} onSafety={()=>{setOptionsOpen(false);setSafetyOpen(true)}}/>}
             </div>
 
             <div
@@ -615,7 +642,8 @@ export default function ChatWorkspace({
               className="relative flex-1 overflow-y-auto px-4 py-4 space-y-3"
             >
               {/* FOND DE CONVERSATION : motif discret derrière les bulles. */}
-              <ChatBackground />
+              <ChatBackground theme={theme} />
+              {filterMode&&<div className="relative z-10 flex gap-2 bg-white p-2"><button type="button" onClick={()=>{setFilterMode("");setThreadQuery("")}} aria-label="Fermer le filtre">✕</button>{filterMode==="search"?<input className="w-full rounded-lg border p-1.5 text-sm" value={threadQuery} onChange={event=>setThreadQuery(event.target.value)} placeholder="Rechercher dans les messages chargés"/>:<strong className="text-sm">{filterMode==="media"?"Médias et documents chargés":"Produits et factures chargés"}</strong>}</div>}
               {/* RÈGLES DE SÉCURITÉ + rappel du premier contact (une fois). */}
               <ChatSafetyPanel open={safetyOpen} variant="rules" onClose={() => setSafetyOpen(false)} />
               {viewerSide === "buyer" && active?.sellerId ? (
@@ -647,7 +675,7 @@ export default function ChatWorkspace({
                 </p>
               )}
 
-              {visibleMessages.map((message, index) => {
+              {visibleMessages.filter(message=>filterMode==="search"?String(message.body??"").toLowerCase().includes(threadQuery.trim().toLowerCase()):filterMode==="media"?Boolean(message.attachments?.length)||["image","audio","video"].includes(message.type):filterMode==="commerce"?Boolean(message.metadata?.productCard||message.metadata?.invoice)||message.type==="invoice":true).map((message, index) => {
                 const previous = index > 0 ? visibleMessages[index - 1] : null;
                 const newDay =
                   !previous ||
@@ -961,7 +989,7 @@ export default function ChatWorkspace({
               <button
                 type="submit"
                 disabled={(!text.trim() && thread.pending.length === 0) || thread.sending}
-                className="p-2.5 bg-orange-500 text-white rounded-xl hover:bg-orange-600 transition-colors disabled:opacity-50"
+                className="p-2.5 bg-[var(--chat-sent)] text-white rounded-xl hover:bg-orange-600 transition-colors disabled:opacity-50"
                 aria-label="Envoyer"
               >
                 <span className="material-icons text-xl" aria-hidden="true">

@@ -125,11 +125,11 @@ const salesStats: IbxTool = {
       .in("id", orderIds.slice(0, 500))
       .gte("created_at", since);
 
-    const validOrderIds = new Set(
-      ((orders ?? []) as Array<Record<string, unknown>>)
-        .filter((row) => String(row.status ?? "") !== "cancelled")
-        .map((row) => String(row.id)),
-    );
+    const billable = new Set(["paid","confirmed","preparing","processing","shipped","in_delivery","delivered","completed","picked_up","ready_for_pickup"]);
+    const orderDays = new Map((orders??[]).filter((row:Record<string,unknown>)=>billable.has(String(row.status)))
+      .map((row:Record<string,unknown>)=>[String(row.id),String(row.created_at).slice(0,10)] as const));
+    const validOrderIds = new Set(orderDays.keys());
+    const daily = new Map<string,number>();
 
     let revenue = 0;
     let units = 0;
@@ -140,6 +140,8 @@ const salesStats: IbxTool = {
       const amount = money(row.total_price);
       const quantity = money(row.quantity);
       revenue += amount;
+      const day=orderDays.get(String(row.order_id));
+      if(typeof day==="string"&&day) daily.set(day,(daily.get(day)??0)+amount);
       units += quantity;
 
       const key = String(row.product_id);
@@ -168,6 +170,8 @@ const salesStats: IbxTool = {
         kind: "sales",
         revenue,
         revenueLabel: formatXof(revenue),
+        daily:[...daily].sort(([a],[b])=>a.localeCompare(b)).map(([date,revenue])=>({date,revenue})),
+        partial: itemRows.length>=1000||orderIds.length>500,
         orders: validOrderIds.size,
         units,
         top: top.map((entry) => ({ ...entry, revenueLabel: formatXof(entry.revenue) })),

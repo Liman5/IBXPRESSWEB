@@ -70,6 +70,7 @@ const BOTH_AND_ADMIN = ["buyer", "seller", "admin"] as const;
  * un texte dans `render.ts`). Aucune autre modification n'est nécessaire.
  */
 export const NOTIFICATION_EVENTS: readonly NotificationEventSpec[] = [
+  {key:"ads.moderated",category:"commerce",level:"transactional",priority:"normal",channels:["in_app","push"],retentionDays:90,audiences:SELLER},
   /* ── Commandes ─────────────────────────────────────────────────────────── */
   {
     key: "order.created",

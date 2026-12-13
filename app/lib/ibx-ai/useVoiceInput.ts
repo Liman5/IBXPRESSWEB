@@ -16,6 +16,9 @@ const LANG_KEY = "ibx_ai_voice_lang";
 export const VOICE_LANGUAGES = [
   { code: "fr-FR", label: "Français" },
   { code: "en-US", label: "English" },
+  {code:"ar-SA",label:"العربية"},
+  {code:"pt-PT",label:"Português"},
+  {code:"es-ES",label:"Español"},
 ] as const;
 
 interface RecognitionLike {

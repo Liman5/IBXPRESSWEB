@@ -23,6 +23,7 @@ import {
 import { assertIbxAiEnabled } from "../../../lib/ibx-ai/flags";
 import { notifyIbxAi } from "../../../lib/ibx-ai/notify";
 import { mergeOptions } from "../../../lib/ibx-ai/options";
+import { readProductReferences } from "../../../lib/ibx-ai/preferences";
 import { runTurn } from "../../../lib/ibx-ai/orchestrator";
 import { assertIbxAiOperational } from "../../../lib/ibx-ai/settings";
 import {
@@ -143,6 +144,12 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     /* Conversation existante (la sienne) ou nouvelle. */
+    if(typeof body.requestKey==="string"&&/^[a-z0-9-]{12,64}$/i.test(body.requestKey)){
+      const quota=await session.supabase.rpc("consume_rate_limit",{p_key:"lia-turn:"+session.userId+":"+body.requestKey,p_limit:1,p_window_seconds:3600});
+      if(quota.error)throw new HttpError(503,"La protection contre les requêtes en double est indisponible.");
+      if(quota.data!==true)throw new HttpError(409,"Ce message est déjà en cours ou traité. Ouvrez l’historique avant de le renvoyer.");
+    }
+
     let conversationId = typeof body.conversationId === "string" ? body.conversationId.trim() : "";
 
     if (conversationId) {
@@ -162,11 +169,20 @@ export async function POST(request: Request): Promise<Response> {
       dailyLimit: session.plan?.dailyRequestLimit ?? 0,
     });
 
+    const preferences = body.useMemory===false ? null : (await session.supabase.from("ibx_ai_preferences")
+      .select("enabled,language,writing_style").eq("user_id",session.userId).maybeSingle()).data;
     const conversation = await getOwnedConversation(session.supabase, session.userId, conversationId);
     const history = await listMessages(session.supabase, conversationId, 20);
 
+    const turn = new AbortController();
+    const cancel = () => turn.abort();
+    request.signal.addEventListener("abort",cancel,{once:true});
+    if(request.signal.aborted)cancel();
     const stream = new ReadableStream<Uint8Array>({
+      cancel,
       async start(controller) {
+        if(turn.signal.aborted){controller.close();return;}
+        const send=(event:Record<string,unknown>)=>{if(!turn.signal.aborted)controller.enqueue(ndjson(event));};
         controller.enqueue(
           ndjson({
             type: "status",
@@ -183,8 +199,12 @@ export async function POST(request: Request): Promise<Response> {
             session,
             {
               conversationId,
+              signal:turn.signal,
+              references:body.useMemory!==false&&preferences?.enabled?readProductReferences(conversation.product_references):[],
+              language:body.language&&body.language!=="auto"?body.language:preferences?.enabled?preferences.language:"auto",
+              writingStyle:preferences?.enabled?preferences.writing_style:undefined,
               history,
-              summary: (conversation.summary as string | null) ?? null,
+              summary: body.useMemory===false?null:(conversation.summary as string | null) ?? null,
               message,
               localImages,
               images: images.length > 0 ? images : undefined,
@@ -195,7 +215,7 @@ export async function POST(request: Request): Promise<Response> {
             /* Émission AU FIL DE L'EAU : statut → données → texte progressif. */
             (event) => {
               try {
-                controller.enqueue(ndjson({ ...event, conversationId }));
+                send({ ...event, conversationId });
               } catch {
                 /* Flux déjà fermé par le client : on ignore silencieusement. */
               }
@@ -207,6 +227,12 @@ export async function POST(request: Request): Promise<Response> {
            * il permet « aimer / ne pas aimer » sur la bulle en cours, sans
            * attendre le rechargement de la conversation.
            */
+          if(turn.signal.aborted)return;
+          if(body.useMemory!==false && preferences?.enabled && result.payload && ["products","inventory","product","comparison"].includes(String(result.payload.kind))){
+            const refs=readProductReferences(result.payload.items);
+            if(refs.length)await session.supabase.from("ibx_ai_conversations").update({product_references:refs})
+              .eq("id",conversationId).eq("user_id",session.userId);
+          }
           let assistantMessageId: string | null = null;
           try {
             const { data: lastMessage } = await session.supabase
@@ -242,6 +268,7 @@ export async function POST(request: Request): Promise<Response> {
             }),
           );
         } catch (error) {
+          if(turn.signal.aborted)return;
           const messageText =
             error instanceof HttpError ? error.message : "IBX AI n'a pas pu répondre.";
           const errorCode = error instanceof HttpError
@@ -284,7 +311,8 @@ export async function POST(request: Request): Promise<Response> {
             content: message,
           }).catch(() => undefined);
         } finally {
-          controller.close();
+          request.signal.removeEventListener("abort",cancel);
+          try{controller.close()}catch{/* Le client a déjà fermé le flux. */}
         }
       },
     });

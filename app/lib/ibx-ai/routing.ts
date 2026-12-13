@@ -62,6 +62,11 @@ export function pickRoute(modelClass: ModelClass): RouteChoice | null {
   };
 }
 
+export function textStreamingConfigured(){
+  const route=pickRoute("quick");
+  return route?.provider==="deepseek"||route?.provider==="openai";
+}
+
 export interface TextCallResult {
   ok: boolean;
   text: string;
@@ -81,6 +86,7 @@ export async function callText(
   modelClass: ModelClass,
   system: string,
   user: string,
+  options?: {signal?:AbortSignal;onDelta?:(text:string)=>void},
 ): Promise<TextCallResult> {
   const budget = CLASS_BUDGET[modelClass];
   const candidates = listProviderAvailability().filter(
@@ -101,15 +107,19 @@ export async function callText(
   }
 
   let lastReason = "";
+  let streamed = false;
 
   /* Au plus DEUX tentatives : fournisseur principal puis un seul repli. */
   for (const candidate of candidates.slice(0, 2)) {
+    if(options?.signal?.aborted || streamed)break;
     const adapter = getProviderAdapter(candidate.provider);
     const model = candidate.models[budget.capability];
     if (!adapter || !model) continue;
 
     try {
       const result = await adapter.completeText({
+        signal:options?.signal,
+        onDelta:options?.onDelta ? text=>{streamed=true;options.onDelta?.(text)} : undefined,
         model,
         system,
         user,
@@ -146,6 +156,10 @@ export async function callText(
 }
 
 /** Lecture d'image (analyse photo produit) — même principe, un seul repli. */
+export function visionConfigured(){
+ return listProviderAvailability().some(entry=>entry.configured&&entry.capabilities.includes("vision")&&entry.models.vision&&
+ (entry.provider!=="deepseek"||["deepseek-flash","deepseek-v4-flash","deepseek-v4-flash-vision-exp"].includes(entry.models.vision)));
+}
 export async function callVision(input: {
   system: string;
   user: string;
@@ -154,7 +168,7 @@ export async function callVision(input: {
   maxOutputTokens?: number;
 }): Promise<TextCallResult> {
   const candidates = listProviderAvailability().filter(
-    (entry) => entry.configured && entry.capabilities.includes("vision"),
+    (entry) => entry.configured && entry.capabilities.includes("vision") && (entry.provider!=="deepseek" || ["deepseek-flash","deepseek-v4-flash","deepseek-v4-flash-vision-exp"].includes(entry.models.vision??"")),
   );
 
   if (candidates.length === 0) {

@@ -15,6 +15,8 @@ import { getCreditOverview } from "../../../lib/ibx-ai/credits/creditsService";
 import { assertIbxAiEnabled } from "../../../lib/ibx-ai/flags";
 import { publicToolList } from "../../../lib/ibx-ai/tools/registry";
 
+import { visionConfigured } from "../../../lib/ibx-ai/routing";
+
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request): Promise<Response> {
@@ -54,6 +56,7 @@ export async function GET(request: Request): Promise<Response> {
         isSeller: session.sellerId !== null,
         shopName: session.sellerShopName,
         isAdmin: session.isAdmin,
+        vision: visionConfigured(),
       },
     });
   } catch (error) {

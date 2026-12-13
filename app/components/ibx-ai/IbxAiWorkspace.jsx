@@ -22,19 +22,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "../../lib/AuthContext";
 import { useCart } from "../../lib/CartContext";
 import { getAccessToken } from "../../lib/delivery/clientApi";
-import { useVoiceInput } from "../../lib/ibx-ai/useVoiceInput";
+import { VOICE_LANGUAGES, useVoiceInput } from "../../lib/ibx-ai/useVoiceInput";
 import IbxAiActionCard from "./IbxAiActionCard";
 import IbxAiPermissionsPanel from "./IbxAiPermissionsPanel";
 import IbxAiPlanCard from "./IbxAiPlanCard";
 import IbxAiProductSheet from "./IbxAiProductSheet";
+import LiaMemory from "./LiaMemory";
+import LiaWelcome from "./LiaWelcome";
+import LiaRichText from "./LiaRichText";
+import { activityLabel, conversationLanguages } from "../../lib/ibx-ai/preferences";
 import IbxAiPlansPanel from "./IbxAiPlansPanel";
-
-const SUGGESTIONS = [
-  "Quel est mon stock le plus faible ?",
-  "Résume mes commandes en cours",
-  "Quel est mon chiffre d'affaires des 30 derniers jours ?",
-  "Cherche un sac en cuir à moins de 20 000 FCFA",
-];
 
 async function authHeaders(json = false) {
   const token = await getAccessToken();
@@ -114,7 +111,13 @@ function OptionsBar({ payload, onSelect, onAction }) {
 }
 
 /** Petit bloc de données renvoyé par un outil (produits, commandes...). */
-function DataCard({ payload, onSend, onEditProduct }) {
+function DataCard({ payload, onSend, onSuggest, onEditProduct }) {
+  if(payload?.kind==="ads_draft")return <div className="my-2 rounded-xl border border-orange-200 bg-orange-50 p-3 text-sm">
+    <strong>IBXpress Ads · {payload.productName}</strong>
+    {payload.template&&<p className="text-xs">Modèle suggéré · {payload.template}</p>}
+    {Array.isArray(payload.offers)&&payload.offers.map(offer=><p key={offer.code} className="text-xs">{offer.label} · {offer.days} j · {xof(offer.price)}</p>)}
+    {typeof payload.href==="string"&&payload.href.startsWith("/promotion?")&&<Link href={payload.href} className="mt-2 inline-flex rounded-lg bg-orange-600 px-3 py-2 text-xs font-bold text-white">Ouvrir le studio</Link>}
+  </div>;
   if (!payload || !payload.kind) return null;
 
   /*
@@ -221,7 +224,8 @@ function DataCard({ payload, onSend, onEditProduct }) {
               ) : (
                 <div className={shell}>{body}</div>
               )}
-              {onEditProduct && item.id ? (
+              {onEditProduct && payload.mine===true && item.id ? (
+                <>
                 <button
                   type="button"
                   onClick={() => onEditProduct(String(item.id))}
@@ -232,6 +236,12 @@ function DataCard({ payload, onSend, onEditProduct }) {
                   </span>
                   Modifier la fiche
                 </button>
+                <div className="flex flex-wrap gap-1 text-xs text-orange-800">
+                  <button type="button" className="rounded border p-1" onClick={()=>onSuggest?.("Modifier le prix de « "+item.name+" » ("+item.id+").")}>Modifier le prix</button>
+                  <button type="button" className="rounded border p-1" onClick={()=>onSuggest?.("Réapprovisionner « "+item.name+" » ("+item.id+").")}>Gérer le stock</button>
+                  <Link className="rounded border p-1" href={"/promotion?product="+encodeURIComponent(item.id)}>Promouvoir</Link>
+                </div>
+                </>
               ) : null}
             </div>
           );
@@ -346,6 +356,18 @@ function DataCard({ payload, onSend, onEditProduct }) {
         })}
       </ul>
     );
+  }
+
+  if(payload.kind==="sales"&&Array.isArray(payload.daily)){
+    const bars=payload.daily.slice(-31),max=Math.max(1,...bars.map(x=>Number(x.revenue)||0));
+    return <section className="mt-2 rounded-xl border border-indigo-100 bg-white p-3">
+      <h3 className="text-sm font-bold">Performances de la boutique</h3>
+      <p className="text-xs">Sur {payload.days} jours · {payload.orders} commandes · {xof(payload.revenue)}</p>
+      {payload.partial&&<p className="text-xs text-amber-800">Résultat partiel. Le volume dépasse la limite de lecture.</p>}
+      {bars.length>0&&<div className="flex h-20 items-end gap-1.5" role="img" aria-label={bars.map(x=>x.date+" "+xof(x.revenue)).join(", ")}>
+        {bars.map(x=><div key={x.date} title={x.date+" · "+xof(x.revenue)} className="flex-1 rounded-t bg-indigo-500" style={{height:Math.max(1,Number(x.revenue)*100/max)+"%"}}/>)}
+      </div>}
+    </section>
   }
 
   if (payload.kind === "categories" && Array.isArray(payload.items) && payload.items.length > 0) {
@@ -511,7 +533,13 @@ export default function IbxAiWorkspace() {
   const router = useRouter();
   const [messages, setMessages] = useState([]);
   const [actions, setActions] = useState([]);
+  const [temporary,setTemporary]=useState(false);
+  const [language,setLanguage]=useState("auto");
+  const [showOptions,setShowOptions]=useState(false);
+  const [historyQuery,setHistoryQuery]=useState("");
+  useEffect(()=>{if(user?.id)setLanguage(localStorage.getItem("lia-language-"+user.id)||"auto")},[user?.id]);
   const [draft, setDraft] = useState("");
+  const [activity,setActivity]=useState(activityLabel(undefined));
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -581,8 +609,11 @@ export default function IbxAiWorkspace() {
 
   const abortRef = useRef(null);
   const bottomRef = useRef(null);
+  const nearBottom=useRef(true);
+  const [jump,setJump]=useState(false);
 
   const scrollToBottom = useCallback(() => {
+    if(!nearBottom.current)return;
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, []);
 
@@ -834,6 +865,9 @@ export default function IbxAiWorkspace() {
         body: JSON.stringify({
           conversationId: activeId ?? undefined,
           message,
+          language,
+          useMemory:!temporary,
+          requestKey:crypto.randomUUID(),
           localImages: photoCount > 0 ? photoCount : undefined,
           images: imagePayload.length > 0 ? imagePayload : undefined,
           files: uploadedFiles.length > 0 ? uploadedFiles : undefined,
@@ -889,6 +923,7 @@ export default function IbxAiWorkspace() {
             continue;
           }
 
+          if(event.type==="status")setActivity(activityLabel(event.step,event.tool));
           if (event.type === "status" && event.conversationId) {
             setActiveId((current) => current ?? event.conversationId);
           }
@@ -1025,6 +1060,7 @@ export default function IbxAiWorkspace() {
           action: "approve",
           actionId: action.id,
           hash: action.payloadHash,
+          edit:action.edit,
           images: images.length > 0 ? images : undefined,
         }),
       });
@@ -1327,6 +1363,18 @@ export default function IbxAiWorkspace() {
     }
   }
 
+  async function renameChat(conversation) {
+    const title=window.prompt("Renommer la conversation",conversation.title)?.trim();
+    if(!title||title===conversation.title)return;
+    try{
+      const response=await fetch("/api/ibx-ai/conversations/"+encodeURIComponent(conversation.id),{
+        method:"PATCH",headers:await authHeaders(true),body:JSON.stringify({title:title.slice(0,80)}),
+      });
+      if(!response.ok)throw new Error("Renommage indisponible.");
+      await loadConversations();
+    }catch{setError("Impossible de renommer la conversation.");}
+  }
+
   async function removeConversation(conversationId) {
     setError("");
     try {
@@ -1381,6 +1429,7 @@ export default function IbxAiWorkspace() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            <button type="button" onClick={()=>setShowOptions(!showOptions)} aria-label="Paramètres Lia" className="rounded-lg border p-1.5 text-xs font-bold">Paramètres</button>
             <button
               type="button"
               onClick={() => setShowHistory((current) => !current)}
@@ -1406,6 +1455,17 @@ export default function IbxAiWorkspace() {
         </header>
 
 
+        {showOptions&&<section className="flex flex-wrap items-center gap-3 rounded-xl bg-indigo-50 p-3 text-sm">
+          <label>Langue de conversation <select className="rounded-lg border bg-white p-1" value={language} onChange={event=>{setLanguage(event.target.value);if(user?.id)localStorage.setItem("lia-language-"+user.id,event.target.value)}}>
+            {conversationLanguages.map(([key,label])=><option key={key} value={key}>{label}</option>)}
+          </select></label>
+          {voice.supported&&<label>Dictée <select value={voice.language} onChange={e=>voice.setLanguage(e.target.value)} className="rounded-lg border bg-white p-1">{VOICE_LANGUAGES.map(entry=><option value={entry.code} key={entry.code}>{entry.label}</option>)}</select></label>}
+          <button type="button" className="text-indigo-700" onClick={()=>setShowHistory(true)}>Historique</button>
+          <Link className="text-indigo-700" href="/wallet">Portefeuille</Link>
+          <LiaMemory temporary={temporary} onTemporary={setTemporary}/>
+        </section>}
+        {sending&&<p role="status" className="px-3 pt-1 text-xs font-semibold text-indigo-700">{activity}</p>}
+        {jump&&messages.length>0&&<button type="button" className="self-end px-3 text-xs font-bold text-indigo-700" onClick={()=>{nearBottom.current=true;setJump(false);scrollToBottom()}}>Dernier message ↓</button>}
         {/* Bandeaux d'état */}
         {needsSignIn ? (
           <div className="flex flex-col gap-2 border-b border-orange-100 bg-orange-50/70 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1456,8 +1516,10 @@ export default function IbxAiWorkspace() {
             {conversations.length === 0 ? (
               <p className="text-[11px] text-gray-400">Aucune conversation enregistrée.</p>
             ) : (
-              <ul className="flex max-h-56 flex-col gap-1 overflow-y-auto">
-                {conversations.map((conversation) => (
+              <>
+              <input aria-label="Rechercher dans l’historique" placeholder="Rechercher une conversation" value={historyQuery} onChange={e=>setHistoryQuery(e.target.value)} className="mb-2 w-full rounded-lg border p-2 text-sm"/>
+<ul className="flex max-h-56 flex-col gap-1 overflow-y-auto">
+                {conversations.filter(conversation=>String(conversation.title).toLowerCase().includes(historyQuery.toLowerCase())).map((conversation) => (
                   <li key={conversation.id} className="flex items-center gap-1.5">
                     <button
                       type="button"
@@ -1473,6 +1535,7 @@ export default function IbxAiWorkspace() {
                         {formatDate(conversation.lastMessageAt)}
                       </span>
                     </button>
+                    <button type="button" onClick={()=>void renameChat(conversation)} aria-label={"Renommer "+conversation.title} className="shrink-0 rounded-lg border bg-white px-1 text-xs">Renommer</button>
                     <button
                       type="button"
                       onClick={() => void removeConversation(conversation.id)}
@@ -1486,6 +1549,7 @@ export default function IbxAiWorkspace() {
                   </li>
                 ))}
               </ul>
+              </>
             )}
 
             <div className="mt-3">
@@ -1523,45 +1587,11 @@ export default function IbxAiWorkspace() {
 
 
         {/* ── Fil de conversation ─────────────────────────────────────────── */}
-        <div className="max-h-[58vh] min-h-[240px] overflow-y-auto px-3 py-4 sm:px-4">
+        <div onScroll={event=>{const el=event.currentTarget;nearBottom.current=el.scrollHeight-el.scrollTop-el.clientHeight<90;setJump(!nearBottom.current)}} className="max-h-[58vh] min-h-[240px] overflow-y-auto px-3 py-4 sm:px-4">
           {messages.length === 0 ? (
-            <section className="animate-fade-in-up motion-reduce:animate-none">
-              <div className="flex items-center gap-2">
-                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-orange-50">
-                  <span className="material-icons text-[18px] text-orange-500" aria-hidden="true">
-                    waving_hand
-                  </span>
-                </span>
-                <h2 className="text-[14px] font-extrabold text-gray-900">Bonjour ! Je suis IBX AI.</h2>
-              </div>
-              <p className="mt-2 max-w-xl text-[11.5px] leading-5 text-gray-600">
-                Je suis votre assistant intelligent pour gérer et développer votre activité sur IBX.
-                Je consulte vos données réelles et je prépare les actions à votre place, à confirmer
-                avant exécution.
-              </p>
-
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {SUGGESTIONS.map((suggestion) => (
-                  <button
-                    key={suggestion}
-                    type="button"
-                    onClick={() => void send(suggestion)}
-                    disabled={sending || !hasAccess}
-                    className="rounded-full border border-gray-200 bg-white px-2.5 py-1 text-[10.5px] font-semibold text-gray-600 transition-colors hover:border-orange-200 hover:text-orange-700 disabled:opacity-50"
-                  >
-                    {suggestion}
-                  </button>
-                ))}
-              </div>
-
-              <p className="mt-4 flex items-start gap-1.5 text-[10.5px] leading-4 text-gray-400">
-                <span className="material-icons text-[14px] text-gray-300" aria-hidden="true">
-                  info
-                </span>
-                IBX AI ne réalise aucune opération financière (remboursement, paiement) : utilisez
-                les écrans IBXpress dédiés.
-              </p>
-            </section>
+            <LiaWelcome seller={creditState.data?.context?.isSeller===true} vision={creditState.data?.context?.vision===true}
+              firstName={String(user?.user_metadata?.full_name??"").trim().split(/\s+/)[0]} enabled={!!user&&hasAccess&&!sending}
+              onSuggest={setDraft}/>
           ) : (
             <ul className="flex flex-col gap-3">
               {messages.map((message) => (
@@ -1576,7 +1606,7 @@ export default function IbxAiWorkspace() {
                         : "border border-gray-100 bg-gray-50 text-gray-800"
                     }`}
                   >
-                    <p className="select-text whitespace-pre-line text-[11.5px] leading-5">{message.content}</p>
+                    {message.role==="assistant"?<LiaRichText text={message.content}/>:<p className="whitespace-pre-wrap text-sm">{message.content}</p>}
 
                     {/* PIÈCES JOINTES DU MESSAGE : les photos envoyées restent visibles dans le fil. */}
                     {message.role === "user" &&
@@ -1610,7 +1640,8 @@ export default function IbxAiWorkspace() {
                   <DataCard
                     payload={message.payload}
                     onSend={(text) => void send(text)}
-                    onEditProduct={user ? (id) => setSheetProductId(id) : undefined}
+                    onSuggest={setDraft}
+                    onEditProduct={creditState.data?.context?.isSeller ? (id) => setSheetProductId(id) : undefined}
                   />
                 ) : null}
 

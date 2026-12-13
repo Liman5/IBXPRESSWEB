@@ -1,4 +1,5 @@
 "use client";
+import {useState} from "react";
 
 /**
  * IBXpress – IBX AI : carte d'action à approuver.
@@ -176,6 +177,10 @@ function ProductSheet({ action }) {
 }
 
 export default function IbxAiActionCard({ action, busy, onApprove, onReject }) {
+  const field=action.payload?.productId?(typeof action.payload.price==="number"?"price":typeof action.payload.stock_add==="number"?"stock_add":null):null;
+  const [amount,setAmount]=useState(String(field?action.payload[field]:""));
+  const valid=!field||(Number.isSafeInteger(Number(amount))&&Number(amount)>0&&Number(amount)<=1_000_000_000);
+  const priceBefore=Number(action.payload?.expected_price);
   const title = TOOL_TITLES[action.tool] ?? "Action à confirmer";
   const credits = Number(action.creditEstimate ?? 0);
 
@@ -193,12 +198,18 @@ export default function IbxAiActionCard({ action, busy, onApprove, onReject }) {
 
       <ProductSheet action={action} />
       <ActionPreview action={action} />
+      {field&&<label className="my-2 block text-xs font-bold text-slate-700">{field==="price"?"Nouveau prix (FCFA)":"Quantité à ajouter"}
+        <input type="number" min={1} max={1000000000} value={amount} onChange={event=>setAmount(event.target.value)}
+          className="mt-1 w-full rounded-xl border bg-white p-2 text-sm" disabled={busy}/>
+        {field==="price"&&priceBefore>0&&valid&&<span className="block pt-1">Prix actuel {formatXof(priceBefore)} · variation {((Number(amount)/priceBefore-1)*100).toFixed(1)} %</span>}
+        {field==="stock_add"&&valid&&Number.isFinite(Number(action.payload.expected_stock))&&<span className="block pt-1">Stock prévisionnel · {Number(action.payload.expected_stock)+Number(amount)}</span>}
+      </label>}
 
       <div className="mt-3 flex flex-wrap gap-2">
         <button
           type="button"
-          onClick={() => onApprove(action)}
-          disabled={busy}
+          onClick={() => onApprove(field?{...action,edit:{[field]:Number(amount)}}:action)}
+          disabled={busy||!valid}
           className="rounded-xl bg-orange-500 px-3 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-orange-600 disabled:opacity-50"
         >
           {busy ? "Exécution…" : "Confirmer"}

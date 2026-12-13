@@ -621,3 +621,11 @@ export async function notifyLiveStarted(
     logFailure(`live ${input.liveId}`, error instanceof Error ? error.message : undefined);
   }
 }
+
+export async function notifyAdsDecision(supabase:ServiceClient,input:{userId:string;campaignId:string;decision:string}){
+  try{
+    const result=await notifyEvent(supabase,{eventKey:"ads.moderated",recipients:[{userId:input.userId,audience:"seller"}],
+      params:{decision:input.decision,deepLink:"/promotion?campaign="+encodeURIComponent(input.campaignId)}});
+    logFailure("IBXpress Ads",result.error);
+  }catch(error){logFailure("IBXpress Ads",error instanceof Error?error.message:undefined);}
+}

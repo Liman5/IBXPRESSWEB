@@ -125,6 +125,7 @@ export const NOTIFICATION_TEMPLATES: Record<string, Template> = {
   "seller.new_follower": { title: "Nouvel abonné", body: "Un client s'est abonné à votre boutique." },
   "live.started": { title: "Live en cours", body: "{{sellerNameOrDefault}} est en direct.", image: true },
   "promo.started": { title: "Promotion en cours", body: "Une promotion est disponible sur IBXpress.", image: true },
+  "ads.moderated": {title:"Décision IBXpress Ads",body:"{{decision}}"},
   "campaign.offer": { title: "Offre du jour", body: "Une offre vous est réservée sur IBXpress.", image: true },
   "recommendation.digest": { title: "Sélection du jour", body: "Des produits choisis pour vous sont disponibles.", image: true },
   "system.maintenance": { title: "Maintenance planifiée", body: "Une maintenance est planifiée. Le service reste disponible." },

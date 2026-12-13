@@ -15,7 +15,7 @@
 const GLYPHS = ["📦", "🛍️", "🛒", "🏪", "📱", "🤝", "🚚", "🔒"];
 
 /** Construit le motif : 4 symboles répartis, opacité très faible. */
-function buildPattern() {
+function buildPattern(color) {
   const cells = [
     { x: 18, y: 34 },
     { x: 110, y: 62 },
@@ -25,7 +25,7 @@ function buildPattern() {
   const parts = cells
     .map(
       (cell, index) =>
-        `<text x="${cell.x}" y="${cell.y}" font-size="22" opacity="0.05">${GLYPHS[index % GLYPHS.length]}</text>`,
+        `<text fill="${color}" style="filter:grayscale(1)" x="${cell.x}" y="${cell.y}" font-size="22" opacity="0.05">${GLYPHS[index % GLYPHS.length]}</text>`,
     )
     .join("");
 
@@ -33,14 +33,16 @@ function buildPattern() {
   return `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}")`;
 }
 
-const PATTERN = buildPattern();
+const patterns = new Map();
 
-export default function ChatBackground({ className = "" }) {
+export default function ChatBackground({ className = "", theme }) {
+  const color=theme?.pattern??"#896547";
+  if(!patterns.has(color))patterns.set(color,buildPattern(color));
   return (
     <div
       aria-hidden="true"
       className={`pointer-events-none absolute inset-0 bg-[#FBF7F0] ${className}`}
-      style={{ backgroundImage: PATTERN, backgroundRepeat: "repeat", zIndex: 0 }}
+      style={{ backgroundColor:theme?.background, backgroundImage: patterns.get(color), backgroundRepeat: "repeat", zIndex: 0 }}
     />
   );
 }

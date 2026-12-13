@@ -1,4 +1,5 @@
 "use client";
+import AdminAdsTemplates from "../banners/AdminAdsTemplates";
 
 /**
  * IBXpress – Administration de la régie publicitaire.
@@ -59,6 +60,7 @@ function shortDate(value) {
 }
 
 const TABS = [
+  { id:"studio", label:"Modèles Ads", icon:"style" },
   { id: "overview", label: "Vue d'ensemble", icon: "insights" },
   { id: "campaigns", label: "Campagnes", icon: "campaign" },
   { id: "placements", label: "Emplacements", icon: "dashboard_customize" },
@@ -426,6 +428,7 @@ export default function AdminPromotionPanel() {
         ))}
       </div>
 
+      {tab==="studio"&&<AdminAdsTemplates/>}
       {notice && (
         <div
           className={`rounded-2xl border p-3 text-sm ${
@@ -547,7 +550,7 @@ export default function AdminPromotionPanel() {
       {!loading && tab === "campaigns" && (
         <div className="grid grid-cols-1 gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            {["", "pending_review", "scheduled", "active", "paused", "expired", "rejected"].map((status) => (
+            {["", "draft", "pending_review", "scheduled", "active", "paused", "expired", "rejected"].map((status) => (
               <button
                 key={status || "all"}
                 type="button"
@@ -603,12 +606,18 @@ export default function AdminPromotionPanel() {
                     {(campaign.impressions > 0 ? (campaign.clicks / campaign.impressions) * 100 : 0).toFixed(2)} %
                     de clic
                   </p>
+                  {campaign.studioReview?.issues?.length>0&&<ul className="text-xs text-red-800">{campaign.studioReview.issues.map((issue,i)=><li key={i}>{issue}</li>)}</ul>}
                   {campaign.adminNote && (
                     <p className="text-xs text-amber-700 mt-1">Note : {campaign.adminNote}</p>
                   )}
                 </div>
 
                 <div className="flex flex-wrap gap-2">
+                  {campaign.studioReview&&campaign.status==="draft"&&<>
+                    <span className="text-xs text-slate-600">{campaign.studioReview.reason||"Vérification avant paiement"} {typeof campaign.studioReview.score==="number"?campaign.studioReview.score+"/100":""}</span>
+                    <button type="button" disabled={busy} onClick={()=>void act(campaign.id,"studio_approve")} className="rounded-lg bg-green-700 px-3 py-1.5 text-xs font-bold text-white">Valider avant paiement</button>
+                    <button type="button" disabled={busy} onClick={()=>{const note=window.prompt("Motif de la correction");if(note?.trim())void act(campaign.id,"studio_correct",note)}} className="rounded-lg bg-red-50 px-3 py-1.5 text-xs font-bold text-red-800">Demander une correction</button>
+                  </>}
                   {campaign.status === "pending_review" && (
                     <>
                       <button

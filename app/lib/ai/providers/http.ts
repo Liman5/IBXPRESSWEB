@@ -25,6 +25,7 @@ export interface ProviderHttpRequest {
   headers: Record<string, string>;
   body?: unknown;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 /**
@@ -39,6 +40,9 @@ export async function requestProviderJson<T = unknown>(
   /** Une tentative complète (délai maximal compris). */
   async function attempt(): Promise<ProviderHttpResult<T>> {
     const controller = new AbortController();
+    const abort = () => controller.abort();
+    request.signal?.addEventListener("abort",abort,{once:true});
+    if(request.signal?.aborted)abort();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
@@ -81,6 +85,7 @@ export async function requestProviderJson<T = unknown>(
       };
     } finally {
       clearTimeout(timer);
+      request.signal?.removeEventListener("abort",abort);
     }
   }
 
@@ -99,7 +104,7 @@ export async function requestProviderJson<T = unknown>(
   let result = await attempt();
 
   for (let attemptIndex = 2; attemptIndex <= MAX_ATTEMPTS; attemptIndex += 1) {
-    if (result.ok || !TRANSIENT_STATUS.has(result.status)) return result;
+    if (request.signal?.aborted || result.ok || !TRANSIENT_STATUS.has(result.status)) return result;
     await new Promise((resolve) => setTimeout(resolve, 600 * (attemptIndex - 1)));
     result = await attempt();
   }
