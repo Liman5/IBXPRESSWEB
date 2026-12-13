@@ -1,3 +1,4 @@
+import { exportStudioBanner } from "../../../lib/banners/studioExport";
 import sharp from "sharp";
 import { randomUUID } from "node:crypto";
 import { createServiceClient, requireUser } from "../../../lib/supabaseServer";
@@ -20,7 +21,6 @@ import {
 } from "../../../lib/storage/r2Client";
 import { BANNER_CTA_LABELS } from "../../../lib/banners/constants";
 import {
-  studioSvg,
   configuredTemplates,
   type Design,
 } from "../../../lib/banners/studio";
@@ -205,11 +205,7 @@ export async function POST(request: Request) {
           ? Number(body.position)
           : 1,
       };
-      output = await sharp(
-        Buffer.from(studioSvg(design, images, width, height)),
-      )
-        .webp({ quality: 92 })
-        .toBuffer();
+      output = await exportStudioBanner(design, images, width, height);
     }
     const imageKey = "banners/" + user.id + "/studio-" + randomUUID() + ".webp";
     const imageUrl = publicUrlFor(bucket, imageKey);

@@ -21,6 +21,9 @@ import {
   validateInvoice,
   validateMessageInput,
 } from "../../app/lib/chat/validation";
+import { parseAudioMaxSeconds } from "../../app/lib/chat/audioLimits";
+import { summarizeWaveform } from "../../app/lib/chat/waveform";
+import { chatThemes } from "../../app/lib/chat/themes";
 import { buildChatSuggestions } from "../../app/lib/chat/suggestions";
 import { isRecipientActive } from "../../app/lib/chat/notify";
 
@@ -301,4 +304,40 @@ test("le garde-fou d'affichage dédoublonne une liste déjà abîmée", () => {
   };
 
   assert.deepEqual(mergeMessages([], [message, message, message]).map((m) => m.id), ["m1"]);
+});
+
+test("la limite vocale est configurable et les valeurs invalides reviennent à 120 secondes", () => {
+  for (const seconds of [120, 180, 240]) assert.equal(parseAudioMaxSeconds(String(seconds)), seconds);
+  for (const value of [undefined, "", "NaN", 0, 601, 180.5]) assert.equal(parseAudioMaxSeconds(value), 120);
+});
+
+test("les mesures audio sont conservées et les anciennes pièces jointes restent lisibles", () => {
+  const waveform = summarizeWaveform(Array.from({ length: 64 }, (_, i) => (i % 2 ? 0.7 : 0.1)));
+  assert.deepEqual(waveform, Array(32).fill(0.7));
+  const attachment = { objectKey: VALID_KEY, sizeBytes: 1024, mimeType: "audio/mp4" };
+  const validate = (samples?: number[]) => validateMessageInput({
+    type: "audio", attachments: [{ ...attachment, waveform: samples }], durationSeconds: 10,
+  });
+  const valid = validate(waveform);
+  assert.ok(valid.ok);
+  assert.deepEqual(valid.value.attachments[0].waveform, waveform);
+  for (const samples of [undefined, [1.1], Array(33).fill(0.5)]) {
+    const result = validate(samples);
+    assert.ok(result.ok);
+    assert.equal(result.value.attachments[0].waveform, undefined);
+  }
+});
+
+test("les six thèmes offrent un contraste de texte de 4,5:1 dans les bulles", () => {
+  function luminance(hex: string) {
+    const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((v) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+  }
+  assert.equal(Object.values(chatThemes).length, 6);
+  for (const theme of Object.values(chatThemes)) {
+    const colors = [luminance(theme.ink), luminance(theme.surface)];
+    assert.ok(1.05 / (luminance(theme.sent) + 0.05) >= 4.5, theme.label);
+    assert.ok((Math.max(...colors) + 0.05) / (Math.min(...colors) + 0.05) >= 4.5, theme.label);
+  }
 });

@@ -17,17 +17,21 @@ import Link from "next/link";
 
 export default function InternationalSceneOverlay({
   products = [],
-  heightClass = "h-[max(46vh,320px)]",
+  heightClass = "aspect-[1.61] w-full max-w-4xl",
 }) {
   const [scene, setScene] = useState(null);
+  const [gradient, setGradient] = useState(["#6854CB", "#9A83EE", "#EEE8FC"]);
 
   useEffect(() => {
     let active = true;
     fetch("/api/international", { cache: "no-store" })
       .then((response) => (response.ok ? response.json() : null))
       .then((payload) => {
-        if (active)
+        if (active) {
           setScene(payload?.data?.scene ?? { layers: [], strips: [] });
+          const colors = payload?.data?.gradient;
+          if (Array.isArray(colors) && colors.length === 3 && colors.every((color) => /^#[a-f0-9]{6}$/i.test(color))) setGradient(colors);
+        }
       })
       .catch(() => {
         if (active) setScene({ layers: [], strips: [] });
@@ -39,40 +43,8 @@ export default function InternationalSceneOverlay({
 
   if (!scene) return null;
   return (
-    <div
-      className={`pointer-events-none absolute inset-x-0 top-0 ${heightClass} overflow-hidden`}
-    >
-      {!scene.layers?.length && (
-        <div className="absolute inset-x-6 top-4 flex items-center justify-between text-white">
-          <div>
-            <p className="text-sm font-semibold uppercase tracking-wider">
-              IBXpress
-            </p>
-            <p className="text-2xl font-bold">International</p>
-          </div>
-          <svg
-            viewBox="0 0 150 100"
-            height="96"
-            fill="none"
-            stroke="white"
-            strokeWidth="1.5"
-            aria-hidden="true"
-          >
-            <circle cx="75" cy="50" r="43" />
-            <ellipse cx="75" cy="50" rx="21" ry="43" />
-            <path d="M32 50h86M39 26Q75 41 111 26M39 74Q75 59 111 74M75 7v86" />
-            <ellipse
-              transform="rotate(-24 75 50)"
-              cx="75"
-              cy="50"
-              rx="73"
-              ry="15"
-              stroke="#ffce84"
-            />
-            <circle cx="126" cy="19" r="5" fill="#ff953e" />
-          </svg>
-        </div>
-      )}
+    <div style={{ background: "linear-gradient(155deg," + gradient.join(",") + ")" }}>
+    {scene.layers?.length > 0 && <div className={`relative mx-auto overflow-hidden ${heightClass}`}>
       {[...(scene.layers || [])]
         .sort((a, b) => (a.z ?? 1) - (b.z ?? 1))
         .map((layer) => {
@@ -153,9 +125,10 @@ export default function InternationalSceneOverlay({
           );
         })}
 
-      <div className="absolute inset-x-4 bottom-[154px] z-40">
-        <Campaigns scene={scene} products={products} />
-      </div>
+    </div>}
+    <div className="mx-auto max-w-4xl px-2 pb-2">
+      <Campaigns scene={scene} products={products} />
+    </div>
     </div>
   );
 }

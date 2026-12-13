@@ -17,7 +17,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { playChatSound } from "../../lib/chat/sounds";
 
-const MAX_SECONDS = 120;
+import { DEFAULT_AUDIO_MAX_SECONDS, parseAudioMaxSeconds } from "../../lib/chat/audioLimits";
+import { summarizeWaveform } from "../../lib/chat/waveform";
+
 const BAR_COUNT = 40;
 
 /** Type retenu par le navigateur (Opus en priorité : meilleur rapport taille/voix). */
@@ -33,6 +35,11 @@ function format(seconds) {
 }
 
 export default function ChatAudioRecorder({ visible, onClose, onSend }) {
+  const [maximum, setMaximum] = useState(DEFAULT_AUDIO_MAX_SECONDS);
+  const maximumRef = useRef(DEFAULT_AUDIO_MAX_SECONDS);
+  const samplesRef = useRef([]);
+  const captureId = useRef(0);
+  const [paused, setPaused] = useState(false);
   const [error, setError] = useState("");
   const [seconds, setSeconds] = useState(0);
   const [levels, setLevels] = useState([]);
@@ -46,6 +53,34 @@ export default function ChatAudioRecorder({ visible, onClose, onSend }) {
   const audioContextRef = useRef(null);
   const frameRef = useRef(0);
   const startedAtRef = useRef(0);
+  const pauseStartedRef = useRef(0);
+  const elapsed = useCallback(() => ((pauseStartedRef.current || Date.now()) - startedAtRef.current) / 1000, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/chat/config", { signal: controller.signal })
+      .then((response) => response.ok ? response.json() : null)
+      .then((config) => { if (config) {
+        maximumRef.current = parseAudioMaxSeconds(config.audioMaxSeconds);
+        setMaximum(maximumRef.current);
+      } })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
+
+  function togglePause() {
+    const recorder = recorderRef.current;
+    if (recorder?.state === "recording") {
+      recorder.pause();
+      pauseStartedRef.current = Date.now();
+      setPaused(true);
+    } else if (recorder?.state === "paused") {
+      recorder.resume();
+      startedAtRef.current += Date.now() - pauseStartedRef.current;
+      pauseStartedRef.current = 0;
+      setPaused(false);
+    }
+  }
   const timerRef = useRef(null);
   const previewUrlRef = useRef(null);
   const audioRef = useRef(null);
@@ -79,10 +114,14 @@ export default function ChatAudioRecorder({ visible, onClose, onSend }) {
   }, []);
 
   const start = useCallback(async () => {
+    const id = ++captureId.current;
     setError("");
     setRecorded(null);
     setLevels([]);
+    samplesRef.current = [];
     setSeconds(0);
+    setPaused(false);
+    pauseStartedRef.current = 0;
 
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       setError("Ce navigateur ne permet pas l'enregistrement audio.");
@@ -100,6 +139,10 @@ export default function ChatAudioRecorder({ visible, onClose, onSend }) {
           autoGainControl: true,
         },
       });
+      if (captureId.current !== id) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
 
       const mimeType = pickMimeType();
@@ -115,6 +158,7 @@ export default function ChatAudioRecorder({ visible, onClose, onSend }) {
       };
 
       recorder.onstop = () => {
+        if (captureId.current !== id) return;
         /* Type SANS paramètres (`audio/webm;codecs=opus` → `audio/webm`) :
            c'est ce que la liste blanche du serveur accepte, et ce qui est stocké. */
         const rawType = mimeType || chunksRef.current[0]?.type || "audio/webm";
@@ -122,10 +166,12 @@ export default function ChatAudioRecorder({ visible, onClose, onSend }) {
         const blob = new Blob(chunksRef.current, { type });
         const extension = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
         const file = new File([blob], `vocal.${extension}`, { type });
-        const duration = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
+        const duration = Math.max(1, Math.round(elapsed()));
 
         previewUrlRef.current = URL.createObjectURL(blob);
-        setRecorded({ file, duration, url: previewUrlRef.current });
+        const waveform = summarizeWaveform(samplesRef.current);
+        setLevels(waveform);
+        setRecorded({ file, duration, waveform, url: previewUrlRef.current });
         cleanupCapture();
       };
 
@@ -134,10 +180,10 @@ export default function ChatAudioRecorder({ visible, onClose, onSend }) {
       playChatSound("receive");
 
       timerRef.current = setInterval(() => {
-        const elapsed = Math.round((Date.now() - startedAtRef.current) / 1000);
-        setSeconds(elapsed);
-        if (elapsed >= MAX_SECONDS) stop();
-      }, 250);
+        const activeSeconds = elapsed();
+        setSeconds(Math.min(maximumRef.current, Math.floor(activeSeconds)));
+        if (activeSeconds >= maximumRef.current) stop();
+      }, 100);
 
       /* Onde : niveau réel du micro, 20 mesures par seconde. */
       const AudioCtor = window.AudioContext ?? window.webkitAudioContext;
@@ -149,30 +195,41 @@ export default function ChatAudioRecorder({ visible, onClose, onSend }) {
         context.createMediaStreamSource(stream).connect(analyser);
         const buffer = new Uint8Array(analyser.frequencyBinCount);
 
-        const tick = () => {
+        let lastSample = 0;
+        const tick = (now) => {
+          frameRef.current = requestAnimationFrame(tick);
+          if (recorder.state !== "recording" || now - lastSample < 50) return;
+          lastSample = now;
           analyser.getByteTimeDomainData(buffer);
           let peak = 0;
           for (let index = 0; index < buffer.length; index += 1) {
             peak = Math.max(peak, Math.abs(buffer[index] - 128) / 128);
           }
+          samplesRef.current.push(peak);
           setLevels((current) => [...current.slice(-(BAR_COUNT - 1)), Math.max(0.06, peak)]);
-          frameRef.current = requestAnimationFrame(tick);
         };
         frameRef.current = requestAnimationFrame(tick);
       }
     } catch {
+      if (captureId.current !== id) return;
       setError("Micro refusé. Autorisez l'accès au microphone puis réessayez.");
       cleanupCapture();
     }
-  }, [cleanupCapture, stop]);
+  }, [cleanupCapture, elapsed, stop]);
 
   useEffect(() => {
     if (!visible) return undefined;
     const timer = setTimeout(() => {
       void start();
     }, 120);
-    return () => clearTimeout(timer);
-  }, [visible, start]);
+    return () => {
+      clearTimeout(timer);
+      captureId.current += 1;
+      cleanupCapture();
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    };
+  }, [visible, start, cleanupCapture]);
 
   /* Fermeture : on libère micro, minuteurs et aperçu local. */
   useEffect(() => {
@@ -197,16 +254,14 @@ export default function ChatAudioRecorder({ visible, onClose, onSend }) {
       setPlaying(false);
       return;
     }
-    element.currentTime = 0;
-    void element.play();
-    setPlaying(true);
+    void element.play().then(() => setPlaying(true), () => setError("Préécoute indisponible."));
   };
 
   const send = () => {
     if (!recorded || uploading) return;
     setUploading(true);
     setError("");
-    void onSend(recorded.file, recorded.duration)
+    void onSend(recorded.file, recorded.duration, recorded.waveform)
       .then(() => {
         setRecorded(null);
         onClose();
@@ -219,11 +274,11 @@ export default function ChatAudioRecorder({ visible, onClose, onSend }) {
 
   return (
     <div className="mx-3 mb-2 rounded-xl border border-gray-100 bg-white px-3 py-2">
-      {error ? (
+      {error && (
         <p className="py-1 text-xs text-red-600" role="alert">
           {error}
         </p>
-      ) : (
+      )}
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -242,15 +297,17 @@ export default function ChatAudioRecorder({ visible, onClose, onSend }) {
                 (level, index) => (
                   <span
                     key={`wave-${index}`}
-                    className="w-[3px] rounded-full bg-orange-500"
+                    className="w-[3px] rounded-full bg-[var(--chat-sent,#f97316)]"
                     style={{ height: `${4 + level * 26}px` }}
                   />
                 ),
               )}
             </div>
             <p className="text-[10px] text-gray-500">
-              {format(recorded?.duration ?? seconds)} · {recorded ? "prêt" : "enregistrement"}
+              {format(recorded?.duration ?? seconds)} {recorded ? "· prêt" : "/ " + format(maximum)}
+              {!recorded && (paused ? " · en pause" : maximum - seconds <= 10 ? " · limite proche" : "")}
             </p>
+            {!recorded && <progress className="block h-1 w-full [accent-color:var(--chat-sent,#f97316)]" value={seconds} max={maximum} aria-label="Durée enregistrée" />}
           </div>
 
           {recorded ? (
@@ -260,7 +317,7 @@ export default function ChatAudioRecorder({ visible, onClose, onSend }) {
               <button
                 type="button"
                 onClick={togglePlayback}
-                className="text-orange-500"
+                className="text-[var(--chat-sent,#f97316)]"
                 aria-label="Écouter avant d'envoyer"
               >
                 <span className="material-icons text-2xl" aria-hidden="true">
@@ -280,6 +337,10 @@ export default function ChatAudioRecorder({ visible, onClose, onSend }) {
               </button>
             </>
           ) : (
+            <>
+            <button type="button" onClick={togglePause} aria-label={paused ? "Reprendre" : "Mettre en pause"} className="text-[var(--chat-sent,#f97316)]">
+              <span className="material-icons" aria-hidden="true">{paused ? "play_arrow" : "pause"}</span>
+            </button>
             <button
               type="button"
               onClick={stop}
@@ -290,9 +351,9 @@ export default function ChatAudioRecorder({ visible, onClose, onSend }) {
                 stop
               </span>
             </button>
+            </>
           )}
         </div>
-      )}
     </div>
   );
 }

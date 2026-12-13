@@ -4,132 +4,34 @@ export const FAMILIES = [
   "Mode",
   "Maison",
   "Alimentation",
-  "Beauté",
-  "Luxe",
-  "Boutique",
+  "Commerce général"
 ] as const;
 
 const entries = [
-  ["T01", "Tech Horizon", "split", "#0b2c78", "#2667e8", "#ffffff", "circuit"],
-  ["T02", "Digital Focus", "center", "#eaf3ff", "#225bb2", "#122c54", "rings"],
-  [
-    "T03",
-    "Future Edition",
-    "diagonal",
-    "#121636",
-    "#6349c7",
-    "#ffffff",
-    "circuit",
-  ],
-  ["P01", "Prix Choc", "price", "#9a241b", "#ec511a", "#ffffff", "tickets"],
-  ["P02", "Vente Flash", "diagonal", "#7f231f", "#d93826", "#ffffff", "clock"],
-  ["P03", "Super Deals", "grid", "#fff1da", "#b84118", "#732414", "tickets"],
-  [
-    "M01",
-    "Fashion Editorial",
-    "editorial",
-    "#f6e9dd",
-    "#915a46",
-    "#402820",
-    "frame",
-  ],
-  [
-    "M02",
-    "Urban Style",
-    "diagonal",
-    "#dfebcf",
-    "#394938",
-    "#162818",
-    "stripes",
-  ],
-  ["M03", "New Collection", "grid", "#f2e9e3", "#745369", "#412f39", "frame"],
-  ["H01", "Living Space", "panorama", "#ede6da", "#836a4d", "#312b21", "frame"],
-  ["H02", "Home Comfort", "split", "#e5eedf", "#4a6550", "#213b29", "rings"],
-  [
-    "H03",
-    "Interior Collection",
-    "gallery",
-    "#eee6d7",
-    "#837454",
-    "#352c20",
-    "frame",
-  ],
-  ["F01", "Fresh Taste", "panorama", "#18432e", "#397455", "#ffffff", "leaves"],
-  [
-    "F02",
-    "Delicious Offer",
-    "price",
-    "#ffe8cb",
-    "#ac3b1e",
-    "#601c11",
-    "tickets",
-  ],
-  [
-    "F03",
-    "Gourmet Selection",
-    "menu",
-    "#30221e",
-    "#9c6334",
-    "#fff2dd",
-    "frame",
-  ],
-  ["B01", "Pure Beauty", "center", "#fce5ed", "#a8406d", "#642343", "rings"],
-  [
-    "B02",
-    "Natural Care",
-    "editorial",
-    "#e4eedb",
-    "#3e6548",
-    "#243d29",
-    "leaves",
-  ],
-  [
-    "B03",
-    "Beauty Collection",
-    "gallery",
-    "#f0def0",
-    "#864776",
-    "#4c2345",
-    "rings",
-  ],
-  ["L01", "Prestige", "menu", "#20201e", "#95733c", "#ffebbf", "frame"],
-  ["L02", "Signature", "split", "#f8f4ea", "#705a3b", "#382918", "frame"],
-  [
-    "L03",
-    "Exclusive Edition",
-    "center",
-    "#2a1f2c",
-    "#a77c54",
-    "#ffefd2",
-    "stripes",
-  ],
-  [
-    "S01",
-    "Discover My Shop",
-    "gallery",
-    "#fff0e5",
-    "#a94116",
-    "#733216",
-    "store",
-  ],
-  [
-    "S02",
-    "Product Collection",
-    "grid",
-    "#e7eef2",
-    "#39586f",
-    "#203644",
-    "store",
-  ],
-  [
-    "S03",
-    "Marketplace Showcase",
-    "panorama",
-    "#dbeceb",
-    "#286760",
-    "#173e3a",
-    "store",
-  ],
+  ["T01", "Tech Horizon", "split", "#0B2C78", "#2667E8", "#FFFFFF", "circuit"],
+  ["T02", "Digital Focus", "center", "#EAF3FF", "#225BB2", "#122C54", "rings"],
+  ["T03", "Future Edition", "diagonal", "#121636", "#6349C7", "#FFFFFF", "circuit"],
+  ["B01", "Smart Minimal", "editorial", "#F3F6FA", "#334155", "#15243A", "frame"],
+  ["P01", "Prix Choc", "price", "#9A241B", "#EC511A", "#FFFFFF", "tickets"],
+  ["P02", "Flash Deal", "diagonal", "#7F231F", "#D93826", "#FFFFFF", "clock"],
+  ["P03", "Super Offre", "grid", "#FFF1DA", "#B84118", "#732414", "tickets"],
+  ["L01", "Discount Premium", "menu", "#22201C", "#96733C", "#FFEBBF", "frame"],
+  ["M01", "Fashion Editorial", "editorial", "#F6E9DD", "#915A46", "#402820", "frame"],
+  ["M02", "Urban Style", "diagonal", "#DFEBCF", "#394938", "#162818", "stripes"],
+  ["M03", "Élégance", "center", "#F9EAF1", "#754B65", "#412F39", "rings"],
+  ["B03", "Collection Signature", "gallery", "#F0DEF0", "#864776", "#4C2345", "frame"],
+  ["H01", "Home Comfort", "panorama", "#EDE6DA", "#836A4D", "#312B21", "frame"],
+  ["H02", "Luxury Interior", "split", "#27382F", "#9A7748", "#F9F0DF", "rings"],
+  ["H03", "Natural Living", "gallery", "#E6EBD9", "#66704A", "#263F30", "leaves"],
+  ["B02", "Modern Habitat", "grid", "#EDF1F5", "#3E657D", "#23384B", "stripes"],
+  ["F01", "Fresh Market", "panorama", "#18432E", "#397455", "#FFFFFF", "leaves"],
+  ["F03", "Gourmet", "menu", "#30221E", "#9C6334", "#FFF2DD", "frame"],
+  ["F02", "Food Express", "price", "#FFE8CB", "#AC3B1E", "#601C11", "tickets"],
+  ["L03", "Saveurs Locales", "gallery", "#563428", "#AF7445", "#FFEFD2", "leaves"],
+  ["S01", "Business Premium", "split", "#173152", "#2A6C9F", "#FFFFFF", "store"],
+  ["L02", "Boutique Signature", "editorial", "#F8F4EA", "#705A3B", "#382918", "frame"],
+  ["S02", "Essential", "center", "#E7EEF2", "#39586F", "#203644", "rings"],
+  ["S03", "Modern Commerce", "grid", "#DBECEB", "#286760", "#173E3A", "store"],
 ] as const;
 export const STUDIO_VERSION = 1;
 export const STUDIO_RULES =
@@ -144,7 +46,7 @@ export const templates = entries.map(
     accent,
     ink,
     motif,
-    family: FAMILIES[Math.floor(index / 3)],
+    family: FAMILIES[Math.floor(index / 4)],
   }),
 );
 export type Design = {
@@ -208,11 +110,14 @@ const marks = {
   store:
     '<path d="M0 0h1000v75H0zM50 0v110m130-110v110m130-110v110m130-110v110m130-110v110m130-110v110m130-110v110m130-110v110" stroke-width="15"/>',
 };
+export type StudioText = { value: string; x: number; y: number; size: number; width: number; ink: string; centered: boolean; bold: boolean };
+
 export function studioSvg(
   design: Design,
   images: string[],
   width: number,
   height: number,
+  paintText?: (line: StudioText) => string,
 ) {
   const template =
     templates.find((t) => t.id === design.templateId) ?? templates[0];
@@ -227,7 +132,6 @@ export function studioSvg(
   const labelSize = Math.max(10, size * 0.57);
   const step = size * 1.12;
   const textX = width * (centered ? 0.5 : tx / 100);
-  const align = centered ? "middle" : "start";
   const textY = (height * ty) / 100;
   const photoList = images.filter(Boolean).slice(0, stacked ? 3 : 1);
   const box = (width * iw) / 100;
@@ -285,15 +189,24 @@ export function studioSvg(
     Math.max(size * 2.25, cta.length * labelSize * 0.64),
   );
   const buttonX = centered ? textX - buttonWidth / 2 : textX;
+  const line = (value: string, x: number, y: number, size: number, width: number, ink: string, centered: boolean, bold = false) => {
+    if (!value.trim()) return "";
+    if (paintText) return paintText({ value, x, y, size, width, ink, centered, bold });
+    return '<text x="' + x + '" y="' + y + '" text-anchor="' + (centered ? "middle" : "start") +
+      '" font-family="' + (serif ? "Georgia,serif" : "sans-serif") + '" font-size="' + size +
+      '" font-weight="' + (bold ? 700 : 400) + '" fill="' + ink + '">' + escapeXml(value) + '</text>';
+  };
+  const column = width * tw / 100;
+
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
  <rect width="100%" height="100%" fill="${background}"/><g transform="scale(${width / 1000} ${height / 600})" fill="${accent}" stroke="${accent}" opacity=".18">${marks[template.motif]}</g>
  ${bit}
  ${template.layout === "panorama" ? `<rect width="${width * 0.43}" height="${height}" fill="${background}" opacity="${opacity}"/>` : ""}
- <text x="${textX}" y="${textY}" text-anchor="${align}" font-family="${serif ? "Georgia,serif" : "sans-serif"}" font-size="${size}" font-weight="700" fill="${ink}">${escapeXml(shorten(design.title, titleLimit))}</text>
- <text x="${textX}" y="${textY + step * 0.74}" text-anchor="${align}" font-family="sans-serif" font-size="${labelSize}" fill="${ink}">${escapeXml(shorten(design.subtitle, titleLimit * 2))}</text>
- ${price ? `<text x="${textX}" y="${centered ? height * 0.78 : textY + step * 1.55}" text-anchor="${align}" font-family="sans-serif" font-weight="700" font-size="${size * (template.layout === "price" ? 1.08 : 0.69)}" fill="${ink}">${escapeXml(price)}</text>` : ""}
- ${cta ? `<rect x="${buttonX}" y="${ctaY - size * 0.62}" width="${buttonWidth}" height="${size * 0.9}" rx="${size * 0.23}" fill="${accent}"/><text x="${buttonX + buttonWidth / 2}" y="${ctaY}" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="${labelSize * 0.82}" fill="#ffffff">${escapeXml(cta)}</text>` : ""}
- </svg>`;
+ ${line(paintText ? design.title : shorten(design.title, titleLimit), textX, textY, size, column, ink, centered, true)}
+ ${line(paintText ? design.subtitle : shorten(design.subtitle, titleLimit * 2), textX, textY + step * 0.74, labelSize, column, ink, centered)}
+ ${price ? line(price, textX, centered ? height * 0.78 : textY + step * 1.55, size * (template.layout === "price" ? 1.08 : 0.69), column, ink, centered, true) : ""}
+ ${cta ? `<rect x="${buttonX}" y="${ctaY - size * 0.62}" width="${buttonWidth}" height="${size * 0.9}" rx="${size * 0.23}" fill="${accent}"/>${line(cta, buttonX + buttonWidth / 2, ctaY, labelSize * 0.82, buttonWidth * 0.92, "#ffffff", true, true)}` : ""}
+</svg>`;
 }
 
 export function placementSvg(code: string) {

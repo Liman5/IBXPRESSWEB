@@ -39,6 +39,7 @@ export default function ChatMessageBubble({
   mine,
   /** true = l'interlocuteur a lu ce message (deux coches). */
   read = false,
+  delivered = false,
   /** Traduction demandée depuis le menu (null = aucune). */
   translatedText = null,
   /** Clic droit / appui long : ouvre le menu d'actions. */
@@ -445,16 +446,16 @@ export default function ChatMessageBubble({
           {mine ? (
             <span
               className="inline-flex items-center leading-none"
-              aria-label={read ? "Lu" : "Envoyé"}
-              title={read ? "Lu" : "Envoyé"}
+              aria-label={read ? "Lu" : delivered ? "Remis" : "Envoyé"}
+              title={read ? "Lu" : delivered ? "Remis" : "Envoyé"}
             >
-              {read ? (
-                <span className="relative inline-flex w-4 h-3">
+              {read || delivered ? (
+                <span className={read ? "relative inline-flex h-3 w-4 text-[#BFDBFE]" : "relative inline-flex h-3 w-4 text-gray-200"}>
                   <span className="material-icons text-[13px]">check</span>
                   <span className="material-icons text-[13px] -ml-2">check</span>
                 </span>
               ) : (
-                <span className="material-icons text-[13px]">check</span>
+                <span className="material-icons text-[13px] text-gray-200">check</span>
               )}
             </span>
           ) : null}

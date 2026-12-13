@@ -20,7 +20,7 @@ function formatDuration(seconds) {
   return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
 }
 
-export default function ChatAudioPlayer({ url, mine = false, durationSeconds = null }) {
+export default function ChatAudioPlayer({ url, mine = false, durationSeconds = null, waveform }) {
   const audioRef = useRef(null);
   const barRef = useRef(null);
   const draggingRef = useRef(false);
@@ -29,6 +29,8 @@ export default function ChatAudioPlayer({ url, mine = false, durationSeconds = n
   const [elapsed, setElapsed] = useState(0);
   const [total, setTotal] = useState(Number(durationSeconds) || 0);
   const [failed, setFailed] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const [attempt, setAttempt] = useState(0);
 
   /** Coupe ce lecteur (appelé aussi par les autres instances). */
   const stop = useCallback(() => {
@@ -49,6 +51,7 @@ export default function ChatAudioPlayer({ url, mine = false, durationSeconds = n
     if (!element) return;
 
     if (element.paused) {
+      element.playbackRate = speed;
       /* UN SEUL à la fois : on arrête le lecteur en cours avant de démarrer. */
       if (activeStop && activeStop !== stop) activeStop();
       activeStop = stop;
@@ -86,6 +89,7 @@ export default function ChatAudioPlayer({ url, mine = false, durationSeconds = n
           error_outline
         </span>
         Vocal indisponible
+        <button type="button" className="underline" onClick={() => { setFailed(false); setPlaying(false); setAttempt(attempt + 1); }}>Réessayer</button>
       </div>
     );
   }
@@ -94,6 +98,7 @@ export default function ChatAudioPlayer({ url, mine = false, durationSeconds = n
     <div className="flex w-[236px] max-w-full items-center gap-2.5">
       {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
       <audio
+        key={attempt}
         ref={audioRef}
         src={url}
         preload="metadata"
@@ -116,7 +121,7 @@ export default function ChatAudioPlayer({ url, mine = false, durationSeconds = n
         onClick={toggle}
         aria-label={playing ? "Mettre le vocal en pause" : "Écouter le vocal"}
         className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors ${
-          mine ? "bg-white/25 text-white hover:bg-white/35" : "bg-orange-500 text-white hover:bg-orange-600"
+          mine ? "bg-white/25 text-white hover:bg-white/35" : "bg-[var(--chat-sent,#f97316)] text-white hover:bg-orange-600"
         }`}
       >
         <span className="material-icons text-lg" aria-hidden="true">
@@ -160,6 +165,13 @@ export default function ChatAudioPlayer({ url, mine = false, durationSeconds = n
           }}
           className="relative h-4 cursor-pointer touch-none select-none"
         >
+          {waveform?.length ? (
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center gap-px">
+              {waveform.map((sample, index) => (
+                <span key={index} className={`min-w-0 flex-1 rounded-full ${index / waveform.length < ratio ? "bg-current" : "bg-current opacity-35"}`} style={{ height: 2 + sample * 14 }} />
+              ))}
+            </div>
+          ) : <>
           <span
             className={`absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full ${
               mine ? "bg-white/30" : "bg-gray-300"
@@ -168,18 +180,19 @@ export default function ChatAudioPlayer({ url, mine = false, durationSeconds = n
           />
           <span
             className={`absolute left-0 top-1/2 h-1 -translate-y-1/2 rounded-full ${
-              mine ? "bg-white" : "bg-orange-500"
+              mine ? "bg-white" : "bg-[var(--chat-sent,#f97316)]"
             }`}
             style={{ width: `${ratio * 100}%` }}
             aria-hidden="true"
           />
           <span
             className={`absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full shadow ${
-              mine ? "bg-white" : "bg-orange-500"
+              mine ? "bg-white" : "bg-[var(--chat-sent,#f97316)]"
             }`}
             style={{ left: `${ratio * 100}%` }}
             aria-hidden="true"
           />
+          </>}
         </div>
 
         <div
@@ -191,6 +204,11 @@ export default function ChatAudioPlayer({ url, mine = false, durationSeconds = n
           <span>{formatDuration(total)}</span>
         </div>
       </div>
+      <button type="button" className="shrink-0 rounded-md px-1 text-xs font-semibold" aria-label="Changer la vitesse de lecture" onClick={() => {
+        const next = speed === 1 ? 1.5 : speed === 1.5 ? 2 : 1;
+        setSpeed(next);
+        if (audioRef.current) audioRef.current.playbackRate = next;
+      }}>{String(speed).replace(".", ",")}×</button>
     </div>
   );
 }

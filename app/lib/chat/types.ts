@@ -33,6 +33,7 @@ export interface ChatAttachment {
   height?: number | null;
   /** Durée d'un audio ou d'une vidéo, en secondes (null pour une image/PDF). */
   durationSeconds?: number | null;
+  waveform?: number[];
 }
 
 /**
@@ -136,6 +137,8 @@ export interface DeliveryAddressSnapshot {
 
 /** Facture complète, lue depuis `chat_invoices` (état courant, jamais figé). */
 export interface ChatInvoiceView extends ChatInvoice {
+  payment_verified?: boolean;
+  order_status?: string | null;
   invoice_id: string;
   conversation_id: string;
   buyer_id: string;
@@ -198,6 +201,8 @@ export interface ChatReplyReference {
 }
 
 export interface ChatMessage {
+  deliveredAt?: string | null;
+  readAt?: string | null;
   id: string;
   conversationId: string;
   senderId: string | null;
@@ -228,6 +233,7 @@ export interface ConversationSummary {
   side: ChatSenderRole;
   /** Nom affiché de l'interlocuteur (boutique côté acheteur, client côté vendeur). */
   counterpartName: string;
+  counterpartUserId?: string | null;
   /**
    * Avatar de l'interlocuteur (logo de la boutique / photo du client).
    * `null` ou absent → les initiales sont affichées.

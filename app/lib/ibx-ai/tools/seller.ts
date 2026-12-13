@@ -88,48 +88,36 @@ const salesStats: IbxTool = {
   async run(ctx, input): Promise<ToolResult> {
     const sellerId = requireSellerContext(ctx);
     const days = boundedInt(input.days, 30, 1, 365);
-    const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+    const start = new Date();
+    start.setUTCHours(0, 0, 0, 0);
+    start.setUTCDate(start.getUTCDate() - days + 1);
+    const since = start.toISOString();
 
-    const { data: products } = await ctx.supabase
-      .from("products")
-      .select("id, name")
-      .eq("seller_id", sellerId)
-      .limit(500);
-
-    const productRows = (products ?? []) as Array<Record<string, unknown>>;
-    if (productRows.length === 0) {
-      return { text: "Aucun produit : pas encore de vente à analyser." };
+    const billable = new Set(["paid", "confirmed", "preparing", "processing", "shipped", "in_delivery",
+      "delivered", "completed", "picked_up", "ready_for_pickup"]);
+    const itemRows: Record<string, unknown>[] = [];
+    const chunk = 500;
+    for (let from = 0; from < 20_000; from += chunk) {
+      const { data, error } = await ctx.supabase.from("order_items")
+        .select("id,order_id,product_id,product_name,quantity,total_price,orders!inner(created_at,status)")
+        .eq("seller_id", sellerId)
+        .gte("orders.created_at", since)
+        .order("id", { ascending: true })
+        .range(from, from + chunk - 1);
+      if (error) throw new Error("Les ventes de cette boutique sont temporairement indisponibles.");
+      itemRows.push(...(data ?? []));
+      if ((data?.length ?? 0) < chunk) break;
     }
-
-    const nameById = new Map(productRows.map((row) => [String(row.id), String(row.name ?? "")]));
-
-    const { data: items } = await ctx.supabase
-      .from("order_items")
-      .select("order_id, product_id, quantity, total_price")
-      .in("product_id", [...nameById.keys()])
-      .limit(1000);
-
-    const itemRows = (items ?? []) as Array<Record<string, unknown>>;
-    const orderIds = [...new Set(itemRows.map((row) => String(row.order_id)))];
-
-    if (orderIds.length === 0) {
-      return {
-        text: `Aucune vente enregistrée sur les ${days} derniers jours.`,
-        payload: { kind: "sales", revenue: 0, orders: 0, top: [], days },
-      };
+    const orderDays = new Map<string, string>();
+    for (const row of itemRows) {
+      const order = (Array.isArray(row.orders) ? row.orders[0] : row.orders) as { created_at?: string; status?: string } | undefined;
+      if (order?.created_at && billable.has(String(order.status))) orderDays.set(String(row.order_id), order.created_at.slice(0, 10));
     }
-
-    const { data: orders } = await ctx.supabase
-      .from("orders")
-      .select("id, status, created_at")
-      .in("id", orderIds.slice(0, 500))
-      .gte("created_at", since);
-
-    const billable = new Set(["paid","confirmed","preparing","processing","shipped","in_delivery","delivered","completed","picked_up","ready_for_pickup"]);
-    const orderDays = new Map((orders??[]).filter((row:Record<string,unknown>)=>billable.has(String(row.status)))
-      .map((row:Record<string,unknown>)=>[String(row.id),String(row.created_at).slice(0,10)] as const));
     const validOrderIds = new Set(orderDays.keys());
-    const daily = new Map<string,number>();
+    const daily = new Map<string, number>();
+    for (let day = 0; day < days; day += 1) {
+      daily.set(new Date(start.getTime() + day * 86_400_000).toISOString().slice(0, 10), 0);
+    }
 
     let revenue = 0;
     let units = 0;
@@ -146,7 +134,7 @@ const salesStats: IbxTool = {
 
       const key = String(row.product_id);
       const current = byProduct.get(key) ?? {
-        name: nameById.get(key) ?? "Produit",
+        name: String(row.product_name ?? "Produit"),
         units: 0,
         revenue: 0,
       };
@@ -171,7 +159,7 @@ const salesStats: IbxTool = {
         revenue,
         revenueLabel: formatXof(revenue),
         daily:[...daily].sort(([a],[b])=>a.localeCompare(b)).map(([date,revenue])=>({date,revenue})),
-        partial: itemRows.length>=1000||orderIds.length>500,
+        partial: itemRows.length >= 20_000,
         orders: validOrderIds.size,
         units,
         top: top.map((entry) => ({ ...entry, revenueLabel: formatXof(entry.revenue) })),

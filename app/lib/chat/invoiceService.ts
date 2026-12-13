@@ -1,32 +1,9 @@
-/**
- * IBXpress – Chat : factures et paiement PASSIF (SERVEUR UNIQUEMENT).
- *
- * CYCLE COMPLET
- * 1. le VENDEUR compose une facture (produits + quantités + frais + remise) ;
- * les prix sont relus dans le catalogue — le vendeur ne saisit jamais un
- * prix à la main ;
- * 2. le CLIENT annonce son paiement (Mobile Money, carte, espèces à la
- * livraison, virement) : la facture passe à `declared` ;
- * 3. le VENDEUR confirme la réception : la facture passe à `paid` et la
- * COMMANDE RÉELLE est créée avec les lignes facturées (`create_invoice_order`,
- * atomique et idempotente) ;
- * 4. chacun peut annuler tant que rien n'est confirmé.
- *
- * Aucun prestataire de paiement n'est branché : l'étape 3 est une confirmation
- * humaine. Rien ne part vers l'extérieur, aucun argent ne circule tout seul.
- *
- * SÉCURITÉ
- * * le côté (acheteur / vendeur) est déduit de la conversation, jamais du
- * corps de la requête ;
- * * un vendeur ne peut facturer que SES produits ;
- * * les montants sont calculés ici, à partir de la base.
- */
+/** Factures du chat, avec validation des montants et des participants côté serveur. */
 
+import { platformFeePercent } from "../wallet/orderWalletService";
 import { HttpError } from "../http";
-import { amountsMatch } from "../currency";
 import { STORAGE_BUCKETS } from "../storage";
 import type { ServiceClient } from "../delivery/missionService";
-import { CHAT_PAYMENT_METHODS } from "./types";
 import type { ChatInvoice, ChatInvoiceItem, ChatInvoiceView, ChatPaymentMethod } from "./types";
 import { computeInvoiceTotals, INVOICE_LIMITS, invoiceDisplayStatus } from "./validation";
 import { addressSnapshot, ensureCompleteAddress } from "../addresses/addressService";
@@ -130,6 +107,8 @@ export function mapInvoiceRow(row: DbRow): ChatInvoiceView {
     declared_matches: typeof row.declared_matches === "boolean" ? row.declared_matches : null,
     declared_at: asIso(row.declared_at),
     paid_at: asIso(row.paid_at),
+    payment_verified: Boolean(row.wallet_transaction_id),
+    order_reference: row.order_id ? orderReference(String(row.order_id)) : null,
     order_id: asNullableString(row.order_id),
     delivery_address: asAddressSnapshot(row.delivery_address),
     created_at: asIso(row.created_at) ?? new Date().toISOString(),
@@ -327,6 +306,9 @@ export async function createInvoice(
     additionalFee,
     discount: requestedDiscount,
   });
+  if (totalAmount <= 0 || (input.paymentMethod === "cash_on_delivery" && totalAmount <= deliveryFee)) {
+    throw new HttpError(400, "La facture doit conserver un montant positif à régler sur IBXpress.");
+  }
   // La remise réellement appliquée est celle qui a servi au calcul (bornée).
   const discount =
     Math.round((productAmount + deliveryFee + additionalFee - totalAmount) * 100) / 100;
@@ -448,7 +430,12 @@ export async function listInvoices(
     .limit(50);
 
   if (error) throw new HttpError(500, `Factures illisibles : ${error.message}`);
-  return ((data ?? []) as DbRow[]).map(mapInvoiceRow);
+  const invoices = ((data ?? []) as DbRow[]).map(mapInvoiceRow);
+  const orderIds = invoices.flatMap((invoice) => invoice.payment_verified && invoice.order_id ? [invoice.order_id] : []);
+  if (orderIds.length === 0) return invoices;
+  const { data: orders } = await supabase.from("orders").select("id,status").in("id", orderIds);
+  const statuses = new Map((orders ?? []).map((order) => [String(order.id), String(order.status)]));
+  return invoices.map((invoice) => ({ ...invoice, order_status: statuses.get(invoice.order_id ?? "") ?? null }));
 }
 
 /* ─────────────────────── Transitions d'état ─────────────────────── */
@@ -511,6 +498,7 @@ async function syncInvoiceMessage(
             typeof invoice.declared_matches === "boolean" ? invoice.declared_matches : null,
           declared_at: asIso(invoice.declared_at),
           paid_at: asIso(invoice.paid_at),
+          payment_verified: Boolean(invoice.wallet_transaction_id),
           order_id: asNullableString(invoice.order_id),
           order_reference: asNullableString(invoice.order_id)
             ? orderReference(asString(invoice.order_id))
@@ -525,233 +513,6 @@ async function syncInvoiceMessage(
   if (error) console.warn(`[chat] état de facture non répercuté : ${error.message}`);
 }
 
-export interface DeclarePaymentInput {
-  paymentMethod: ChatPaymentMethod;
-  note: string | null;
-  /**
-   * Adresse de livraison : une adresse ENREGISTRÉE (`addressId`) ou une adresse
-   * saisie (`address`), qui sera créée. Obligatoire — une commande sans adresse
-   * ne peut pas être expédiée.
-   */
-  addressId?: string | null;
-  address?: unknown;
-  /**
-   * Ce que le client déclare avoir payé, DANS SA DEVISE d'affichage.
-   *
-   * La facture est libellée en FCFA : un client qui a choisi le dollar lit
-   * « 3,21 $ » pour 2 000 FCFA et paie ce montant. Le serveur convertit et
-   * reconnaît l'équivalence (`amountsMatch`) au lieu de comparer des nombres de
-   * devises différentes.
-   */
-  paidAmount?: number | null;
-  paidCurrency?: string | null;
-}
-
-/**
- * Phrase du message système à l'annonce du paiement.
- *
- * Trois cas, parce qu'ils n'appellent pas la même réaction :
- * * aucun montant annoncé → simple déclaration (comportement d'origine) ;
- * * montant annoncé reconnu comme l'équivalent du total facturé (conversion) →
- * on l'écrit, le vendeur sait qu'il n'a rien à recalculer ;
- * * montant annoncé différent → le vendeur doit vérifier : les deux montants
- * sont affichés, on ne tranche pas à sa place.
- */
-function buildDeclareMessage(params: {
-  effectiveMethod: ChatPaymentMethod;
-  hasDeclaration: boolean;
-  declaredMatches: boolean | null;
-  paidLabel: string | null;
-  expectedLabel: string;
-}): string {
-  const { effectiveMethod, hasDeclaration, declaredMatches, paidLabel, expectedLabel } = params;
-
-  if (!hasDeclaration || paidLabel === null) {
-    return effectiveMethod === "cash_on_delivery"
-      ? "Le client confirme qu'il paiera à la livraison (espèces à la remise). En attente de confirmation du vendeur."
-      : `Le client a annoncé son paiement (${effectiveMethod}). En attente de confirmation du vendeur.`;
-  }
-
-  if (declaredMatches) {
-    return `Le client a annoncé son paiement de ${paidLabel} — montant reconnu comme équivalent du total facturé (${expectedLabel}). En attente de confirmation du vendeur.`;
-  }
-
-  return `Le client a annoncé un paiement de ${paidLabel}, différent du total facturé (${expectedLabel}) : vérifiez avant de confirmer.`;
-}
-
-/**
- * Le CLIENT annonce son paiement. Aucun encaissement : c'est une déclaration,
- * que le vendeur devra confirmer après vérification.
- *
- * L'ADRESSE DE LIVRAISON est exigée ICI, avant tout paiement : c'est le dernier
- * moment où on peut la demander sans bloquer une commande déjà créée.
- */
-export async function declareInvoicePayment(
-  supabase: ServiceClient,
-  invoiceId: string,
-  userId: string,
-  input: DeclarePaymentInput,
-): Promise<ChatInvoiceView> {
-  const { invoice, side } = await loadInvoiceAccess(supabase, invoiceId, userId);
-
-  if (side !== "buyer" || asString(invoice.buyer_id) !== userId) {
-    throw new HttpError(403, "Seul le client peut annoncer le paiement de cette facture.");
-  }
-
-  const status = asString(invoice.status, "sent");
-  if (status === "paid") throw new HttpError(409, "Cette facture est déjà payée.");
-  if (status === "cancelled") throw new HttpError(409, "Cette facture a été annulée.");
-  if (invoiceDisplayStatus("sent", asIso(invoice.expires_at)) === "expired") {
-    throw new HttpError(409, "Cette facture a expiré : demandez-en une nouvelle au vendeur.");
-  }
-  if (status === "declared") {
-    throw new HttpError(409, "Votre paiement est déjà annoncé : le vendeur doit le confirmer.");
-  }
-
-  if (!CHAT_PAYMENT_METHODS.includes(input.paymentMethod)) {
-    throw new HttpError(400, "Moyen de paiement inconnu.");
-  }
-
-  // Adresse EXIGÉE avant le paiement : une adresse enregistrée complète, ou une
-  // adresse saisie (enregistrée au passage pour être réutilisée).
-  const { addressId, address } = await ensureCompleteAddress(supabase, userId, {
-    addressId: input.addressId ?? null,
-    address: input.address,
-  });
-
-  const note =
-    typeof input.note === "string" && input.note.trim().length > 0
-      ? input.note.trim().slice(0, 200)
-      : null;
-
-  /**
-   * Moyen retenu : si le VENDEUR a posé « espèces à la livraison » dans la
-   * facture, le client ne peut pas le transformer en paiement en ligne — il peut
-   * seulement annoncer qu'il réglera à la remise. Sinon, c'est son choix.
-   */
-  const sellerMethod = asNullableString(invoice.payment_method);
-  const effectiveMethod: ChatPaymentMethod =
-    sellerMethod === "cash_on_delivery" ? "cash_on_delivery" : input.paymentMethod;
-
-  /**
-   * RECONNAISSANCE DU MONTANT PAYÉ.
-   *
-   * La facture est libellée en FCFA (`invoice.currency`) — c'est la devise dans
-   * laquelle elle est ENREGISTRÉE. Mais l'acheteur qui a choisi le dollar la lit
-   * convertie : il voit « 3,21 $ » pour 2 000 FCFA et paie 3,21 $. On convertit
-   * donc son montant vers la devise de la facture avant de comparer, avec une
-   * tolérance d'arrondi. Sans cela, ce paiement serait refusé comme « incomplet »
-   * alors qu'il correspond exactement à ce qui était demandé.
-   *
-   * Aucune conclusion n'est tirée quand le montant ou la devise manquent : on
-   * garde alors le comportement d'origine (déclaration simple).
-   */
-  const invoiceCurrency = asString(invoice.currency, DEFAULT_CURRENCY);
-  const expectedTotal = asNumber(invoice.total_amount);
-  const paidAmount = asNullableNumber(input.paidAmount);
-  const paidCurrency = asNullableString(input.paidCurrency);
-  const declaredCurrency = paidCurrency ? paidCurrency.toUpperCase() : null;
-  const hasDeclaration = paidAmount !== null && declaredCurrency !== null;
-  const declaredMatches = hasDeclaration
-    ? amountsMatch(paidAmount, declaredCurrency, expectedTotal, invoiceCurrency, {
-        minTolerance: 1,
-      })
-    : null;
-
-  /** Comparaison lisible pour les messages (jamais utilisée pour décider). */
-  const paidLabel = hasDeclaration
-    ? `${paidAmount.toLocaleString("fr-FR")} ${declaredCurrency}`
-    : null;
-  const expectedLabel = `${expectedTotal.toLocaleString("fr-FR")} ${invoiceCurrency}`;
-
-  const patch: Record<string, unknown> = {
-    status: "declared",
-    payment_method: effectiveMethod,
-    payment_note: note,
-    declared_at: new Date().toISOString(),
-    delivery_address_id: addressId,
-    delivery_address: addressSnapshot(address),
-  };
-
-  /**
-   * Colonnes de la migration 68. Si elle n'est pas encore exécutée, l'annonce de
-   * paiement doit RESTER POSSIBLE : on réessaie sans ces colonnes plutôt que de
-   * bloquer le client à cause d'une migration manquante.
-   */
-  const withDeclaration: Record<string, unknown> = {
-    ...patch,
-    declared_amount: paidAmount,
-    declared_currency: declaredCurrency,
-    declared_matches: declaredMatches,
-  };
-
-  let { data, error } = await supabase
-    .from("chat_invoices")
-    .update(withDeclaration)
-    .eq("id", invoiceId)
-    .select("*")
-    .maybeSingle();
-
-  if (error && /declared_amount|declared_currency|declared_matches/i.test(error.message)) {
-    const retry = await supabase
-      .from("chat_invoices")
-      .update(patch)
-      .eq("id", invoiceId)
-      .select("*")
-      .maybeSingle();
-    data = retry.data;
-    error = retry.error;
-  }
-
-  if (error) throw new HttpError(500, `Annonce du paiement impossible : ${error.message}`);
-  if (!data) throw new HttpError(500, "L'annonce de paiement n'a pas pu être enregistrée.");
-
-  const updated = data as DbRow;
-
-  await syncInvoiceMessage(supabase, updated, "declared");
-  await postSystemMessage(
-    supabase,
-    String(updated.conversation_id),
-    buildDeclareMessage({
-      effectiveMethod,
-      hasDeclaration,
-      declaredMatches,
-      paidLabel,
-      expectedLabel,
-    }),
-    { invoice_id: invoiceId, status: "declared" },
-  );
-
-  // Le vendeur est prévenu : il doit vérifier la réception.
-  const { data: sellerRow } = await supabase
-    .from("seller_profiles")
-    .select("user_id")
-    .eq("id", asString(updated.seller_id))
-    .maybeSingle();
-
-  const sellerUserId = sellerRow?.user_id ? String(sellerRow.user_id) : null;
-  if (sellerUserId) {
-    await notifyChat(supabase, {
-      userId: sellerUserId,
-      audience: "seller",
-      type: "chat_invoice",
-      title: "Paiement annoncé",
-      body: hasDeclaration
-        ? `Un client annonce avoir payé ${paidLabel}${
-            declaredMatches
-              ? " — montant reconnu, équivalent du total facturé."
-              : ` — différent du total facturé (${expectedLabel}) : à vérifier.`
-          }`
-        : `Un client annonce avoir payé ${asNumber(updated.total_amount).toLocaleString("fr-FR")} ${asString(updated.currency)}. À confirmer.`,
-      conversationId: String(updated.conversation_id),
-      invoiceId,
-    });
-  }
-
-  return mapInvoiceRow(updated);
-}
-
-/** Erreurs de la fonction SQL → messages lisibles pour l'interface. */
 function describeInvoiceOrderError(message: string): { status: number; message: string } {
   if (/STOCK_INSUFFISANT/i.test(message)) {
     return {
@@ -802,140 +563,113 @@ function describeInvoiceOrderError(message: string): { status: number; message: 
  * Le VENDEUR confirme la réception du paiement : la facture passe à `paid` et la
  * commande réelle est créée avec les lignes facturées (atomique, idempotente).
  */
+export async function payInvoiceWithWallet(
+  supabase: ServiceClient,
+  invoiceId: string,
+  userId: string,
+  input: { addressId: string | null; address: unknown },
+): Promise<{ invoice: ChatInvoiceView; orderId: string }> {
+  const access = await loadInvoiceAccess(supabase, invoiceId, userId);
+  const invoice = access.invoice;
+  if (access.side !== "buyer" || invoice.buyer_id !== userId) {
+    throw new HttpError(403, "Seul le client de la facture peut la régler.");
+  }
+  if (invoice.wallet_transaction_id && invoice.order_id) {
+    return { invoice: mapInvoiceRow(invoice), orderId: String(invoice.order_id) };
+  }
+  if (invoice.status !== "sent" || invoiceDisplayStatus("sent", asIso(invoice.expires_at)) === "expired") {
+    throw new HttpError(409, "Cette facture ne peut plus être réglée dans le chat.");
+  }
+  const { addressId, address } = await ensureCompleteAddress(supabase, userId, input);
+  const { data, error } = await supabase.rpc("pay_chat_invoice_wallet", {
+    p_invoice_id: invoiceId,
+    p_buyer_id: userId,
+    p_address_id: addressId,
+    p_address: addressSnapshot(address),
+    p_fee_percent: platformFeePercent(),
+  });
+  if (error) {
+    if (/solde insuffisant/i.test(error.message)) throw new HttpError(409, "Solde Wallet insuffisant.");
+    if (error.code === "PGRST202") throw new HttpError(503, "Le paiement Wallet des factures est temporairement indisponible.");
+    const described = describeInvoiceOrderError(error.message);
+    throw new HttpError(described.status, described.message);
+  }
+  const result = (data as { order_id: string; applied: boolean }[] | null)?.[0];
+  if (!result?.order_id) throw new HttpError(500, "Paiement indisponible.");
+  const { invoice: updated } = await loadInvoiceAccess(supabase, invoiceId, userId);
+  const conversationId = String(updated.conversation_id);
+  const orderId = result.order_id;
+  await syncInvoiceMessage(supabase, updated, "paid");
+  if (result.applied) {
+    const seller = await loadSellerUserId(supabase, String(updated.seller_id));
+    await Promise.allSettled([
+      postSystemMessage(supabase, conversationId,
+        "Paiement Wallet vérifié. La commande attend la confirmation du vendeur.",
+        { invoice_id: invoiceId, order_id: orderId }),
+      notifyChat(supabase, {
+        userId, audience: "buyer", type: "chat_invoice", title: "Paiement vérifié",
+        body: "Votre reçu de paiement est disponible dans la conversation.",
+        conversationId, invoiceId, orderId,
+      }),
+      ...(seller ? [notifyChat(supabase, {
+        userId: seller, audience: "seller", type: "chat_order", title: "Nouveau paiement reçu",
+        body: "Ouvrez la commande pour confirmer sa prise en charge.",
+        conversationId, invoiceId, orderId,
+      })] : []),
+    ]);
+  }
+  return { invoice: mapInvoiceRow(updated), orderId };
+}
+
+export async function loadInvoiceWalletProof(supabase: ServiceClient, invoice: DbRow) {
+  if (!invoice.wallet_transaction_id || !invoice.order_id) return null;
+  const [order, transaction] = await Promise.all([
+    supabase.from("orders").select("id,status,user_id,total_amount,currency,payment_status,wallet_transaction_id,cod_expected_amount")
+      .eq("id", invoice.order_id).maybeSingle(),
+    supabase.from("ledger_transactions").select("id,reference,order_id,amount,currency,created_at")
+      .eq("id", invoice.wallet_transaction_id).eq("order_id", invoice.order_id)
+      .eq("created_by", invoice.buyer_id).eq("tx_type", "purchase").eq("status", "posted").maybeSingle(),
+  ]);
+  if (order.error || transaction.error) throw new HttpError(503, "Vérification du paiement indisponible.");
+  const isMixed = invoice.payment_method === "cash_on_delivery";
+  const remaining = isMixed ? Number(invoice.delivery_fee) : 0;
+  if (!order.data || !transaction.data ||
+      order.data.wallet_transaction_id !== transaction.data.id || order.data.user_id !== invoice.buyer_id ||
+      (isMixed ? !["cod_pending", "cod_collected"].includes(String(order.data.payment_status)) ||
+        remaining <= 0 || Number(order.data.cod_expected_amount) !== remaining : order.data.payment_status !== "paid") ||
+      transaction.data.currency !== invoice.currency ||
+      Math.round(Number(transaction.data.amount) * 100) !== Math.round(Number(invoice.total_amount) * 100) - Math.round(remaining * 100)) return null;
+  return { order: order.data, transaction: transaction.data };
+}
+
+/** Confirme la prise en charge commerciale d'une commande déjà payée. */
 export async function confirmInvoicePayment(
   supabase: ServiceClient,
   invoiceId: string,
   userId: string,
 ): Promise<{ invoice: ChatInvoiceView; orderId: string }> {
   const { invoice, side } = await loadInvoiceAccess(supabase, invoiceId, userId);
-  if (side !== "seller") {
-    throw new HttpError(403, "Seul le vendeur peut confirmer la réception du paiement.");
+  if (side !== "seller") throw new HttpError(403, "Seul le vendeur peut confirmer la commande.");
+  const proof = await loadInvoiceWalletProof(supabase, invoice);
+  if (!proof) throw new HttpError(409, "Cette facture ne dispose pas d'un paiement Wallet vérifié.");
+  const orderId = String(proof.order.id);
+  const { data, error } = await supabase.from("orders").update({ status: "confirmed" })
+    .eq("id", orderId).in("payment_status", ["paid", "cod_pending", "cod_collected"]).eq("wallet_transaction_id", proof.transaction.id)
+    .eq("status", "pending").select("id").maybeSingle();
+  if (error) throw new HttpError(503, "Confirmation de la commande indisponible.");
+  const conversationId = String(invoice.conversation_id);
+  if (data) {
+    await Promise.allSettled([
+      postSystemMessage(supabase, conversationId, "Le vendeur a confirmé la prise en charge de la commande.",
+        { invoice_id: invoiceId, order_id: orderId }),
+      notifyChat(supabase, {
+        userId: String(invoice.buyer_id), audience: "buyer", type: "chat_order", title: "Commande confirmée",
+        body: "Le vendeur a confirmé la prise en charge de la commande.",
+        conversationId, invoiceId, orderId,
+      }),
+    ]);
   }
-
-  const status = asString(invoice.status, "sent");
-  if (status === "cancelled") throw new HttpError(409, "Cette facture a été annulée.");
-  if (status === "paid" && asNullableString(invoice.order_id)) {
-    // Déjà confirmée : on renvoie la commande existante, sans en créer une autre.
-    return { invoice: mapInvoiceRow(invoice), orderId: asString(invoice.order_id) };
-  }
-  if (status !== "declared") {
-    throw new HttpError(409, "Le client n'a pas encore annoncé son paiement.");
-  }
-
-  /**
-   * « Payer à la livraison » ne concerne QUE les frais de livraison : sans frais
-   * sur la facture, il n'y a rien à encaisser. On refuse avant de créer la
-   * commande, plutôt que d'annoncer au client un montant nul.
-   */
-  if (
-    asNullableString(invoice.payment_method) === "cash_on_delivery" &&
-    asNumber(invoice.delivery_fee) <= 0
-  ) {
-    throw new HttpError(
-      409,
-      "Frais de livraison absents : le paiement à la livraison ne porte que sur ces frais. Annulez la facture et renvoyez-en une avec les frais.",
-    );
-  }
-
-  const { data, error } = await supabase.rpc("create_invoice_order", {
-    p_invoice_id: invoiceId,
-    p_actor_id: userId,
-  });
-
-  if (error) {
-    const described = describeInvoiceOrderError(error.message ?? "");
-    throw new HttpError(described.status, described.message);
-  }
-
-  const row = Array.isArray(data) ? (data[0] as DbRow | undefined) : undefined;
-  const orderId = row?.order_id ? String(row.order_id) : null;
-  if (!orderId) throw new HttpError(500, "La commande a été créée mais reste introuvable.");
-
-  /**
-   * PAIEMENT À LA LIVRAISON (facture « frais de livraison à la remise »).
-   *
-   * Le client a réglé les PRODUITS sur IBXpress (c'est ce que le vendeur vient de
-   * confirmer). Seuls les FRAIS DE LIVRAISON seront encaissés par le livreur à la
-   * remise : on fige ce montant sur la commande (`cod_expected_amount`), et la
-   * commande passe en `cod_pending`.
-   *
-   * `cod_amount` reste NULL : il porte le montant RÉELLEMENT encaissé, écrit par
-   * le livreur. Tant qu'il est vide, `expectedAmount` = frais de livraison.
-   */
-  const paymentMethod = asNullableString(invoice.payment_method);
-  const cashOnDelivery = paymentMethod === "cash_on_delivery";
-  const deliveryFee = asNumber(invoice.delivery_fee);
-  const totalAmount =
-    row?.total !== undefined ? asNumber(row.total) : asNumber(invoice.total_amount);
-  const currency = row?.currency
-    ? String(row.currency)
-    : asString(invoice.currency, DEFAULT_CURRENCY);
-
-  if (cashOnDelivery) {
-    const { error: codError } = await supabase
-      .from("orders")
-      .update({
-        payment_status: "cod_pending",
-        payment_method: "cash_on_delivery",
-        cod_expected_amount: deliveryFee,
-      })
-      .eq("id", orderId);
-
-    if (codError) {
-      // Migrations 58/62 absentes : la commande existe, mais l'encaissement des
-      // frais à la remise ne pourra pas être déclaré. On le dit, on ne le cache pas.
-      console.warn(
-        `[chat] frais de livraison non armés (migrations 58/62 à exécuter ?) : ${codError.message}`,
-      );
-    }
-  }
-
-  const { data: refreshed } = await supabase
-    .from("chat_invoices")
-    .select("*")
-    .eq("id", invoiceId)
-    .maybeSingle();
-
-  const updated = (refreshed as DbRow | null) ?? invoice;
-  const conversationId = String(updated.conversation_id);
-  const reference = orderReference(orderId);
-  const feeLabel = `${deliveryFee.toLocaleString("fr-FR")} ${currency}`;
-  const paidLabel = `${Math.max(0, totalAmount - deliveryFee).toLocaleString("fr-FR")} ${currency}`;
-
-  await syncInvoiceMessage(supabase, updated, "paid");
-
-  // Le fil est rattaché à la commande : le panneau d'informations la montre.
-  await supabase.from("conversations").update({ order_id: orderId }).eq("id", conversationId);
-
-  const { error: orderMessageError } = await supabase.from("messages").insert({
-    conversation_id: conversationId,
-    sender_id: null,
-    sender_role: "system",
-    type: "order_reference",
-    body: cashOnDelivery
-      ? `Commande ${reference} créée depuis la facture — produits réglés sur IBXpress (${paidLabel}), frais de livraison à payer au livreur à la remise (${feeLabel}).`
-      : `Commande ${reference} créée depuis la facture.`,
-    metadata: { order: { order_id: orderId, reference } },
-  });
-
-  if (orderMessageError) {
-    console.warn(`[chat] référence de commande non publiée : ${orderMessageError.message}`);
-  }
-
-  await notifyChat(supabase, {
-    userId: asString(updated.buyer_id),
-    audience: "buyer",
-    type: "chat_order",
-    title: cashOnDelivery ? "Commande enregistrée — frais à la livraison" : "Commande confirmée",
-    body: cashOnDelivery
-      ? `Votre commande ${reference} est enregistrée. Préparez ${feeLabel} pour les frais de livraison : le livreur encaisse ce montant à la remise.`
-      : `Le vendeur a confirmé votre paiement : commande ${reference}.`,
-    conversationId,
-    invoiceId,
-    orderId,
-  });
-
-  return { invoice: mapInvoiceRow(updated), orderId };
+  return { invoice: { ...mapInvoiceRow(invoice), order_status: data ? "confirmed" : String(proof.order.status) }, orderId };
 }
 
 /** Annulation (vendeur ou client) tant que le paiement n'est pas confirmé. */
@@ -959,11 +693,13 @@ export async function cancelInvoice(
     .from("chat_invoices")
     .update({ status: "cancelled", cancelled_at: new Date().toISOString() })
     .eq("id", invoiceId)
+    .in("status", ["sent", "declared"])
+    .is("order_id", null)
     .select("*")
     .maybeSingle();
 
   if (error) throw new HttpError(500, `Annulation impossible : ${error.message}`);
-  if (!data) throw new HttpError(500, "L'annulation n'a pas pu être enregistrée.");
+  if (!data) throw new HttpError(409, "L’état de la facture a changé. Actualisez la conversation.");
 
   const updated = data as DbRow;
   const conversationId = String(updated.conversation_id);

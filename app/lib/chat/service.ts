@@ -1,3 +1,4 @@
+import { listProductMedia } from "../products/productMediaService";
 /**
  * IBXpress – Chat marketplace : service serveur (SERVEUR UNIQUEMENT).
  *
@@ -130,6 +131,8 @@ function mapMessageRow(row: DbRow): ChatMessage {
     body: deleted ? null : asNullableString(row.body),
     metadata: deleted ? {} : asMetadata(row.metadata),
     createdAt: asIso(row.created_at),
+    deliveredAt: asNullableString(row.delivered_at),
+    readAt: asNullableString(row.read_at),
     editedAt: asNullableString(row.edited_at),
     deletedAt: asNullableString(row.deleted_at),
   };
@@ -507,6 +510,7 @@ export async function listConversations(
       sellerId: asString(row.seller_id),
       side,
       counterpartName,
+      counterpartUserId: side === "buyer" ? asNullableString(sellerRow?.user_id) : asNullableString(row.buyer_id),
       /* Avatar de l'interlocuteur : logo de la boutique (sinon photo du compte) ou photo du client. */
       counterpartAvatarUrl:
         side === "buyer"
@@ -637,6 +641,7 @@ export async function loadConversationDetail(
     sellerUserId: asNullableString(sellerRes.data?.user_id),
     buyerAvatarUrl,
     sellerAvatarUrl,
+    counterpartUserId: side === "buyer" ? sellerUserId : asNullableString(conversation.buyer_id),
     counterpartAvatarUrl,
     counterpartLastReadAt,
     counterpartPhone,
@@ -1398,16 +1403,6 @@ export async function postProductCard(
     .limit(1)
     .maybeSingle();
 
-  const card = lastCard as DbRow | null;
-  if (
-    card &&
-    asString(card.product_id) === input.productId &&
-    asNullableString(card.product_variant_id) === (input.productVariantId ?? null) &&
-    asNullableString(card.selected_image) === (input.selectedImage ?? null)
-  ) {
-    return false;
-  }
-
   const { data: product } = await supabase
     .from("products")
     .select("*")
@@ -1417,20 +1412,41 @@ export async function postProductCard(
   const row = product as DbRow;
 
   let variantLabel: string | null = null;
+  let variantPrice: number | null = null;
+  let variantImage: string | null = null;
+  let variantId: string | null = null;
   if (input.productVariantId) {
     const { data: variant } = await supabase
       .from("product_variants")
       .select("*")
       .eq("id", input.productVariantId)
+      .eq("product_id", input.productId)
       .maybeSingle();
     if (variant) {
       const raw = variant as DbRow;
+      variantId = asNullableString(raw.id);
+      variantImage = asNullableString(raw.image_url);
+      const candidate = Number(raw.price);
+      if (raw.price != null && Number.isFinite(candidate) && candidate >= 0) variantPrice = candidate;
       variantLabel = asNullableString(raw.label) ?? asNullableString(raw.name);
     }
   }
 
   const name = asString(row.name, "Produit");
-  const image = input.selectedImage ?? firstImageOf(row);
+  const gallery = new Set<unknown>([row.image_url, ...(Array.isArray(row.images) ? row.images : []), variantImage]);
+  if (input.selectedImage && !gallery.has(input.selectedImage)) {
+    const media = await listProductMedia(supabase, input.productId).catch(() => []);
+    for (const item of media) {
+      if (item.mediaType === "image") gallery.add(item.publicUrl);
+    }
+  }
+  const image = input.selectedImage && gallery.has(input.selectedImage)
+    ? input.selectedImage
+    : variantImage ?? firstImageOf(row);
+  const card = lastCard as DbRow | null;
+  if (card && asString(card.product_id) === input.productId &&
+    asNullableString(card.product_variant_id) === variantId &&
+    asNullableString(card.selected_image) === image) return false;
 
   const { error } = await supabase.from("messages").insert({
     conversation_id: input.conversationId,
@@ -1439,13 +1455,13 @@ export async function postProductCard(
     type: "text",
     body: `À propos de ce produit : ${name}`,
     product_id: input.productId,
-    product_variant_id: input.productVariantId ?? null,
+    product_variant_id: variantId,
     selected_image: image,
     metadata: {
       productCard: {
         productId: input.productId,
         name,
-        price: Number(row.price) || 0,
+        price: variantPrice ?? (Number(row.price) || 0),
         currency: asString(row.currency, "XOF"),
         image,
         variantLabel,

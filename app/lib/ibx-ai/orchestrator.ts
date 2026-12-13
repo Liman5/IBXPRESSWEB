@@ -222,7 +222,7 @@ BROUILLONS (aucune écriture immédiate, préparation puis approbation) :
 
 RÈGLES DE CHOIX :
 - « Qui suis-je ? », « quel type de compte ? », « le nom de ma boutique ? », « combien de produits ai-je ? », « mes informations de compte » → **account.me** (outil gratuit, toujours autorisé).
-- « mes produits », « le stock de X », « quels produits sont en rupture » → **products.mine**.
+- « mes produits », « montre la photo de mon produit X », « le stock de X », « quels produits sont en rupture » → **products.mine**.
 - « qu'est-ce que tu viens de modifier ? », « la dernière action », « l'historique de mes modifications »
   → **actions.recent** (historique réel des actions IBX AI, ne jamais supposer).
 - IMAGE JOINTE : son analyse réelle est fournie ci-dessous. Réponds à partir d'elle, ne demande
@@ -273,7 +273,7 @@ RÈGLES DE CHOIX :
   leur conversation_id exact (jamais le nom). Si plusieurs conversations portent le même nom, prends la plus récente et dis-le
   en une phrase. Pour résumer ou répondre à un client, lis d'abord la conversation avec chat.context (conversation_id).
 - « écris-lui », « réponds-lui », « dis-lui … » → chat.draftReply avec conversation_id et un champ body RÉDIGÉ par toi
-  (ton poli, court, en français) à partir de ce que l'utilisateur demande de dire. Un simple « salut, comment ça va » est un message valable.
+  (ton poli, court, dans la langue de la personne) à partir de ce que l'utilisateur demande de dire. Un simple « salut, comment ça va » est un message valable.
 - Ne cite JAMAIS le contenu d'un message client sans l'avoir lu dans les données fournies (liste ou chat.context).
 - ENCHAÎNEMENT : tu peux utiliser plusieurs outils pour une même demande (lire, puis préparer un brouillon). Pour « écris-lui … »
   sans conversation connue, commence par chat.context (liste) : l'étape suivante te redonnera les identifiants.
@@ -489,7 +489,7 @@ async function generateDescription(input: {
     "quick",
     `${ANSWER_SYSTEM}
 Tu rédiges la DESCRIPTION d'une fiche produit pour la place de marché IBXpress.
-- 2 à 4 phrases, ton commercial, concret, en français.
+- 2 à 4 phrases, ton commercial et concret, dans la langue demandée.
 - Uniquement à partir des informations fournies : n'invente NI marque, NI garantie, NI matière,
   NI dimension, NI authenticité, NI délai de livraison.
 - Pas de titre, pas de liste, pas d'emoji.`,
@@ -562,14 +562,20 @@ async function resolveSellerProduct(
     );
   }
 
-  const { data } = await ctx.supabase
-    .from("products")
-    .select(columns)
-    .eq("seller_id", sellerId)
-    .ilike("name", `%${wanted.replace(/[%,()]/g, " ").trim()}%`)
-    .limit(5);
-
-  const rows = (data ?? []) as Array<Record<string, unknown>>;
+  const literal = wanted.normalize("NFC").replace(/[^\p{L}\p{N}\s-]/gu, " ").trim();
+  const generic = new Set(["smartphone", "téléphone", "telephone", "portable", "mobile", "produit", "article", "mon", "ma"]);
+  const tokens = literal.split(/\s+/).filter((word) => word.length > 1 && !generic.has(word.toLowerCase())).slice(0, 6);
+  const find = () => ctx.supabase.from("products").select(columns).eq("seller_id", sellerId);
+  const exact = literal ? await find().ilike("name", literal).limit(5) : { data: null, error: null };
+  if (exact.error) throw new HttpError(503, "Catalogue temporairement indisponible.");
+  let rows = (exact.data ?? []) as Array<Record<string, unknown>>;
+  if (!rows.length && tokens.length) {
+    let query = find();
+    for (const token of tokens) query = query.ilike("name", "%" + token + "%");
+    const result = await query.limit(5);
+    if (result.error) throw new HttpError(503, "Catalogue temporairement indisponible.");
+    rows = (result.data ?? []) as Array<Record<string, unknown>>;
+  }
 
   if (rows.length === 0) {
     throw new HttpError(404, `Aucun produit de votre boutique ne s'appelle « ${wanted} ».`, {

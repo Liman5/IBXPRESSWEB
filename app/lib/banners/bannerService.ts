@@ -347,6 +347,7 @@ export async function savePlacement(
 /* ─────────────────────────── 3. Campagnes ─────────────────────────────────── */
 
 export interface CampaignView {
+  paymentRecorded: boolean;
   id: string;
   kind: string;
   sellerId: string | null;
@@ -404,6 +405,7 @@ export function mapCampaignRow(
     badge: optStr(row.badge),
     imageUrl: str(row.image_url),
     isDynamic: bool(row.is_dynamic),
+    paymentRecorded: Boolean(row.wallet_transaction_id),
     studioReview: (row.studio_review as Record<string,unknown> | null) ?? null,
     days: int(row.days, 1),
     startsAt: optStr(row.starts_at),
@@ -712,7 +714,11 @@ export async function payCampaign(
    * sinon l'écran annoncerait un solde que le registre refuserait.
    */
   const review = campaignRow.studio_review as Record<string, unknown> | null;
-  if (campaignRow.status === "draft" || (review && !["approved","human_approved"].includes(String(review.decision)))) {
+  const hasRecordedPayment = Boolean(campaignRow.wallet_transaction_id);
+  const verifiedDraft = campaignRow.status === "draft" && hasRecordedPayment;
+  const clearedPendingReview = campaignRow.status === "pending_review" && hasRecordedPayment &&
+    ["approved", "human_approved"].includes(String(review?.decision));
+  if ((campaignRow.status === "draft" && !verifiedDraft) || (review && !["approved","human_approved"].includes(String(review.decision)))) {
     throw new HttpError(409,"La publicité doit être validée avant son règlement.");
   }
   if (review?.renderedPrice != null && campaignRow.status === "pending_payment") {
@@ -728,10 +734,10 @@ export async function payCampaign(
     price: num(campaignRow.price),
   });
 
-  if (campaignRow.status !== "pending_payment") {
+  if (!verifiedDraft && !clearedPendingReview && !["paid", "pending_payment"].includes(String(campaignRow.status))) {
     return {
       campaign: (await getCampaign(supabase, campaignId)) as CampaignView,
-      paid: campaignRow.status !== "cancelled" && campaignRow.status !== "rejected",
+      paid: ["scheduled", "pending_review", "active", "paused", "ended", "expired"].includes(String(campaignRow.status)) && (Boolean(campaignRow.wallet_transaction_id) || num(campaignRow.price) === 0),
       message: "Cette campagne est déjà réglée.",
       walletType: choice.walletType,
       availableBefore: choice.available,
@@ -744,14 +750,13 @@ export async function payCampaign(
   const { settings } = await loadSettings(supabase);
   const autoApprove = placement?.autoApprove ?? settings.autoApprove;
 
-  const idempotencyKey = str(campaignRow.idempotency_key) || `BANNER-${campaignId}`;
   const price = num(campaignRow.price);
 
-  const { error: payError } = await supabase.rpc("wallet_charge_banner_campaign", {
+  const { data: charged, error: payError } = await supabase.rpc("finalize_banner_wallet_payment", {
     p_campaign_id: campaignId,
     p_payer_id: payerId,
-    p_idempotency_key: idempotencyKey,
     p_wallet_type: choice.walletType,
+    p_auto_approve: autoApprove,
   });
 
   if (payError) {
@@ -765,29 +770,23 @@ export async function payCampaign(
         availableAfter: choice.available,
       };
     }
-    throw new HttpError(400, `Règlement impossible : ${payError.message}`);
+    if (payError.code === "PGRST202") throw new HttpError(503, "Règlement temporairement indisponible.");
+    if (payError.message === "Emplacement indisponible") throw new HttpError(409, "Cet emplacement n’est plus disponible.");
+    console.warn("[IBX Ads] règlement", payError.code, payError.message);
+    throw new HttpError(409, "Le règlement de cette campagne nécessite une vérification.");
   }
-
-  const nextStatus = (review?.decision === "human_approved" || autoApprove) ? "scheduled" : "pending_review";
-
-  const { error: updateError } = await supabase
-    .from("banner_campaigns")
-    .update({ status: nextStatus })
-    .eq("id", campaignId);
-
-  if (updateError) throw new HttpError(500, `Statut non mis à jour : ${updateError.message}`);
 
   await runTick(supabase);
 
   return {
     campaign: (await getCampaign(supabase, campaignId)) as CampaignView,
     paid: true,
-    message: autoApprove
+    message: autoApprove || review?.decision === "approved" || review?.decision === "human_approved"
       ? "Campagne réglée et programmée."
       : "Campagne réglée : elle sera diffusée après validation par IBXpress.",
     walletType: choice.walletType,
     availableBefore: choice.available,
-    availableAfter: roundMoney(choice.available - price),
+    availableAfter: charged ? roundMoney(choice.available - price) : choice.available,
   };
 }
 

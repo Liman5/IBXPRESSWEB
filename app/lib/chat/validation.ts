@@ -1,3 +1,4 @@
+import { parseAudioMaxSeconds } from "./audioLimits";
 /**
  * IBXpress – Chat marketplace : validation et formatage (PUR, testable).
  *
@@ -80,7 +81,7 @@ export const CLIENT_MESSAGE_TYPES: readonly ChatMessageType[] = ["text", "image"
 /** Limites des médias du chat (protection du stockage et des performances). */
 export const CHAT_MEDIA_LIMITS = {
   /** Durée maximale d'un message vocal. */
-  audioMaxSeconds: 120,
+  audioMaxSeconds: parseAudioMaxSeconds(process.env.IBX_CHAT_AUDIO_MAX_SECONDS),
   /** Durée maximale d'un extrait vidéo. */
   videoMaxSeconds: 60,
   /** Poids maximal d'un vocal (AAC mono, compressé sur l'appareil). */
@@ -207,6 +208,10 @@ export function validateAttachments(value: unknown): {
     }
 
     const duration = Number(record?.durationSeconds);
+    const waveform = record?.waveform;
+    const waveformValid = mimeType.startsWith("audio/") && Array.isArray(waveform) &&
+      waveform.length > 0 && waveform.length <= 32 &&
+      waveform.every((sample) => typeof sample === "number" && Number.isFinite(sample) && sample >= 0 && sample <= 1);
 
     attachments.push({
       objectKey,
@@ -215,6 +220,7 @@ export function validateAttachments(value: unknown): {
       name: asText(record?.name, 120),
       width: Number.isFinite(Number(record?.width)) ? Math.round(Number(record?.width)) : null,
       height: Number.isFinite(Number(record?.height)) ? Math.round(Number(record?.height)) : null,
+      ...(waveformValid ? { waveform: waveform as number[] } : {}),
       durationSeconds:
         Number.isFinite(duration) && duration > 0 ? Math.round(duration) : null,
     });

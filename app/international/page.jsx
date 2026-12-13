@@ -64,6 +64,7 @@ export default function InternationalPage() {
   const catalog = useMarketplaceCatalog();
   const cart = useCart();
   const router = useRouter();
+  const [moreCountries, setMoreCountries] = useState(false);
   const [country, setCountry] = useState("all");
   const [addedId, setAddedId] = useState(null);
 
@@ -150,15 +151,15 @@ export default function InternationalPage() {
 
   return (
     <MainLayout>
-      <div className="relative">
+      <div>
+        <InternationalSceneOverlay products={catalog.products || []} />
         <ExplorerHeader
+          embedded
           title="Produits internationaux"
           subtitle={`${abroad.length} article(s) de ${countries.length} pays`}
           variant="world"
           active="international"
         />
-        {/* SCÈNE composée dans l'admin : stickers + textes posés dans le dégradé. */}
-        <InternationalSceneOverlay products={visible}/>
       </div>
 
       <div className="mx-auto max-w-7xl px-2 py-3 sm:px-4">
@@ -230,7 +231,7 @@ export default function InternationalPage() {
             >
               Tous
             </button>
-            {countryFilters.map((entry) => {
+            {(moreCountries ? countryFilters : countryFilters.slice(0, 4)).map((entry) => {
               const active = country === entry.code;
               return (
                 <button
@@ -251,6 +252,7 @@ export default function InternationalPage() {
                 </button>
               );
             })}
+            {countryFilters.length > 4 && <button type="button" aria-expanded={moreCountries} className="shrink-0 rounded-full border border-gray-200 px-3 py-1 text-xs font-bold" onClick={() => setMoreCountries(!moreCountries)}>{moreCountries ? "Moins" : "+ Plus"}</button>}
           </div>
         </section>
 

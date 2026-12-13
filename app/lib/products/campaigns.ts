@@ -4,7 +4,7 @@ export const templates = {
   shock: ["Prix choc", "exceptional", "#c41532"],
   flash: ["Vente flash", "flash", "#c14d0a"],
   best: ["Top ventes", "best", "#794601"],
-  rating: ["Les mieux notés", "price", "#03655b"],
+  rating: ["Mieux notés", "price", "#5B21A8"],
   fresh: ["Nouveautés", "fresh", "#185099"],
   gadgets: ["Nouveaux gadgets", "featured", "#493995"],
   shipping: ["Livraison offerte", "shipping", "#09633f"],
@@ -80,13 +80,13 @@ export function campaigns<T extends Product>(
           case "deals":
             return c.discount > 0;
           case "shock":
-            return c.discount > 0 && has("exceptional");
+            return c.discount > 0;
           case "best":
             return Number(p.sold) > 0;
           case "rating":
             return Number(p.reviewCount) > 0 && Number(p.rating) > 0;
           case "flash":
-            return c.kind === "flash";
+            return c.kind === "flash" && Boolean(p.flashEnd && p.flashEnd > now);
           case "shipping":
             return c.shipping;
           case "gadgets":

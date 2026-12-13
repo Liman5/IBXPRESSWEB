@@ -12,10 +12,10 @@ import {
   studioFingerprint,
 } from "../../app/lib/banners/studioReview";
 
-test("24 compositions distinctes, en huit familles de trois", async () => {
+test("24 compositions distinctes, en six familles de quatre", async () => {
   assert.equal(templates.length, 24);
   for (const family of FAMILIES)
-    assert.equal(templates.filter((item) => item.family === family).length, 3);
+    assert.equal(templates.filter((item) => item.family === family).length, 4);
   assert.equal(new Set(templates.map((item) => item.id)).size, 24);
   const example = await sharp({
     create: { width: 40, height: 30, channels: 4, background: "#53CDA3" },

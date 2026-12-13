@@ -28,6 +28,7 @@ export default function ExplorerHeader({
   subtitle = "",
   variant = "blue",
   active = "categories",
+  embedded = false,
 }) {
   const router = useRouter();
   const [query, setQuery] = useState("");
@@ -41,7 +42,7 @@ export default function ExplorerHeader({
   return (
     <div
       className={`${GRADIENTS[variant] ?? GRADIENTS.blue} border-b border-gray-100 ${
-        variant === "world" ? "min-h-[max(46vh,320px)] flex flex-col justify-end" : ""
+        variant === "world" && !embedded ? "min-h-[max(46vh,320px)] flex flex-col justify-end" : ""
       }`}
     >
       <div className={variant === "world" ? "relative z-30 mx-auto w-full max-w-2xl rounded-t-2xl bg-white/95 px-3 py-2 shadow-sm sm:px-4" : "mx-auto max-w-7xl px-3 sm:px-4 pt-3 pb-3"}>

@@ -346,21 +346,27 @@ const myProducts: IbxTool = {
     const columns =
       "id, name, description, price, old_price, stock, category, is_active, image_url, images, created_at";
     const safe = query.replace(/[%,()]/g, " ").trim();
-    const tokens = queryTokens(safe);
+    const words = queryTokens(safe);
+    const qualifiers = new Set(["smartphone","telephone","portable","mobile","produit","article","mon","ma"]);
+    const specific = words.filter((word) => !qualifiers.has(word));
+    const tokens = specific.length ? specific : words;
 
     /*
      * RECHERCHE TOLÉRANTE : on récupère les produits du vendeur (borné) puis on
      * CLASSE localement — accents, majuscules, pluriels et mots partiels sont
      * donc acceptés, sans exiger le nom exact ni l'identifiant.
      */
-    const { data } = await ctx.supabase
-      .from("products")
-      .select(columns)
-      .eq("seller_id", sellerId)
-      .order("created_at", { ascending: false })
-      .limit(tokens.length > 0 ? 60 : limit);
+    const loadCatalog = () => ctx.supabase.from("products").select(columns).eq("seller_id", sellerId);
+    const catalog = loadCatalog();
+    const terms = tokens.filter((token) => /^[a-z0-9]+$/.test(token)).slice(0, 6);
+    const filtered = terms.length ? catalog.or(terms.flatMap((token) => ["name", "description", "category"].map((column) => column + ".ilike.%" + token + "%")).join(",")) : catalog;
+    let result = await filtered.order("created_at", { ascending: false }).limit(tokens.length ? 100 : limit);
+    if (!result.error && terms.length && !result.data?.length) {
+      result = await loadCatalog().order("created_at", { ascending: false }).limit(100);
+    }
+    if (result.error) throw new Error("Catalogue de votre boutique indisponible.");
 
-    const allRows = (data ?? []) as Array<Record<string, unknown>>;
+    const allRows = (result.data ?? []) as Array<Record<string, unknown>>;
     const rows =
       tokens.length > 0
         ? allRows

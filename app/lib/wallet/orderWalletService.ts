@@ -323,7 +323,7 @@ export async function releaseOrderFunds(
 ): Promise<{ ok: boolean; errors: string[]; released: number }> {
   const { data: orderRow } = await supabase
     .from("orders")
-    .select("id, total_amount, currency, wallet_transaction_id")
+    .select("id, total_amount, currency, wallet_transaction_id, payment_method")
     .eq("id", params.orderId)
     .maybeSingle();
 
@@ -353,11 +353,22 @@ export async function releaseOrderFunds(
   if (!sellerId) return { ok: false, errors: ["Vendeur introuvable pour cette commande."], released: 0 };
 
   const total = roundAmount(Number(order.total_amount) || 0);
-  const net =
+  let net =
     params.amount !== null && params.amount !== undefined && Number.isFinite(params.amount)
       ? roundAmount(Number(params.amount))
       : roundAmount(total - computePlatformFee(total));
 
+  if (order.payment_method === "cash_on_delivery") {
+    // Une facture avec frais à la remise crédite en attente uniquement la part réglée via Wallet.
+    const { data: entries, error: entryError } = await supabase.from("ledger_entries")
+      .select("amount,wallet_accounts!inner(kind)").eq("transaction_id", order.wallet_transaction_id)
+      .eq("direction", "credit").eq("wallet_accounts.kind", "pending");
+    if (entryError || !entries?.length) {
+      return { ok: false, errors: ["La part Wallet du vendeur ne peut pas être vérifiée."], released: 0 };
+    }
+    const credits = entries as { amount: number | string }[];
+    net = roundAmount(credits.reduce((sum, entry) => sum + Number(entry.amount), 0));
+  }
   if (net <= 0) return { ok: false, errors: ["Montant à débloquer invalide."], released: 0 };
 
   const { error } = await supabase.rpc("wallet_release_sale", {

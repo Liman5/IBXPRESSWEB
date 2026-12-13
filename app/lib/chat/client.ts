@@ -323,7 +323,7 @@ export async function createInvoice(
  */
 export async function invoiceAction(
   invoiceId: string,
-  action: "declare" | "confirm" | "cancel",
+  action: "wallet" | "confirm" | "cancel",
   options: {
     paymentMethod?: ChatPaymentMethod;
     note?: string | null;
@@ -400,4 +400,32 @@ export async function fetchAttachmentUrl(objectKey: string): Promise<string | nu
     `/api/chat/attachments?key=${encodeURIComponent(objectKey)}`,
   );
   return result.ok ? (result.data?.url ?? null) : null;
+}
+
+export async function downloadInvoiceReceipt(invoiceId: string): Promise<void> {
+  const token = await getAccessToken();
+  if (!token) throw new Error("Connectez-vous pour obtenir le reçu.");
+  const response = await fetch("/api/chat/invoices/" + encodeURIComponent(invoiceId) + "/receipt", {
+    headers: { Authorization: "Bearer " + token },
+  });
+  if (!response.ok) throw new Error("Reçu indisponible. Vérifiez l’état de la commande.");
+  const objectUrl = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = "recu-ibxpress-" + invoiceId.slice(0, 8) + ".pdf";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 5000);
+}
+
+export async function syncChatReceipts(conversationId: string, body: { delivered: string[]; read: string[]; check: string[] }) {
+  return call<{ receipts: Record<string, { deliveredAt: string | null; readAt: string | null }> }>(
+    "/api/chat/conversations/" + encodeURIComponent(conversationId) + "/receipts",
+    { method: "POST", body },
+  );
+}
+
+export function fetchChatPairHistory(conversationId: string) {
+  return call<{ history: import("./service").PairHistory }>(
+    "/api/chat/conversations/" + encodeURIComponent(conversationId) + "/history",
+  );
 }

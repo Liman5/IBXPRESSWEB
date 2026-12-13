@@ -8,6 +8,7 @@ import Link from "next/link";
 
 import ChatMessageBubble from "./ChatMessageBubble";
 import ChatMessageMenu from "./ChatMessageMenu";
+import ChatHistoryBanner from "./ChatHistoryBanner";
 import ChatAudioRecorder from "./ChatAudioRecorder";
 import ChatMediaComposer from "./ChatMediaComposer";
 import ChatAvatar from "./ChatAvatar";
@@ -15,7 +16,7 @@ import ChatImageLightbox from "./ChatImageLightbox";
 import ChatSuggestions from "./ChatSuggestions";
 import ChatAiRobot from "./ChatAiRobot";
 import InvoiceComposer from "./InvoiceComposer";
-import { invoiceAction, sendMediaMessage, uploadChatMedia } from "../../lib/chat/client";
+import { invoiceAction, sendMediaMessage, syncChatReceipts, uploadChatMedia } from "../../lib/chat/client";
 import { readVideoDurationSeconds } from "../../lib/storage/clientUpload";
 import { mergeMessages } from "../../lib/chat/validation";
 import { replyReferenceFor } from "../../lib/chat/replyPreview";
@@ -96,6 +97,13 @@ export default function ChatWorkspace({
   const theme=chatThemes[preview??themeKey];
   useEffect(()=>{
     setOptionsOpen(false);setPreview(null);setFilterMode("");setThreadQuery("");
+    if (currentUserId && activeId) {
+      try {
+        const draftKey = "ibx-chat-draft:" + currentUserId + ":" + activeId;
+        const draft = sessionStorage.getItem(draftKey);
+        if (draft !== null) { setText(draft); sessionStorage.removeItem(draftKey); }
+      } catch { /* Stockage de session indisponible. */ }
+    }
     if(!currentUserId){setThemeKey("orange");return;}
     try{setThemeKey(themeFor(localStorage.getItem(chatThemeStorage(currentUserId,activeId)),localStorage.getItem(chatThemeStorage(currentUserId))));}catch{setThemeKey("orange")}
   },[activeId,currentUserId]);
@@ -212,6 +220,62 @@ export default function ChatWorkspace({
    * message. Le filtre en amont existe déjà ; celui-ci protège le rendu.
    */
   const visibleMessages = useMemo(() => mergeMessages([], thread.messages), [thread.messages]);
+  const [receipts, setReceipts] = useState({});
+  const syncReceiptsRef = useRef(null);
+  useEffect(() => {
+    if (!activeId || !visibleMessages.length) return;
+    const recent = visibleMessages.filter((message) => message.conversationId === activeId && message.senderId).slice(-50);
+    const incoming = recent.filter((message) => message.senderId !== currentUserId && !message.readAt);
+    const check = recent.filter((message) => message.senderId === currentUserId && !message.readAt).map((message) => message.id);
+    const delivered = incoming.filter((message) => !message.deliveredAt).map((message) => message.id);
+    let unread = incoming.map((message) => message.id);
+    let pendingDelivery = delivered;
+    let pendingChecks = check;
+    let running = false;
+    let active = true;
+    let scrollTimer;
+    let lastChecked = 0;
+    async function sync() {
+      if (document.hidden || running || (!pendingDelivery.length && !unread.length && !pendingChecks.length)) return;
+      const viewport = scrollRef.current?.getBoundingClientRect();
+      const read = viewport && !composerOpen ? unread.filter((id) => {
+        const box = scrollRef.current?.querySelector(`[data-chat-message="${id}"]`)?.getBoundingClientRect();
+        if (!box) return false;
+        const overlap = Math.min(box.bottom, viewport.bottom) - Math.max(box.top, viewport.top);
+        return overlap >= Math.min(box.height, viewport.height) / 2;
+      }) : [];
+      const check = Date.now() - lastChecked >= 8000 ? pendingChecks : [];
+      if (!pendingDelivery.length && !read.length && !check.length) return;
+      if (check.length) lastChecked = Date.now();
+      running = true;
+      try {
+        const result = await syncChatReceipts(activeId, { delivered: pendingDelivery, read, check });
+        if (!active || !result.ok || !result.data) return;
+        pendingDelivery = [];
+        unread = unread.filter((id) => !read.includes(id));
+        pendingChecks = pendingChecks.filter((id) => !result.data.receipts[id]?.readAt);
+        if (Object.keys(result.data.receipts).length) setReceipts((current) => ({ ...current, ...result.data.receipts }));
+      } catch {
+        /* Le prochain passage réessaie. */
+      } finally {
+        running = false;
+      }
+    }
+    syncReceiptsRef.current = () => {
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(sync, 350);
+    };
+    syncReceiptsRef.current();
+    const timer = setInterval(sync, 8000);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      clearTimeout(scrollTimer);
+      syncReceiptsRef.current = null;
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [activeId, composerOpen, currentUserId, visibleMessages]);
 
   /* Sélection par défaut : le premier fil sur ordinateur large. */
   useEffect(() => {
@@ -320,7 +384,7 @@ export default function ChatWorkspace({
    * Le fichier monte DIRECTEMENT vers R2 (autorisation signée), puis le message
    * `audio` est créé avec sa durée. Une erreur est REMONTÉE (la barre l'affiche).
    */
-  async function sendRecordedAudio(file, durationSeconds) {
+  async function sendRecordedAudio(file, durationSeconds, waveform) {
     const id = activeId;
     if (!id) throw new Error("Choisissez une conversation.");
 
@@ -331,7 +395,7 @@ export default function ChatWorkspace({
 
     const sent = await sendMediaMessage(id, {
       kind: "audio",
-      attachment: uploaded.attachment,
+      attachment: { ...uploaded.attachment, waveform },
       durationSeconds: Math.max(1, Math.round(durationSeconds)),
     });
 
@@ -400,7 +464,7 @@ export default function ChatWorkspace({
   }
 
   function handleDeclare(invoiceId, options) {
-    void runInvoiceAction(invoiceId, () => invoiceAction(invoiceId, "declare", options));
+    void runInvoiceAction(invoiceId, () => invoiceAction(invoiceId, "wallet", options));
   }
 
   function handleConfirm(invoiceId) {
@@ -422,11 +486,35 @@ export default function ChatWorkspace({
   const viewerSide = active?.side === "seller" ? "seller" : "buyer";
   /** Présence RÉELLE (Realtime) de l'interlocuteur dans ce fil. */
   const [counterpartOnline, setCounterpartOnline] = useState(false);
+  const [activity, setActivity] = useState(null);
+  const presenceRef = useRef(null);
+  const otherUserId = active?.counterpartUserId;
   useEffect(() => {
-    if (!activeId || !currentUserId) return undefined;
-    const presence = joinConversationPresence(activeId, currentUserId, setCounterpartOnline);
-    return () => presence.close();
-  }, [activeId, currentUserId]);
+    if (!activeId || !currentUserId || !otherUserId) return;
+    function connect() {
+      presenceRef.current?.close();
+      presenceRef.current = document.hidden ? null : joinConversationPresence(activeId, currentUserId, otherUserId, (online, kind) => {
+        setCounterpartOnline(online);
+        setActivity(kind);
+      });
+      if (document.hidden) setActivity(null);
+    }
+    connect();
+    document.addEventListener("visibilitychange", connect);
+    return () => {
+      document.removeEventListener("visibilitychange", connect);
+      presenceRef.current?.close();
+      presenceRef.current = null;
+    };
+  }, [activeId, currentUserId, otherUserId]);
+
+  useEffect(() => {
+    const kind = recordOpen ? "recording" : text.trim() ? "typing" : null;
+    presenceRef.current?.activity(kind);
+    if (kind !== "recording") return;
+    const timer = setInterval(() => presenceRef.current?.activity("recording"), 2500);
+    return () => clearInterval(timer);
+  }, [activeId, recordOpen, text]);
 
   /** « En ligne » (présence réelle) ou sa dernière activité connue. */
   const presence = counterpartOnline
@@ -562,7 +650,14 @@ export default function ChatWorkspace({
                   type="button"
                   disabled={viewerSide !== "buyer" || !active?.sellerId}
                   onClick={() => {
-                    if (active?.sellerId) window.location.assign(`/boutique/${active.sellerId}`);
+                    if (active?.sellerId) {
+                      try { sessionStorage.setItem("ibx-chat-draft:" + currentUserId + ":" + activeId, text); }
+                      catch { /* Stockage de session indisponible. */ }
+                      const returnUrl = new URL(window.location.href);
+                      returnUrl.searchParams.set("c", activeId);
+                      window.history.replaceState(window.history.state, "", returnUrl);
+                      window.location.assign(`/boutique/${active.sellerId}`);
+                    }
                   }}
                   className="shrink-0 rounded-full disabled:cursor-default"
                   aria-label="Informations sur la boutique"
@@ -584,7 +679,8 @@ export default function ChatWorkspace({
                       className={`w-1.5 h-1.5 rounded-full ${presence.online ? "bg-green-300" : "bg-white/50"}`}
                       aria-hidden="true"
                     />
-                    {presence.label}
+                    {activity ? (activity === "typing" ? "Écrit" : "Enregistre un vocal") : presence.label}
+                    {activity && <span className="ml-0.5 inline-flex" aria-hidden="true">{[0, 180, 360].map((delay) => <span key={delay} className="motion-safe:animate-pulse" style={{ animationDelay: delay + "ms" }}>.</span>)}</span>}
                     {active?.productName ? ` · À propos : ${active.productName}` : ""}
                   </p>
                 </div>
@@ -649,6 +745,7 @@ export default function ChatWorkspace({
               {viewerSide === "buyer" && active?.sellerId ? (
                 <ChatSafetyPanel variant="notice" sellerId={active.sellerId} />
               ) : null}
+              <ChatHistoryBanner key={activeId} conversationId={activeId} canOpenOrder={viewerSide === "buyer"} />
               {thread.loading && <p className="text-xs text-gray-400">Chargement…</p>}
               {thread.error && (
                 <div className="text-xs text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2">
@@ -675,7 +772,7 @@ export default function ChatWorkspace({
                 </p>
               )}
 
-              {visibleMessages.filter(message=>filterMode==="search"?String(message.body??"").toLowerCase().includes(threadQuery.trim().toLowerCase()):filterMode==="media"?Boolean(message.attachments?.length)||["image","audio","video"].includes(message.type):filterMode==="commerce"?Boolean(message.metadata?.productCard||message.metadata?.invoice)||message.type==="invoice":true).map((message, index) => {
+              {visibleMessages.filter(message=>filterMode==="search"?String(message.body??"").toLowerCase().includes(threadQuery.trim().toLowerCase()):filterMode==="media"?Boolean(message.metadata?.attachments?.length)||["image","audio","video"].includes(message.type):filterMode==="commerce"?Boolean(message.metadata?.productCard||message.metadata?.invoice)||message.type==="invoice":true).map((message, index) => {
                 const previous = index > 0 ? visibleMessages[index - 1] : null;
                 const newDay =
                   !previous ||
@@ -683,7 +780,7 @@ export default function ChatWorkspace({
                     new Date(message.createdAt).toDateString();
 
                 return (
-                  <div key={message.id} className="space-y-3">
+                  <div key={message.id} data-chat-message={message.id} className="space-y-3">
                     {newDay && (
                       <p className="text-center text-[10px] font-semibold text-gray-400 uppercase">
                         {dayLabel(message.createdAt)}
@@ -692,19 +789,8 @@ export default function ChatWorkspace({
                     <ChatMessageBubble
                       message={message}
                       mine={message.senderId === currentUserId}
-                      /*
-                        Accusés de réception : une coche = parti, deux coches =
-                        lu par l'interlocuteur (sa dernière lecture du fil est
-                        postérieure à ce message), comme dans WhatsApp.
-                      */
-                      read={
-                        message.senderId === currentUserId &&
-                        Boolean(
-                          active?.counterpartLastReadAt &&
-                            new Date(active.counterpartLastReadAt).getTime() >=
-                              new Date(message.createdAt).getTime(),
-                        )
-                      }
+                      read={Boolean(message.readAt || receipts[message.id]?.readAt)}
+                      delivered={Boolean(message.deliveredAt || receipts[message.id]?.deliveredAt)}
                       onOpenImage={(url) => setLightboxUrl(url)}
                       /* Glisser pour répondre : geste de messagerie, à la souris. */
                       onSwipeReply={(target) => setReplyTarget(target)}
@@ -717,11 +803,7 @@ export default function ChatWorkspace({
                           message: target,
                           x: event.clientX,
                           y: event.clientY,
-                          readByCounterpart: Boolean(
-                            active?.counterpartLastReadAt &&
-                              new Date(active.counterpartLastReadAt).getTime() >=
-                                new Date(target.createdAt).getTime(),
-                          ),
+                          readByCounterpart: Boolean(target.readAt || receipts[target.id]?.readAt),
                         })
                       }
                       side={viewerSide}
@@ -804,12 +886,19 @@ export default function ChatWorkspace({
               disabled={thread.sending}
             />
 
-            {composerOpen && (
-              <InvoiceComposer
+            {viewerSide === "seller" && (
+              <div hidden={!composerOpen} role="dialog" aria-modal={composerOpen || undefined} aria-label="Nouvelle facture"
+                className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/45 p-2 sm:p-8"
+                onKeyDown={(event) => { if (event.key === "Escape") setComposerOpen(false); }}>
+              <div className="mx-auto mt-[5dvh] max-h-[90dvh] max-w-2xl overflow-y-auto rounded-2xl bg-white p-2 shadow-lg">
+              <p className="px-4 pt-3 text-xs font-semibold text-slate-600">{active?.counterpartName}</p>
+              <InvoiceComposer key={activeId}
                 conversationId={activeId}
                 onSent={handleInvoiceSent}
                 onClose={() => setComposerOpen(false)}
               />
+              </div>
+              </div>
             )}
 
             <ChatAiRobot

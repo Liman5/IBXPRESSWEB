@@ -132,6 +132,7 @@ export default function ChatAttachmentImage({ attachment, onOpen, mine = false }
         url={url}
         mine={mine}
         durationSeconds={attachment.durationSeconds ?? null}
+        waveform={attachment.waveform}
       />
     );
   }

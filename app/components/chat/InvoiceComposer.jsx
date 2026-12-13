@@ -23,7 +23,8 @@ function formatAmount(amount, currency) {
 export default function InvoiceComposer({ conversationId, onSent, onClose }) {
   const sellerProducts = useSellerProducts();
   const [lines, setLines] = useState([]);
-  const [selected, setSelected] = useState("");
+  const [query, setQuery] = useState("");
+  const [preview, setPreview] = useState(false);
   const [deliveryFee, setDeliveryFee] = useState("0");
   const [additionalFee, setAdditionalFee] = useState("0");
   const [discount, setDiscount] = useState("0");
@@ -44,9 +45,7 @@ export default function InvoiceComposer({ conversationId, onSent, onClose }) {
 
   const products = sellerProducts.products ?? [];
 
-  useEffect(() => {
-    if (selected.length === 0 && products.length > 0) setSelected(String(products[0].id));
-  }, [products, selected]);
+  const matchingProducts = products.filter((product) => String(product.name).toLowerCase().includes(query.trim().toLowerCase()));
 
   const productById = useMemo(
     () => new Map(products.map((product) => [String(product.id), product])),
@@ -66,18 +65,17 @@ export default function InvoiceComposer({ conversationId, onSent, onClose }) {
   const discountValue = Math.min(Math.max(0, Number(discount || 0)), productAmount + fees);
   const total = Math.max(0, productAmount + fees - discountValue);
 
-  function addLine() {
-    if (selected.length === 0) return;
+  function addLine(productId) {
     setLines((current) => {
-      const existing = current.find((line) => line.productId === selected);
+      const existing = current.find((line) => line.productId === productId);
       if (existing) {
         return current.map((line) =>
-          line.productId === selected
+          line.productId === productId
             ? { ...line, quantity: Math.min(99, line.quantity + 1) }
             : line,
         );
       }
-      return [...current, { productId: selected, quantity: 1 }];
+      return [...current, { productId, quantity: 1 }];
     });
   }
 
@@ -120,11 +118,17 @@ export default function InvoiceComposer({ conversationId, onSent, onClose }) {
       return;
     }
 
+    setLines([]);
+    setPreview(false);
+    setDeliveryFee("0");
+    setAdditionalFee("0");
+    setDiscount("0");
+    setDescription("");
     onSent?.(result.data?.invoice ?? null);
   }
 
   return (
-    <div className="border-t border-gray-100 bg-white px-3 py-3 space-y-3 max-h-[75vh] overflow-y-auto">
+    <div className="border-t border-gray-100 bg-white px-3 py-3 space-y-3 max-h-[82dvh] overflow-y-auto">
       <div className="flex items-start justify-between gap-2">
         <p className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
           <span className="material-icons text-base text-orange-500" aria-hidden="true">
@@ -153,26 +157,29 @@ export default function InvoiceComposer({ conversationId, onSent, onClose }) {
         </p>
       )}
 
-      {products.length > 0 && (
-        <div className="flex flex-col sm:flex-row gap-2">
-          <select
-            value={selected}
-            onChange={(event) => setSelected(event.target.value)}
-            className="w-full sm:flex-1 min-w-0 border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
-          >
-            {products.map((product) => (
-              <option key={product.id} value={String(product.id)}>
-                {product.name} — {Number(product.price).toLocaleString("fr-FR")}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            onClick={addLine}
-            className="w-full sm:w-auto px-3 py-2 bg-orange-500 text-white rounded-xl text-sm font-bold hover:bg-orange-600"
-          >
-            Ajouter
-          </button>
+      {!preview && products.length > 0 && (
+        <div className="space-y-2">
+          <input type="search" aria-label="Rechercher un produit" placeholder="Rechercher un produit"
+            value={query} onChange={(event) => setQuery(event.target.value)}
+            className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm" />
+          <div className="max-h-48 divide-y overflow-y-auto">
+            {matchingProducts.map((product) => {
+              const image = product.image_url ?? product.imageUrl;
+              const selectedCount = lines.find((line) => line.productId === String(product.id))?.quantity ?? 0;
+              return (
+                <div key={product.id} className="flex items-center gap-3 py-2">
+                  {image && <img loading="lazy" className="h-10 w-10 rounded-md object-cover" src={image} alt="" />}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold">{product.name}</p>
+                    <p className="text-xs text-gray-600">{formatAmount(product.price, currency)} · Stock {product.stock ?? "—"}</p>
+                  </div>
+                  <button type="button" disabled={product.stock != null && selectedCount >= Number(product.stock)}
+                    onClick={() => addLine(String(product.id))}
+                    className="rounded-md border px-2 py-1 text-xs font-semibold text-orange-700 disabled:opacity-45">Ajouter</button>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -185,11 +192,13 @@ export default function InvoiceComposer({ conversationId, onSent, onClose }) {
                 key={line.productId}
                 className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-gray-100 px-2 py-1.5"
               >
+                {(product?.image_url ?? product?.imageUrl) && <img src={product.image_url ?? product.imageUrl} alt="" className="h-8 w-8 rounded object-cover" />}
                 <span className="flex-1 min-w-[7rem] text-xs text-gray-700 truncate">
                   {product?.name ?? "Produit"}
                 </span>
                 <input
                   type="number"
+                  readOnly={preview}
                   min="1"
                   max="99"
                   value={line.quantity}
@@ -202,6 +211,7 @@ export default function InvoiceComposer({ conversationId, onSent, onClose }) {
                 </span>
                 <button
                   type="button"
+                  disabled={preview}
                   onClick={() => removeLine(line.productId)}
                   className="p-1 text-gray-400 hover:text-red-500"
                   aria-label={`Retirer ${product?.name ?? "ce produit"}`}
@@ -216,7 +226,7 @@ export default function InvoiceComposer({ conversationId, onSent, onClose }) {
         </div>
       )}
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      <fieldset disabled={preview} className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         <label className="text-[11px] text-gray-500">
           Livraison
           <input
@@ -255,9 +265,10 @@ export default function InvoiceComposer({ conversationId, onSent, onClose }) {
             className="w-full mt-1 border border-gray-200 rounded-lg px-2 py-1.5 text-xs uppercase focus:outline-none focus:ring-2 focus:ring-orange-400"
           />
         </label>
-      </div>
+      </fieldset>
 
       <input
+        readOnly={preview}
         value={description}
         onChange={(event) => setDescription(event.target.value)}
         placeholder="Précision pour le client (facultatif)"
@@ -279,7 +290,7 @@ export default function InvoiceComposer({ conversationId, onSent, onClose }) {
         <input
           type="checkbox"
           checked={cashOnDelivery}
-          disabled={codDisabled}
+          disabled={codDisabled || preview}
           onChange={(event) => setCashOnDelivery(event.target.checked)}
           className="mt-0.5 w-4 h-4 accent-orange-500 shrink-0"
         />
@@ -295,7 +306,7 @@ export default function InvoiceComposer({ conversationId, onSent, onClose }) {
         </span>
       </label>
 
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+      <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-2 border-t bg-white py-2">
         <p className="text-xs text-gray-500">
           Total estimé :{" "}
           <span className="font-extrabold text-gray-900">{formatAmount(total, currency)}</span>
@@ -308,20 +319,20 @@ export default function InvoiceComposer({ conversationId, onSent, onClose }) {
         </p>
         <button
           type="button"
-          onClick={() => void submit()}
+          onClick={() => preview ? void submit() : setPreview(true)}
           disabled={sending || lines.length === 0}
           className="w-full sm:w-auto px-4 py-2 bg-orange-500 text-white rounded-xl text-sm font-bold hover:bg-orange-600 disabled:opacity-50"
         >
-          {sending ? "Envoi…" : "Envoyer la facture"}
+          {sending ? "Envoi…" : preview ? "Envoyer la facture" : "Prévisualiser"}
         </button>
       </div>
+
+      {preview && <button type="button" className="text-xs font-semibold text-orange-700" onClick={() => setPreview(false)}>Modifier le brouillon</button>}
 
       {error.length > 0 && <p className="text-xs text-red-600">{error}</p>}
 
       <p className="text-[10px] text-gray-400">
-        Le total est recalculé par le serveur à partir de vos prix catalogue. Aucun paiement n&apos;est
-        débité ici : le client annonce son paiement, vous confirmez la réception. Si vous accordez
-        « frais de livraison payés à la remise », seuls ces frais seront encaissés par le livreur.
+        Le serveur vérifie les prix du catalogue. Le client règle ensuite la facture avec son Wallet IBXpress.
       </p>
     </div>
   );

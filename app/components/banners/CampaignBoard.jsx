@@ -35,7 +35,9 @@ function shortDate(value) {
 }
 
 /** Actions possibles selon l'état — le serveur revalide de toute façon. */
-function actionsFor(status) {
+function actionsFor(campaign) {
+  const { status } = campaign;
+  if (status === "paid" || (["draft", "pending_review"].includes(status) && campaign.paymentRecorded && ["approved", "human_approved"].includes(campaign.studioReview?.decision))) return ["pay"];
   if (status === "pending_payment") return ["pay", "cancel"];
   if (status === "active") return ["pause", "end"];
   if (status === "scheduled") return ["pause", "end"];
@@ -62,7 +64,7 @@ export default function CampaignBoard({ campaigns, onRefresh, onDuplicate }) {
   const act = useCallback(
     async (campaignId, action) => {
       const selected=campaigns.find(c=>c.id===campaignId);
-      if(action==="pay"&&!window.confirm("Confirmer le paiement de "+Number(selected?.price??0).toLocaleString("fr-FR")+" "+(selected?.currency??"FCFA")+" avec IBX Wallet ?"))return;
+      if(action==="pay"&&!selected?.paymentRecorded&&selected?.status!=="paid"&&!window.confirm("Confirmer le paiement de "+Number(selected?.price??0).toLocaleString("fr-FR")+" "+(selected?.currency??"FCFA")+" avec IBX Wallet ?"))return;
       setBusyId(campaignId);
       setMessage(null);
       try {
@@ -156,7 +158,7 @@ export default function CampaignBoard({ campaigns, onRefresh, onDuplicate }) {
         </select>
       </div>
       {campaigns.filter(c=>!status||c.status===status).map((campaign) => {
-        const actions = actionsFor(campaign.status);
+        const actions = actionsFor(campaign);
         const ctr = campaign.impressions > 0 ? (campaign.clicks / campaign.impressions) * 100 : 0;
 
         return (

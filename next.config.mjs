@@ -2,6 +2,9 @@
 
 const nextConfig = {
   reactStrictMode: false,
+  outputFileTracingIncludes: {
+    "/api/banners/studio": ["./node_modules/next/dist/compiled/@vercel/og/Geist-Regular.ttf"],
+  },
   experimental: {
     optimizePackageImports: [
       "lucide-react",

@@ -306,6 +306,16 @@ export async function createMission(
     );
   }
 
+  if (orderStatus === "pending") {
+    const invoice = await supabase.from("chat_invoices").select("*").eq("order_id", input.orderId).maybeSingle();
+    if (invoice.error && invoice.error.code !== "42P01" && invoice.error.code !== "PGRST205") {
+      assertDbOk(invoice.error, "chat_invoices");
+    }
+    if (invoice.data?.wallet_transaction_id) {
+      throw new HttpError(409, "Confirmez la prise en charge de cette commande dans la conversation avant de l’expédier.");
+    }
+  }
+
   /* 2. Détermination du vendeur concerné + montant produit (§20). */
   const itemsRes = await supabase
     .from("order_items")

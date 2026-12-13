@@ -65,21 +65,24 @@ export default function Campaigns({ scene, products }) {
     }, 15000);
     return () => clearInterval(timer);
   }, []);
-  const config = scene.strips?.length ? [...scene.strips] : [...defaults];
-  if (scene.cardsSource === "manual" && scene.cards?.length)
-    config.unshift({
-      id: "pinned",
-      kind: "mix",
-      title: "Sélection internationale",
-      manual: true,
-      productIds: scene.cards.map((c) => c.productId),
-    });
+  const configured = (scene.strips ?? []).filter((strip) => strip.kind ||
+    !["nouvelle offre", "sélection de produits"].includes(String(strip.title ?? "").trim().toLocaleLowerCase("fr")));
+  const usedKinds = new Set(configured.map((entry) => entry.kind));
+  const config = [...configured, ...defaults.filter((item) => !usedKinds.has(item.kind))];
   const groups = campaigns(products, config, now);
+  const orderGroups = (kinds) => kinds.map((kind) => groups.find((item) => item.kind === kind)).filter(Boolean);
+  const shops = orderGroups(["shock", "best", "rating"]);
+  const banners = orderGroups(["deals", "shipping", "flash", "gadgets"]);
   const current = groups.find((c) => c.id === id);
   const items = filterCampaign(current?.products ?? [], category, sort);
   useEffect(() => {
     if (!current) dialog.current?.close();
   }, [current]);
+  const open = (campaign) => {
+    if (campaign.external) { window.location.assign(campaign.external); return; }
+    set(campaign.id); go(1); order(""); filter("");
+    dialog.current?.showModal();
+  };
   const visual = (c, large = false) => (
     <div
       className="relative isolate rounded-2xl overflow-hidden p-2 text-white"
@@ -123,33 +126,24 @@ export default function Campaigns({ scene, products }) {
   );
   return (
     <>
-      <Rail auto={!id && groups.every((c) => c.autoScroll !== false)}>
-        {groups.map((c) =>
-          c.external ? (
-            <Link
-              key={c.id}
-              className="w-52 shrink-0 snap-start"
-              href={c.external}
-            >
-              {visual(c)}
-            </Link>
-          ) : (
-            <button
-              key={c.id}
-              className="w-52 shrink-0 snap-start"
-              onClick={() => {
-                set(c.id);
-                go(1);
-                order("");
-                filter("");
-                dialog.current.showModal();
-              }}
-            >
-              {visual(c)}
-            </button>
-          ),
-        )}
-      </Rail>
+      {shops.length > 0 && <div className="grid auto-cols-[minmax(112px,1fr)] grid-flow-col gap-2 overflow-x-auto pb-2">
+        {shops.map((campaign) => (
+          <button key={campaign.id} type="button" className="rounded-2xl bg-white/95 p-2 text-left shadow-sm sm:p-3"
+            onClick={() => open(campaign)}>
+            <p className="text-sm font-black sm:text-base" style={{color:campaign.tone}}>{campaign.title}</p>
+            <p className="text-[10px] text-slate-600">{campaign.subtitle || ({shock:"Les meilleures remises",best:"Les plus populaires",rating:"Produits appréciés"}[campaign.kind])}</p>
+            <div className="my-2 flex gap-1">
+              {campaign.products.slice(0,2).map((product) => <img key={product.id} src={product.image || product.images?.[0]} alt={product.name} className="h-14 w-[48%] rounded-lg bg-white object-contain sm:h-24" />)}
+            </div>
+            <span className="block rounded-full px-1 py-1 text-center text-[10px] font-bold text-white sm:text-xs" style={{backgroundColor:campaign.tone}}>Voir les produits ›</span>
+          </button>
+        ))}
+      </div>}
+      {banners.length > 0 && <div className="flex gap-2 overflow-x-auto pt-1">
+        {banners.map((campaign) => <button key={campaign.id} type="button" className="min-w-32 flex-1 rounded-xl bg-white/90 p-2 text-left" onClick={() => open(campaign)}>
+          <CommercialLine items={[{theme:campaign.theme,text:campaign.title,special:true}]} animate={campaign.animate !== false} />
+        </button>)}
+      </div>}
       <dialog
         ref={dialog}
         onClose={() => set("")}
