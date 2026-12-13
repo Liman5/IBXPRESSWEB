@@ -112,7 +112,7 @@ export async function POST(request: Request): Promise<Response> {
       // Verify schema and limit before reading anything from R2 or calling IBX AI.
       const cutoff=new Date(Date.now()-3600000).toISOString();
       const recent=await supabase.from("banner_campaigns").select("studio_review").eq("payer_id",user.id).gte("created_at",cutoff).not("studio_review","is",null);
-      if(recent.error) return jsonError(503,"Le studio de vérification n'est pas encore installé sur ce serveur.");
+      if(recent.error) return jsonError(503,"Le studio est temporairement indisponible. Votre visuel est conservé.");
       const contexts={format:[placement.width,placement.height], objective:value.objective, title:value.title, subtitle:value.subtitle, product, destination:value.targetUrl};
       const bytes=await studioImage(user.id,value.imageUrl,value.imageKey);
       const fingerprint=studioFingerprint(bytes,contexts);
@@ -123,7 +123,7 @@ export async function POST(request: Request): Promise<Response> {
       const limit=Number.isFinite(configured)?Math.max(1,Math.min(30,configured)):5;
       if(!cachedReview || payload.humanReview===true){
         const quota=await supabase.rpc("consume_rate_limit",{p_key:"ibx-ads-review:"+user.id,p_limit:limit,p_window_seconds:3600});
-        if(quota.error) return jsonError(503,"Le contrôle du quota de vérification est indisponible. Vous pouvez demander une vérification humaine.");
+        if(quota.error) return jsonError(503,"La vérification est temporairement indisponible. Réessayez plus tard.");
         if(quota.data!==true) return jsonError(429,"Limite horaire de vérifications atteinte.");
       }
       const review=payload.humanReview===true ? {...cachedReview,decision:"human",reason:"Vérification humaine demandée."} : cachedReview ?? await analyzeStudio(bytes,contexts);

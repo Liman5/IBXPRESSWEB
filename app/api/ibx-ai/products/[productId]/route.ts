@@ -15,6 +15,7 @@
  */
 
 import { HttpError, handleApiError, jsonOk, readJsonBody } from "../../../../lib/http";
+import { getOwnedConversation } from "../../../../lib/ibx-ai/conversations";
 import { prepareAction } from "../../../../lib/ibx-ai/actions/actionsService";
 import { requireSellerContext } from "../../../../lib/ibx-ai/tools/guards";
 import { loadIbxAiSession } from "../../../../lib/ibx-ai/context/session";
@@ -127,6 +128,7 @@ export async function POST(
         ? { ...(body.payload as Record<string, unknown>), productId }
         : { productId };
 
+    if(typeof body.conversationId==="string") await getOwnedConversation(session.supabase,session.userId,body.conversationId);
     const action = await prepareAction(session, {
       conversationId: typeof body.conversationId === "string" ? body.conversationId : null,
       tool,

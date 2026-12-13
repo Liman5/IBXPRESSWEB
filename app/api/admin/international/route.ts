@@ -106,6 +106,7 @@ function cleanScene(value: unknown): Json {
           const image = imageUrl(row.image);
           /* Une vignette SANS NOM reste valable si elle a une image :
              supprimer le nom ne doit jamais supprimer la vignette. */
+          if (["smxekv5aj","smxhqqebv","smxhqrpp8"].includes(String(row.id))) return null;
           if (!title && !image) return null;
           return {
             id: str(row.id, 40) || `s${index + 1}`,

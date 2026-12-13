@@ -75,6 +75,7 @@ export const CHAT_PAYMENT_LABELS: Record<ChatPaymentMethod, string> = {
 
 /** Une ligne facturée : le prix unitaire est FIGÉ au moment de la facture. */
 export interface ChatInvoiceItem {
+  variant_id?: string | null;
   product_id: string | null;
   name: string;
   quantity: number;

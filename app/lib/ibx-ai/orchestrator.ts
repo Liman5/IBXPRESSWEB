@@ -222,6 +222,7 @@ BROUILLONS (aucune écriture immédiate, préparation puis approbation) :
 
 RÈGLES DE CHOIX :
 - « Qui suis-je ? », « quel type de compte ? », « le nom de ma boutique ? », « combien de produits ai-je ? », « mes informations de compte » → **account.me** (outil gratuit, toujours autorisé).
+- Ventes et commandes → sales.stats avec days. Performances des publicités → sales.stats avec scope="ads" et days. Ne confonds jamais budget et ventes.
 - « mes produits », « montre la photo de mon produit X », « le stock de X », « quels produits sont en rupture » → **products.mine**.
 - « qu'est-ce que tu viens de modifier ? », « la dernière action », « l'historique de mes modifications »
   → **actions.recent** (historique réel des actions IBX AI, ne jamais supposer).

@@ -28,14 +28,18 @@ const inventoryList: IbxTool = {
     const maxStock = boundedInt(input.max_stock, 5, 0, 10_000);
     const limit = boundedInt(input.limit, 15, 1, 30);
 
-    const { data } = await ctx.supabase
+    const { data,error } = await ctx.supabase
       .from("products")
-      .select("id, name, stock, price, is_active")
+      .select("id, name, stock, price, is_active, product_variants(stock,is_active)")
       .eq("seller_id", sellerId)
       .order("stock", { ascending: true })
       .limit(limit);
 
-    const rows = (data ?? []) as Array<Record<string, unknown>>;
+    if(error) throw new Error("Stock temporairement indisponible.");
+    const rows = ((data ?? []) as Array<Record<string, unknown>>).map((row):Record<string,unknown>=>{
+      const variants=(row.product_variants??[]) as Record<string,unknown>[];
+      return variants.length?{...row,stock:variants.reduce((n,v)=>n+(v.is_active?money(v.stock):0),0)}:row;
+    });
     if (rows.length === 0) {
       return { text: "Aucun produit dans cette boutique.", payload: { kind: "inventory", items: [] } };
     }
@@ -82,8 +86,8 @@ const salesStats: IbxTool = {
   kind: "read",
   description:
     "Chiffre d'affaires, nombre de commandes et produits les plus vendus du vendeur sur une " +
-    "période (par défaut 30 jours).",
-  fields: { days: "number" },
+    "période (par défaut 30 jours). Pour les performances publicitaires, utiliser scope ads.",
+  fields: { days: "number", scope:"string" },
   requiredRole: "seller",
   async run(ctx, input): Promise<ToolResult> {
     const sellerId = requireSellerContext(ctx);
@@ -93,6 +97,29 @@ const salesStats: IbxTool = {
     start.setUTCDate(start.getUTCDate() - days + 1);
     const since = start.toISOString();
 
+    if(input.scope==="ads"){
+      const daily=Array.from({length:days},(_,i)=>({date:new Date(start.getTime()+86400000*i).toISOString().slice(0,10),impressions:0,clicks:0,orders:0}));
+      const byDay=new Map(daily.map(d=>[d.date,d]));
+      let partial=true;
+      for(let offset=0;offset<20000;offset+=500){
+        const {data,error}=await ctx.supabase.from("banner_campaign_events")
+          .select("id,kind,created_at,banner_campaigns!inner(seller_id,payer_id,is_sandbox)")
+          .eq("banner_campaigns.seller_id",sellerId).eq("banner_campaigns.payer_id",ctx.userId)
+          .eq("banner_campaigns.is_sandbox",false).gte("created_at",since)
+          .in("kind",["impression","click","order"]).order("id").range(offset,offset+499);
+        if(error) throw new Error("Statistiques publicitaires indisponibles.");
+        for(const event of data??[]){
+          const day=byDay.get(String(event.created_at).slice(0,10));
+          if(!day) continue;
+          if(event.kind==="impression") day.impressions++;
+          if(event.kind==="click") day.clicks++;
+          if(event.kind==="order") day.orders++;
+        }
+        if((data??[]).length<500){partial=false;break;}
+      }
+      const summary=daily.reduce((a,b)=>({impressions:a.impressions+b.impressions,clicks:a.clicks+b.clicks,orders:a.orders+b.orders}),{impressions:0,clicks:0,orders:0});
+      return {text:(partial?"Résultat partiel. ":"")+days+" jours de publicité · "+summary.impressions+" impressions · "+summary.clicks+" clics · "+summary.orders+" commandes attribuées.",payload:{kind:"ads_stats",daily,days,partial,...summary}};
+    }
     const billable = new Set(["paid", "confirmed", "preparing", "processing", "shipped", "in_delivery",
       "delivered", "completed", "picked_up", "ready_for_pickup"]);
     const itemRows: Record<string, unknown>[] = [];
@@ -113,6 +140,8 @@ const salesStats: IbxTool = {
       const order = (Array.isArray(row.orders) ? row.orders[0] : row.orders) as { created_at?: string; status?: string } | undefined;
       if (order?.created_at && billable.has(String(order.status))) orderDays.set(String(row.order_id), order.created_at.slice(0, 10));
     }
+    const counts = new Map<string,number>();
+    for(const day of orderDays.values()) counts.set(day,(counts.get(day)??0)+1);
     const validOrderIds = new Set(orderDays.keys());
     const daily = new Map<string, number>();
     for (let day = 0; day < days; day += 1) {
@@ -158,7 +187,7 @@ const salesStats: IbxTool = {
         kind: "sales",
         revenue,
         revenueLabel: formatXof(revenue),
-        daily:[...daily].sort(([a],[b])=>a.localeCompare(b)).map(([date,revenue])=>({date,revenue})),
+        daily:[...daily].sort(([a],[b])=>a.localeCompare(b)).map(([date,revenue])=>({date,revenue,orders:counts.get(date)??0})),
         partial: itemRows.length >= 20_000,
         orders: validOrderIds.size,
         units,

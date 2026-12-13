@@ -37,6 +37,7 @@ function shortDate(value) {
 /** Actions possibles selon l'état — le serveur revalide de toute façon. */
 function actionsFor(campaign) {
   const { status } = campaign;
+  if (status === "draft" && campaign.studioReview?.decision === "human") return ["review"];
   if (status === "paid" || (["draft", "pending_review"].includes(status) && campaign.paymentRecorded && ["approved", "human_approved"].includes(campaign.studioReview?.decision))) return ["pay"];
   if (status === "pending_payment") return ["pay", "cancel"];
   if (status === "active") return ["pause", "end"];
@@ -72,7 +73,7 @@ export default function CampaignBoard({ campaigns, onRefresh, onDuplicate }) {
         const response = await fetch(`/api/banners/campaigns/${campaignId}`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ action }),
+          body: JSON.stringify({ action:action==="pay"&&(selected?.paymentRecorded||selected?.status==="paid")?"publish":action }),
         });
         const payload = await response.json().catch(() => null);
         if (!response.ok || !payload?.ok) {
@@ -80,6 +81,7 @@ export default function CampaignBoard({ campaigns, onRefresh, onDuplicate }) {
           return;
         }
         setMessage({ type: "success", text: payload.data?.message || "Campagne mise à jour." });
+        if(action==="review"||action==="pay") setStatus("");
         await onRefresh?.();
       } catch {
         setMessage({ type: "error", text: "Serveur injoignable." });
@@ -234,13 +236,13 @@ export default function CampaignBoard({ campaigns, onRefresh, onDuplicate }) {
                         : "bg-gray-100 text-gray-700 hover:bg-gray-200"
                     } ${busyId === campaign.id ? "opacity-50 cursor-not-allowed" : ""}`}
                   >
-                    {ACTION_LABELS[action] ?? action}
+                    {action==="review"?"Vérifier pour publier · sans débit":action==="pay"?(campaign.paymentRecorded || campaign.status==="paid"?"Publier sans nouveau débit":"Payer et publier"):ACTION_LABELS[action] ?? action}
                   </button>
                 ))}
               </div>
             </div>
 
-            {onDuplicate&&<button type="button" className="mt-2 text-xs font-bold text-orange-800" onClick={()=>onDuplicate(campaign)}>{campaign.status==="rejected"?"Corriger ma publicité":campaign.status==="expired"?"Préparer un renouvellement":"Dupliquer"}</button>}
+            {onDuplicate&&<button type="button" className="mt-2 text-xs font-bold text-orange-800" onClick={()=>onDuplicate(campaign)}>{campaign.status==="rejected"||campaign.studioReview?.decision==="corrections"?"Corriger ma publicité":campaign.status==="expired"?"Préparer un renouvellement":"Dupliquer"}</button>}
             {campaign.studioReview && <div className="mt-2 rounded-xl bg-slate-50 p-3 text-xs leading-relaxed text-slate-700">
               <p className="font-bold">{["approved","human_approved"].includes(campaign.studioReview.decision)?"Votre publicité respecte les standards de qualité IBXpress.":campaign.studioReview.decision==="corrections"?"Corrections demandées":"Vérification humaine"} {typeof campaign.studioReview.score==="number"?" · "+campaign.studioReview.score+"/100":""}</p>
               {campaign.studioReview.reason && <p>{campaign.studioReview.reason}</p>}

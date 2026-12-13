@@ -49,6 +49,7 @@ function asItems(value: unknown): ChatInvoiceItem[] {
     const row = (entry ?? {}) as DbRow;
     return {
       product_id: asNullableString(row.product_id),
+      variant_id: asNullableString(row.variant_id),
       name: asString(row.name, "Article"),
       quantity: Math.trunc(asNumber(row.quantity)),
       unit_price: asNumber(row.unit_price),
@@ -167,7 +168,7 @@ export async function loadInvoiceAccess(
 /* ─────────────────────────── Création ─────────────────────────── */
 
 export interface CreateInvoiceInput {
-  items: { productId: string; quantity: number }[];
+  items: { productId: string; variantId?: string; quantity: number }[];
   deliveryFee: number;
   additionalFee: number;
   discount: number;
@@ -182,7 +183,7 @@ export interface CreateInvoiceInput {
   paymentMethod?: ChatPaymentMethod | null;
 }
 
-function normalizeItems(raw: unknown): { productId: string; quantity: number }[] {
+function normalizeItems(raw: unknown): { productId: string; variantId?: string; quantity: number }[] {
   if (!Array.isArray(raw) || raw.length === 0) {
     throw new HttpError(400, "Ajoutez au moins un produit à la facture.");
   }
@@ -190,24 +191,24 @@ function normalizeItems(raw: unknown): { productId: string; quantity: number }[]
     throw new HttpError(400, `${INVOICE_LIMITS.maxItems} lignes maximum par facture.`);
   }
 
-  const merged = new Map<string, number>();
+  const merged = new Map<string, {productId:string;variantId?:string;quantity:number}>();
   for (const entry of raw) {
     const row = (entry ?? {}) as DbRow;
     const productId = asString(row.productId).trim();
-    const quantity = Math.trunc(asNumber(row.quantity));
+    const quantity = Number(row.quantity);
+    const variantId = asString(row.variantId).trim() || undefined;
 
     if (productId.length === 0) throw new HttpError(400, "Produit manquant dans la facture.");
-    if (quantity <= 0 || quantity > INVOICE_LIMITS.maxQuantityPerLine) {
+    if (!Number.isSafeInteger(quantity) || quantity <= 0 || quantity > INVOICE_LIMITS.maxQuantityPerLine) {
       throw new HttpError(400, `Quantité invalide (1 à ${INVOICE_LIMITS.maxQuantityPerLine}).`);
     }
 
-    merged.set(productId, (merged.get(productId) ?? 0) + quantity);
+    const key = JSON.stringify([productId,variantId]);
+    const count=(merged.get(key)?.quantity??0)+quantity;
+    if(count>INVOICE_LIMITS.maxQuantityPerLine) throw new HttpError(400,"Quantité excessive.");
+    merged.set(key,{productId,variantId,quantity:count});
   }
-
-  return [...merged].map(([productId, quantity]) => ({
-    productId,
-    quantity: Math.min(quantity, INVOICE_LIMITS.maxQuantityPerLine),
-  }));
+  return [...merged.values()];
 }
 
 function normalizeAmount(value: number, label: string): number {
@@ -253,7 +254,7 @@ export async function createInvoice(
 
   const { data: products, error } = await supabase
     .from("products")
-    .select("id, name, price, seller_id, is_active, stock")
+    .select("id, name, price, seller_id, is_active, stock, product_variants(id,option1_value,option2_value,option3_value,price,stock,is_active)")
     .in(
       "id",
       items.map((item) => item.productId),
@@ -276,12 +277,17 @@ export async function createInvoice(
       throw new HttpError(409, `« ${asString(product.name)} » n'est plus en vente.`);
     }
 
+    const variants=(product.product_variants??[]) as DbRow[];
+    const variant=variants.find(row=>row.id===item.variantId && row.is_active===true);
+    if((variants.length || item.variantId) && !variant) throw new HttpError(409,"Sélectionnez une variante disponible.");
+    if(Number((variant??product).stock??0)<item.quantity) throw new HttpError(409,"Stock insuffisant pour cette ligne.");
+    const label=variant?[variant.option1_value,variant.option2_value,variant.option3_value].filter(Boolean).join(" / "):"";
+    const price=Number(variant?.price??product.price);
+    if(!Number.isFinite(price)||price<0) throw new HttpError(409,"Prix du catalogue invalide.");
     invoiceItems.push({
-      product_id: String(product.id),
-      name: asString(product.name, "Article"),
-      quantity: item.quantity,
-      // Prix du CATALOGUE : jamais une valeur envoyée par le client.
-      unit_price: Math.round(asNumber(product.price) * 100) / 100,
+      product_id:String(product.id), variant_id:item.variantId??null,
+      name:[asString(product.name,"Article"),label].filter(Boolean).join(" · "),
+      quantity:item.quantity, unit_price:Math.round(price*100)/100,
     });
   }
 

@@ -184,7 +184,7 @@ export async function saveSettings(
     .select("*")
     .maybeSingle();
 
-  if (error) throw new HttpError(500, `Réglages non enregistrés : ${error.message}`);
+  if (error) throw new HttpError(500, "Réglages non enregistrés. Réessayez dans un instant.");
   return mapSettingsRow((data as Row) ?? null);
 }
 
@@ -251,7 +251,7 @@ export async function loadPlacements(
   if (onlyActive) query = query.eq("is_active", true);
 
   const { data, error } = await query;
-  if (error) throw new HttpError(500, `Emplacements indisponibles : ${error.message}`);
+  if (error) throw new HttpError(500, "Emplacements indisponibles. Réessayez dans un instant.");
 
   return ((data ?? []) as Row[]).map(mapPlacementRow);
 }
@@ -340,7 +340,7 @@ export async function savePlacement(
     .select("*")
     .maybeSingle();
 
-  if (error) throw new HttpError(500, `Emplacement non enregistré : ${error.message}`);
+  if (error) throw new HttpError(500, "Emplacement non enregistré. Réessayez dans un instant.");
   return mapPlacementRow((data as Row) ?? row);
 }
 
@@ -406,7 +406,7 @@ export function mapCampaignRow(
     imageUrl: str(row.image_url),
     isDynamic: bool(row.is_dynamic),
     paymentRecorded: Boolean(row.wallet_transaction_id),
-    studioReview: (row.studio_review as Record<string,unknown> | null) ?? null,
+    studioReview: (row.studio_review as Record<string,unknown> | null)?.decision === "human" ? {decision:"human", reason:"Votre visuel attend une vérification. Vous pouvez relancer l’analyse sans débit."} : row.studio_review ? {...(row.studio_review as Record<string,unknown>),reason:undefined} : null,
     days: int(row.days, 1),
     startsAt: optStr(row.starts_at),
     endsAt: optStr(row.ends_at),
@@ -469,7 +469,7 @@ export async function listCampaignsForUser(
     .order("created_at", { ascending: false })
     .limit(200);
 
-  if (error) throw new HttpError(500, `Campagnes indisponibles : ${error.message}`);
+  if (error) throw new HttpError(500, "Campagnes indisponibles. Réessayez dans un instant.");
   return enrichCampaigns(supabase, (data ?? []) as Row[]);
 }
 
@@ -484,14 +484,14 @@ export async function listAllCampaigns(
   query = query.limit(Math.min(Math.max(limit, 1), 300));
 
   const { data, error } = await query;
-  if (error) throw new HttpError(500, `Campagnes indisponibles : ${error.message}`);
+  if (error) throw new HttpError(500, "Campagnes indisponibles. Réessayez dans un instant.");
   return enrichCampaigns(supabase, (data ?? []) as Row[]);
 }
 
 /** Une campagne par son identifiant. */
 export async function getCampaign(supabase: ServiceClient, campaignId: string): Promise<CampaignView | null> {
   const { data, error } = await supabase.from("banner_campaigns").select("*").eq("id", campaignId).maybeSingle();
-  if (error) throw new HttpError(500, `Campagne illisible : ${error.message}`);
+  if (error) throw new HttpError(500, "Campagne illisible. Réessayez dans un instant.");
   if (!data) return null;
 
   const [enriched] = await enrichCampaigns(supabase, [data as Row]);
@@ -560,7 +560,7 @@ export async function priceForCampaign(
     p_days: days,
   });
 
-  if (error) throw new HttpError(500, `Prix indisponible : ${error.message}`);
+  if (error) throw new HttpError(500, "Prix indisponible. Réessayez dans un instant.");
 
   const value = Array.isArray(data) ? data[0] : data;
   return num(value);
@@ -662,7 +662,7 @@ export async function createCampaign(
     .select("*")
     .maybeSingle();
 
-  if (error) throw new HttpError(500, `Campagne non créée : ${error.message}`);
+  if (error) throw new HttpError(500, "Campagne non créée. Réessayez dans un instant.");
 
   const campaign = await getCampaign(supabase, str((data as Row | null)?.id));
   if (!campaign) throw new HttpError(500, "La campagne n'a pas pu être relue.");
@@ -692,6 +692,7 @@ export async function payCampaign(
   supabase: ServiceClient,
   campaignId: string,
   payerId: string,
+  publishOnly = false,
 ): Promise<PayResult> {
   const { data: row, error: readError } = await supabase
     .from("banner_campaigns")
@@ -699,7 +700,7 @@ export async function payCampaign(
     .eq("id", campaignId)
     .maybeSingle();
 
-  if (readError) throw new HttpError(500, `Campagne illisible : ${readError.message}`);
+  if (readError) throw new HttpError(503, "Campagne temporairement indisponible.");
   if (!row) throw new HttpError(404, "Campagne introuvable.");
 
   const campaignRow = row as Row;
@@ -715,6 +716,7 @@ export async function payCampaign(
    */
   const review = campaignRow.studio_review as Record<string, unknown> | null;
   const hasRecordedPayment = Boolean(campaignRow.wallet_transaction_id);
+  if(publishOnly && !hasRecordedPayment && num(campaignRow.price)>0) throw new HttpError(409,"Paiement à vérifier. Aucun débit effectué.");
   const verifiedDraft = campaignRow.status === "draft" && hasRecordedPayment;
   const clearedPendingReview = campaignRow.status === "pending_review" && hasRecordedPayment &&
     ["approved", "human_approved"].includes(String(review?.decision));
@@ -755,7 +757,7 @@ export async function payCampaign(
   const { data: charged, error: payError } = await supabase.rpc("finalize_banner_wallet_payment", {
     p_campaign_id: campaignId,
     p_payer_id: payerId,
-    p_wallet_type: choice.walletType,
+    p_wallet_type: publishOnly ? "publish_only" : choice.walletType,
     p_auto_approve: autoApprove,
   });
 
@@ -764,7 +766,7 @@ export async function payCampaign(
       return {
         campaign: (await getCampaign(supabase, campaignId)) as CampaignView,
         paid: false,
-        message: payError.message,
+        message: "Solde IBX Wallet insuffisant pour cette campagne.",
         walletType: choice.walletType,
         availableBefore: choice.available,
         availableAfter: choice.available,
@@ -848,7 +850,7 @@ export async function applyCampaignAction(
     .eq("id", campaignId)
     .maybeSingle();
 
-  if (error) throw new HttpError(500, `Campagne illisible : ${error.message}`);
+  if (error) throw new HttpError(500, "Campagne illisible. Réessayez dans un instant.");
   if (!row) throw new HttpError(404, "Campagne introuvable.");
 
   const campaignRow = row as Row;
@@ -899,7 +901,7 @@ export async function applyCampaignAction(
   if (action === "resume") patch.queue_position = null;
 
   const { error: updateError } = await supabase.from("banner_campaigns").update(patch).eq("id", campaignId);
-  if (updateError) throw new HttpError(500, `Action impossible : ${updateError.message}`);
+  if (updateError) throw new HttpError(500, "Action impossible. Réessayez dans un instant.");
 
   await runTick(supabase);
 
@@ -961,7 +963,7 @@ export async function deleteCampaign(
     .eq("id", campaignId)
     .maybeSingle();
 
-  if (error) throw new HttpError(500, `Campagne illisible : ${error.message}`);
+  if (error) throw new HttpError(500, "Campagne illisible. Réessayez dans un instant.");
   if (!data) throw new HttpError(404, "Campagne introuvable.");
 
   const row = data as Row;
@@ -969,7 +971,7 @@ export async function deleteCampaign(
   const imageKey = optStr(row.image_key);
 
   const removed = await supabase.from("banner_campaigns").delete().eq("id", campaignId);
-  if (removed.error) throw new HttpError(500, `Suppression impossible : ${removed.error.message}`);
+  if (removed.error) throw new HttpError(500, "Suppression impossible. Réessayez dans un instant.");
 
   let imageRemoved = false;
   let imageNote: string | null = null;
@@ -1045,7 +1047,7 @@ export async function campaignStats(
   ]);
 
   if (campaignRes.error) {
-    throw new HttpError(500, `Statistiques indisponibles : ${campaignRes.error.message}`);
+    throw new HttpError(500, "Statistiques indisponibles. Réessayez dans un instant.");
   }
 
   const counters = (campaignRes.data ?? {}) as Row;

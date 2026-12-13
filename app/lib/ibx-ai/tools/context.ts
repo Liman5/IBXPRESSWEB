@@ -295,6 +295,17 @@ function queryTokens(query: string): string[] {
     .filter((word) => word.length >= 2);
 }
 
+// Une lettre omise, inversée ou remplacée. Réservé à la recherche en lecture seule.
+function closeWord(word:string, token:string) {
+  if(token.length<5 || /\d/.test(token+word) || Math.abs(word.length-token.length)>1) return false;
+  let i=0;
+  while(i<token.length && word[i]===token[i]) i++;
+  if(word.length!==token.length) return word.length>token.length
+    ? word.slice(i+1)===token.slice(i) : word.slice(i)===token.slice(i+1);
+  return word.slice(i+1)===token.slice(i+1) ||
+    (word[i]===token[i+1] && word[i+1]===token[i] && word.slice(i+2)===token.slice(i+2));
+}
+
 /** Score 0 = aucun rapport. Plus haut = plus pertinent. */
 function productScore(row: Record<string, unknown>, tokens: readonly string[]): number {
   const name = normalizeText(String(row.name ?? ""));
@@ -307,6 +318,7 @@ function productScore(row: Record<string, unknown>, tokens: readonly string[]): 
     if (name === token) score += 100;
     else if (name.startsWith(token)) score += 70;
     else if (name.includes(token)) score += 60;
+    else if (name.split(/\s+/).some(word=>closeWord(word,token))) score += 45;
     else if (category.includes(token)) score += 35;
     else if (description.includes(token)) score += 20;
   }

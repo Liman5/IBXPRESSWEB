@@ -65,13 +65,13 @@ export default function Campaigns({ scene, products }) {
     }, 15000);
     return () => clearInterval(timer);
   }, []);
-  const configured = (scene.strips ?? []).filter((strip) => strip.kind ||
-    !["nouvelle offre", "sélection de produits"].includes(String(strip.title ?? "").trim().toLocaleLowerCase("fr")));
+  const configured = (scene.strips ?? []).filter((strip) => !["smxekv5aj","smxhqqebv","smxhqrpp8"].includes(strip.id) && (strip.kind ||
+    !["nouvelle offre", "sélection de produits"].includes(String(strip.title ?? "").trim().toLocaleLowerCase("fr"))));
   const usedKinds = new Set(configured.map((entry) => entry.kind));
-  const config = [...configured, ...defaults.filter((item) => !usedKinds.has(item.kind))];
+  const config = [...configured, ...defaults.filter((item) => item.kind !== "mix" && !usedKinds.has(item.kind))];
   const groups = campaigns(products, config, now);
   const orderGroups = (kinds) => kinds.map((kind) => groups.find((item) => item.kind === kind)).filter(Boolean);
-  const shops = orderGroups(["shock", "best", "rating"]);
+  const shops = orderGroups(["shock", "best", "rating", "fresh", "exclusive", "shipping", "flash"]);
   const banners = orderGroups(["deals", "shipping", "flash", "gadgets"]);
   const current = groups.find((c) => c.id === id);
   const items = filterCampaign(current?.products ?? [], category, sort);
@@ -126,12 +126,12 @@ export default function Campaigns({ scene, products }) {
   );
   return (
     <>
-      {shops.length > 0 && <div className="grid auto-cols-[minmax(112px,1fr)] grid-flow-col gap-2 overflow-x-auto pb-2">
+      {shops.length > 0 && <div className="grid auto-cols-[minmax(172px,1fr)] grid-flow-col gap-2 overflow-x-auto pb-2">
         {shops.map((campaign) => (
-          <button key={campaign.id} type="button" className="rounded-2xl bg-white/95 p-2 text-left shadow-sm sm:p-3"
+          <button key={campaign.id} type="button" className="rounded-2xl bg-white p-2 text-left shadow-sm sm:p-3"
             onClick={() => open(campaign)}>
             <p className="text-sm font-black sm:text-base" style={{color:campaign.tone}}>{campaign.title}</p>
-            <p className="text-[10px] text-slate-600">{campaign.subtitle || ({shock:"Les meilleures remises",best:"Les plus populaires",rating:"Produits appréciés"}[campaign.kind])}</p>
+            <p className="text-[10px] text-slate-600">{campaign.subtitle || ({shock:"Les meilleures remises",best:"Les plus populaires",rating:"Produits appréciés",fresh:"Les derniers arrivages",exclusive:"Les offres exclusives",shipping:"Produits éligibles",flash:"Offres en cours"}[campaign.kind])}</p>
             <div className="my-2 flex gap-1">
               {campaign.products.slice(0,2).map((product) => <img key={product.id} src={product.image || product.images?.[0]} alt={product.name} className="h-14 w-[48%] rounded-lg bg-white object-contain sm:h-24" />)}
             </div>
@@ -140,7 +140,7 @@ export default function Campaigns({ scene, products }) {
         ))}
       </div>}
       {banners.length > 0 && <div className="flex gap-2 overflow-x-auto pt-1">
-        {banners.map((campaign) => <button key={campaign.id} type="button" className="min-w-32 flex-1 rounded-xl bg-white/90 p-2 text-left" onClick={() => open(campaign)}>
+        {banners.map((campaign) => <button key={campaign.id} type="button" className="min-w-44 min-h-20 flex-1 rounded-xl bg-white p-2 text-left" onClick={() => open(campaign)}>
           <CommercialLine items={[{theme:campaign.theme,text:campaign.title,special:true}]} animate={campaign.animate !== false} />
         </button>)}
       </div>}
