@@ -172,6 +172,7 @@ export async function loadBanners(
   for (const row of rows) {
     const banner = mapBannerRow(row as Row, row.seller_id ? names.get(String(row.seller_id)) ?? null : null);
     const destination=destinations.get(String(row.banner_campaign_id));
+    if(row.banner_campaign_id&&!destination)continue;
     banner.sellerLogo=logos.get(String(row.seller_id))??null;
     if(destination){
       banner.objective=String(destination.objective);

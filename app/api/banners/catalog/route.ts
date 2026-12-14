@@ -1,3 +1,5 @@
+import art from "../../../lib/banners/art.json";
+import photos from "../../../lib/banners/studioAssets.json";
 /**
  * IBXpress – Régie publicitaire : catalogue public.
  *
@@ -71,7 +73,10 @@ export async function GET(): Promise<Response> {
       }),
     );
 
+    const policy=(await supabase.from("banner_settings").select("studio_policy").eq("id",1).maybeSingle()).data?.studio_policy
     return jsonOk({
+      hero:policy?.hero||photos.hero.url,
+      art:[...art,...(policy?.extra||[])],
       available: true,
       currency: settings.currency,
       settings: {

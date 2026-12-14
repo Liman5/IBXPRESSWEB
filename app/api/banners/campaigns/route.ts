@@ -1,3 +1,4 @@
+import sharp from "sharp";
 /**
  * IBXpress – Régie publicitaire : campagnes du vendeur.
  *
@@ -90,26 +91,12 @@ export async function POST(request: Request): Promise<Response> {
       (entry) => entry.code === validation.value!.placementCode,
     )!;
 
-    // Capacité atteinte : selon le réglage, on met en file d'attente ou on refuse.
-    const capacityMode = placement.capacityMode ?? settings.capacityMode;
-    if (capacityMode === "refuse") {
-      const occupancy = await placementOccupancy(supabase, placement);
-      if (occupancy.free <= 0) {
-        return jsonError(
-          409,
-          "Cet emplacement est actuellement complet. Choisissez un autre emplacement ou une autre date.",
-          {
-            placement: placement.code,
-            capacity: placement.capacity,
-            active: occupancy.active,
-          },
-        );
-      }
-    }
-
     const sellerId = await loadSellerIdForUser(supabase, user.id);
 
     const value = validation.value;
+    if(!sellerId||!["product","shop"].includes(value.objective))return jsonError(403,"Sélectionnez un produit ou votre boutique.")
+    if(payload.submitForReview!==true)return jsonError(409,"Vérifiez votre visuel avant paiement.")
+    if(value.objective==="product"&&value.ctaType==="view_shop"||value.objective==="shop"&&["buy_now","view_product"].includes(value.ctaType))return jsonError(400,"Bouton incompatible avec la destination.")
     if (value.objective === "shop" && value.shopId !== sellerId)
       return jsonError(403, "Cette boutique ne vous appartient pas.");
     let product: {
@@ -122,7 +109,7 @@ export async function POST(request: Request): Promise<Response> {
         .from("products")
         .select("name,price,old_price")
         .eq("seller_id", sellerId ?? "")
-        .eq("id", value.productId!)
+        .eq("id", value.productId!).eq("is_active",true)
         .maybeSingle();
       if (lookup.error || !lookup.data)
         return jsonError(403, "Ce produit ne vous appartient pas.");
@@ -168,7 +155,7 @@ export async function POST(request: Request): Promise<Response> {
       const options = (payload.design ?? {}) as Record<string, unknown>;
       const design = Object.fromEntries(
         [
-          "mode",
+          "mode","projectId","projectName",
           "templateId",
           "uploadUrl",
           "background",
@@ -212,9 +199,11 @@ export async function POST(request: Request): Promise<Response> {
         title: value.title,
         subtitle: value.subtitle,
         product,
-        destination: value.targetUrl,
+        destination: value.productId||value.shopId||value.targetUrl,
       };
       const bytes = await studioImage(user.id, value.imageUrl, value.imageKey);
+      const dimensions=await sharp(bytes,{limitInputPixels:8000000}).metadata()
+      if(dimensions.width!==placement.width||dimensions.height!==placement.height)return jsonError(409,"Le format a changé. Adaptez votre projet avant vérification.")
       const fingerprint = studioFingerprint(bytes, contexts);
       const cached = await supabase
         .from("banner_campaigns")
@@ -261,8 +250,9 @@ export async function POST(request: Request): Promise<Response> {
         kind: "seller",
         value: { ...value, isDynamic: false },
         isSandbox: settings.sandboxEnabled,
+        forcedPrice: Math.round((placement.price24h??settings.basePrice24h)*value.days*100)/100,
         studioReview: {
-          ...review,
+          ...review,formatWidth:placement.width,formatHeight:placement.height,
           design,
           catalogPrice: product?.price ?? null,
           fingerprint,
@@ -271,6 +261,7 @@ export async function POST(request: Request): Promise<Response> {
           renderedPrice: payload.renderedPrice ?? null,
         },
       });
+      if(review.decision==="human"&&String(review.reason).includes("indisponible"))await supabase.from("ads_interventions").insert({campaign_id:campaign.id,actor:user.id,action:"Vérification indisponible"});
       return jsonOk(
         {
           campaign,
@@ -284,30 +275,7 @@ export async function POST(request: Request): Promise<Response> {
       );
     }
 
-    const campaign = await createCampaign(supabase, {
-      payerId: user.id,
-      sellerId,
-      kind: "seller",
-      value: validation.value,
-      isSandbox: settings.sandboxEnabled,
-    });
-
-    const result = await payCampaign(supabase, campaign.id, user.id);
-
-    return jsonOk(
-      {
-        campaign: result.campaign,
-        paid: result.paid,
-        message: result.message,
-        walletType: result.walletType,
-        availableBefore: result.availableBefore,
-        availableAfter: result.availableAfter,
-        notice: result.paid
-          ? "Votre campagne est enregistrée. IBXpress gère la programmation, la file d'attente et la rotation."
-          : "Votre campagne est enregistrée mais reste à régler : rechargez votre solde IBX puis reprenez le paiement.",
-      },
-      result.paid ? 201 : 202,
-    );
+    return jsonError(409,"Vérification requise.");
   } catch (error) {
     return handleApiError(error);
   }

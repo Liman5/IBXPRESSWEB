@@ -4,6 +4,7 @@ import { getAccessToken } from "../../lib/delivery/clientApi";
 import { FAMILIES, studioSvg } from "../../lib/banners/studio";
 
 export default function AdminAdsTemplates() {
+  const [policy,configure]=useState({hero:"",minDays:1,futureDays:90,extra:[]});
   const [templates, setTemplates] = useState([]);
   const [status, setStatus] = useState("Chargement des modèles…");
   const [busy, setBusy] = useState(false);
@@ -16,12 +17,12 @@ export default function AdminAdsTemplates() {
         Authorization: "Bearer " + token,
         "Content-Type": "application/json",
       },
-      ...(templates ? { body: JSON.stringify({ templates }) } : {}),
+      ...(templates ? { body: JSON.stringify({ templates,policy }) } : {}),
     });
     const json = await response.json();
     if (!response.ok || !json.ok)
       throw new Error(json.error || "Modèles indisponibles.");
-    return json.data.templates;
+    if(method==="GET")configure(p=>({...p,...json.data.policy}));return json.data.templates;
   }
   useEffect(() => {
     let active = true;
@@ -63,6 +64,10 @@ export default function AdminAdsTemplates() {
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-4">
       <h2 className="text-lg font-bold">Modèles IBXpress Ads</h2>
+      <details className="my-3"><summary>Illustrations, accueil et réservations</summary>
+      {["hero","minDays","futureDays"].map((k,i)=><label key={k} className="block my-2">{["Bannière d’accueil · URL R2","Durée minimale en jours","Horizon de réservation en jours"][i]}<input className="block border rounded p-2 w-full" type={i?"number":"url"} value={policy[k]||""} onChange={e=>configure({...policy,[k]:i?Number(e.target.value):e.target.value})}/></label>)}
+      {policy.extra.map((a,i)=><div key={i}>{["name","url"].map(k=><input key={k} className="border p-2" placeholder={k==="url"?"URL R2":"Nom"} value={a[k]} onChange={e=>configure({...policy,extra:policy.extra.map((b,j)=>i===j?{...b,[k]:e.target.value}:b)})}/>)}<button type="button" onClick={()=>configure({...policy,extra:policy.extra.filter((_,j)=>i!==j)})}>Retirer</button></div>)}
+      <button type="button" onClick={()=>configure({...policy,extra:[...policy.extra,{name:"",url:""}]})}>Ajouter un élément</button></details>
       {status && (
         <p role="status" className="my-2 text-sm text-slate-700">
           {status}

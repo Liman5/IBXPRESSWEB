@@ -131,6 +131,7 @@ function mapMessageRow(row: DbRow): ChatMessage {
     body: deleted ? null : asNullableString(row.body),
     metadata: deleted ? {} : asMetadata(row.metadata),
     createdAt: asIso(row.created_at),
+    listenedAt:asNullableString(row.listened_at),voiceNonce:asNullableString(row.voice_nonce),
     deliveredAt: asNullableString(row.delivered_at),
     readAt: asNullableString(row.read_at),
     editedAt: asNullableString(row.edited_at),
@@ -932,7 +933,7 @@ export async function sendMessage(
       name: attachment.name ?? stored.originalName,
       width: attachment.width ?? null,
       height: attachment.height ?? null,
-      durationSeconds: attachment.durationSeconds ?? null,
+      durationSeconds: attachment.durationSeconds ?? null, waveform:attachment.waveform,
     });
   }
 
@@ -973,6 +974,7 @@ export async function sendMessage(
       // Le côté est DÉDUIT de la conversation : jamais du corps de la requête.
       sender_role: side,
       type: input.type,
+      ...((input as {voiceNonce?:string}).voiceNonce?{voice_nonce:(input as {voiceNonce?:string}).voiceNonce}:{}),
       body: input.body,
       metadata,
     })
@@ -985,6 +987,8 @@ export async function sendMessage(
    * alors que le fichier était DÉJÀ dans R2. On explique l'action exacte.
    */
   if (error) {
+    const nonce=(input as {voiceNonce?:string}).voiceNonce;
+    if(error.code==="23505"&&nonce){const previous=await supabase.from("messages").select("*").eq("conversation_id",conversationId).eq("sender_id",userId).eq("voice_nonce",nonce).single();if(previous.data)return Object.assign(mapMessageRow(previous.data),{replayed:true})}
     if (error.message.includes("messages_type_check")) {
       throw new HttpError(
         503,

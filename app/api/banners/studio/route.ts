@@ -1,6 +1,6 @@
 import { exportStudioBanner } from "../../../lib/banners/studioExport";
 import sharp from "sharp";
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { createServiceClient, requireUser } from "../../../lib/supabaseServer";
 import {
   handleApiError,
@@ -20,10 +20,7 @@ import {
   putObject,
 } from "../../../lib/storage/r2Client";
 import { BANNER_CTA_LABELS } from "../../../lib/banners/constants";
-import {
-  configuredTemplates,
-  type Design,
-} from "../../../lib/banners/studio";
+import { configuredTemplates, type Design } from "../../../lib/banners/studio";
 
 import { studioReceipt } from "../../../lib/banners/studioReview";
 
@@ -95,7 +92,27 @@ export async function POST(request: Request) {
     const sourceKey = objectKey(body.uploadUrl);
     let output: Buffer;
     let renderedPrice: number | null = null;
-    if (mode === "full") {
+    if (mode === "layers") {
+      const raw = typeof body.png === "string" ? body.png : "";
+      if (!raw || raw.length > 4000000)
+        throw new HttpError(400, "Export trop lourd.");
+      const png = sharp(Buffer.from(raw, "base64"), {
+        limitInputPixels: 8000000,
+        failOn: "error",
+      });
+      const meta = await png.metadata();
+      if (
+        meta.format !== "png" ||
+        meta.width !== width ||
+        meta.height !== height ||
+        (meta.pages ?? 1) !== 1
+      )
+        throw new HttpError(409, "Adaptez le projet au format en vigueur.");
+      output = await png
+        .flatten({ background: "#fff" })
+        .webp({ quality: 94, smartSubsample: true })
+        .toBuffer();
+    } else if (mode === "full") {
       if (!sourceKey?.startsWith("banners/" + user.id + "/"))
         throw new HttpError(400, "Importez un visuel depuis votre compte.");
       const { image, metadata } = await loadImage(sourceKey);
@@ -145,12 +162,16 @@ export async function POST(request: Request) {
       const title = text(body.title, 85);
       if (title.length < 3) throw new HttpError(400, "Renseignez un titre.");
       const transparent = mode === "transparent";
-      if ((transparent || mode==="replacement") && !sourceKey?.startsWith("banners/" + user.id + "/"))
+      if (
+        (transparent || mode === "replacement") &&
+        !sourceKey?.startsWith("banners/" + user.id + "/")
+      )
         throw new HttpError(400, "Importez votre fichier transparent.");
       const keys = (objective === "url" ? [] : (products ?? []))
         .map((p) => objectKey(p.image_url))
         .filter((key): key is string => !!key);
-      if ((transparent || mode==="replacement") && sourceKey) keys.splice(0,1,sourceKey);
+      if ((transparent || mode === "replacement") && sourceKey)
+        keys.splice(0, 1, sourceKey);
       if (objective === "product" && !keys.length)
         throw new HttpError(
           400,
@@ -207,10 +228,11 @@ export async function POST(request: Request) {
       };
       output = await exportStudioBanner(design, images, width, height);
     }
-    const imageKey = "banners/" + user.id + "/studio-" + randomUUID() + ".webp";
+    const imageKey = "banners/" + user.id + "/studio-" + createHash("sha256").update(output).digest("hex") + ".webp";
     const imageUrl = publicUrlFor(bucket, imageKey);
     if (!imageUrl) throw new HttpError(503, "Stockage public indisponible.");
-    await putObject({
+    const existing=await headObject({bucket,objectKey:imageKey});
+    if(!existing)await putObject({
       bucket,
       objectKey: imageKey,
       body: output,

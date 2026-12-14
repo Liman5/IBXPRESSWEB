@@ -54,6 +54,7 @@ async function run(request: Request): Promise<Response> {
      * empêcher l'exploitation livraison (et inversement). Chacune capture ses
      * erreurs dans son propre rapport.
      */
+    if(!dryRun)await supabase.rpc("banner_campaigns_tick");
     const storage = await runStorageMaintenance(supabase, { apply: !dryRun }).catch((error) => ({
       error: error instanceof Error ? error.message : "Maintenance du stockage impossible.",
     }));

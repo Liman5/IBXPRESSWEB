@@ -1,3 +1,4 @@
+import {createHash} from "node:crypto";
 /**
  * IBXpress – Stockage : autorisation d'upload (§12).
  *
@@ -133,6 +134,7 @@ export async function POST(request: Request): Promise<Response> {
     const supabase = createServiceClient();
 
     // ── Propriétaire déduit de la SESSION, jamais du corps de la requête ──────
+    let voiceKey:string|undefined;
     let resourceId: string;
     let slug: string | null = null;
 
@@ -168,6 +170,7 @@ export async function POST(request: Request): Promise<Response> {
       await loadConversationAccess(supabase, conversationId, user.id);
 
       resourceId = conversationId;
+      if(typeof payload.voiceNonce==="string" && /^[a-f0-9-]{36}$/i.test(payload.voiceNonce)&&mimeType.startsWith("audio/")) voiceKey=createHash("sha256").update(user.id+":"+payload.voiceNonce).digest("hex").slice(0,32);
     } else if (scope === STORAGE_SCOPES.DISPUTE_FILE) {
       // Pièces jointes d'un litige : réservées aux PARTIES de la livraison
       // (acheteur, vendeur concerné, livreur assigné) ou à l'administration.
@@ -248,7 +251,7 @@ export async function POST(request: Request): Promise<Response> {
       resourceId = user.id;
     }
 
-    const ticket = await prepareUpload({
+    const ticket = await prepareUpload({voiceKey,
       scope,
       resourceId,
       slug,

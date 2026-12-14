@@ -120,6 +120,17 @@ export async function POST(
     const action = typeof payload.action === "string" ? payload.action : "";
     const supabase = createServiceClient();
 
+    if(action==="refund"){
+      const {data,error}=await supabase.rpc("cancel_banner_reservation",{cid:campaignId,actor:user.id})
+      if(error||!data){const {data:c}=await supabase.from("banner_campaigns").select("id").eq("id",campaignId).eq("payer_id",user.id).eq("status","scheduled").maybeSingle();if(c)await supabase.from("ads_interventions").insert({campaign_id:c.id,actor:user.id,action:"Échec du remboursement"});}
+      if(error||!data)return jsonError(409,"Réservation non remboursable ou déjà démarrée.")
+      return jsonOk({campaign:await getCampaign(supabase,campaignId),message:"Réservation annulée. Votre remboursement a été crédité sur votre Wallet IBX. Référence "+data})
+    }
+    if(action==="discard"){
+      const {data,error}=await supabase.rpc("discard_banner_draft",{cid:campaignId,actor:user.id})
+      if(error||!data)return jsonError(409,"Brouillon protégé ou introuvable.")
+      return jsonOk({deleted:true})
+    }
     if (action === "receipt") {
       const proof = await paymentProof(supabase, campaignId, user.id);
       const c = await getCampaign(supabase, campaignId);
@@ -175,22 +186,8 @@ export async function POST(
       response.headers.set("Cache-Control", "private, no-store");
       return response;
     }
-    if (["archive", "restore", "discard"].includes(action)) {
-      let update = supabase
-        .from("banner_campaigns")
-        .update({
-          archived_at: action === "restore" ? null : new Date().toISOString(),
-          ...(action === "discard" ? { status: "cancelled" } : {}),
-        })
-        .eq("id", campaignId)
-        .eq("payer_id", user.id)
-        .eq("kind", "seller");
-      update =
-        action === "discard"
-          ? update
-              .in("status", ["draft", "rejected", "pending_payment"])
-              .is("wallet_transaction_id", null)
-          : update.in("status", ["expired", "cancelled", "rejected"]);
+    if(["archive","restore"].includes(action)){
+      const update=supabase.from("banner_campaigns").update({archived_at:action==="restore"?null:new Date().toISOString()}).eq("id",campaignId).eq("payer_id",user.id).eq("kind","seller").in("status",["expired","cancelled","rejected"])
       const result = await update.select("id").maybeSingle();
       if (!result.data)
         return jsonError(
@@ -272,15 +269,16 @@ export async function POST(
           title: c.title,
           subtitle: c.subtitle,
           product,
-          destination: c.target_url,
+          destination: c.product_id||c.shop_id||c.target_url,
         };
         const review = await analyzeStudio(bytes, context);
+        if(review.decision==="human"&&review.reason?.includes("indisponible"))await supabase.from("ads_interventions").insert({campaign_id:campaignId,actor:user.id,action:"Vérification indisponible"});
         const approved = review.decision === "approved";
         const updated = await supabase
           .from("banner_campaigns")
           .update({
             studio_review: {
-              ...review,
+              ...review,formatWidth:c.studio_review.formatWidth,formatHeight:c.studio_review.formatHeight,
               design: c.studio_review.design,
               catalogPrice: product?.price,
               acceptedAt: c.studio_review.acceptedAt,
@@ -315,6 +313,7 @@ export async function POST(
               : "Corrigez le visuel avant publication.",
         });
       } catch {
+        await supabase.from("ads_interventions").insert({campaign_id:campaignId,actor:user.id,action:"Échec de vérification"});
         return jsonError(
           503,
           "Analyse temporairement indisponible. Votre brouillon est conservé.",
@@ -323,7 +322,8 @@ export async function POST(
     }
 
     // Reprendre un paiement en attente (solde rechargé entre-temps).
-    if (action === "pay" || action === "publish" || action === "confirm") {
+    if(action==="pay")return jsonError(409,"Confirmez le devis avant de payer.");
+    if (action === "publish" || action === "confirm") {
       const result = await payCampaign(
         supabase,
         campaignId,

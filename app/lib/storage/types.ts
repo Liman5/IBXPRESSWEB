@@ -58,6 +58,7 @@ export interface StoredFile {
 
 /** Autorisation d'upload renvoyée au client (§12 : upload direct sécurisé). */
 export interface UploadTicket {
+  alreadyUploaded?: boolean;
   bucket: StorageBucketId;
   objectKey: string;
   /** URL présignée PUT vers R2 — valable quelques minutes. */

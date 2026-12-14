@@ -15,8 +15,9 @@ export async function POST(request: Request, context: { params: Promise<{ conver
     const supabase = createServiceClient();
     const { conversation, side } = await loadConversationAccess(supabase, conversationId, user.id);
     const payload = await readJsonBody(request);
-    const delivered = messageIds(payload.delivered);
-    const read = messageIds(payload.read);
+    const listened=messageIds(payload.listened);
+    const read = [...new Set([...messageIds(payload.read),...listened])];
+    const delivered = [...new Set([...messageIds(payload.delivered),...read])];
     const check = messageIds(payload.check);
     const now = new Date().toISOString();
     const senderId = side === "buyer"
@@ -36,12 +37,13 @@ export async function POST(request: Request, context: { params: Promise<{ conver
         .in("id", read).not("delivered_at", "is", null).is("read_at", null);
       if (error) return jsonError(503, "Accusés de lecture indisponibles.");
     }
+    if(listened.length){const result=await supabase.from("messages").update({listened_at:now}).eq("type","audio").eq("conversation_id",conversationId).eq("sender_id",senderId).in("id",listened).is("listened_at",null);if(result.error)return jsonError(503,"Écoute non synchronisée.")}
     if (!check.length) return jsonOk({ receipts: {} });
-    const { data, error } = await supabase.from("messages").select("id,delivered_at,read_at")
+    const { data, error } = await supabase.from("messages").select("id,delivered_at,read_at,listened_at")
       .eq("conversation_id", conversationId).eq("sender_id", user.id).in("id", check);
     if (error) return jsonError(503, "Accusés de réception indisponibles.");
     return jsonOk({ receipts: Object.fromEntries((data ?? []).map((message) => [
-      message.id, { deliveredAt: message.delivered_at, readAt: message.read_at },
+      message.id, { deliveredAt: message.delivered_at, readAt: message.read_at,listenedAt:message.listened_at },
     ])) });
   } catch (error) {
     return handleApiError(error);

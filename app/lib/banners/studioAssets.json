@@ -1,0 +1,54 @@
+{
+  "gift": {
+    "url": "https://pub-4bc8c82697a340998a3584c033d7be67.r2.dev/ads/studio/gift-1a24439beaaa.webp",
+    "bytes": 18694
+  },
+  "bag": {
+    "url": "https://pub-4bc8c82697a340998a3584c033d7be67.r2.dev/ads/studio/bag-707ac01fedcf.webp",
+    "bytes": 18318
+  },
+  "megaphone": {
+    "url": "https://pub-4bc8c82697a340998a3584c033d7be67.r2.dev/ads/studio/megaphone-99346ac58bed.webp",
+    "bytes": 17946
+  },
+  "star": {
+    "url": "https://pub-4bc8c82697a340998a3584c033d7be67.r2.dev/ads/studio/star-55d55dc4cf65.webp",
+    "bytes": 15724
+  },
+  "crown": {
+    "url": "https://pub-4bc8c82697a340998a3584c033d7be67.r2.dev/ads/studio/crown-7cd65f868123.webp",
+    "bytes": 23184
+  },
+  "fire": {
+    "url": "https://pub-4bc8c82697a340998a3584c033d7be67.r2.dev/ads/studio/fire-b18bf6f6e1fc.webp",
+    "bytes": 16472
+  },
+  "truck": {
+    "url": "https://pub-4bc8c82697a340998a3584c033d7be67.r2.dev/ads/studio/truck-2177c0e1b03e.webp",
+    "bytes": 16598
+  },
+  "cart": {
+    "url": "https://pub-4bc8c82697a340998a3584c033d7be67.r2.dev/ads/studio/cart-06c7076dec06.webp",
+    "bytes": 24884
+  },
+  "cup": {
+    "url": "https://pub-4bc8c82697a340998a3584c033d7be67.r2.dev/ads/studio/cup-a6b3045c8379.webp",
+    "bytes": 21414
+  },
+  "pin": {
+    "url": "https://pub-4bc8c82697a340998a3584c033d7be67.r2.dev/ads/studio/pin-50e8b84cd820.webp",
+    "bytes": 13814
+  },
+  "box": {
+    "url": "https://pub-4bc8c82697a340998a3584c033d7be67.r2.dev/ads/studio/box-49b7ec8c8e99.webp",
+    "bytes": 12618
+  },
+  "clock": {
+    "url": "https://pub-4bc8c82697a340998a3584c033d7be67.r2.dev/ads/studio/clock-78ec3267d8c2.webp",
+    "bytes": 22896
+  },
+  "hero": {
+    "url": "https://pub-4bc8c82697a340998a3584c033d7be67.r2.dev/ads/studio/hero-9525b82e7a52.webp",
+    "bytes": 32636
+  }
+}

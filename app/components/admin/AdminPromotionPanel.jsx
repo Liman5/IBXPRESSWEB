@@ -1,4 +1,5 @@
 "use client";
+import AdsIncidents from "../banners/AdsIncidents";
 import AdminAdsTemplates from "../banners/AdminAdsTemplates";
 
 /**
@@ -62,6 +63,7 @@ function shortDate(value) {
 const TABS = [
   { id:"studio", label:"Modèles Ads", icon:"style" },
   { id: "overview", label: "Vue d'ensemble", icon: "insights" },
+  { id:"incidents", label:"Incidents", icon:"report_problem" },
   { id: "campaigns", label: "Campagnes", icon: "campaign" },
   { id: "placements", label: "Emplacements", icon: "dashboard_customize" },
   { id: "settings", label: "Réglages", icon: "tune" },
@@ -428,6 +430,7 @@ export default function AdminPromotionPanel() {
         ))}
       </div>
 
+      {tab==="incidents"&&<AdsIncidents authHeaders={authHeaders}/>}
       {tab==="studio"&&<AdminAdsTemplates/>}
       {notice && (
         <div

@@ -202,6 +202,7 @@ export interface ChatReplyReference {
 }
 
 export interface ChatMessage {
+  listenedAt?:string|null;voiceNonce?:string|null;
   deliveredAt?: string | null;
   readAt?: string | null;
   id: string;

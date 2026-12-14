@@ -94,6 +94,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     }
 
     const supabase = createServiceClient();
+    if(validation.value.type==="audio"&&typeof payload.voiceNonce==="string"&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(payload.voiceNonce))Object.assign(validation.value,{voiceNonce:payload.voiceNonce});
     const message = await sendMessage(supabase, conversationId, user.id, validation.value);
 
     /*
@@ -107,6 +108,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
      * gardant l'invocation vivante : le message part immédiatement côté client,
      * et l'alerte est terminée de façon garantie.
      */
+    if("replayed" in message)return jsonOk({message});
     after(async () => {
       await notifyChatMessage(supabase, {
         conversationId,

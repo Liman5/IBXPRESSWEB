@@ -46,6 +46,7 @@ export function bucketForScope(scope: StorageScope): StorageBucketId {
 export { normalizeMimeType } from "./mime";
 
 export interface UploadRequest {
+  voiceKey?:string;
   scope: StorageScope;
   /** Propriétaire du fichier, issu de l'identité VÉRIFIÉE côté serveur. */
   resourceId: string;
@@ -78,18 +79,20 @@ export async function prepareUpload(request: UploadRequest): Promise<UploadTicke
   const mimeType = cleanMime;
   const objectKey = buildObjectKey(
     { scope: request.scope, resourceId: request.resourceId, slug: request.slug ?? null },
-    newFileId(),
+    request.voiceKey??newFileId(),
     mimeType,
   );
 
-  const { uploadUrl, expiresInSeconds } = await presignPut({ bucket, objectKey, mimeType });
+  const { uploadUrl, expiresInSeconds } = await presignPut({ bucket, objectKey, mimeType,exclusive:!!request.voiceKey });
+  const exists=request.voiceKey?!!await headObject({bucket,objectKey}):false;
 
   return {
     bucket,
     objectKey,
     uploadUrl,
     method: "PUT",
-    headers: { "Content-Type": mimeType },
+    headers: { "Content-Type": mimeType,...(request.voiceKey?{"If-None-Match":"*"}:{}) },
+    ...(exists?{alreadyUploaded:true}:{}),
     expiresInSeconds,
     publicUrl: publicUrlFor(bucket, objectKey),
     maxSizeBytes: SCOPE_POLICIES[request.scope].maxSizeBytes,

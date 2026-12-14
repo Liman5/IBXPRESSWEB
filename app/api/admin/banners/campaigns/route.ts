@@ -61,7 +61,10 @@ export async function GET(request: Request): Promise<Response> {
      * C'est ce qui rendait le total instable : il incluait des campagnes jamais
      * encaissées, et il baissait dès qu'une ligne disparaissait.
      */
-    const PAID_STATUSES = ["paid", "pending_review", "scheduled", "active", "paused", "expired"];
+    const ids=campaigns.filter(c=>c.kind==="seller").map(c=>c.id);
+    const charges=ids.length?await supabase.from("ledger_transactions").select("banner_campaign_id,amount,currency").eq("tx_type","banner_campaign").eq("status","posted").in("banner_campaign_id",ids):{data:[],error:null};
+    if(charges.error)return jsonError(503,"Règlements indisponibles.");
+    const paid=new Map((charges.data??[]).map(t=>[t.banner_campaign_id,t]));
 
     const totals = campaigns.reduce(
       (acc, campaign) => ({
@@ -69,7 +72,7 @@ export async function GET(request: Request): Promise<Response> {
         clicks: acc.clicks + campaign.clicks,
         revenue:
           acc.revenue +
-          (PAID_STATUSES.includes(campaign.status) && campaign.kind !== "admin" ? campaign.price : 0),
+          (paid.get(campaign.id)?.currency===campaign.currency ? Number(paid.get(campaign.id)?.amount??0) : 0),
       }),
       { impressions: 0, clicks: 0, revenue: 0 },
     );
@@ -113,6 +116,7 @@ export async function POST(request: Request): Promise<Response> {
       if(writeError || !updated) return jsonError(409,"Le brouillon a changé. Rechargez la liste.");
       if(data.payer_id) await notifyAdsDecision(supabase,{userId:data.payer_id,campaignId,
         decision:decision==="human_approved"?"Votre publicité est validée. Vous pouvez confirmer le paiement.":"Votre publicité doit être corrigée."});
+      await supabase.from("ads_interventions").insert({campaign_id:campaignId,actor:admin.id,action,note});
       return jsonOk({message:"Décision enregistrée."});
     }
     if (!(CAMPAIGN_ACTIONS as readonly string[]).includes(action)) {
@@ -126,6 +130,7 @@ export async function POST(request: Request): Promise<Response> {
       note: typeof payload.note === "string" ? payload.note : null,
     });
 
+    await supabase.from("ads_interventions").insert({campaign_id:campaignId,actor:admin.id,action,note:typeof payload.note==="string"?payload.note.slice(0,500):null});
     const stats = await campaignStats(supabase, campaignId);
 
     return jsonOk({ campaign, stats, message: "Campagne mise à jour." });

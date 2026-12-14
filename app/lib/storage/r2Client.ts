@@ -283,6 +283,7 @@ export async function getObjectBody(params: {
 
 /** Autorisation d'upload direct (PUT présigné) : le fichier ne transite pas par Next.js. */
 export async function presignPut(params: {
+  exclusive?:boolean;
   bucket: StorageBucketId | string;
   objectKey: string;
   mimeType: string;
@@ -300,6 +301,7 @@ export async function presignPut(params: {
   try {
     const cacheControl = params.cacheControl?.trim() || null;
     const command = new PutObjectCommand({
+      ...(params.exclusive?{IfNoneMatch:"*"}:{}),
       Bucket: target.name,
       Key: key,
       ContentType: params.mimeType,
@@ -311,6 +313,7 @@ export async function presignPut(params: {
       // `content-type` est toujours signé ; le cache seulement s'il est demandé
       // (sinon le client devrait envoyer un en-tête que l'URL n'attend pas).
       signableHeaders: new Set([
+        ...(params.exclusive?["if-none-match"]:[]),
         "content-type",
         ...(cacheControl ? ["cache-control"] : []),
       ]),

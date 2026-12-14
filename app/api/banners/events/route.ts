@@ -54,7 +54,7 @@ export async function POST(request: Request): Promise<Response> {
     if (!UUID_RE.test(campaignId)) return jsonError(400, "Campagne invalide.");
 
     const kind = typeof payload.kind === "string" ? payload.kind : "";
-    if (!(BANNER_EVENT_KINDS as readonly string[]).includes(kind)) {
+    if (kind==="order"||!(BANNER_EVENT_KINDS as readonly string[]).includes(kind)) {
       return jsonError(400, "Type d'événement inconnu.");
     }
 

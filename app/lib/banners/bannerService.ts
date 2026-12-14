@@ -347,7 +347,7 @@ export async function savePlacement(
 /* ─────────────────────────── 3. Campagnes ─────────────────────────────────── */
 
 export interface CampaignView {
-  archived:boolean; revision:string|null;
+  refundable:boolean;refundTx:string|null;archived:boolean; revision:string|null;
   paymentRecorded: boolean;
   id: string;
   kind: string;
@@ -406,7 +406,7 @@ export function mapCampaignRow(
     badge: optStr(row.badge),
     imageUrl: str(row.image_url),
     isDynamic: bool(row.is_dynamic),
-    archived:Boolean(row.archived_at),revision:optStr(row.updated_at),
+    refundable:!!row.booked_at&&!row.first_served_at&&row.status==="scheduled"&&!!row.wallet_transaction_id&&!row.refund_tx,refundTx:optStr(row.refund_tx),archived:Boolean(row.archived_at),revision:optStr(row.updated_at),
     paymentRecorded: Boolean(row.wallet_transaction_id),
     studioReview: row.studio_review ? {...(row.studio_review as Record<string,unknown>),reason:undefined,fingerprint:undefined} : null,
     days: int(row.days, 1),
@@ -774,6 +774,7 @@ export async function payCampaign(
   });
 
   if (payError) {
+    if(/indisponible|devis expiré/i.test(payError.message))throw new HttpError(409,"Disponibilité ou tarif modifié. Choisissez une nouvelle période. Aucun nouveau débit.");
     if (/solde insuffisant/i.test(payError.message ?? "")) {
       return {
         campaign: (await getCampaign(supabase, campaignId)) as CampaignView,
@@ -874,6 +875,7 @@ export async function applyCampaignAction(
     if (!OWNER_ACTIONS.includes(action)) {
       throw new HttpError(403, "Cette action est réservée à l'administration.");
     }
+    if(["pause","resume","end","activate"].includes(action))throw new HttpError(403,"Cette campagne ne peut pas être interrompue.");
     // Une campagne DÉJÀ RÉGLÉE ne s'annule pas depuis l'espace vendeur :
     // l'argent a été encaissé, seul IBXpress peut trancher (remboursement).
     if (action === "cancel" && (status !== "pending_payment" || campaignRow.wallet_transaction_id)) {
@@ -881,6 +883,7 @@ export async function applyCampaignAction(
     }
   }
 
+  if(isAdmin&&campaignRow.kind==="seller"&&campaignRow.booked_at&&["activate","cancel","end","reject"].includes(action))throw new HttpError(409,"Réservation protégée. Utilisez la suspension ou la procédure de remboursement.");
   const target = ACTION_TARGET[action];
 
   /*
@@ -1044,7 +1047,7 @@ export async function campaignStats(
   supabase: ServiceClient,
   campaignId: string,
 ): Promise<CampaignStats> {
-  const since = new Date(Date.now() - 14 * 24 * 3600 * 1000).toISOString();
+  const since = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
 
   const [campaignRes, eventsRes] = await Promise.all([
     supabase
@@ -1186,8 +1189,13 @@ export async function loadServingBanners(
     }
   }
 
-  return rows.map((row) => ({
+  const ids=rows.map(r=>r.banner_campaign_id).filter(Boolean)
+  const {data:links}=ids.length?await supabase.from("banner_campaigns").select("id,product_id,shop_id").eq("status","active").in("id",ids):{data:[]}
+  const destinations=new Map<string,Row>(((links||[]) as Row[]).map(c=>[String(c.id),c]))
+  return rows.filter(row=>!row.banner_campaign_id||destinations.has(String(row.banner_campaign_id))).map((row) => ({
     id: str(row.id),
+    productId:destinations.get(String(row.banner_campaign_id))?.product_id,
+    shopId:destinations.get(String(row.banner_campaign_id))?.shop_id,
     campaignId: optStr(row.banner_campaign_id),
     placement: str(row.placement, "top"),
     placementCode: optStr(row.placement_code),

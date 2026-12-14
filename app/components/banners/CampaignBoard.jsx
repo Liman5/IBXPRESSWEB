@@ -40,20 +40,19 @@ function actionsFor(campaign) {
   if (status === "draft" && campaign.studioReview?.decision === "human") return ["review"];
   if (status === "paid" || (["draft", "pending_review"].includes(status) && campaign.paymentRecorded && ["approved", "human_approved"].includes(campaign.studioReview?.decision))) return ["pay"];
   if (status === "pending_payment") return ["pay", "cancel"];
-  if (status === "active") return ["pause", "end"];
-  if (status === "scheduled") return ["pause", "end"];
-  if (status === "paused") return ["resume", "end"];
+  if(campaign.refundable)return ["refund"];
   return [];
 }
 
 const ACTION_LABELS = {
   pay: "Régler maintenant",
   cancel: "Annuler",
-  pause: "Mettre en pause",
+  refund:"Annuler ma réservation",
   resume: "Reprendre",
   end: "Terminer",
 };
 
+import {selectPaymentWallet} from "../../lib/banners/pricing";
 export default function CampaignBoard({ campaigns, onRefresh, onDuplicate }) {
   const [period,setPeriod]=useState(7);
   const [status,setStatus]=useState("");
@@ -65,15 +64,24 @@ export default function CampaignBoard({ campaigns, onRefresh, onDuplicate }) {
   const act = useCallback(
     async (campaignId, action) => {
       const selected=campaigns.find(c=>c.id===campaignId);
-      if(action==="pay"&&!selected?.paymentRecorded&&selected?.status!=="paid"&&!window.confirm("Confirmer le paiement de "+Number(selected?.price??0).toLocaleString("fr-FR")+" "+(selected?.currency??"FCFA")+" avec IBX Wallet ?"))return;
+      if(action==="refund"&&!window.confirm("Annuler et rembourser "+selected.price+" "+selected.currency+" au Wallet d’origine ? Le visuel sera conservé."))return;
       setBusyId(campaignId);
       setMessage(null);
       try {
         const token = await getAccessToken();
+        let wallet;
+        if(action==="pay"&&!selected?.paymentRecorded&&selected?.status!=="paid"){
+          const data=await fetch("/api/banners/campaigns",{headers:{Authorization:"Bearer "+token},cache:"no-store"}).then(r=>r.json());
+          if(!data.ok)throw Error("Solde indisponible")
+          const {customer,seller}=data.data.wallets;
+          const choice=selectPaymentWallet({customerAvailable:customer,sellerAvailable:seller,price:selected.price})
+          wallet=choice.walletType
+          if(!window.confirm(selected.title+" · "+selected.placementLabel+" · "+selected.days+" jours\nConfirmer "+selected.price+" "+selected.currency+" sur le Wallet "+(wallet==="customer"?"client":"vendeur")+" ? Remboursement intégral uniquement avant diffusion."))return
+        }
         const response = await fetch(`/api/banners/campaigns/${campaignId}`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ action:action==="pay"&&(selected?.paymentRecorded||selected?.status==="paid")?"publish":action }),
+          body: JSON.stringify({ action:action==="pay"?(selected?.paymentRecorded||selected?.status==="paid"?"publish":"confirm"):action,revision:selected?.revision,wallet }),
         });
         const payload = await response.json().catch(() => null);
         if (!response.ok || !payload?.ok) {
@@ -147,7 +155,7 @@ export default function CampaignBoard({ campaigns, onRefresh, onDuplicate }) {
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Stat label="Impressions" value={campaigns.reduce((sum,c)=>sum+c.impressions,0)}/>
         <Stat label="Clics" value={campaigns.reduce((sum,c)=>sum+c.clicks,0)}/>
-        <Stat label="Commandes attribuées" value={campaigns.some(c=>c.ordersCount>0)?campaigns.reduce((sum,c)=>sum+c.ordersCount,0):"Suivi indisponible"}/>
+        <Stat label="Commandes attribuées" value="Suivi indisponible"/>
         <Stat label="Période du détail" value={period+" jours"}/>
       </div>
       <div className="flex flex-wrap gap-2">
