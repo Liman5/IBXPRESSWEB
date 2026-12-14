@@ -702,7 +702,7 @@ export async function payCampaign(
   campaignId: string,
   payerId: string,
   publishOnly = false,
-  quote?:{revision:string;wallet:string},
+  quote?:{revision:string;wallet:string;localRender?:unknown},
 ): Promise<PayResult> {
   const { data: row, error: readError } = await supabase
     .from("banner_campaigns")
@@ -765,6 +765,11 @@ export async function payCampaign(
   const price = num(campaignRow.price);
 
   if(quote && (quote.revision!==campaignRow.updated_at||quote.wallet!==choice.walletType)) throw new HttpError(409,"Le devis ou le portefeuille a changé. Actualisez avant de confirmer.");
+  if(review?.deferred&&campaignRow.status==="pending_payment"){
+    if(!quote||publishOnly||!choice.sufficient)throw new HttpError(409,"Vérifiez votre solde puis confirmez le lancement.");
+    const {publishLocalRender}=await import("./studioReview");
+    await publishLocalRender(payerId,campaignRow.image_url,campaignRow.image_key,quote.localRender);
+  }
   const { data: charged, error: payError } = await supabase.rpc(quote?"confirm_banner_quote":"finalize_banner_wallet_payment", {
     ...(quote?{p_revision:quote.revision}:{}),
     p_campaign_id: campaignId,

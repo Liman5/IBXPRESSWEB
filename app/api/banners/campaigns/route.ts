@@ -201,7 +201,7 @@ export async function POST(request: Request): Promise<Response> {
         product,
         destination: value.productId||value.shopId||value.targetUrl,
       };
-      const bytes = await studioImage(user.id, value.imageUrl, value.imageKey);
+      const bytes = await studioImage(user.id, value.imageUrl, value.imageKey,payload.localRender);
       const dimensions=await sharp(bytes,{limitInputPixels:8000000}).metadata()
       if(dimensions.width!==placement.width||dimensions.height!==placement.height)return jsonError(409,"Le format a changé. Adaptez votre projet avant vérification.")
       const fingerprint = studioFingerprint(bytes, contexts);
@@ -252,7 +252,7 @@ export async function POST(request: Request): Promise<Response> {
         isSandbox: settings.sandboxEnabled,
         forcedPrice: Math.round((placement.price24h??settings.basePrice24h)*value.days*100)/100,
         studioReview: {
-          ...review,formatWidth:placement.width,formatHeight:placement.height,
+          ...review,deferred:typeof payload.localRender==="string",formatWidth:placement.width,formatHeight:placement.height,
           design,
           catalogPrice: product?.price ?? null,
           fingerprint,

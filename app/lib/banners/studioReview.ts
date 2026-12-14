@@ -3,7 +3,7 @@ import sharp from "sharp";
 import { callVision, visionConfigured } from "../ibx-ai/routing";
 import { listProviderAvailability } from "../ai/providers/registry";
 import { publicUrlFor, STORAGE_BUCKETS } from "../storage";
-import { getObjectBody } from "../storage/r2Client";
+import { getObjectBody,headObject,putObject } from "../storage/r2Client";
 import { HttpError } from "../http";
 
 const bucket = STORAGE_BUCKETS.PUBLIC;
@@ -46,13 +46,20 @@ export function verifyStudioReceipt(userId: string, fields: Fields) {
   );
 }
 
-export async function studioImage(userId: string, url: unknown, key: unknown) {
+export async function studioImage(userId: string, url: unknown, key: unknown,localRender?:unknown) {
   if (
     typeof key !== "string" ||
     !key.startsWith("banners/" + userId + "/studio-") ||
     publicUrlFor(bucket, key) !== url
   )
     throw new HttpError(400, "Préparez de nouveau le visuel dans le studio.");
+  if(typeof localRender==="string"){
+    if(!localRender.length||localRender.length>4000000)throw new HttpError(400,"Export invalide.");
+    const data=Buffer.from(localRender,"base64");
+    if(key!=="banners/"+userId+"/studio-"+createHash("sha256").update(data).digest("hex")+".webp")
+      throw new HttpError(409,"Le visuel a changé. Relancez la vérification.");
+    return data;
+  }
   const bytes = await getObjectBody({ bucket, objectKey: key });
   if (!bytes || bytes.length > 12 * 1024 * 1024)
     throw new HttpError(400, "Visuel du studio introuvable.");
@@ -248,4 +255,15 @@ export async function analyzeStudio(
       reason: "Analyse indisponible. Une vérification humaine est nécessaire.",
     };
   }
+}
+
+export async function publishLocalRender(userId:string,url:unknown,key:unknown,render:unknown){
+ if(typeof key!=="string"||!key.startsWith("banners/"+userId+"/studio-")||publicUrlFor(bucket,key)!==url)
+   throw new HttpError(409,"Visuel à vérifier.");
+ const target={bucket,objectKey:key};
+ if(await headObject(target))return;
+ if(typeof render!=="string")throw new HttpError(409,"Confirmez sur le téléphone qui contient le visuel ou réimportez-le.");
+ const body=await studioImage(userId,url,key,render);
+ try{await putObject({...target,body,mimeType:"image/webp",exclusive:true})}
+ catch(error){if(!await headObject(target))throw error}
 }

@@ -261,7 +261,7 @@ export async function POST(
       if (quota.error || quota.data !== true)
         return jsonError(429, "Réessayez la vérification un peu plus tard.");
       try {
-        const bytes = await studioImage(user.id, c.image_url, c.image_key);
+        const bytes = await studioImage(user.id, c.image_url, c.image_key,payload.localRender);
         const context = {
           mode: c.studio_review.design?.mode,
           format: [slot.width, slot.height],
@@ -278,7 +278,7 @@ export async function POST(
           .from("banner_campaigns")
           .update({
             studio_review: {
-              ...review,formatWidth:c.studio_review.formatWidth,formatHeight:c.studio_review.formatHeight,
+              ...review,deferred:c.studio_review.deferred,formatWidth:c.studio_review.formatWidth,formatHeight:c.studio_review.formatHeight,
               design: c.studio_review.design,
               catalogPrice: product?.price,
               acceptedAt: c.studio_review.acceptedAt,
@@ -331,7 +331,7 @@ export async function POST(
         action === "publish",
         action === "confirm"
           ? {
-              revision: String(payload.revision),
+              localRender:payload.localRender,revision: String(payload.revision),
               wallet: String(payload.wallet),
             }
           : undefined,

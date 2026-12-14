@@ -62,6 +62,7 @@ export async function POST(request: Request) {
   try {
     const user = await requireUser(request);
     const body = await readJsonBody(request);
+    if(new URL(request.url).pathname.replace(/\/$/,"").endsWith("/preview") && (body.mode!=="layers"||body.deferStorage!==true))throw new HttpError(400,"Aperçu local invalide.");
     const db = createServiceClient();
     const [sellerId, placements, { settings }] = await Promise.all([
       loadSellerIdForUser(db, user.id),
@@ -231,6 +232,12 @@ export async function POST(request: Request) {
     const imageKey = "banners/" + user.id + "/studio-" + createHash("sha256").update(output).digest("hex") + ".webp";
     const imageUrl = publicUrlFor(bucket, imageKey);
     if (!imageUrl) throw new HttpError(503, "Stockage public indisponible.");
+    // Mobile keeps the signed render locally until the seller confirms launch.
+    if(mode==="layers" && body.deferStorage===true){
+      if(output.length>2900000)throw new HttpError(413,"Visuel trop lourd. Réduisez les photos.");
+      return jsonOk({imageKey,imageUrl,width,height,renderedPrice,localRender:output.toString("base64"),
+        receipt:studioReceipt(user.id,{...body,imageKey,renderedPrice})});
+    }
     const existing=await headObject({bucket,objectKey:imageKey});
     if(!existing)await putObject({
       bucket,
