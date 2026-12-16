@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useAuth } from "../lib/AuthContext";
 import MainLayout from "../components/layout/MainLayout";
 import Link from "next/link";
+import {Settings as DeliverySettings} from "../components/delivery/DeliveryHub";
 import AdminDriversPanel from "../components/delivery/AdminDriversPanel";
 import AdminPayoutsPanel from "../components/delivery/AdminPayoutsPanel";
 import AdminBannersPanel from "../components/admin/AdminBannersPanel";
@@ -232,7 +233,7 @@ export default function AdminPage() {
                     Un livreur non approuvé ne peut recevoir aucune mission.
                   </p>
                 </div>
-                <AdminDriversPanel />
+                <DeliverySettings/><AdminDriversPanel />
               </div>
             )}
 

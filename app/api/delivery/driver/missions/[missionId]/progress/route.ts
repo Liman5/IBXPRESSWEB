@@ -1,3 +1,4 @@
+import {loadMissionTracking} from "../../../../../../lib/delivery/locationService";
 /**
  * IBXpress – Livraison : progression du livreur (§13, §17, §18).
  *
@@ -78,6 +79,11 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       );
     }
 
+    if(action==="en_route"||action==="in_transit"||mission.status==="driver_accepted"){
+      const live=await loadMissionTracking(supabase,missionId,{includeExact:true});
+      if(live.status!=="active"||live.secondsSinceLast==null||live.secondsSinceLast>30||live.exact?.accuracyM==null||live.exact.accuracyM>100)
+        return jsonError(409,"Position récente et précise requise. Activez le GPS puis réessayez. En cas de panne, signalez un incident.");
+    }
     const updated = await applyMissionTransition(supabase, {
       missionId: mission.id,
       expectedStatus: mission.status,

@@ -107,6 +107,7 @@ function usable(point: { lat?: number | null; lng?: number | null }): boolean {
 /** « 850 m » sous le kilomètre, « 3,2 km » au-delà. */
 export function formatDistance(km: number | null): string {
   if (km === null || !Number.isFinite(km) || km < 0) return "distance inconnue";
+  if(km===0)return "Distance indisponible";
   if (km < 1) return `${Math.round((km * 1000) / 10) * 10} m`;
   return `${km.toFixed(1).replace(".", ",")} km`;
 }

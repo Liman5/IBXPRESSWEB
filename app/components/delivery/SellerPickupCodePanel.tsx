@@ -40,14 +40,15 @@ export default function SellerPickupCodePanel({
    */
   orderReference?: string | null;
 }) {
+  const [offset, calibrate] = useState(0);
   const [code, setCode] = useState<PickupCodeViewPayload | null>(null);
   const [error, setError] = useState("");
-  const [info, setInfo] = useState("");
+
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     setError("");
+    setCode(null);
     const result = await deliveryApiFetch<PickupCodeResponse>(
       `/api/delivery/missions/${missionId}/pickup-code`,
     );
@@ -59,6 +60,7 @@ export default function SellerPickupCodePanel({
       }
       setCode(null);
     } else {
+      calibrate(Date.parse(result.data.code.serverTime) - Date.now());
       setCode(result.data.code);
     }
     setLoading(false);
@@ -68,23 +70,12 @@ export default function SellerPickupCodePanel({
     load();
   }, [load]);
 
-  async function reissue() {
-    setBusy(true);
-    setError("");
-    setInfo("");
-    const result = await deliveryApiFetch<PickupCodeResponse>(
-      `/api/delivery/missions/${missionId}/pickup-code`,
-      { method: "POST" },
-    );
-    setBusy(false);
-    if (!result.ok) {
-      setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
-      return;
-    }
-    setCode(result.data.code);
-    setInfo("Nouveau code généré. L'ancien code n'est plus valable.");
-  }
-
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!code) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [code]);
   if (loading) {
     return <p className="text-xs text-gray-500">Chargement du code de collecte…</p>;
   }
@@ -94,12 +85,12 @@ export default function SellerPickupCodePanel({
       <p className="text-xs text-gray-500">{error}</p>
     ) : (
       <p className="text-xs text-gray-500">
-        Aucun code à afficher pour le moment (il apparaît dès qu&apos;un livreur a accepté la
-        mission).
+        Le livreur doit demander le code sur place. <button onClick={load}>Afficher le code</button>
       </p>
     );
   }
 
+  const seconds = Math.max(0, Math.ceil((Date.parse(code.expiresAt) - now - offset) / 1000));
   const consumed = code.consumedAt !== null;
 
   return (
@@ -116,30 +107,33 @@ export default function SellerPickupCodePanel({
       ) : (
         <div className="flex flex-wrap items-center gap-4 mt-2">
           <span className="text-2xl font-extrabold tracking-[0.35em] text-orange-700">
-            {code.code ?? "••••••"}
+            {seconds && code.code ? code.code : "Expiré ou bloqué"}
           </span>
+          {seconds > 0 && code.code && (
+            <button onClick={() => void navigator.clipboard.writeText(code.code!)}>Copier</button>
+          )}
           <span className="text-[11px] text-gray-500">
-            valable jusqu&apos;au {formatDateTime(code.expiresAt)} ·{" "}
-            {code.attemptsRemaining} tentative(s) restante(s) sur {code.maxAttempts}
+            {Math.floor(seconds / 60)} min {seconds % 60} s · {Math.max(0, 5 - code.issueCount)}{" "}
+            génération(s) restante(s) · {code.attemptsRemaining} tentative(s) restante(s) sur{" "}
+            {code.maxAttempts}
           </span>
         </div>
       )}
 
-      {info && <p className="text-xs text-green-700 mt-2">{info}</p>}
       {error && <p className="text-xs text-red-600 mt-2">{error}</p>}
 
       {!consumed && (
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <button
             type="button"
-            onClick={reissue}
-            disabled={busy}
+            onClick={load}
+
             className="text-xs font-bold px-3 py-1.5 rounded-lg bg-white border border-orange-200 text-orange-700 hover:bg-orange-100 disabled:opacity-50"
           >
-            {busy ? "Génération…" : "Régénérer le code"}
+            Actualiser
           </button>
           <span className="text-[11px] text-gray-400">
-            Régénérez si le code est expiré ou verrouillé. L&apos;historique est conservé.
+            Le livreur peut renouveler le code depuis sa mission.
           </span>
         </div>
       )}

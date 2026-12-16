@@ -44,8 +44,8 @@ export default function MissionAcceptDialog({
   if (!open || !view) return null;
 
   const { mission, risk, payoutAmount } = view;
-  const distance = mission.pricing.distanceKm;
-  const duration = mission.pricing.durationMinutes;
+  const distance = (mission.pricing.distanceKm??0)>=0.05?mission.pricing.distanceKm:null;
+  const duration = distance?mission.pricing.durationMinutes:null;
   const currency = mission.pricing.currency;
   // §6/§20.5 : mission refusée ou libérée il y a moins de 24 h par ce livreur.
   const retakeNotice = retakeBlockedNotice(view.retakeBlockedUntil);
@@ -85,7 +85,7 @@ export default function MissionAcceptDialog({
           <div className="grid grid-cols-3 gap-2">
             <div className="rounded-xl border border-gray-100 py-3 text-center">
               <p className="text-sm font-extrabold text-gray-900">
-                {distance !== null ? `${distance.toFixed(1)} km` : "n.c."}
+                {distance !== null ? `${distance.toFixed(1)} km` : "Distance indisponible"}
               </p>
               <p className="text-[10px] text-gray-500">Distance estimée</p>
             </div>

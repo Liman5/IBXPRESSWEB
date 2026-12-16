@@ -17,7 +17,7 @@ import {
   CODE_PURPOSES,
   attemptsRemaining,
   buildProofStoragePath,
-  computeCodeExpiry,
+
   evaluateCodeAvailability,
   hasRequiredPickupProof,
   pickupProofRequirements,
@@ -57,6 +57,7 @@ export interface PickupCodeView {
   maxAttempts: number;
   attemptsRemaining: number;
   consumedAt: string | null;
+  serverTime: string;
   issueCount: number;
 }
 
@@ -64,8 +65,9 @@ function toCodeView(row: DbRow, includeCode: boolean): PickupCodeView {
   const maxAttempts = Number(row.max_attempts ?? DELIVERY_CONFIG.codes.maxAttempts);
   const attempts = Number(row.attempts ?? 0);
   return {
+    serverTime: new Date().toISOString(),
     purpose: String(row.purpose),
-    code: includeCode ? decryptDeliveryCode(String(row.code_cipher ?? "")) : null,
+    code: includeCode && !row.consumed_at && attempts < maxAttempts && Date.parse(String(row.expires_at)) > Date.now() ? decryptDeliveryCode(String(row.code_cipher ?? "")) : null,
     expiresAt: String(row.expires_at),
     attempts,
     maxAttempts,
@@ -82,102 +84,16 @@ function toCodeView(row: DbRow, includeCode: boolean): PickupCodeView {
 
 /* ───────────────────── Émission du code de collecte ─────────────────────── */
 
-export async function issuePickupCode(
-  supabase: ServiceClient,
-  params: { mission: DeliveryOrder; actorId: string | null; reissue: boolean },
-): Promise<PickupCodeView> {
-  if (!isCodeServiceConfigured()) {
-    throw new HttpError(
-      503,
-      "Les codes de collecte ne sont pas configurés sur ce serveur (DELIVERY_CODE_SECRET manquant).",
-    );
-  }
-
-  const { mission, actorId, reissue } = params;
-
-  if (!PICKUP_CODE_USABLE_STATUSES.includes(mission.status)) {
-    throw new HttpError(
-      409,
-      "Un code de collecte ne peut plus être généré à ce stade de la mission.",
-      { status: mission.status },
-    );
-  }
-
-  const existingRes = await supabase
-    .from("delivery_codes")
-    .select("*")
-    .eq("delivery_id", mission.id)
-    .eq("purpose", CODE_PURPOSES.PICKUP)
-    .maybeSingle();
-  assertDbOk(existingRes.error, "delivery_codes");
-  const existing = existingRes.data as DbRow | null;
-
-  if (existing && !reissue) {
-    const availability = evaluateCodeAvailability(
-      {
-        consumedAt: existing.consumed_at ? String(existing.consumed_at) : null,
-        expiresAt: String(existing.expires_at),
-        attempts: Number(existing.attempts ?? 0),
-        maxAttempts: Number(existing.max_attempts ?? DELIVERY_CONFIG.codes.maxAttempts),
-      },
-      new Date(),
-    );
-    if (availability.available) {
-      return toCodeView(existing, true);
-    }
-    // Code inutilisable (expiré, verrouillé, consommé) : on en émet un nouveau
-    // pour que le vendeur puisse dicter un code valide (émission journalisée).
-  }
-
-  const code = generateDeliveryCode();
-  const expiresAt = computeCodeExpiry(CODE_PURPOSES.PICKUP);
-  const issueCount = existing ? Number(existing.issue_count ?? 1) + 1 : 1;
-
-  const { data, error } = await supabase
-    .from("delivery_codes")
-    .upsert(
-      {
-        delivery_id: mission.id,
-        purpose: CODE_PURPOSES.PICKUP,
-        code_hash: hashDeliveryCode(code),
-        code_cipher: encryptDeliveryCode(code),
-        attempts: 0,
-        max_attempts: DELIVERY_CONFIG.codes.maxAttempts,
-        issue_count: issueCount,
-        expires_at: expiresAt,
-        consumed_at: null,
-        consumed_by: null,
-        issued_by: actorId,
-        issued_at: new Date().toISOString(),
-      },
-      { onConflict: "delivery_id,purpose" },
-    )
-    .select("*")
-    .maybeSingle();
-
-  assertDbOk(error, "delivery_codes");
-  if (!data) throw new HttpError(500, "Le code de collecte n'a pas pu être généré.");
-
-  // Journal (§27) : jamais le code, uniquement les métadonnées.
-  const { error: eventError } = await supabase.from("delivery_events").insert({
-    delivery_id: mission.id,
-    order_id: mission.orderId,
-    event_type: DELIVERY_EVENT_TYPES.PICKUP_CODE_ISSUED,
-    actor_type: actorId ? "seller" : "system",
-    actor_id: actorId,
-    status_from: mission.status,
-    status_to: mission.status,
-    source: "api",
-    metadata: {
-      purpose: CODE_PURPOSES.PICKUP,
-      reissued: Boolean(existing),
-      issueCount,
-      expiresAt,
-    },
+export async function issuePickupCode(supabase: ServiceClient, mission: DeliveryOrder, driverId: string, actor: string, expected: number | null) {
+  if (!isCodeServiceConfigured()) throw new HttpError(503,"Service de collecte indisponible.");
+  const secret = generateDeliveryCode();
+  const {data,error}=await supabase.rpc("delivery_issue_pickup",{
+    p_id: mission.id, p_driver:driverId, p_actor:actor,p_expected:expected,
+    p_hash:hashDeliveryCode(secret),p_cipher:encryptDeliveryCode(secret),p_attempts:DELIVERY_CONFIG.codes.maxAttempts
   });
-  assertDbOk(eventError, "delivery_events");
-
-  return toCodeView(data as DbRow, true);
+  if (error || !data) throw new HttpError(409,error?.message.includes("pickup_limit") ?
+    "Cinq générations utilisées. Contactez l’assistance." : "Collecte indisponible. Vérifiez votre arrivée chez le vendeur.");
+  return toCodeView(Array.isArray(data)?data[0]:data,false);
 }
 
 /** Lecture du code pour le vendeur / IBXpress (jamais pour le livreur). */

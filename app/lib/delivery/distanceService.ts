@@ -71,6 +71,9 @@ export async function estimateMissionDistance(
     );
   }
 
+  if((from.lat===to.lat&&from.lng===to.lng)||(from.lat===0&&from.lng===0)||(to.lat===0&&to.lng===0)){
+    throw new HttpError(409,"Distance indisponible. Vérifiez les deux points du trajet.");
+  }
   const provider = getMapsProvider();
 
   let outcome: MissionDistanceOutcome | null = null;
@@ -96,6 +99,7 @@ export async function estimateMissionDistance(
     outcome = { ...estimate, label: describeEstimate(estimate), persisted: true };
   }
 
+  if(!Number.isFinite(outcome.distanceKm)||outcome.distanceKm<0.05)throw new HttpError(409,"Distance indisponible.");
   const changed =
     mission.pricing.distanceKm !== outcome.distanceKm ||
     mission.pricing.durationMinutes !== outcome.durationMinutes;

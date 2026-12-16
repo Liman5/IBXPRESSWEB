@@ -1,4 +1,6 @@
 "use client";
+import { Art, Journey } from "./DeliveryHub";
+import { filters, groupOf, distance } from "../../lib/delivery/networkView";
 
 /**
  * IBXpress – Livraison : missions du livreur (§11, §12, §28).
@@ -22,10 +24,14 @@ import DriverParcelCard from "./DriverParcelCard";
 import DriverRoutePreview from "./DriverRoutePreview";
 import MissionMapPanel from "./MissionMapPanel";
 import MissionIssuePanel from "./MissionIssuePanel";
-import MissionRadar from "./MissionRadar";
+
 import MissionAcceptDialog from "./MissionAcceptDialog";
 import { startPolling } from "../../lib/client/polling";
-import { deliveryApiFetch, formatApiDetails, declareDriverLocation } from "../../lib/delivery/clientApi";
+import {
+  deliveryApiFetch,
+  formatApiDetails,
+  declareDriverLocation,
+} from "../../lib/delivery/clientApi";
 import { describeApproximateZone, describeDropoffDetails } from "../../lib/delivery/missionDisplay";
 import {
   DELIVERY_MODE_LABELS,
@@ -34,10 +40,7 @@ import {
   type DeliveryStatus,
 } from "../../lib/delivery/constants";
 import { MISSION_RISK_LABELS, type MissionRiskLevel } from "../../lib/delivery/missionVisibility";
-import {
-  ELIGIBILITY_REASON_LABELS,
-  type EligibilityReason,
-} from "../../lib/delivery/eligibility";
+import { ELIGIBILITY_REASON_LABELS, type EligibilityReason } from "../../lib/delivery/eligibility";
 import { retakeBlockedNotice } from "../../lib/delivery/missionCooldown";
 import { describeLocationIncoherence } from "../../lib/delivery/locationCoherence";
 import { DELIVERY_STATUS } from "../../lib/delivery/constants";
@@ -82,7 +85,13 @@ function formatAmount(amount: number | null, currency: string): string {
   return `${amount.toLocaleString("fr-FR")} ${currency}`;
 }
 
-export default function DriverMissionsPanel() {
+export default function DriverMissionsPanel({ onActivity }: { onActivity?: () => void } = {}) {
+  const [filter, select] = useState<number | null>(() =>
+    typeof window !== "undefined" &&
+    new URLSearchParams(location.search).get("section") === "direct"
+      ? 1
+      : null,
+  );
   const [data, setData] = useState<DriverMissionsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -104,13 +113,11 @@ export default function DriverMissionsPanel() {
   const [previewId, setPreviewId] = useState<string | null>(null);
 
   /* Historique (missions terminées) replié par défaut. */
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(true);
 
   const load = useCallback(async () => {
     setError("");
-    const result = await deliveryApiFetch<DriverMissionsResponse>(
-      "/api/delivery/driver/missions",
-    );
+    const result = await deliveryApiFetch<DriverMissionsResponse>("/api/delivery/driver/missions");
     if (!result.ok) {
       if (result.status !== 401 && result.status !== 404) {
         setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
@@ -135,11 +142,11 @@ export default function DriverMissionsPanel() {
   useEffect(() => {
     if (!data?.activeForMissions || !data.isAvailable) return;
 
-    // Radar des missions : 20 s tant que la page est REGARDÉE. En pause dès que
+    // Radar des missions : 90 s tant que la page est REGARDÉE. En pause dès que
     // l'onglet passe en arrière-plan (aucune requête inutile), avec rattrapage
     // immédiat au retour — un livreur qui laisse l'onglet ouvert ne consomme plus
     // des milliers de requêtes par jour.
-    const polling = startPolling(load, { intervalMs: 20000, runImmediately: false });
+    const polling = startPolling(load, { intervalMs: 90000, runImmediately: false });
 
     return () => polling.stop();
   }, [data?.activeForMissions, data?.isAvailable, load]);
@@ -169,7 +176,9 @@ export default function DriverMissionsPanel() {
     const activeMissionId = data?.active[0]?.mission.id ?? null;
     if (!activeMissionId) {
       setLocationBusy(false);
-      setLocationMessage("Aucune mission active : la localisation sera demandée au démarrage d'une mission.");
+      setLocationMessage(
+        "Aucune mission active : la localisation sera demandée au démarrage d'une mission.",
+      );
       return;
     }
 
@@ -208,7 +217,9 @@ export default function DriverMissionsPanel() {
 
     setLocationBusy(false);
     setLocationMessage(
-      restored.ok ? "Localisation rétablie : les missions sont de nouveau proposées." : restored.error,
+      restored.ok
+        ? "Localisation rétablie : les missions sont de nouveau proposées."
+        : restored.error,
     );
     await load();
   }
@@ -226,11 +237,15 @@ export default function DriverMissionsPanel() {
     return new Promise((resolve) => {
       navigator.geolocation.getCurrentPosition(
         (position) =>
-          resolve({
-            lat: position.coords.latitude,
-            lng: position.coords.longitude,
-            accuracy: position.coords.accuracy ?? null,
-          }),
+          resolve(
+            position.coords.accuracy > 100 || Date.now() - position.timestamp > 30000
+              ? null
+              : {
+                  lat: position.coords.latitude,
+                  lng: position.coords.longitude,
+                  accuracy: position.coords.accuracy ?? null,
+                },
+          ),
         () => resolve(null),
         { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
       );
@@ -281,9 +296,10 @@ export default function DriverMissionsPanel() {
       return;
     }
 
+    if (action === "accept") select(2);
     setInfo(
       action === "accept"
-        ? "Mission acceptée. Récupérez le colis chez le vendeur : le code de collecte arrive avec la Phase 5."
+        ? "Mission acceptée. Demandez le code à votre arrivée chez le vendeur."
         : "Mission refusée et retirée de votre liste.",
     );
     await load();
@@ -327,14 +343,39 @@ export default function DriverMissionsPanel() {
       return;
     }
 
-    setInfo(
-      "Mission libérée et immédiatement reproposée aux autres livreurs. L'affectation reste dans l'historique.",
-    );
+    setInfo("Mission libérée. L'affectation reste dans l'historique.");
     await load();
   }
 
+  const index = filter ?? (data?.active.length ? 2 : 0);
+  const all = [...(data?.active ?? []), ...(data?.available ?? []), ...(data?.history ?? [])];
+  const rows = all.filter((v) => groupOf(v.mission.status, v.direct) === index);
+  const count = data?.active.length;
+  useEffect(() => {
+    if (count != null) onActivity?.();
+  }, [count, onActivity]);
   return (
-    <div className="bg-white rounded-2xl border border-gray-100 p-6">
+    <div className="bg-white rounded-2xl border border-gray-100 p-3">
+      <div className="flex gap-2 flex-wrap mb-3">
+        {filters.map((label, i) => (
+          <button
+            key={label}
+            className={
+              "rounded-xl text-xs font-bold px-3 py-3 " +
+              (i === index ? "bg-slate-900 text-white" : "bg-slate-100")
+            }
+            onClick={() => select(i)}
+          >
+            {label} · {all.filter((v) => groupOf(v.mission.status, v.direct) === i).length}
+          </button>
+        ))}
+      </div>
+      {data && !rows.length && (
+        <div className="flex items-center gap-2">
+          <Art name="vide" />
+          Aucune mission dans cette catégorie.
+        </div>
+      )}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div>
           <h2 className="font-bold text-gray-900 flex items-center gap-2">
@@ -386,13 +427,15 @@ export default function DriverMissionsPanel() {
       {!loading && data && data.activeForMissions && data.locationBlocked && (
         <div className="mb-4 text-sm text-white bg-red-600 border border-red-700 rounded-xl px-4 py-3">
           <p className="font-extrabold text-base flex items-center gap-2">
-            <span className="material-icons" aria-hidden="true">location_off</span>
+            <span className="material-icons" aria-hidden="true">
+              location_off
+            </span>
             Activez votre localisation
           </p>
           <p className="mt-1 text-xs text-red-50">
             Sans localisation, la course ne peut pas être suivie : vous ne pouvez pas accepter de
-            nouvelles missions tant que la position est désactivée. <strong>La mission en cours
-            reste payée comme prévu.</strong>
+            nouvelles missions tant que la position est désactivée.{" "}
+            <strong>La mission en cours reste payée comme prévu.</strong>
             {data.locationBlockReason ? ` Motif enregistré : ${data.locationBlockReason}.` : ""}
           </p>
           <button
@@ -422,19 +465,23 @@ export default function DriverMissionsPanel() {
            sans ce message, le livreur attendrait indéfiniment sans comprendre.
         2. Missions écartées par le contrôle d'éligibilité (valeur, poids, zone…).
       */}
-      {!loading && data && data.activeForMissions && data.verificationLevel < data.requiredVerificationLevel && (
-        <div className="mt-4 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5">
-          <p className="font-bold">
-            Votre niveau de vérification n&apos;est pas encore suffisant pour recevoir des missions.
-          </p>
-          <p className="mt-1 text-xs">
-            Votre niveau {data.level} exige un niveau de vérification{" "}
-            {data.requiredVerificationLevel}, votre niveau enregistré est {data.verificationLevel}.
-            Tant qu&apos;IBXpress n&apos;a pas enregistré cette vérification, aucune mission ne peut
-            vous être proposée.
-          </p>
-        </div>
-      )}
+      {!loading &&
+        data &&
+        data.activeForMissions &&
+        data.verificationLevel < data.requiredVerificationLevel && (
+          <div className="mt-4 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5">
+            <p className="font-bold">
+              Votre niveau de vérification n&apos;est pas encore suffisant pour recevoir des
+              missions.
+            </p>
+            <p className="mt-1 text-xs">
+              Votre niveau {data.level} exige un niveau de vérification{" "}
+              {data.requiredVerificationLevel}, votre niveau enregistré est {data.verificationLevel}
+              . Tant qu&apos;IBXpress n&apos;a pas enregistré cette vérification, aucune mission ne
+              peut vous être proposée.
+            </p>
+          </div>
+        )}
 
       {!loading && data && data.activeForMissions && data.rejectedCount > 0 && (
         <div className="mt-4 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5">
@@ -445,7 +492,8 @@ export default function DriverMissionsPanel() {
             <ul className="mt-1 text-xs list-disc list-inside">
               {data.rejectedReasons.map((reason) => (
                 <li key={reason}>
-                  {ELIGIBILITY_REASON_LABELS[reason as EligibilityReason] ?? reason}
+                  {ELIGIBILITY_REASON_LABELS[reason as EligibilityReason] ??
+                    "Critère non satisfait"}
                 </li>
               ))}
             </ul>
@@ -453,34 +501,16 @@ export default function DriverMissionsPanel() {
         </div>
       )}
 
-      {!loading && data && data.activeForMissions && (
-        <div className="mt-4">
-          <MissionRadar
-            missions={data.available}
-            searching={data.isAvailable === true}
-            newIds={newIds}
-            onSelect={(view) => {
-              setSelected(view);
-              setConfirmOpen(true);
-            }}
-          />
-        </div>
-      )}
-
-      {!loading && data && (
+      {!loading && data && index < 2 && (
         <div className="flex flex-col gap-3 mt-4">
           <p className="text-xs font-bold text-gray-700">
-            Missions disponibles ({data.available.length})
+            {filters[index]} ({rows.length})
             {data.rejectedCount > 0
               ? ` · ${data.rejectedCount} écartée(s) par le contrôle d'éligibilité`
               : ""}
           </p>
 
-          {data.available.length === 0 && (
-            <p className="text-sm text-gray-500">Aucune mission disponible pour le moment.</p>
-          )}
-
-          {data.available.map((view: DriverMissionView) => {
+          {rows.map((view: DriverMissionView) => {
             const { mission, risk, payoutAmount } = view;
             // §6/§20.5 : mission que ce livreur a refusée ou libérée il y a moins
             // de 24 h. Elle reste affichée (elle existe toujours), mais
@@ -500,15 +530,21 @@ export default function DriverMissionsPanel() {
                           RISK_STYLES[risk.level] ?? "bg-gray-100 text-gray-600"
                         }`}
                       >
-                        {MISSION_RISK_LABELS[risk.level as MissionRiskLevel] ?? risk.level}
+                        {MISSION_RISK_LABELS[risk.level as MissionRiskLevel] ?? "À vérifier"}
                       </span>
                     </p>
                     <p className="text-xs text-gray-500 mt-1">
-                      {DELIVERY_MODE_LABELS[mission.mode as DeliveryMode] ?? mission.mode} · zone de
+                      {DELIVERY_MODE_LABELS[mission.mode as DeliveryMode] ?? "Livraison"} · zone de
                       collecte {describeApproximateZone(mission.pickup)} → zone de livraison{" "}
                       {describeApproximateZone(mission.dropoff)}
                     </p>
 
+                    {view.shopName && <p className="text-sm font-bold">{view.shopName}</p>}
+                    {view.offerExpiresAt && (
+                      <p>
+                        Répondre avant le {new Date(view.offerExpiresAt).toLocaleString("fr-FR")}
+                      </p>
+                    )}
                     {/* Fiche colis : nature + caractéristiques logistiques seulement. */}
                     <div className="mt-2">
                       <DriverParcelCard
@@ -524,23 +560,17 @@ export default function DriverMissionsPanel() {
                       <p className="text-[11px] text-gray-400 mt-1">{risk.reasons.join(" · ")}</p>
                     )}
                     {retakeNotice !== null && (
-                      <p className="text-[11px] font-semibold text-amber-700 mt-1">{retakeNotice}</p>
+                      <p className="text-[11px] font-semibold text-amber-700 mt-1">
+                        {retakeNotice}
+                      </p>
                     )}
                   </div>
-                  <p className="text-[11px] text-gray-400 shrink-0">
-                    Distance et durée estimées : disponibles avec la cartographie (Phase 8)
+                  <p className="text-xs text-slate-600">
+                    {distance(mission.pricing.distanceKm, mission.pricing.durationMinutes)}
                   </p>
                 </div>
 
                 <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    value={reasons[mission.id] ?? ""}
-                    onChange={(event) =>
-                      setReasons((current) => ({ ...current, [mission.id]: event.target.value }))
-                    }
-                    placeholder="Motif du refus (optionnel)"
-                    className="flex-1 border border-gray-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-orange-400"
-                  />
                   <button
                     type="button"
                     onClick={() => setPreviewId(previewId === mission.id ? null : mission.id)}
@@ -548,38 +578,29 @@ export default function DriverMissionsPanel() {
                   >
                     {previewId === mission.id ? "Masquer le trajet" : "Voir le trajet"}
                   </button>
+
                   <button
                     type="button"
-                    disabled={busyId === mission.id || !data.isAvailable}
+                    disabled={busyId === mission.id}
                     onClick={() => {
                       setSelected(view);
                       setConfirmOpen(true);
                     }}
-                    className="shrink-0 text-xs font-bold px-4 py-2 rounded-xl bg-orange-500 text-white hover:bg-orange-600 disabled:opacity-50"
-                  >
-                    {busyId === mission.id ? "Traitement…" : "Voir et accepter"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyId === mission.id}
-                    onClick={() => respond(mission.id, "decline")}
                     className="shrink-0 text-xs font-bold px-4 py-2 rounded-xl bg-gray-100 text-gray-700 hover:bg-gray-200 disabled:opacity-50"
                   >
-                    Refuser
+                    Accepter ou refuser
                   </button>
                 </div>
 
                 {/* APERÇU DU TRAJET : coordonnées arrondies, distances réelles. */}
-                {previewId === mission.id && (
-                  <DriverRoutePreview missionId={mission.id} />
-                )}
+                {previewId === mission.id && <DriverRoutePreview missionId={mission.id} />}
               </div>
             );
           })}
         </div>
       )}
 
-      {!loading && data && data.active.length > 0 && (
+      {!loading && data && index === 2 && data.active.length > 0 && (
         <div className="flex flex-col gap-3 mt-6">
           <p className="text-xs font-bold text-gray-700">
             Missions en cours ({data.active.length})
@@ -591,14 +612,14 @@ export default function DriverMissionsPanel() {
             return (
               <div
                 key={mission.id}
-                className="border border-orange-200 bg-orange-50/40 rounded-xl px-4 py-3"
+                className="border border-slate-200 bg-white rounded-2xl px-4 py-3"
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-gray-900">
                       Commande #{mission.orderId.slice(0, 8)}
                       <span className="ml-2 text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">
-                        {DELIVERY_STATUS_LABELS[mission.status as DeliveryStatus] ?? mission.status}
+                        {DELIVERY_STATUS_LABELS[mission.status as DeliveryStatus] ?? "En suivi"}
                       </span>
                     </p>
                     <p className="text-xs text-gray-600 mt-1">
@@ -663,6 +684,23 @@ export default function DriverMissionsPanel() {
                   </div>
                 )}
 
+                <Journey status={mission.status} />
+                <DriverPickupControls view={view} onChanged={load} />
+                <DriverDeliveryControls view={view} onChanged={load} />
+                <div className="flex flex-wrap gap-3 my-3">
+                  {[mission.pickup, mission.dropoff].map(
+                    (place, i) =>
+                      place.contactPhone && (
+                        <a
+                          key={i}
+                          className="rounded-xl bg-slate-100 px-4 py-3 font-bold text-sm"
+                          href={"tel:" + place.contactPhone.replace(/[^0-9+]/g, "")}
+                        >
+                          {i ? "Appeler le client" : "Appeler le vendeur"}
+                        </a>
+                      ),
+                  )}
+                </div>
                 {/*
                   CARTE PERMANENTE : elle ne disparaît pas — le livreur garde le
                   trajet sous les yeux pendant toute la course (étape utile
@@ -672,32 +710,39 @@ export default function DriverMissionsPanel() {
                   <MissionMapPanel missionId={mission.id} status={mission.status} />
                 </div>
 
-                <DriverPickupControls view={view} onChanged={load} />
-                <DriverDeliveryControls view={view} onChanged={load} />
+                <details className="mt-3">
+                  <summary className="py-3 font-semibold cursor-pointer">
+                    Incident ou empêchement
+                  </summary>
+                  {/* §6/§20.5 – libération possible uniquement AVANT la collecte. */}
+                  {RELEASABLE_STATUSES.includes(mission.status) && (
+                    <div className="mt-3 pt-3 border-t border-orange-100 flex flex-col sm:flex-row gap-2">
+                      <input
+                        value={reasons[mission.id] ?? ""}
+                        onChange={(event) =>
+                          setReasons((current) => ({
+                            ...current,
+                            [mission.id]: event.target.value,
+                          }))
+                        }
+                        placeholder="Motif (ex : véhicule en panne)"
+                        className="flex-1 border border-orange-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-orange-400"
+                      />
+                      <button
+                        type="button"
+                        disabled={busyId === mission.id}
+                        onClick={() => release(mission.id)}
+                        className="shrink-0 text-xs font-bold px-4 py-2 rounded-xl bg-white border border-orange-300 text-orange-700 hover:bg-orange-50 disabled:opacity-50"
+                      >
+                        {busyId === mission.id
+                          ? "Libération…"
+                          : "Je ne peux plus récupérer le colis"}
+                      </button>
+                    </div>
+                  )}
 
-                {/* §6/§20.5 – libération possible uniquement AVANT la collecte. */}
-                {RELEASABLE_STATUSES.includes(mission.status) && (
-                  <div className="mt-3 pt-3 border-t border-orange-100 flex flex-col sm:flex-row gap-2">
-                    <input
-                      value={reasons[mission.id] ?? ""}
-                      onChange={(event) =>
-                        setReasons((current) => ({ ...current, [mission.id]: event.target.value }))
-                      }
-                      placeholder="Motif (ex : véhicule en panne)"
-                      className="flex-1 border border-orange-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-orange-400"
-                    />
-                    <button
-                      type="button"
-                      disabled={busyId === mission.id}
-                      onClick={() => release(mission.id)}
-                      className="shrink-0 text-xs font-bold px-4 py-2 rounded-xl bg-white border border-orange-300 text-orange-700 hover:bg-orange-50 disabled:opacity-50"
-                    >
-                      {busyId === mission.id ? "Libération…" : "Je ne peux plus récupérer le colis"}
-                    </button>
-                  </div>
-                )}
-
-                <MissionIssuePanel missionId={mission.id} />
+                  <MissionIssuePanel missionId={mission.id} />
+                </details>
               </div>
             );
           })}
@@ -732,14 +777,14 @@ export default function DriverMissionsPanel() {
         HISTORIQUE DU LIVREUR : une mission terminée ne disparaît pas.
         Le livreur garde la trace de son travail et de sa rémunération.
       */}
-      {!loading && data && (data.history?.length ?? 0) > 0 && (
+      {!loading && data && index >= 3 && rows.length > 0 && (
         <div className="mt-6">
           <button
             type="button"
             onClick={() => setHistoryOpen((current) => !current)}
             className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl bg-gray-50 border border-gray-200 text-sm font-bold text-gray-800 hover:bg-gray-100"
           >
-            <span>Historique de mes missions ({data.history?.length ?? 0})</span>
+            <span>Historique de mes missions ({rows.length})</span>
             <span className="material-icons text-base text-gray-500" aria-hidden="true">
               {historyOpen ? "expand_less" : "expand_more"}
             </span>
@@ -747,7 +792,7 @@ export default function DriverMissionsPanel() {
 
           {historyOpen && (
             <div className="mt-2 flex flex-col gap-2">
-              {(data.history ?? []).map((view: DriverMissionView) => {
+              {rows.map((view: DriverMissionView) => {
                 const { mission, payoutAmount } = view;
                 return (
                   <div
@@ -762,7 +807,8 @@ export default function DriverMissionsPanel() {
                             STATUS_STYLES[mission.status] ?? "bg-gray-100 text-gray-600"
                           }`}
                         >
-                          {DELIVERY_STATUS_LABELS[mission.status as DeliveryStatus] ?? mission.status}
+                          {DELIVERY_STATUS_LABELS[mission.status as DeliveryStatus] ??
+                            mission.status}
                         </span>
                       </p>
                       <p className="text-[11px] text-gray-500 mt-0.5">
@@ -783,9 +829,6 @@ export default function DriverMissionsPanel() {
           )}
         </div>
       )}
-
     </div>
   );
 }
-
-

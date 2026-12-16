@@ -49,7 +49,7 @@ export const DELIVERY_CONFIG = {
      * à la main au moment du dépôt.
      */
     ttlMinutesByPurpose: {
-      pickup: 1440,
+      pickup: 30,
       delivery: 120,
     },
   },
@@ -91,7 +91,7 @@ export const DELIVERY_CONFIG = {
     /** Au-delà de ce délai, la position est considérée comme périmée. */
     stalenessSeconds: 120,
     /** Fréquence minimale d'enregistrement (anti-spam). */
-    minIntervalSeconds: 30,
+    minIntervalSeconds: 8,
     /** Plafond de points conservés par mission (limitation de la collecte). */
     maxPointsPerMission: 5000,
     /** Conservation des positions (jours) avant purge — politique de confidentialité. */

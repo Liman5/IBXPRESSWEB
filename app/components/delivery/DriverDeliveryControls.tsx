@@ -1,4 +1,5 @@
 "use client";
+import {locateForDeparture} from "../../lib/delivery/clientApi";
 
 /**
  * IBXpress – Livraison : remise du colis au client (§18, §19, §28).
@@ -198,6 +199,9 @@ export default function DriverDeliveryControls({ view, onChanged }: Props) {
 
   async function progress(action: string) {
     setBusy(true);
+    if((action==="en_route"||action==="in_transit")&&!await locateForDeparture(mission.id)){
+      setBusy(false);setError("Activez le GPS précis, puis réessayez à l’extérieur.");return;
+    }
     setError("");
     setMessage("");
     try {

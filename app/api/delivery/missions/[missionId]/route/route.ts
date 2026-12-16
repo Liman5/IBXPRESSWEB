@@ -92,6 +92,9 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
     }
 
     const tracking = await loadMissionTracking(supabase, missionId, { includeExact: isAdmin });
+    if (!isAdmin && (!["driver_accepted","driver_en_route_to_pickup","driver_arrived_pickup","pickup_verification","picked_up","in_transit","driver_arrived_delivery","delivery_verification"].includes(mission.status) || (isBuyer && !["picked_up","in_transit","driver_arrived_delivery","delivery_verification"].includes(mission.status)))) {
+      tracking.shared = null;
+    }
 
     // Position partagée (arrondie) pour tous ; exacte uniquement pour l'admin.
     const position = isAdmin ? tracking.exact : tracking.shared;
@@ -138,7 +141,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
 
     const provider = getMapsProvider();
     const destination = leg === "pickup" ? pointOf(pickup) : pointOf(dropoff);
-    const origin = driver ? { lat: driver.lat, lng: driver.lng } : pointOf(pickup);
+    const origin = driver ? { lat: driver.lat, lng: driver.lng } : leg==='pickup'?null:pointOf(pickup);
 
     if (
       withRoute &&
@@ -199,7 +202,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
      * la géométrie du plan quand elle existe et qu'elle est plus riche.
      */
     const fallback = (() => {
-      if (route || !DELIVERY_CONFIG.maps.allowStraightLineEstimate) return null;
+      if (!origin || !destination || (origin.lat===destination.lat && origin.lng===destination.lng) || route || !DELIVERY_CONFIG.maps.allowStraightLineEstimate) return null;
 
       const plan_leg =
         leg === "pickup"
@@ -225,7 +228,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
         legs: plan.legs,
         primaryLeg: plan.primaryLeg,
         warnings: plan.warnings,
-        route,
+        route:route&&route.distanceKm>=0.05?{...route,eta:driver&&tracking.status==='active'&&route.durationMinutes>0?new Date(Date.now()+route.durationMinutes*60000).toISOString():null}:null,
         fallback,
         tracking: {
           shared: tracking.shared !== null,

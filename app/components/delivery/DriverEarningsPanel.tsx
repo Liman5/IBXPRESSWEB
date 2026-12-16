@@ -74,6 +74,7 @@ export default function DriverEarningsPanel() {
         </p>
       )}
 
+      <a href="/wallet" className="block py-3 text-teal-800 font-bold">Portefeuille · choisir Livreur pour les retraits →</a>
       {summary && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4">
           <div className="border border-amber-100 bg-amber-50 rounded-xl px-3 py-2">
@@ -85,7 +86,7 @@ export default function DriverEarningsPanel() {
           <div className="border border-green-100 bg-green-50 rounded-xl px-3 py-2">
             <p className="text-[11px] text-green-700">Disponible</p>
             <p className="text-sm font-bold text-green-800">
-              {summary.available.toLocaleString("fr-FR")} {summary.currency}
+              {data?.wallet?data.wallet.available.toLocaleString("fr-FR")+" "+data.wallet.currency:"—"}
             </p>
           </div>
           <div className="border border-blue-100 bg-blue-50 rounded-xl px-3 py-2">
@@ -128,7 +129,7 @@ export default function DriverEarningsPanel() {
                       STATUS_STYLES[payout.status] ?? "bg-gray-100 text-gray-700"
                     }`}
                   >
-                    {payout.status}
+                    {({pending:"En attente",available:"Disponible",paid:"Versé",withheld:"Retenu",cancelled:"Annulé"} as Record<string,string>)[payout.status]??"À vérifier"}
                   </span>
                 </p>
                 <p className="text-[11px] text-gray-500 mt-1">{payout.explanation ?? ""}</p>

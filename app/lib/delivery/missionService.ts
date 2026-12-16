@@ -1074,16 +1074,9 @@ export interface MissionActionParams {
  * en `waiting_for_driver` (le statut que le livreur voit dans sa liste). C'est
  * donc l'instant exact où une « tâche disponible » apparaît.
  *
- * Choix assumés :
- *   * on ne notifie QUE les livreurs `approved`, vérifiés et disponibles ;
- *   * on ne notifie QUE ceux de la MÊME VILLE que la collecte quand la donnée
- *     existe (« proche d'eux »), sinon tout le pays ;
- *   * l'éligibilité fine (niveau, valeur, poids, zone) reste celle du radar :
- *     une notification n'oblige à rien et ne contourne aucun contrôle ;
- *   * aucune notification bloquante : un échec est journalisé, la mission reste
- *     disponible.
+ * Le radar et les notifications utilisent la même sélection serveur.
  */
-async function notifyDriversMissionAvailable(
+export async function notifyDriversMissionAvailable(
   supabase: ServiceClient,
   mission: DeliveryOrder,
 ): Promise<void> {
@@ -1091,19 +1084,13 @@ async function notifyDriversMissionAvailable(
     const city = (mission.pickup.city ?? "").trim();
     const country = (mission.dropoff.countryCode ?? "TG").trim();
 
-    const query = supabase
-      .from("delivery_drivers")
-      .select("user_id, city")
-      .eq("status", "approved")
-      .eq("is_available", true);
-
-    const driversRes = city.length > 0 ? await query.ilike("city", city) : await query;
+    const driversRes = await supabase.rpc("delivery_candidates",{p_id:mission.id});
     if (driversRes.error) {
       console.warn(`[delivery] destinataires mission non lus : ${driversRes.error.message}`);
       return;
     }
 
-    const rows = (driversRes.data ?? []) as Array<{ user_id: string }>;
+    const rows = (driversRes.data ?? []) as Array<{ user_id: string;direct:boolean }>;
     const driverUserIds = [...new Set(rows.map((r) => String(r.user_id)))];
     if (driverUserIds.length === 0) {
       console.log(`[delivery] mission ${mission.id.slice(0, 8)} : aucun livreur disponible (${city || "toutes villes"})`);
@@ -1112,14 +1099,14 @@ async function notifyDriversMissionAvailable(
 
     /* L'événement `delivery.new_mission` est déjà au catalogue (public : livreurs). */
     await notifyEvent(supabase, {
-      eventKey: "delivery.new_mission",
+      eventKey: rows[0]?.direct?"delivery.direct_offer":"delivery.new_mission",
       recipients: driverUserIds.map((userId) => ({ userId, audience: "driver" as const })),
       params: {
         missionId: mission.id,
         city: city || null,
         countryCode: country,
         driverAmount: mission.pricing.driverAmount,
-        deepLink: `/missions/${mission.id}`,
+        deepLink: rows[0]?.direct?"/driver-dashboard?section=direct":"/driver-dashboard?section=missions",
       },
     });
 

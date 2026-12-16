@@ -1,15 +1,6 @@
 "use client";
 
-/**
- * IBXpress – Livraison : espace livreur (§8 à §10, §28 « Profil »).
- *
- * Affiche UNIQUEMENT ce que le serveur renvoie : statut du dossier, documents,
- * véhicule, niveau et score. Le score et le niveau ne sont jamais calculés ni
- * modifiables ici (§10).
- *
- * Les missions (attribution, collecte, livraison) arrivent en Phase 4 et
- * suivantes : aucun écran de mission n'est simulé.
- */
+import { Home, Activity, Network, Zones } from "../components/delivery/DeliveryHub";
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
@@ -39,7 +30,7 @@ export default function DriverDashboardPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   /** Sections de l'espace livreur : les documents ont leur propre onglet. */
-  const [tab, setTab] = useState<"accueil" | "missions" | "documents" | "gains">("accueil");
+  const [tab, setTab] = useState("accueil");
 
   const load = useCallback(async () => {
     setError("");
@@ -63,6 +54,11 @@ export default function DriverDashboardPage() {
   }, []);
 
   useEffect(() => {
+    if (
+      location.search.includes("missionId=") ||
+      ["direct", "missions"].includes(new URLSearchParams(location.search).get("section") ?? "")
+    )
+      setTab("missions");
     load();
   }, [load]);
 
@@ -135,7 +131,7 @@ export default function DriverDashboardPage() {
     );
   }
 
-  const { driver, levelDefinition, score, vehicles } = me;
+  const { driver, levelDefinition, vehicles } = me;
   const activeVehicle = vehicles.find((vehicle) => vehicle.isActive) ?? vehicles[0] ?? null;
 
   return (
@@ -143,9 +139,9 @@ export default function DriverDashboardPage() {
       <div className="max-w-4xl mx-auto px-4 py-10 flex flex-col gap-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-extrabold text-gray-900">Espace livreur</h1>
+            <h1 className="text-2xl font-extrabold text-gray-900">IBXpress Livraison</h1>
             <p className="text-gray-500 text-sm">
-              Dossier de {driver.fullName || "—"} · {driver.phone || "téléphone non renseigné"}
+              {driver.fullName} · Niveau {driver.level}
             </p>
           </div>
           <span
@@ -180,20 +176,28 @@ export default function DriverDashboardPage() {
           {[
             { id: "accueil", label: "Accueil", icon: "dashboard" },
             { id: "missions", label: "Missions", icon: "delivery_dining" },
-            { id: "documents", label: "Documents", icon: "folder_shared" },
+
             { id: "gains", label: "Gains", icon: "payments" },
+            { id: "messages", label: "Messages", icon: "chat" },
+            { id: "profil", label: "Profil", icon: "person" },
           ].map((item) => (
             <button
               key={item.id}
               type="button"
-              onClick={() => setTab(item.id as typeof tab)}
-              className={`flex-1 shrink-0 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-bold transition-colors ${
-                tab === item.id ? "bg-white text-gray-900 shadow-sm" : "text-gray-500 hover:text-gray-700"
+              onClick={() =>
+                item.id === "messages" ? location.assign("/messages") : setTab(item.id)
+              }
+              className={`flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 py-2.5 rounded-xl text-xs font-bold transition-colors ${
+                tab === item.id
+                  ? "bg-white text-gray-900 shadow-sm"
+                  : "text-gray-500 hover:text-gray-700"
               }`}
             >
-              <span className="material-icons text-base" aria-hidden="true">{item.icon}</span>
+              <span className="material-icons text-base" aria-hidden="true">
+                {item.icon}
+              </span>
               {item.label}
-              {item.id === "documents" && me.missingDocuments.length > 0 && (
+              {item.id === "profil" && me.missingDocuments.length > 0 && (
                 <span className="text-[10px] font-extrabold bg-orange-500 text-white px-1.5 py-0.5 rounded-full">
                   {me.missingDocuments.length}
                 </span>
@@ -202,85 +206,81 @@ export default function DriverDashboardPage() {
           ))}
         </div>
 
-        {tab === "accueil" && (
+        {tab === "accueil" && <Home me={me} go={setTab} toggle={toggleAvailability} busy={busy} />}
+        {tab === "zones" && <Zones me={me} reload={load} />}
+        {tab === "partenaires" && <Network />}
+        {tab === "performances" && <Activity me={me} />}
+        {tab === "profil" && (
           <>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="bg-white rounded-2xl border border-gray-100 p-5">
-            <p className="text-xs text-gray-500 mb-1">Niveau</p>
-            <p className="text-xl font-extrabold text-gray-900">
-              {levelDefinition
-                ? `${levelDefinition.level} · ${levelDefinition.name}`
-                : `Niveau ${driver.level}`}
-            </p>
-            <p className="text-xs text-gray-400 mt-1">
-              {levelDefinition
-                ? `Colis jusqu'à ${levelDefinition.maxParcelValue.toLocaleString("fr-FR")} ${
-                    levelDefinition.currency ?? "XOF"
-                  } · ${levelDefinition.maxActiveDeliveries} mission(s) simultanée(s)`
-                : "Niveau attribué par IBXpress"}
-            </p>
-          </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="bg-white rounded-2xl border border-gray-100 p-5">
+                <p className="text-xs text-gray-500 mb-1">Niveau</p>
+                <p className="text-xl font-extrabold text-gray-900">
+                  {levelDefinition
+                    ? `${levelDefinition.level} · ${levelDefinition.name}`
+                    : `Niveau ${driver.level}`}
+                </p>
+                <p className="text-xs text-gray-400 mt-1">
+                  {levelDefinition
+                    ? `Colis jusqu'à ${levelDefinition.maxParcelValue.toLocaleString("fr-FR")} ${
+                        levelDefinition.currency ?? "XOF"
+                      } · ${levelDefinition.maxActiveDeliveries} mission(s) simultanée(s)`
+                    : "Niveau attribué par IBXpress"}
+                </p>
+              </div>
 
-          <div className="bg-white rounded-2xl border border-gray-100 p-5">
-            <p className="text-xs text-gray-500 mb-1">Score de performance</p>
-            <p className="text-xl font-extrabold text-gray-900">
-              {score.score ? `${Math.round(score.score)}/100` : "—"}
-            </p>
-            <p className="text-xs text-gray-400 mt-1">
-              {score.deliveriesCompleted} livraison(s) · réussite {Math.round(score.successRate)}% ·
-              incidents {score.incidentsCount}
-            </p>
-            <p className="text-[11px] text-gray-400 mt-1">
-              Score calculé par IBXpress : non modifiable par le livreur.
-            </p>
-          </div>
+              <Activity me={me} />
 
-          <div className="bg-white rounded-2xl border border-gray-100 p-5">
-            <p className="text-xs text-gray-500 mb-1">Disponibilité</p>
-            <p className="text-xl font-extrabold text-gray-900">
-              {driver.isAvailable ? "Disponible" : "Indisponible"}
-            </p>
-            <button
-              type="button"
-              onClick={toggleAvailability}
-              disabled={busy}
-              className="mt-2 text-xs font-bold px-3 py-1.5 rounded-lg bg-orange-50 text-orange-600 hover:bg-orange-100 disabled:opacity-50"
-            >
-              {driver.isAvailable ? "Me rendre indisponible" : "Me rendre disponible"}
-            </button>
-          </div>
-        </div>
+              <div className="bg-white rounded-2xl border border-gray-100 p-5">
+                <p className="text-xs text-gray-500 mb-1">Disponibilité</p>
+                <p className="text-xl font-extrabold text-gray-900">
+                  {driver.isAvailable ? "Disponible" : "Indisponible"}
+                </p>
+                <button
+                  type="button"
+                  onClick={toggleAvailability}
+                  disabled={busy}
+                  className="mt-2 text-xs font-bold px-3 py-1.5 rounded-lg bg-orange-50 text-orange-600 hover:bg-orange-100 disabled:opacity-50"
+                >
+                  {driver.isAvailable ? "Me rendre indisponible" : "Me rendre disponible"}
+                </button>
+              </div>
+            </div>
 
-        <div className="bg-white rounded-2xl border border-gray-100 p-6">
-          <h2 className="font-bold text-gray-900 mb-4 flex items-center gap-2">
-            <span className="material-icons text-orange-500 text-xl" aria-hidden="true">
-              two_wheeler
-            </span>
-            Mon véhicule
-          </h2>
-          {activeVehicle ? (
-            <p className="text-sm text-gray-700">
-              {activeVehicle.vehicleType}
-              {activeVehicle.brand ? ` · ${activeVehicle.brand}` : ""}
-              {activeVehicle.model ? ` ${activeVehicle.model}` : ""}
-              {activeVehicle.plateNumber ? ` · ${activeVehicle.plateNumber}` : ""}
-              {activeVehicle.capacityWeightKg !== null
-                ? ` · ${activeVehicle.capacityWeightKg} kg`
-                : ""}
-            </p>
-          ) : (
-            <p className="text-sm text-gray-500">Aucun véhicule enregistré.</p>
-          )}
-          <p className="text-xs text-gray-400 mt-2">
-            Les informations de véhicule se modifient depuis la page de candidature.
-          </p>
-        </div>
+            <div className="bg-white rounded-2xl border border-gray-100 p-6">
+              <h2 className="font-bold text-gray-900 mb-4 flex items-center gap-2">
+                <span className="material-icons text-orange-500 text-xl" aria-hidden="true">
+                  two_wheeler
+                </span>
+                Mon véhicule
+              </h2>
+              {activeVehicle ? (
+                <p className="text-sm text-gray-700">
+                  {activeVehicle.vehicleType}
+                  {activeVehicle.brand ? ` · ${activeVehicle.brand}` : ""}
+                  {activeVehicle.model ? ` ${activeVehicle.model}` : ""}
+                  {activeVehicle.plateNumber ? ` · ${activeVehicle.plateNumber}` : ""}
+                  {activeVehicle.capacityWeightKg !== null
+                    ? ` · ${activeVehicle.capacityWeightKg} kg`
+                    : ""}
+                </p>
+              ) : (
+                <p className="text-sm text-gray-500">Aucun véhicule enregistré.</p>
+              )}
+              <p className="text-xs text-gray-400 mt-2">
+                Les informations de véhicule se modifient depuis la page de candidature.
+              </p>
+            </div>
           </>
         )}
 
-        {tab === "missions" && <DriverMissionsPanel />}
+        {(tab === "missions" || driver.activeDeliveries > 0) && (
+          <div hidden={tab !== "missions"}>
+            <DriverMissionsPanel onActivity={load} />
+          </div>
+        )}
 
-        {tab === "documents" && (
+        {tab === "profil" && (
           <DriverDocumentsPanel
             documents={me.documents}
             canUpload={me.canUploadDocuments}
@@ -288,7 +288,12 @@ export default function DriverDashboardPage() {
           />
         )}
 
-        {tab === "gains" && <DriverEarningsPanel />}
+        {tab === "gains" && (
+          <>
+            <Activity me={me} gains />
+            <DriverEarningsPanel />
+          </>
+        )}
       </div>
     </MainLayout>
   );

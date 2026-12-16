@@ -39,6 +39,12 @@ export async function GET(request: Request): Promise<Response> {
     const bundle = await loadDriverBundle(supabase, driverId);
     if (!bundle) return jsonError(404, "Aucune candidature livreur n'existe pour ce compte.");
 
+    const [activity,coverage,settings,avatar] = await Promise.all([
+      supabase.rpc("delivery_activity",{p_driver:driverId}),
+      supabase.from("delivery_coverage").select("cities,intercity").eq("driver_id",driverId).maybeSingle(),
+      supabase.from("delivery_network_settings").select("banner").single(),
+      supabase.from("profiles").select("avatar_url").eq("id",bundle.driver.userId).maybeSingle()
+    ]);
     const status = bundle.driver.status;
 
     return jsonOk({
@@ -47,6 +53,8 @@ export async function GET(request: Request): Promise<Response> {
       vehicles: bundle.vehicles,
       documents: bundle.documents,
       score: bundle.score,
+      activity:activity.data??null,coverage:coverage.error?null:coverage.data??{cities:[],intercity:false},
+      banner: settings.data?.banner??null,avatar:avatar.data?.avatar_url??null,
       missingDocuments: bundle.missingDocuments,
       submittedDocuments: bundle.submittedDocuments,
       application: {

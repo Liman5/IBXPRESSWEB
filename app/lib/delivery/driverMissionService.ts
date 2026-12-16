@@ -66,6 +66,9 @@ export const DRIVER_CLOSED_STATUSES: readonly DeliveryStatus[] = [
 ];
 
 export interface DriverMissionView {
+  shopName?: string|null;
+  offerExpiresAt?:string|null;
+  direct?: boolean;
   mission: DeliveryOrder;
   events: DeliveryEvent[];
   risk: MissionRiskAssessment;
@@ -260,6 +263,8 @@ export async function loadDriverMissionPreview(
     );
   }
 
+  const candidate=await supabase.rpc("delivery_candidates",{p_driver:params.driverId,p_id:mission.id});
+  if(!candidate.data?.length) throw new HttpError(403,"Cette proposition est indisponible.");
   const level = getDriverLevelDefinition(driver.level);
   const zoneCodes = await loadZoneCodes(supabase, [mission.zoneId ?? ""]);
   const zoneCode = mission.zoneId ? (zoneCodes.get(mission.zoneId) ?? null) : null;
@@ -358,10 +363,15 @@ export async function listDriverMissions(
 
   const activeMissions = ((activeRes.data ?? []) as DbRow[]).map((row) => mapDeliveryOrderRow(row));
 
-  const openRes = await supabase
+  const pool=await supabase.rpc("delivery_candidates",{p_driver:driverId});
+  assertDbOk(pool.error,"delivery_candidates");
+  type Candidate={mission_id:string;direct:boolean;shop_name:string|null;expires_at:string|null};
+  const candidates=new Map<string,Candidate>((pool.data??[]).map((r:Candidate)=>[r.mission_id,r]));
+  const openRes = !candidates.size?{data:[],error:null}:await supabase
     .from("delivery_orders")
     .select("*")
     .eq("status", DELIVERY_STATUS.WAITING_FOR_DRIVER)
+    .in("id", [...candidates.keys()].slice(0,100))
     .order("created_at", { ascending: true })
     .limit(100);
   assertDbOk(openRes.error, "delivery_orders");
@@ -441,6 +451,9 @@ export async function listDriverMissions(
     }
 
     available.push({
+      direct:!!candidates.get(mission.id)?.direct,
+      shopName:candidates.get(mission.id)?.shop_name,
+      offerExpiresAt:candidates.get(mission.id)?.expires_at,
       // §12 : les coordonnées et contacts restent masqués avant l'acceptation.
       mission: maskMissionForDriver(mission, { accepted: false }),
       events: [],
@@ -638,6 +651,8 @@ export async function declineDriverMission(
   supabase: ServiceClient,
   params: { missionId: string; driverId: string; reason: string | null },
 ): Promise<DeliveryOrder> {
+  const candidate=await supabase.rpc("delivery_candidates",{p_driver:params.driverId,p_id:params.missionId});
+  if(!candidate.data?.length)throw new HttpError(409,"Cette proposition est indisponible.");
   const { data, error } = await supabase.rpc("delivery_decline_mission", {
     p_delivery_id: params.missionId,
     p_driver_id: params.driverId,
@@ -650,7 +665,7 @@ export async function declineDriverMission(
 
   const row = firstRow(data);
   if (!row) throw new HttpError(500, "Le refus de la mission n'a pas abouti.");
-  return mapDeliveryOrderRow(row);
+  return maskMissionForDriver(mapDeliveryOrderRow(row),{accepted:false});
 }
 
 /**

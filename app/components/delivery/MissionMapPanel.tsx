@@ -1,4 +1,5 @@
 "use client";
+import {arrival,shouldReroute,distance} from "../../lib/delivery/networkView";
 
 /**
  * IBXpress – Livraison : carte de suivi d'une expédition (§4, §16, §18).
@@ -118,11 +119,15 @@ interface Props {
 }
 
 export default function MissionMapPanel({ missionId, status = "", leg, className }: Props) {
+  const panel=useRef<HTMLElement|null>(null);
+  const [large,resize]=useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapsBrowserMap | null>(null);
   const namespaceRef = useRef<MapsBrowserNamespace | null>(null);
   const overlayRef = useRef<Array<MapsBrowserMarker | MapsBrowserPolyline>>([]);
 
+  const snapshot=useRef<{view:MissionRouteView;at:number}|null>(null);
+  const request=useRef(0);
   const [view, setView] = useState<MissionRouteView | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -161,17 +166,21 @@ export default function MissionMapPanel({ missionId, status = "", leg, className
    */
   const load = useCallback(
     async (withRoute: boolean) => {
+      const seq=++request.current;
       setError("");
       if (withRoute) setBusy(true);
       try {
         const result = await deliveryApiFetch<MissionRouteResponse>(
           `/api/delivery/missions/${missionId}/route?leg=${resolvedLeg}&route=${withRoute ? "1" : "0"}`,
         );
+        if(seq!==request.current)return;
         if (!result.ok) {
           setError(result.error);
           return;
         }
-        setView(result.data.route);
+        const next=result.data.route;
+        if(withRoute)snapshot.current={view:next,at:Date.now()};
+        setView(prev=>!withRoute&&prev?.missionId===next.missionId&&prev.status===next.status&&next.driver?{...next,route:prev.route}:next);
       } finally {
         if (withRoute) setBusy(false);
         setLoading(false);
@@ -183,6 +192,15 @@ export default function MissionMapPanel({ missionId, status = "", leg, className
   useEffect(() => {
     void load(true);
   }, [load]);
+  useEffect(()=>{
+    if(!view||["failed","cancelled","delivered","returned_to_seller","created","waiting_for_driver"].includes(view.status))return;
+    const timer=setInterval(()=>{
+      if(document.hidden||busy||!panel.current?.getClientRects().length)return;
+      const prev=snapshot.current;
+      void load(!prev||shouldReroute(view.driver,prev.view.driver,prev.view.route?.points??[],Date.now()-prev.at))
+    },15000);
+    return()=>clearInterval(timer);
+  },[view,busy,load]);
 
   /** Position recalculée : uniquement quand l'utilisateur clique. */
   const [fitToken, setFitToken] = useState(0);
@@ -339,7 +357,7 @@ export default function MissionMapPanel({ missionId, status = "", leg, className
   }
 
   return (
-    <section
+    <section ref={panel} style={large?{position:"fixed",inset:0,zIndex:9999,overflow:"auto"}:undefined}
       className={`bg-white rounded-2xl border border-gray-100 p-4 flex flex-col gap-3${
         className ? ` ${className}` : ""
       }`}
@@ -347,6 +365,7 @@ export default function MissionMapPanel({ missionId, status = "", leg, className
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-bold text-gray-900">Suivi de l&apos;expédition</h3>
         <div className="flex items-center gap-2">
+          <button className="text-xs font-bold p-2" onClick={()=>resize(!large)}>{large?"Fermer":"Plein écran"}</button>
           {view?.tracking && (
             <span className="text-[11px] font-semibold text-gray-600 bg-gray-50 border border-gray-100 rounded-full px-2.5 py-1">
               {view.tracking.label}
@@ -380,7 +399,7 @@ export default function MissionMapPanel({ missionId, status = "", leg, className
       )}
 
       {markers.length > 0 && useMapLibre && (
-        <MapLibreMissionMap
+        <MapLibreMissionMap height={large?Math.round(window.innerHeight*.72):320}
           path={path}
           pathIsEstimate={pathIsEstimate}
           pickup={
@@ -402,7 +421,7 @@ export default function MissionMapPanel({ missionId, status = "", leg, className
 
       {markers.length > 0 && !useMapLibre && (
         <div
-          ref={containerRef}
+          ref={containerRef} style={large?{height:"70vh"}:undefined}
           className="w-full h-64 rounded-xl overflow-hidden border border-gray-100 bg-gray-50"
         />
       )}
@@ -444,14 +463,13 @@ export default function MissionMapPanel({ missionId, status = "", leg, className
           {view.route.leg === "pickup"
             ? "Itinéraire vers le vendeur"
             : "Itinéraire vers le client"}{" "}
-          · {view.route.distanceKm} km · {view.route.durationMinutes} min
+          · {distance(view.route.distanceKm,view.route.durationMinutes)}{arrival(view.route.eta)}
         </p>
       )}
 
       {!view?.route && view?.fallback && (
         <p className="text-xs text-gray-500">
-          {view.fallback.label} · {view.fallback.distanceKm} km ·{" "}
-          {view.fallback.durationMinutes} min
+          {view.fallback.label} · {distance(view.fallback.distanceKm)}
         </p>
       )}
 

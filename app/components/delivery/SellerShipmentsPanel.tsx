@@ -1,4 +1,6 @@
 "use client";
+import MissionMapPanel from "./MissionMapPanel";
+import {Network,sendNetwork} from "./DeliveryHub";
 
 /**
  * IBXpress – Livraison : expéditions côté vendeur (§6, §29).
@@ -224,6 +226,7 @@ export default function SellerShipmentsPanel() {
    * pour une option indisponible : aucune expédition ne peut alors partir.
    */
   const executionChoice = executionOption(form.execution);
+  const [target,choose]=useState('');
   const chosenExecution = executionToMode(form.execution);
   const mode: DeliveryMode = chosenExecution?.mode ?? "ibxpress_driver";
 
@@ -412,6 +415,10 @@ export default function SellerShipmentsPanel() {
       return;
     }
 
+    if(target&&chosenExecution.mode==="ibxpress_driver"){
+      const sent=await sendNetwork({action:"offer",id:target,missionId:created.data.mission.id});
+      if(!sent.ok){setCreating(false);setError(sent.error+" Expédition créée sans publication.");await load();return}
+    }
     /* Confirmation IMMÉDIATE : c'est elle qui déclenche la recherche de livreur. */
     const confirmed = await deliveryApiFetch<MissionActionResponse>(
       `/api/delivery/missions/${created.data.mission.id}/actions`,
@@ -436,7 +443,7 @@ export default function SellerShipmentsPanel() {
       tone: "success",
       title: "Livraison confirmée",
       message:
-        "L'expédition est dans la pool : les livreurs éligibles sont prévenus. La commande n'est pas modifiée et aucun remboursement n'est déclenché.",
+        target&&chosenExecution.mode==="ibxpress_driver"?"Proposition envoyée au livreur choisi.": "L'expédition est dans la pool : les livreurs éligibles sont prévenus. La commande n'est pas modifiée et aucun remboursement n'est déclenché.",
     });
     setForm({ ...EMPTY_FORM });
     setOrderPricing(null);
@@ -703,6 +710,10 @@ export default function SellerShipmentsPanel() {
     setBusyId(mission.id);
     setError("");
     setInfo("");
+    if(action==="confirm"&&mission.mode==="ibxpress_driver"&&target){
+      const sent=await sendNetwork({action:"offer",id:target,missionId:mission.id});
+      if(!sent.ok){setBusyId(null);setError(sent.error);return}
+    }
     const result = await deliveryApiFetch<MissionActionResponse>(
       `/api/delivery/missions/${mission.id}/actions`,
       { method: "POST", body: JSON.stringify({ action, ...payload }) },
@@ -731,6 +742,7 @@ export default function SellerShipmentsPanel() {
 
   return (
     <div className="flex flex-col gap-6">
+      <Network seller value={target} choose={choose} version={Number(creating)+Number(!!busyId)}/>
       {/* ── Création d'une expédition (§6) ─────────────────────────────────── */}
       <div className="bg-white rounded-2xl border border-gray-100 p-6">
         <h2 className="font-bold text-gray-900 mb-1 flex items-center gap-2">
@@ -1322,18 +1334,8 @@ export default function SellerShipmentsPanel() {
                 </div>
               )}
 
-              {/*
-                §13 – le code de collecte n'est émis qu'à partir de l'acceptation
-                par un livreur. Le panneau reste néanmoins VISIBLE avant cela :
-                sans encart, le vendeur ignorait que ce code existait et quand il
-                apparaîtrait (le panneau affiche alors l'explication).
-              */}
-              {![
-                "cancelled",
-                "delivered",
-                "returned_to_seller",
-                "failed",
-              ].includes(mission.status) && (
+              {["driver_accepted","driver_en_route_to_pickup","driver_arrived_pickup","pickup_verification","picked_up","in_transit","driver_arrived_delivery","delivery_verification"].includes(mission.status)&&<details className="my-3"><summary className="cursor-pointer font-bold py-3">Suivre le livreur</summary><MissionMapPanel missionId={mission.id} status={mission.status}/></details>}
+              {["driver_arrived_pickup","pickup_verification"].includes(mission.status) && (
                 <div className="mt-4">
                   <SellerPickupCodePanel
                     missionId={mission.id}

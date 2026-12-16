@@ -68,7 +68,7 @@ export default function DriverLocationTracker({ activeMissionIds, onChanged }: P
       if (activeMissionIds.length === 0) return;
 
       const now = Date.now();
-      if (now - lastSentRef.current < DELIVERY_CONFIG.location.clientIntervalSeconds * 1000) {
+      if (now-position.timestamp>30000 || position.coords.accuracy>100 || document.hidden || now-lastSentRef.current<(position.coords.speed!=null&&position.coords.speed>=1?8000:45000)) {
         return;
       }
       lastSentRef.current = now;
@@ -81,9 +81,9 @@ export default function DriverLocationTracker({ activeMissionIds, onChanged }: P
         heading: position.coords.heading ?? null,
       };
 
-      // Le point est rattaché à la mission active la plus ancienne.
-      const target = activeMissionIds[0];
-      const result = await postDriverLocation(target, coords);
+
+      const results=await Promise.all(activeMissionIds.map(id=>postDriverLocation(id,coords)));
+      const result=results.find(item=>!item.ok)??results[0];
 
       if (result.ok) {
         failuresRef.current = 0;
@@ -196,12 +196,11 @@ export default function DriverLocationTracker({ activeMissionIds, onChanged }: P
      */
     const polling = startPolling(
       () => {
-        const position = positionsRef.current;
-        if (!position || cancelled) return undefined;
-        return sendPosition(position);
+        if(cancelled||document.hidden)return;
+        return readPosition().then(p=>cancelled?undefined:sendPosition(p)).catch(onError);
       },
       {
-        intervalMs: DELIVERY_CONFIG.location.clientIntervalSeconds * 1000,
+        intervalMs: 45000,
         runImmediately: false,
       },
     );

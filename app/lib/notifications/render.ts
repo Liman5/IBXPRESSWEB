@@ -66,9 +66,13 @@ export const NOTIFICATION_TEMPLATES: Record<string, Template> = {
     title: "Un livreur a accepté la mission",
     body: "Votre colis peut être préparé : le livreur vient le récupérer.",
   },
+  "delivery.direct_offer": {title:"Proposition directe",body:"Un vendeur vous propose une livraison. Consultez le trajet avant de répondre."},
+  "delivery.driver_nearby": {title:"Votre livreur approche",body:"Préparez-vous à recevoir votre colis."},
+  "delivery.pickup_approach": {title:"Votre livreur approche",body:"Préparez le colis pour la collecte."},
+  "delivery.pickup_ready": {title:"Point de collecte à proximité",body:"Confirmez votre arrivée chez le vendeur pour demander le code."},
   "delivery.new_mission": {
     title: "Nouvelle livraison disponible",
-    body: "Une mission attend un livreur. Ouvrez le radar pour la voir et l'accepter.",
+    body: "Une mission attend un livreur. Ouvrez vos missions pour la voir et l'accepter.",
   },
   "delivery.location_required": {
     title: "Activez votre localisation",

@@ -447,7 +447,8 @@ export default function MapLibreMissionMap({
   return (
     <div className={className} style={{ position: "relative" }}>
       {/* Sélecteur de plan : les 5 styles OpenFreeMap, identiques au mobile. */}
-      <div className="absolute left-2 top-2 z-10 flex max-w-[calc(100%-16px)] gap-1 overflow-x-auto rounded-full bg-white/90 p-1 shadow">
+      <details className="absolute left-2 top-2 z-10 max-w-[calc(100%-16px)] rounded-xl bg-white p-2 shadow">
+        <summary className="cursor-pointer font-bold text-sm">Plan</summary>
         {MAP_STYLES.map((style) => (
           <button
             key={style.id}
@@ -460,8 +461,8 @@ export default function MapLibreMissionMap({
             {style.label}
           </button>
         ))}
-      </div>
-
+      </details>
+      {driver&&<button type="button" className="absolute bottom-8 left-2 z-10 bg-white rounded-xl p-3" onClick={()=>mapRef.current?.easeTo({center:[driver.lng,driver.lat],zoom:16})}>Recentrer</button>}
       <div
         ref={containerRef}
         style={{ height, width: "100%", borderRadius: 16, overflow: "hidden" }}

@@ -52,6 +52,9 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
     }
 
     const tracking = await loadMissionTracking(supabase, missionId, { includeExact: isAdmin });
+    if (!isAdmin && (!["driver_accepted","driver_en_route_to_pickup","driver_arrived_pickup","pickup_verification","picked_up","in_transit","driver_arrived_delivery","delivery_verification"].includes(mission.status) || (isBuyer && !["picked_up","in_transit","driver_arrived_delivery","delivery_verification"].includes(mission.status)))) {
+      tracking.shared = null;
+    }
 
     return jsonOk({
       tracking: {

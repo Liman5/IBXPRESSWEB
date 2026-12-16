@@ -1,9 +1,8 @@
 /**
  * IBXpress – Livraison : code de collecte côté vendeur (§13).
  *
- * GET  : affiche le code (généré à la demande si nécessaire) — réservé au
+ * GET  : affiche le code — réservé au
  *        vendeur propriétaire de la mission et à IBXpress.
- * POST : régénère un code (expiré, verrouillé ou perdu) — même autorisation.
  *
  * Le code n'est JAMAIS renvoyé au livreur ni à l'acheteur : c'est le vendeur
  * qui le communique de vive voix (§13).
@@ -16,7 +15,7 @@ import {
   requireUser,
 } from "../../../../../lib/supabaseServer";
 import { loadMission, loadSellerIdForUser } from "../../../../../lib/delivery/missionService";
-import { issuePickupCode, loadPickupCode } from "../../../../../lib/delivery/pickupService";
+import { loadPickupCode } from "../../../../../lib/delivery/pickupService";
 
 export const dynamic = "force-dynamic";
 
@@ -65,54 +64,12 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
       throw error;
     }
 
-    const { supabase, mission, userId } = contextData;
-    if (!mission) return jsonError(404, "Livraison introuvable.");
-
-    const existing = await loadPickupCode(supabase, mission.id, true);
-    if (existing) return jsonOk({ code: existing });
-
-    // §13 : le code est généré dès que la mission est en cours de collecte.
-    const created = await issuePickupCode(supabase, {
-      mission,
-      actorId: userId,
-      reissue: false,
-    });
-
-    return jsonOk({ code: created });
-  } catch (error) {
-    return handleApiError(error);
-  }
-}
-
-export async function POST(request: Request, context: RouteContext): Promise<Response> {
-  try {
-    const { missionId } = await context.params;
-
-    let contextData;
-    try {
-      contextData = await assertSellerOrAdmin(request, missionId);
-    } catch (error) {
-      if (error instanceof Error && error.message === "MISSION_NOT_FOUND") {
-        return jsonError(404, "Livraison introuvable.");
-      }
-      if (error instanceof Error && error.message === "NOT_ALLOWED") {
-        return jsonError(403, "Vous n'êtes pas le vendeur de cette expédition.");
-      }
-      throw error;
-    }
-
     const { supabase, mission } = contextData;
     if (!mission) return jsonError(404, "Livraison introuvable.");
 
-    const user = await requireUser(request);
-    const code = await issuePickupCode(supabase, {
-      mission,
-      actorId: user.id,
-      reissue: true,
-    });
-
-    return jsonOk({ code });
-  } catch (error) {
-    return handleApiError(error);
-  }
+    if (!["driver_arrived_pickup","pickup_verification"].includes(mission.status)) return jsonError(409,"Attendez l’arrivée du livreur.");
+    const code=await loadPickupCode(supabase, mission.id,true);
+    if(!code) return jsonError(409,"Le livreur doit demander son code sur place.");
+    return jsonOk({code});
+  } catch(error){ return handleApiError(error); }
 }

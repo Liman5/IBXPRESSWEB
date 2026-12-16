@@ -1,4 +1,6 @@
 "use client";
+import {locateForDeparture} from "../../lib/delivery/clientApi";
+import {PickupRequest} from "./DeliveryHub";
 
 /**
  * IBXpress – Livraison : collecte du colis côté livreur (§13, §14).
@@ -109,6 +111,9 @@ export default function DriverPickupControls({ view, onChanged }: Props) {
 
   async function progress(action: "en_route" | "arrived_pickup") {
     setBusy(true);
+    if(action==="en_route"&&!await locateForDeparture(mission.id)){
+      setBusy(false);setError("Activez le GPS précis, puis réessayez à l’extérieur.");return;
+    }
     setError("");
     setInfo("");
     const result = await deliveryApiFetch<{ mission: unknown }>(
@@ -216,7 +221,7 @@ export default function DriverPickupControls({ view, onChanged }: Props) {
 
       {pickedUp ? (
         <p className="text-xs font-semibold text-green-700">
-          Colis récupéré. Le transit et la livraison au client arrivent avec la Phase 7.
+          Colis récupéré · Prochaine étape, la remise au client.
         </p>
       ) : (
         <>
@@ -231,7 +236,7 @@ export default function DriverPickupControls({ view, onChanged }: Props) {
                 Je pars vers le vendeur
               </button>
             )}
-            {!canValidateCode && (
+            {status===DELIVERY_STATUS.DRIVER_EN_ROUTE_TO_PICKUP && (
               <button
                 type="button"
                 disabled={busy}
@@ -243,6 +248,7 @@ export default function DriverPickupControls({ view, onChanged }: Props) {
             )}
           </div>
 
+          {canValidateCode && <PickupRequest id={mission.id}/>}
           {canValidateCode && (
             <div className="flex flex-col gap-2">
               <p className="text-xs font-semibold text-gray-700">

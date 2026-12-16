@@ -21,7 +21,6 @@ import {
   declineDriverMission,
   listDriverMissions,
 } from "../../../../../../lib/delivery/driverMissionService";
-import { issuePickupCode } from "../../../../../../lib/delivery/pickupService";
 import { recordDriverLocation } from "../../../../../../lib/delivery/locationService";
 import { validateLocationPoint } from "../../../../../../lib/delivery/locationPolicy";
 
@@ -72,7 +71,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
           { reason: "location_required", detail: validation.error },
         );
       }
-      point = validation.point;
+      point = {lat:validation.point.lat,lng:validation.point.lng,accuracy:validation.point.accuracyM};
     }
 
     const supabase = createServiceClient();
@@ -100,31 +99,16 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       }
     }
 
-    // §13 : dès qu'un livreur a accepté, le vendeur doit pouvoir dicter le code
-    // de collecte. L'échec de génération n'annule pas l'acceptation.
-    let codeWarning: string | null = null;
-    if (action === "accept") {
-      try {
-        await issuePickupCode(supabase, { mission, actorId: null, reissue: false });
-      } catch (codeError) {
-        codeWarning =
-          codeError instanceof Error
-            ? codeError.message
-            : "Le code de collecte n'a pas pu être généré.";
-        console.error("[delivery-api] pickup code:", codeWarning);
-      }
-    }
-
     // On renvoie la liste à jour : le livreur voit immédiatement l'effet.
     const refreshed = await listDriverMissions(supabase, driverId);
 
     return jsonOk({
-      mission,
+      mission:action==="accept"?mission:null,
       active: refreshed.active,
       available: refreshed.available,
       history: refreshed.history,
       actedAs: "driver",
-      codeWarning,
+      codeWarning: null,
     });
   } catch (error) {
     return handleApiError(error);

@@ -1,3 +1,4 @@
+import type {NetworkProfile} from "./networkView";
 /**
  * IBXpress – Livraison : types des réponses de l'API interne.
  * Les Route Handlers renvoient une enveloppe { ok, data } ou { ok, error }.
@@ -75,7 +76,7 @@ export type DeliveryApiResult<T> =
 
 /* ─────────────────────────── Espace livreur (§8) ────────────────────────── */
 
-export interface DriverMeResponse {
+export interface DriverMeResponse extends NetworkProfile {
   driver: DriverProfile;
   levelDefinition: DriverLevelDefinition | null;
   vehicles: DriverVehicle[];
@@ -165,6 +166,7 @@ export interface MissionActionResponse {
 /* ──────────────────── Missions côté livreur (§11, §12) ──────────────────── */
 
 export interface DriverMissionView {
+ shopName?:string|null;offerExpiresAt?:string|null;direct?:boolean;
   mission: DeliveryOrder;
   events: DeliveryEvent[];
   risk: { level: string; reasons: string[] };
@@ -231,6 +233,7 @@ export interface DriverMissionReleaseResponse {
 /* ─────────────────── Code de collecte & preuves (§13, §14) ──────────────── */
 
 export interface PickupCodeViewPayload {
+ serverTime:string;
   purpose: string;
   /** Code en clair : uniquement pour le vendeur / IBXpress. */
   code: string | null;
@@ -447,6 +450,7 @@ export interface EarningsSummaryPayload {
 }
 
 export interface DriverEarningsResponse {
+ wallet?:{available:number;pending:number;currency:string}|null;
   payouts: PayoutPayload[];
   summary: EarningsSummaryPayload;
   holdHours: number;
@@ -582,6 +586,7 @@ export interface MissionRoutePoint {
 
 /** Tracé routier calculé par le SERVEUR (Routes API) puis transmis. */
 export interface MissionRouteLeg {
+ eta?:string|null;
   leg: "pickup" | "dropoff";
   encodedPolyline: string;
   /**

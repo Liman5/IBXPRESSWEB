@@ -1,3 +1,4 @@
+import { notifyEvent } from "../../../../lib/notifications/service";
 /**
  * IBXpress – Livraison : enregistrement d'une position de livreur (§15, §33).
  *
@@ -12,7 +13,10 @@
 
 import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../../../lib/http";
 import { createServiceClient, requireDriver } from "../../../../lib/supabaseServer";
-import { loadMissionTracking, recordDriverLocation } from "../../../../lib/delivery/locationService";
+import {
+  loadMissionTracking,
+  recordDriverLocation,
+} from "../../../../lib/delivery/locationService";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +27,10 @@ export async function POST(request: Request): Promise<Response> {
     const { user, driverId, status } = await requireDriver(request);
 
     if (status !== "approved") {
-      return jsonError(403, "Votre compte livreur doit être approuvé pour transmettre une position.");
+      return jsonError(
+        403,
+        "Votre compte livreur doit être approuvé pour transmettre une position.",
+      );
     }
 
     const payload = await readJsonBody(request);
@@ -48,6 +55,33 @@ export async function POST(request: Request): Promise<Response> {
       },
     });
 
+    if (result.recorded) {
+      try {
+        const { data } = await supabase.rpc("delivery_approach", {
+          p_id: missionId,
+          p_driver: driverId,
+        });
+        if (data?.recipient) {
+          const pickup = data.leg === "pickup";
+          await notifyEvent(supabase, {
+            eventKey: pickup ? "delivery.pickup_approach" : "delivery.driver_nearby",
+            recipients: [{ userId: data.recipient, audience: pickup ? "seller" : "buyer" }],
+            params: {
+              missionId,
+              deepLink: (pickup ? "/seller-dashboard" : "/deliveries") + "?missionId=" + missionId,
+            },
+          });
+          if (pickup)
+            await notifyEvent(supabase, {
+              eventKey: "delivery.pickup_ready",
+              recipients: [{ userId: user.id, audience: "driver" }],
+              params: { missionId, deepLink: "/driver-dashboard?missionId=" + missionId },
+            });
+        }
+      } catch {
+        console.warn("[delivery] Alerte de proximité indisponible");
+      }
+    }
     // On renvoie le suivi à jour (position ARRONDIE) : le livreur voit
     // exactement ce que l'acheteur verra.
     const tracking = await loadMissionTracking(supabase, missionId, { includeExact: false });

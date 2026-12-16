@@ -62,10 +62,10 @@ export default function MissionDistancePanel({
     <div className="mt-3 border-t border-gray-100 pt-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[11px] text-gray-500">
-          {storedKm !== null
+          {storedKm !== null && storedKm>=0.05
             ? `Distance mémorisée : ${storedKm} km`
-            : "Aucune distance calculée pour cette expédition."}
-          {storedMinutes !== null ? ` · ~${storedMinutes} min` : ""}
+            : "Distance indisponible"}
+          {storedKm!=null&&storedKm>=0.05&&storedMinutes !== null ? ` · ~${storedMinutes} min` : ""}
         </p>
 
         <button

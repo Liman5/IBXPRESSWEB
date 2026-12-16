@@ -418,3 +418,10 @@ export async function createCheckout(payload: {
   if (result.ok) resetCheckoutKey();
   return result;
 }
+
+export async function locateForDeparture(id:string){
+ if(!navigator.geolocation)return false;
+ const point=await new Promise<GeolocationPosition|null>(resolve=>navigator.geolocation.getCurrentPosition(resolve,()=>resolve(null),{enableHighAccuracy:true,timeout:15000,maximumAge:0}));
+ if(!point||point.coords.accuracy>100||Date.now()-point.timestamp>30000)return false;
+ return (await postDriverLocation(id,{lat:point.coords.latitude,lng:point.coords.longitude,accuracy:point.coords.accuracy})).ok
+}
