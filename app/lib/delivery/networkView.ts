@@ -14,6 +14,7 @@ export interface NetworkProfile {
 }
 export type Person = {
   id: string;
+  recent?:Array<{reference:string;date:string;from:string|null;to:string|null}>;
   lastDelivery?: string | null;
   photo?: string | null;
   name: string;

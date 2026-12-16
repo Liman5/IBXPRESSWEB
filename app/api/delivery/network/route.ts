@@ -36,8 +36,7 @@ export async function GET(request: Request) {
         people: people.data,
         offers: offers.data?.map((o) => ({
           ...o,
-          state:
-            o.state === "pending" && Date.parse(o.expires_at) <= Date.now() ? "expired" : o.state,
+          state: o.state === "pending" && Date.parse(o.expires_at) <= Date.now() ? "expired" : o.state,
         })),
       });
     }
@@ -48,18 +47,38 @@ export async function GET(request: Request) {
       .eq("driver_id", driverId)
       .in("state", ["pending", "accepted"]);
     assertDbOk(links.error, "delivery_connections");
+    const offers = await db
+      .from("delivery_direct")
+      .select("state,expires_at,delivery_orders!inner(seller_id,status)")
+      .eq("driver_id", driverId)
+      .eq("state", "pending")
+      .gt("expires_at", new Date().toISOString())
+      .eq("delivery_orders.status", "waiting_for_driver");
+    assertDbOk(offers.error, "delivery_direct");
     const history = await db
       .from("delivery_orders")
-      .select("seller_id,delivered_at")
+      .select("id,seller_id,delivered_at,pickup_city,dropoff_city")
       .eq("driver_id", driverId)
       .eq("status", "delivered")
       .order("delivered_at", { ascending: false })
       .limit(100);
+    assertDbOk(history.error, "delivery_orders");
     return jsonOk({
       people: links.data?.map((l) => ({
         id: l.seller_id,
-        lastDelivery:
-          history.data?.find((row) => row.seller_id === l.seller_id)?.delivered_at ?? null,
+        offersCount: offers.data?.filter(
+          (o) => (o.delivery_orders as unknown as { seller_id: string }).seller_id === l.seller_id,
+        ).length,
+        recent: history.data
+          ?.filter((row) => row.seller_id === l.seller_id && row.delivered_at)
+          .slice(0, 5)
+          .map((row) => ({
+            reference: row.id.slice(0, 8),
+            date: row.delivered_at,
+            from: row.pickup_city,
+            to: row.dropoff_city,
+          })),
+        lastDelivery: history.data?.find((row) => row.seller_id === l.seller_id)?.delivered_at ?? null,
         name: (l.seller_profiles as unknown as { shop_name: string })?.shop_name || "Boutique",
         state: l.state,
         contact: l.state === "accepted" ? l.seller_id : null,
@@ -86,7 +105,36 @@ export async function POST(request: Request) {
         minutes > 1440
       )
         return jsonError(400, "URL HTTPS ou délai invalide.");
-      const fields = { banner: banner || null, response_minutes: minutes };
+      const slides = b.slides;
+      const root = process.env.CLOUDFLARE_R2_PUBLIC_URL?.replace(/\/$/, "");
+      if (
+        slides !== undefined &&
+        (!Array.isArray(slides) ||
+          slides.length !== 3 ||
+          new Set(slides.map((x) => x?.slot)).size !== 3 ||
+          slides.some(
+            (x) =>
+              !x ||
+              ![0, 1, 2].includes(x.slot) ||
+              typeof x.visible !== "boolean" ||
+              typeof x.title !== "string" ||
+              !x.title.trim() ||
+              x.title.length > 68 ||
+              typeof x.url !== "string" ||
+              (x.url &&
+                (!root ||
+                  !x.url.startsWith(root + "/banners/") ||
+                  !/^https:/.test(x.url) ||
+                  !x.url.endsWith(".webp") ||
+                  x.url.includes(".."))),
+          ))
+      )
+        return jsonError(400, "Vérifiez les titres et les images R2 du carrousel.");
+      const fields = {
+        banner: banner || null,
+        response_minutes: minutes,
+        ...(slides ? { slides } : {}),
+      };
       const r = await db.from("delivery_network_settings").update(fields).eq("singleton", true);
       assertDbOk(r.error, "delivery_network_settings");
       await writeAudit(db, {
@@ -141,8 +189,7 @@ export async function POST(request: Request) {
     const { sellerId } = await requireSeller(request);
     if (["offer", "cancel", "publish"].includes(action) && uuid.test(String(b.missionId))) {
       const mission = await loadMission(db, String(b.missionId));
-      if (!mission || mission.sellerId !== sellerId)
-        return jsonError(403, "Expédition inaccessible.");
+      if (!mission || mission.sellerId !== sellerId) return jsonError(403, "Expédition inaccessible.");
       const result = await db.rpc("delivery_target", {
         p_id: mission.id,
         p_seller: sellerId,

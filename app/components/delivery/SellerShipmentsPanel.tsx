@@ -1,5 +1,5 @@
 "use client";
-import MissionMapPanel from "./MissionMapPanel";
+import MissionMapPanel from "./DeferredMissionMap";
 import {Network,sendNetwork} from "./DeliveryHub";
 
 /**
@@ -1334,7 +1334,7 @@ export default function SellerShipmentsPanel() {
                 </div>
               )}
 
-              {["driver_accepted","driver_en_route_to_pickup","driver_arrived_pickup","pickup_verification","picked_up","in_transit","driver_arrived_delivery","delivery_verification"].includes(mission.status)&&<details className="my-3"><summary className="cursor-pointer font-bold py-3">Suivre le livreur</summary><MissionMapPanel missionId={mission.id} status={mission.status}/></details>}
+              {["driver_accepted","driver_en_route_to_pickup","driver_arrived_pickup","pickup_verification","picked_up","in_transit","driver_arrived_delivery","delivery_verification"].includes(mission.status)&&<MissionMapPanel missionId={mission.id} status={mission.status}/>}
               {["driver_arrived_pickup","pickup_verification"].includes(mission.status) && (
                 <div className="mt-4">
                   <SellerPickupCodePanel

@@ -21,7 +21,17 @@ export async function GET(request: Request): Promise<Response> {
     const { driverId } = driver;
     const supabase = createServiceClient();
 
-    const result = await listDriverMissions(supabase, driverId);
+    const query=new URL(request.url).searchParams;
+    const id=query.get("mission");
+    const single=id && /^[a-f0-9-]{36}$/i.test(id)?id:undefined;
+    const offset=Math.max(0,Math.min(100000,Math.floor(Number(query.get("offset"))||0)));
+    const result = await listDriverMissions(supabase, driverId,single,offset);
+    if(!single&&result.available.length){
+      const watch=await supabase.rpc("delivery_watch",{p_driver:driverId,p_ids:result.available.map(v=>v.mission.id)});
+      if(watch.error)console.warn("[delivery] synchronisation des retraits indisponible",watch.error.code);
+    }
+    if(offset&&!single)return jsonOk({history:result.history});
+    if(single) return jsonOk({active:result.active,available:result.available,history:result.history});
 
     /*
      * LOCALISATION OBLIGATOIRE : si le livreur a une mission active et que sa

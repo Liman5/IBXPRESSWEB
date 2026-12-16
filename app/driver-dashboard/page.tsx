@@ -3,12 +3,14 @@
 import { Home, Activity, Network, Zones } from "../components/delivery/DeliveryHub";
 
 import { useCallback, useEffect, useState } from "react";
+import dynamic from "next/dynamic";
+import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 
 import MainLayout from "../components/layout/MainLayout";
-import DriverDocumentsPanel from "../components/delivery/DriverDocumentsPanel";
-import DriverMissionsPanel from "../components/delivery/DriverMissionsPanel";
-import DriverEarningsPanel from "../components/delivery/DriverEarningsPanel";
+const DriverDocumentsPanel = dynamic(() => import("../components/delivery/DriverDocumentsPanel"));
+const DriverMissionsPanel = dynamic(() => import("../components/delivery/DriverMissionsPanel"));
+const DriverEarningsPanel = dynamic(() => import("../components/delivery/DriverEarningsPanel"));
 import { deliveryApiFetch, formatApiDetails } from "../lib/delivery/clientApi";
 import { DRIVER_STATUS_LABELS, type DriverStatus } from "../lib/delivery/constants";
 import type { DriverMeResponse } from "../lib/delivery/apiTypes";
@@ -30,7 +32,11 @@ export default function DriverDashboardPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   /** Sections de l'espace livreur : les documents ont leur propre onglet. */
-  const [tab, setTab] = useState("accueil");
+  const router = useRouter();
+  const path = usePathname();
+  const tab = path.split("/")[2] || "accueil";
+  const setTab = (name: string) =>
+    router.push(name === "accueil" ? "/driver-dashboard" : "/driver-dashboard/" + name);
 
   const load = useCallback(async () => {
     setError("");
@@ -58,9 +64,9 @@ export default function DriverDashboardPage() {
       location.search.includes("missionId=") ||
       ["direct", "missions"].includes(new URLSearchParams(location.search).get("section") ?? "")
     )
-      setTab("missions");
+      if (tab !== "missions") router.replace("/driver-dashboard/missions" + location.search);
     load();
-  }, [load]);
+  }, [load, router, tab]);
 
   async function toggleAvailability() {
     if (!me) return;
@@ -117,9 +123,7 @@ export default function DriverDashboardPage() {
             </div>
           )}
           <h1 className="text-2xl font-extrabold text-gray-900 mb-3">Aucune candidature livreur</h1>
-          <p className="text-gray-500 mb-6">
-            Vous n&apos;avez pas encore de dossier livreur IBXpress.
-          </p>
+          <p className="text-gray-500 mb-6">Vous n&apos;avez pas encore de dossier livreur IBXpress.</p>
           <Link
             href="/driver-space"
             className="inline-block px-6 py-3 bg-orange-500 text-white font-bold rounded-xl hover:bg-orange-600"
@@ -179,14 +183,13 @@ export default function DriverDashboardPage() {
 
             { id: "gains", label: "Gains", icon: "payments" },
             { id: "messages", label: "Messages", icon: "chat" },
+            { id: "documents", label: "Documents", icon: "folder" },
             { id: "profil", label: "Profil", icon: "person" },
           ].map((item) => (
             <button
               key={item.id}
               type="button"
-              onClick={() =>
-                item.id === "messages" ? location.assign("/messages") : setTab(item.id)
-              }
+              onClick={() => (item.id === "messages" ? location.assign("/messages") : setTab(item.id))}
               className={`flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 py-2.5 rounded-xl text-xs font-bold transition-colors ${
                 tab === item.id
                   ? "bg-white text-gray-900 shadow-sm"
@@ -276,11 +279,15 @@ export default function DriverDashboardPage() {
 
         {(tab === "missions" || driver.activeDeliveries > 0) && (
           <div hidden={tab !== "missions"}>
-            <DriverMissionsPanel onActivity={load} />
+            <DriverMissionsPanel
+              owner={driver.userId}
+              trackingOnly={tab !== "missions"}
+              onActivity={load}
+            />
           </div>
         )}
 
-        {tab === "profil" && (
+        {tab === "documents" && (
           <DriverDocumentsPanel
             documents={me.documents}
             canUpload={me.canUploadDocuments}

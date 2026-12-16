@@ -1,4 +1,5 @@
 "use client";
+import RuleEditor from "./RuleEditor";
 import { useEffect, useState, useCallback } from "react";
 import { deliveryApiFetch } from "../../lib/delivery/clientApi";
 import {
@@ -73,8 +74,7 @@ export function PickupRequest({ id }: { id: string }) {
     <section className={card}>
       <Art name="securite" />
       <p>
-        Assurez-vous d’être arrivé chez le vendeur avant de générer et d’utiliser votre code de
-        collecte.
+        Assurez-vous d’être arrivé chez le vendeur avant de générer et d’utiliser votre code de collecte.
       </p>
       {ticket && (
         <p className="font-bold">
@@ -204,32 +204,36 @@ export function Network({
           </>
         )}
         {data?.people
-          .filter((p) =>
-            [p.name, ...(p.cities ?? [])].join(" ").toLowerCase().includes(q.toLowerCase()),
-          )
+          .filter((p) => [p.name, ...(p.cities ?? [])].join(" ").toLowerCase().includes(q.toLowerCase()))
           .map((p) => (
             <article key={p.id} className="border-b py-4 space-y-2">
-              {p.photo && (
-                <img className="rounded-full w-12 h-12 object-cover" src={p.photo} alt="" />
-              )}
+              {p.photo && <img className="rounded-full w-12 h-12 object-cover" src={p.photo} alt="" />}
               <b>
                 {p.name} · {relation[p.state ?? ""] ?? "Livreur approuvé"}
               </b>
               {seller && <p>{description(p)}</p>}
-              {p.lastDelivery && (
-                <p>
-                  Dernière livraison ensemble ·{" "}
-                  {new Date(p.lastDelivery).toLocaleDateString("fr-FR")}
-                </p>
+              {p.recent?.length ? (
+                <details>
+                  <summary className="cursor-pointer py-2 font-bold">Livraisons récentes</summary>
+                  {p.recent.map((row) => (
+                    <p key={row.reference} className="py-1 text-sm">
+                      #{row.reference} · {new Date(row.date).toLocaleDateString("fr-FR")} ·{" "}
+                      {row.from || "Départ"} → {row.to || "Arrivée"}
+                    </p>
+                  ))}
+                </details>
+              ) : (
+                p.lastDelivery && (
+                  <p>
+                    Dernière livraison ensemble · {new Date(p.lastDelivery).toLocaleDateString("fr-FR")}
+                  </p>
+                )
               )}
               <div className="flex flex-wrap gap-2">
                 {(seller
                   ? !p.state
                     ? [["favorite", "Ajouter"]]
-                    : [
-                        ...(p.state === "favorite" ? [["invite", "Inviter"]] : []),
-                        ["remove", "Retirer"],
-                      ]
+                    : [...(p.state === "favorite" ? [["invite", "Inviter"]] : []), ["remove", "Retirer"]]
                   : p.state === "pending"
                     ? [
                         ["accept", "Accepter"],
@@ -237,12 +241,7 @@ export function Network({
                       ]
                     : [["end", "Mettre fin"]]
                 ).map(([action, label]) => (
-                  <button
-                    key={action}
-                    disabled={busy}
-                    className={btn}
-                    onClick={() => act(action, p.id)}
-                  >
+                  <button key={action} disabled={busy} className={btn} onClick={() => act(action, p.id)}>
                     {label}
                   </button>
                 ))}
@@ -284,9 +283,7 @@ export function Zones({ me, reload }: { me: DriverMeResponse; reload: () => Prom
       "/api/delivery/catalog",
     ).then((r) =>
       r.ok
-        ? fill(
-            r.data.cities.filter((c) => c.countryCode === me.driver.countryCode).map((c) => c.name),
-          )
+        ? fill(r.data.cities.filter((c) => c.countryCode === me.driver.countryCode).map((c) => c.name))
         : say(r.error),
     );
   }, [me.driver.countryCode]);
@@ -317,8 +314,8 @@ export function Zones({ me, reload }: { me: DriverMeResponse; reload: () => Prom
           </button>
         ))}
       <label className="block">
-        <input type="checkbox" checked={intercity} onChange={(e) => enable(e.target.checked)} />{" "}
-        Trajets interurbains
+        <input type="checkbox" checked={intercity} onChange={(e) => enable(e.target.checked)} /> Trajets
+        interurbains
       </label>
       <button
         className={btn}
@@ -461,39 +458,95 @@ export function Home({
   );
 }
 export function Settings() {
+  const [slides, change] = useState(
+    [
+      "Livrez et gagnez avec IBXpress",
+      "Chaque livraison compte",
+      "Développez votre réseau de vendeurs partenaires",
+    ].map((title, slot) => ({ slot, title, url: "", visible: true })),
+  );
+  const patch = (slot: number, fields: Partial<(typeof slides)[number]>) =>
+    change((old) => old.map((v) => (v.slot === slot ? { ...v, ...fields } : v)));
   const [banner, set] = useState(""),
     [minutes, delay] = useState(""),
     [msg, say] = useState("");
   useEffect(() => {
-    void deliveryApiFetch<{ banner: string; response_minutes: number }>(api + "?role=admin").then(
-      (r) => {
-        if (r.ok) {
-          set(r.data.banner ?? "");
-          delay(String(r.data.response_minutes));
-        } else say(r.error);
-      },
-    );
+    void deliveryApiFetch<{ banner: string; slides?: typeof slides; response_minutes: number }>(
+      api + "?role=admin",
+    ).then((r) => {
+      if (r.ok) {
+        set(r.data.banner ?? "");
+        if (r.data.slides) change(r.data.slides);
+        delay(String(r.data.response_minutes));
+      } else say(r.error);
+    });
   }, []);
   return (
     <details className={card}>
       <summary>Réseau de livraison</summary>
+      <RuleEditor />
+      <h3 className="font-bold">Carrousel institutionnel mobile</h3>
+      {slides.map((v, i) => (
+        <fieldset key={v.slot} className="my-2 rounded-lg border p-2">
+          <input
+            className={field}
+            maxLength={68}
+            value={v.title}
+            onChange={(e) => patch(v.slot, { title: e.target.value })}
+          />
+          <label>
+            <input
+              type="checkbox"
+              checked={v.visible}
+              onChange={(e) => patch(v.slot, { visible: e.target.checked })}
+            />{" "}
+            Afficher
+          </label>
+          <button
+            className="mx-3"
+            disabled={!i}
+            onClick={() =>
+              change((a) => {
+                const next = [...a];
+                [next[i - 1], next[i]] = [next[i], next[i - 1]];
+                return next;
+              })
+            }
+          >
+            Monter ↑
+          </button>
+          <input
+            type="file"
+            accept="image/webp"
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              if (!f) return;
+              const body = new FormData();
+              body.set("file", f);
+              say("Transfert R2…");
+              const r = await deliveryApiFetch<{ url: string }>("/api/delivery/publications", {
+                method: "POST",
+                body,
+              });
+              if (r.ok) patch(v.slot, { url: r.data.url });
+              say(r.ok ? "Image transférée. Enregistrez pour appliquer." : r.error);
+            }}
+          />
+          {v.url && <img alt={v.title} src={v.url} className="max-w-full" />}
+        </fieldset>
+      ))}
       <label>
         Bannière institutionnelle commune · URL HTTPS, vide pour le visuel IBXpress
         <input className={field} value={banner} onChange={(e) => set(e.target.value)} />
       </label>
       <label>
         Délai de réponse en minutes
-        <input
-          className={field}
-          type="number"
-          value={minutes}
-          onChange={(e) => delay(e.target.value)}
-        />
+        <input className={field} type="number" value={minutes} onChange={(e) => delay(e.target.value)} />
       </label>
       <button
         className={btn}
         onClick={async () => {
-          const r = await sendNetwork({ action: "settings", minutes, banner });
+          const r = await sendNetwork({ action: "settings", minutes, banner, slides });
           say(r.ok ? "Enregistré" : r.error);
         }}
       >

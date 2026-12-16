@@ -331,6 +331,7 @@ export async function loadDriverMissionPreview(
 export async function listDriverMissions(
   supabase: ServiceClient,
   driverId: string,
+  single?:string, historyOffset=0,
 ): Promise<DriverMissionsResult> {
   const driver = await loadDriverProfile(supabase, driverId);
   if (!driver) throw new HttpError(404, "Aucune fiche livreur pour ce compte.");
@@ -358,12 +359,13 @@ export async function listDriverMissions(
     .select("*")
     .eq("driver_id", driverId)
     .in("status", DRIVER_ACTIVE_STATUSES as unknown as string[])
+    .match(single?{id:single}:{})
     .order("created_at", { ascending: false });
   assertDbOk(activeRes.error, "delivery_orders");
 
   const activeMissions = ((activeRes.data ?? []) as DbRow[]).map((row) => mapDeliveryOrderRow(row));
 
-  const pool=await supabase.rpc("delivery_candidates",{p_driver:driverId});
+  const pool=await supabase.rpc("delivery_candidates",{p_driver:driverId,p_id:single??null});
   assertDbOk(pool.error,"delivery_candidates");
   type Candidate={mission_id:string;direct:boolean;shop_name:string|null;expires_at:string|null};
   const candidates=new Map<string,Candidate>((pool.data??[]).map((r:Candidate)=>[r.mission_id,r]));
@@ -388,7 +390,8 @@ export async function listDriverMissions(
     .eq("driver_id", driverId)
     .in("status", DRIVER_CLOSED_STATUSES as unknown as string[])
     .order("created_at", { ascending: false })
-    .limit(30);
+    .match(single?{id:single}:{})
+    .range(historyOffset,historyOffset+29);
 
   const historyMissions = historyRes.error
     ? []

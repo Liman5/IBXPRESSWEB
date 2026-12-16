@@ -39,11 +39,13 @@ export async function GET(request: Request): Promise<Response> {
     const bundle = await loadDriverBundle(supabase, driverId);
     if (!bundle) return jsonError(404, "Aucune candidature livreur n'existe pour ce compte.");
 
-    const [activity,coverage,settings,avatar] = await Promise.all([
+    const [activity,coverage,settings,avatar,policies,accepted] = await Promise.all([
       supabase.rpc("delivery_activity",{p_driver:driverId}),
       supabase.from("delivery_coverage").select("cities,intercity").eq("driver_id",driverId).maybeSingle(),
-      supabase.from("delivery_network_settings").select("banner").single(),
-      supabase.from("profiles").select("avatar_url").eq("id",bundle.driver.userId).maybeSingle()
+      supabase.from("delivery_network_settings").select("banner,slides").single(),
+      supabase.from("profiles").select("avatar_url,full_name").eq("id",bundle.driver.userId).maybeSingle(),
+      supabase.from("delivery_current_rules").select("id").eq("required",true),
+      supabase.from("delivery_rule_receipts").select("rule_id").eq("user_id",bundle.driver.userId)
     ]);
     const status = bundle.driver.status;
 
@@ -54,7 +56,8 @@ export async function GET(request: Request): Promise<Response> {
       documents: bundle.documents,
       score: bundle.score,
       activity:activity.data??null,coverage:coverage.error?null:coverage.data??{cities:[],intercity:false},
-      banner: settings.data?.banner??null,avatar:avatar.data?.avatar_url??null,
+      reviewRules:policies.data?.some(p=>!accepted.data?.some(a=>a.rule_id===p.id)),
+      slides:settings.data?.slides??undefined,banner: settings.data?.banner??null,avatar:avatar.data?.avatar_url??null, displayName:avatar.data?.full_name??null,
       missingDocuments: bundle.missingDocuments,
       submittedDocuments: bundle.submittedDocuments,
       application: {
@@ -105,7 +108,7 @@ export async function PATCH(request: Request): Promise<Response> {
 
     const currentRes = await supabase
       .from("delivery_drivers")
-      .select("status")
+      .select("status,user_id")
       .eq("id", driverId)
       .maybeSingle();
     assertDbOk(currentRes.error, "delivery_drivers");
@@ -148,6 +151,10 @@ export async function PATCH(request: Request): Promise<Response> {
       return jsonError(400, "Aucune modification fournie.");
     }
 
+    if(update.is_available===true){
+      const photo=await supabase.from("profiles").select("avatar_url").eq("id",currentRes.data.user_id).maybeSingle();
+      if(!photo.data?.avatar_url)return jsonError(409,"Ajoutez votre photo dans Profil avant de vous rendre disponible.");
+    }
     const { error } = await supabase.from("delivery_drivers").update(update).eq("id", driverId);
     assertDbOk(error, "delivery_drivers");
 

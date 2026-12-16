@@ -14,6 +14,7 @@ import { filters, groupOf, distance } from "../../lib/delivery/networkView";
  * entre-temps), l'interface affiche le message renvoyé et recharge la liste.
  */
 
+import {supabase} from "../../lib/supabaseClient";
 import { useCallback, useEffect, useState } from "react";
 
 import MissionTimeline from "./MissionTimeline";
@@ -22,7 +23,7 @@ import DriverLocationTracker from "./DriverLocationTracker";
 import DriverDeliveryControls from "./DriverDeliveryControls";
 import DriverParcelCard from "./DriverParcelCard";
 import DriverRoutePreview from "./DriverRoutePreview";
-import MissionMapPanel from "./MissionMapPanel";
+import MissionMapPanel from "./DeferredMissionMap";
 import MissionIssuePanel from "./MissionIssuePanel";
 
 import MissionAcceptDialog from "./MissionAcceptDialog";
@@ -85,7 +86,7 @@ function formatAmount(amount: number | null, currency: string): string {
   return `${amount.toLocaleString("fr-FR")} ${currency}`;
 }
 
-export default function DriverMissionsPanel({ onActivity }: { onActivity?: () => void } = {}) {
+export default function DriverMissionsPanel({ onActivity, trackingOnly=false,owner }: { owner?:string; trackingOnly?:boolean; onActivity?: () => void } = {}) {
   const [filter, select] = useState<number | null>(() =>
     typeof window !== "undefined" &&
     new URLSearchParams(location.search).get("section") === "direct"
@@ -140,7 +141,7 @@ export default function DriverMissionsPanel({ onActivity }: { onActivity?: () =>
    * interrogation n'a lieu si le livreur n'est pas disponible.
    */
   useEffect(() => {
-    if (!data?.activeForMissions || !data.isAvailable) return;
+    if (trackingOnly || !data?.activeForMissions || !data.isAvailable) return;
 
     // Radar des missions : 90 s tant que la page est REGARDÉE. En pause dès que
     // l'onglet passe en arrière-plan (aucune requête inutile), avec rattrapage
@@ -149,7 +150,20 @@ export default function DriverMissionsPanel({ onActivity }: { onActivity?: () =>
     const polling = startPolling(load, { intervalMs: 90000, runImmediately: false });
 
     return () => polling.stop();
-  }, [data?.activeForMissions, data?.isAvailable, load]);
+  }, [trackingOnly,data?.activeForMissions, data?.isAvailable, load]);
+
+  useEffect(()=>{
+    if(!owner || !supabase || trackingOnly)return;
+    const client=supabase;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const channel=client.channel("driver-inbox-"+owner).on("postgres_changes",
+      {event:"INSERT",schema:"public",table:"notifications",filter:"user_id=eq."+owner},
+      ({new:row}:{new:Record<string,unknown>})=>{
+        if(document.hidden || !String(row.event_key??row.notification_type).startsWith("delivery."))return;
+        clearTimeout(timer);timer=setTimeout(()=>void load(),400);
+      }).subscribe();
+    return ()=>{clearTimeout(timer);void client.removeChannel(channel)};
+  },[owner,trackingOnly,load]);
 
   /** Met en évidence les missions qui viennent d'apparaître. */
   useEffect(() => {
@@ -354,6 +368,7 @@ export default function DriverMissionsPanel({ onActivity }: { onActivity?: () =>
   useEffect(() => {
     if (count != null) onActivity?.();
   }, [count, onActivity]);
+  if(trackingOnly)return data?.activeForMissions?<DriverLocationTracker activeMissionIds={data.active.map(v=>v.mission.id)} onChanged={load}/>:null;
   return (
     <div className="bg-white rounded-2xl border border-gray-100 p-3">
       <div className="flex gap-2 flex-wrap mb-3">
@@ -600,7 +615,7 @@ export default function DriverMissionsPanel({ onActivity }: { onActivity?: () =>
         </div>
       )}
 
-      {!loading && data && index === 2 && data.active.length > 0 && (
+      {!loading && data && !trackingOnly && index === 2 && data.active.length > 0 && (
         <div className="flex flex-col gap-3 mt-6">
           <p className="text-xs font-bold text-gray-700">
             Missions en cours ({data.active.length})
@@ -701,11 +716,11 @@ export default function DriverMissionsPanel({ onActivity }: { onActivity?: () =>
                       ),
                   )}
                 </div>
-                {/*
-                  CARTE PERMANENTE : elle ne disparaît pas — le livreur garde le
-                  trajet sous les yeux pendant toute la course (étape utile
-                  déduite du statut : vers le vendeur, puis vers le client).
-                */}
+                <button className="py-3 font-bold text-slate-800" onClick={async()=>{
+                  const r=await deliveryApiFetch<{conversation:{id:string}}>("/api/chat/conversations",{method:"POST",body:JSON.stringify({sellerId:mission.sellerId})});
+                  if(r.ok) location.assign("/messages?c="+encodeURIComponent(r.data.conversation.id)+"&delivery="+encodeURIComponent(mission.id));
+                  else setError(r.error);
+                }}>Discuter avec le vendeur</button>
                 <div className="mt-3">
                   <MissionMapPanel missionId={mission.id} status={mission.status} />
                 </div>

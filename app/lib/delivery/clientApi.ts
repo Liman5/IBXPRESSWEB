@@ -39,7 +39,7 @@ export async function deliveryApiFetch<T>(
 
   const send = async (authToken: string | null): Promise<Response> => {
     const headers = new Headers(init.headers);
-    headers.set("Content-Type", "application/json");
+    if(!(init.body instanceof FormData))headers.set("Content-Type", "application/json");
     if (authToken) headers.set("Authorization", `Bearer ${authToken}`);
     return fetch(path, { ...init, headers, cache: "no-store" });
   };

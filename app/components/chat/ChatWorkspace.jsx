@@ -1,5 +1,6 @@
 "use client";
 
+import ChatMission from "../delivery/ChatMission";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import ChatSafetyPanel from "./ChatSafetyPanel";
@@ -745,6 +746,7 @@ export default function ChatWorkspace({
               {viewerSide === "buyer" && active?.sellerId ? (
                 <ChatSafetyPanel variant="notice" sellerId={active.sellerId} />
               ) : null}
+              {activeId===initialConversationId && active?.sellerId && <ChatMission key={activeId+active.sellerId} sellerId={active.sellerId}/>}
               <ChatHistoryBanner key={activeId} conversationId={activeId} canOpenOrder={viewerSide === "buyer"} />
               {thread.loading && <p className="text-xs text-gray-400">Chargement…</p>}
               {thread.error && (

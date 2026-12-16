@@ -18,7 +18,7 @@ import MissionTimeline from "../components/delivery/MissionTimeline";
 import MissionTrackingIndicator from "../components/delivery/MissionTrackingIndicator";
 import BuyerDeliveryCodePanel from "../components/delivery/BuyerDeliveryCodePanel";
 import MissionIssuePanel from "../components/delivery/MissionIssuePanel";
-import MissionMapPanel from "../components/delivery/MissionMapPanel";
+import MissionMapPanel from "../components/delivery/DeferredMissionMap";
 import DriverRatingCard from "../components/delivery/DriverRatingCard";
 import SellerRatingCard from "../components/delivery/SellerRatingCard";
 import { deliveryApiFetch, formatApiDetails } from "../lib/delivery/clientApi";
