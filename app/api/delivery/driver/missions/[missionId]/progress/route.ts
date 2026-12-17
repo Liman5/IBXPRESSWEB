@@ -1,3 +1,4 @@
+import { notifyEvent } from "../../../../../../lib/notifications/service";
 import {loadMissionTracking} from "../../../../../../lib/delivery/locationService";
 /**
  * IBXpress – Livraison : progression du livreur (§13, §17, §18).
@@ -95,6 +96,15 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       metadata: { driverId, action },
     });
 
+    if(action==="arrived_pickup"||action==="arrived_delivery"){
+ const pickup=action==="arrived_pickup";
+ const recipient=pickup?(await supabase.from("seller_profiles").select("user_id").eq("id",mission.sellerId).maybeSingle()).data?.user_id:mission.buyerId;
+ if(recipient)await notifyEvent(supabase,{
+ eventKey:pickup?"delivery.seller_handoff":"delivery.buyer_handoff",
+ recipients:[{userId:recipient,audience:pickup?"seller":"buyer"}],
+ params:{missionId,deepLink:(pickup?"/seller-dashboard":"/deliveries")+"?missionId="+missionId},
+ }).catch(()=>console.warn("[delivery] Notification d’arrivée indisponible."));
+ }
     return jsonOk({ mission: updated, actedAs: "driver" });
   } catch (error) {
     return handleApiError(error);

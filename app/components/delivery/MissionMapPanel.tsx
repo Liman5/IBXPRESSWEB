@@ -180,7 +180,7 @@ export default function MissionMapPanel({ missionId, status = "", leg, className
         }
         const next=result.data.route;
         if(withRoute)snapshot.current={view:next,at:Date.now()};
-        setView(prev=>!withRoute&&prev?.missionId===next.missionId&&prev.status===next.status&&next.driver?{...next,route:prev.route}:next);
+        setView(prev=>!withRoute&&prev?.missionId===next.missionId&&prev.status===next.status&&next.driver?{...next,route:prev.route,nextPoints:prev.nextPoints}:next);
       } finally {
         if (withRoute) setBusy(false);
         setLoading(false);
@@ -215,13 +215,12 @@ export default function MissionMapPanel({ missionId, status = "", leg, className
    * Sans cela, la carte restait parfois sans aucun trait.
    */
   const realRoute = view?.route && view.route.points.length >= 2 ? view.route : null;
-  const fallbackRoute =
-    !realRoute && view?.fallback && view.fallback.points.length >= 2 ? view.fallback : null;
+
   const path = useMemo(
-    () => realRoute?.points ?? fallbackRoute?.points ?? [],
-    [realRoute, fallbackRoute],
+    () => realRoute?.points ?? [],
+    [realRoute],
   );
-  const pathIsEstimate = realRoute === null && fallbackRoute !== null;
+  const pathIsEstimate = false;
 
   // Création de la carte Google : JAMAIS en mode OSM (aucun appel Google).
   useEffect(() => {
@@ -401,6 +400,7 @@ export default function MissionMapPanel({ missionId, status = "", leg, className
       {markers.length > 0 && useMapLibre && (
         <MapLibreMissionMap height={large?Math.round(window.innerHeight*.72):320}
           path={path}
+          nextPath={view?.nextPoints}
           pathIsEstimate={pathIsEstimate}
           pickup={
             view && view.pickup.lat !== null && view.pickup.lng !== null
@@ -467,11 +467,7 @@ export default function MissionMapPanel({ missionId, status = "", leg, className
         </p>
       )}
 
-      {!view?.route && view?.fallback && (
-        <p className="text-xs text-gray-500">
-          {view.fallback.label} · {distance(view.fallback.distanceKm)}
-        </p>
-      )}
+      {!view?.route && <p className="text-sm">Itinéraire routier indisponible. Les positions connues restent affichées.</p>}
 
       {view?.maps.configured === false && (
         <p className="text-xs text-gray-500">{view.maps.message}</p>

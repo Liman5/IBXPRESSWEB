@@ -62,7 +62,7 @@ export default function BuyerDeliveryCodePanel({ missionId, status }: Props) {
     try {
       const result = await deliveryApiFetch<{ code: DeliveryCodePayload; consumed?: boolean }>(
         `/api/delivery/missions/${missionId}/delivery-code`,
-        { method: "POST" },
+        { method: "POST",body:JSON.stringify({expected:code?.issueCount}) },
       );
 
       if (!result.ok) {
@@ -84,8 +84,9 @@ export default function BuyerDeliveryCodePanel({ missionId, status }: Props) {
 
       {error && <p className="text-xs text-red-600">{error}</p>}
 
-      {!error && !code && <p className="text-xs text-gray-600">Code en préparation…</p>}
+      {!error && !code && <p className="text-xs text-gray-600">Communiquez ce code uniquement après avoir reçu le colis.</p>}
 
+      {!code&&["driver_arrived_delivery","delivery_verification"].includes(status)&&<button disabled={busy} onClick={reissue}>Générer mon code</button>}
       {!error && code && (
         <>
           <p className="text-2xl font-extrabold tracking-[0.3em] text-orange-700">
@@ -102,14 +103,14 @@ export default function BuyerDeliveryCodePanel({ missionId, status }: Props) {
                 Valable jusqu&apos;au {new Date(code.expiresAt).toLocaleString("fr-FR")} ·{" "}
                 {code.attemptsRemaining} tentative(s) restante(s).
               </p>
-              <button
+              {["driver_arrived_delivery","delivery_verification"].includes(status)&&<button
                 type="button"
                 onClick={reissue}
                 disabled={busy}
                 className="mt-2 text-[11px] font-bold px-3 py-1.5 rounded-lg bg-white border border-orange-200 text-orange-700 hover:bg-orange-100 disabled:opacity-50"
               >
                 {busy ? "Génération…" : "Générer un nouveau code"}
-              </button>
+              </button>}
             </>
           )}
         </>

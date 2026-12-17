@@ -44,9 +44,9 @@ export const DELIVERY_CONFIG = {
     /** Alphabet numérique : plus simple à transmettre oralement. */
     alphabet: "0123456789",
     /**
-     * Durée de validité par usage. Le code de collecte vit plus longtemps
-     * (le livreur peut être retardé) que le code de livraison, remis de la main
-     * à la main au moment du dépôt.
+     * Durée de validité par usage. Le code de collecte est bref (30 minutes) :
+     * il est demandé et dicté sur place quand le livreur arrive chez le vendeur.
+     * Le code de livraison, remis de la main à la main au dépôt, garde 120 minutes.
      */
     ttlMinutesByPurpose: {
       pickup: 30,

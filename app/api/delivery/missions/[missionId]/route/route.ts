@@ -26,8 +26,7 @@ import { MapServiceError, getRoute } from "../../../../../lib/maps";
 import { resolveProviderId, getMapsConfig } from "../../../../../lib/maps/config";
 import { decodePolylineSampled } from "../../../../../lib/delivery/maps/polyline";
 import { cachedRoutePath } from "../../../../../lib/delivery/maps/routeCache";
-import { buildMissionRoutePlan, fallbackLegGeometry } from "../../../../../lib/delivery/maps/routePlan";
-import { buildStraightLineRoute } from "../../../../../lib/delivery/maps/fallbackRoute";
+import { buildMissionRoutePlan } from "../../../../../lib/delivery/maps/routePlan";
 import type { GeoPoint } from "../../../../../lib/delivery/maps/types";
 import type { DeliveryPlace } from "../../../../../lib/delivery/types";
 
@@ -51,7 +50,7 @@ function pointOf(place: {
   lat: number | null;
   lng: number | null;
 }): GeoPoint | null {
-  if (typeof place.lat !== "number" || typeof place.lng !== "number") return null;
+  if (typeof place.lat !== "number" || typeof place.lng !== "number" || !Number.isFinite(place.lat) || !Number.isFinite(place.lng) || Math.abs(place.lat)>90 || Math.abs(place.lng)>180 || (place.lat===0&&place.lng===0)) return null;
   return { lat: place.lat, lng: place.lng };
 }
 
@@ -91,25 +90,28 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
       return jsonError(403, "Vous n'avez pas accès à l'itinéraire de cette expédition.");
     }
 
-    const tracking = await loadMissionTracking(supabase, missionId, { includeExact: isAdmin });
+    const tracking = await loadMissionTracking(supabase, missionId, { includeExact: isAdmin || isDriver });
     if (!isAdmin && (!["driver_accepted","driver_en_route_to_pickup","driver_arrived_pickup","pickup_verification","picked_up","in_transit","driver_arrived_delivery","delivery_verification"].includes(mission.status) || (isBuyer && !["picked_up","in_transit","driver_arrived_delivery","delivery_verification"].includes(mission.status)))) {
       tracking.shared = null;
+      if(!isAdmin)tracking.exact=null;
     }
 
     // Position partagée (arrondie) pour tous ; exacte uniquement pour l'admin.
-    const position = isAdmin ? tracking.exact : tracking.shared;
+    const position = isAdmin || isDriver ? tracking.exact : tracking.shared;
     const driver = position
       ? {
           lat: position.lat,
           lng: position.lng,
           accuracyM: position.accuracyM,
           recordedAt: position.recordedAt,
-          coarsened: !isAdmin,
+          coarsened: !(isAdmin || isDriver),
         }
       : null;
 
     const pickup = place(mission.pickup);
+    if(!pointOf(pickup)){pickup.lat=null;pickup.lng=null;}
     const dropoff = place(mission.dropoff);
+    if(!pointOf(dropoff)){dropoff.lat=null;dropoff.lng=null;}
 
     const maps = describeMapsStatus();
     /* Moteur actif + style vectoriel (public) : l'interface choisit son rendu. */
@@ -141,7 +143,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
 
     const provider = getMapsProvider();
     const destination = leg === "pickup" ? pointOf(pickup) : pointOf(dropoff);
-    const origin = driver ? { lat: driver.lat, lng: driver.lng } : leg==='pickup'?null:pointOf(pickup);
+    const origin = driver && !tracking.lost && tracking.status === 'active' ? { lat: driver.lat, lng: driver.lng } : null;
 
     if (
       withRoute &&
@@ -191,31 +193,12 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
       }
     }
 
-    /*
-     * Repli (§14) : sans itinéraire réel disponible, l'interface doit pouvoir
-     * afficher quelque chose d'HONNÊTE — le trait droit entre le départ et
-     * l'arrivée, étiqueté « estimation à vol d'oiseau » — et jamais bloquer.
-     *
-     * E-ROUTE : le repli ne dépend PLUS de `plan.legs` (souvent vide sur les
-     * anciennes missions, ce qui laissait la carte SANS AUCUN tracé). Il est
-     * construit directement depuis `origin` et `destination`, puis complété par
-     * la géométrie du plan quand elle existe et qu'elle est plus riche.
-     */
-    const fallback = (() => {
-      if (!origin || !destination || (origin.lat===destination.lat && origin.lng===destination.lng) || route || !DELIVERY_CONFIG.maps.allowStraightLineEstimate) return null;
-
-      const plan_leg =
-        leg === "pickup"
-          ? plan.legs.find((item) => item.to === "pickup")
-          : plan.legs.find((item) => item.to === "dropoff");
-      const fromPlan = plan_leg ? fallbackLegGeometry(plan_leg) : null;
-      if (fromPlan && Array.isArray(fromPlan.points) && fromPlan.points.length >= 2) {
-        return fromPlan;
-      }
-
-      return buildStraightLineRoute(origin, destination, leg);
-    })();
-
+    let nextPoints:GeoPoint[]|undefined;
+ const collect=pointOf(pickup),deliver=pointOf(dropoff);
+ if(withRoute&&isDriver&&leg==="pickup"&&collect&&deliver&&resolveProviderId()==="osm"&&
+ (collect.lat!==deliver.lat||collect.lng!==deliver.lng)){
+ try{nextPoints=(await getRoute({origin:collect,destination:deliver,leg:"dropoff"})).points;}catch{/* La carte reste disponible. */}
+ }
     return jsonOk({
       route: {
         missionId,
@@ -228,8 +211,8 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
         legs: plan.legs,
         primaryLeg: plan.primaryLeg,
         warnings: plan.warnings,
-        route:route&&route.distanceKm>=0.05?{...route,eta:driver&&tracking.status==='active'&&route.durationMinutes>0?new Date(Date.now()+route.durationMinutes*60000).toISOString():null}:null,
-        fallback,
+        route:route&&route.points.length>=2?{...route,eta:driver&&tracking.status==='active'&&route.durationMinutes>0?new Date(Date.now()+route.durationMinutes*60000).toISOString():null}:null,
+        fallback:null,nextPoints,
         tracking: {
           shared: tracking.shared !== null,
           lost: tracking.lost,

@@ -337,6 +337,8 @@ const DELIVERY_EVENTS: readonly NotificationEventSpec[] = (
     ["partnership","Invitation professionnelle","normal"],
     ["direct_offer","Livraison : proposition directe","high"],
     ["pickup_approach","Livraison : approche du vendeur","high"],
+    ["seller_handoff","Livreur arrivé chez le vendeur","high"],
+    ["buyer_handoff","Livreur arrivé chez le client","high"],
     ["pickup_ready","Livraison : collecte sur place","high"],
     ["new_mission", "Livraison : nouvelle mission", "high"],
     ["location_required", "Livraison : localisation requise", "high"],

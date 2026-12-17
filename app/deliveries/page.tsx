@@ -14,7 +14,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 
 import MainLayout from "../components/layout/MainLayout";
-import MissionTimeline from "../components/delivery/MissionTimeline";
+import {steps} from "../lib/delivery/steps";
 import MissionTrackingIndicator from "../components/delivery/MissionTrackingIndicator";
 import BuyerDeliveryCodePanel from "../components/delivery/BuyerDeliveryCodePanel";
 import MissionIssuePanel from "../components/delivery/MissionIssuePanel";
@@ -59,12 +59,14 @@ export default function DeliveriesPage() {
    * C'est ce que fait le bouton « Suivi » d'une commande : plus de liste où il
    * faut rechercher sa commande, on arrive directement sur SON suivi.
    */
+  const [missionFilter,setMissionFilter]=useState("");
   const [orderFilter, setOrderFilter] = useState("");
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     const value = new URLSearchParams(window.location.search).get("order") ?? "";
     setOrderFilter(value.trim());
+    setMissionFilter(new URLSearchParams(window.location.search).get("missionId")||"");
   }, []);
 
   const load = useCallback(async () => {
@@ -103,7 +105,7 @@ export default function DeliveriesPage() {
   }, [load, missions.length]);
 
   /** Suivi d'une seule commande (mode `?order=`). */
-  const visibleMissions = orderFilter
+  const visibleMissions = missionFilter ? missions.filter(x=>x.mission.id===missionFilter) : orderFilter
     ? missions.filter((entry) => String(entry.mission.orderId) === orderFilter)
     : missions;
   const focusedMission = orderFilter ? visibleMissions[0]?.mission ?? null : null;
@@ -215,7 +217,7 @@ export default function DeliveriesPage() {
         {!loading &&
           visibleMissions.map(({ mission, events }) => {
             /** En mode « suivi d'une commande », le détail est TOUJOURS ouvert. */
-            const open = orderFilter ? true : expandedId === mission.id;
+            const open = orderFilter||missionFilter ? true : expandedId === mission.id;
             const cancellable =
               mission.status === "created" || mission.status === "waiting_for_driver";
             return (
@@ -276,7 +278,7 @@ export default function DeliveriesPage() {
                       </div>
                     )}
                     <MissionIssuePanel missionId={mission.id} />
-                    <MissionTimeline events={events} />
+                    <ol className="space-y-2">{steps(mission.status,events,mission.createdAt).map(step=><li key={step.name} style={{color:step.color}}>● {step.name}{step.date?" · "+new Date(step.date).toLocaleString("fr-FR"):""}</li>)}</ol>
                   </div>
                 )}
 

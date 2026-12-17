@@ -164,6 +164,7 @@ export default function SellerShipmentsPanel() {
   const [info, setInfo] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+ useEffect(()=>{const id=new URLSearchParams(location.search).get("missionId");if(id)setExpandedId(id)},[]);
   /**
    * Prix de livraison de la commande choisie : calculé PAR LE SERVEUR à partir
    * de la grille du vendeur (`GET /api/delivery/seller/orders/{id}/options`).

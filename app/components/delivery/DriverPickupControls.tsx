@@ -1,6 +1,5 @@
 "use client";
 import {locateForDeparture} from "../../lib/delivery/clientApi";
-import {PickupRequest} from "./DeliveryHub";
 
 /**
  * IBXpress – Livraison : collecte du colis côté livreur (§13, §14).
@@ -88,7 +87,10 @@ export default function DriverPickupControls({ view, onChanged }: Props) {
     message: string;
     detail: string;
   } | null>(null);
-  const [proofs, setProofs] = useState<ProofViewPayload[]>([]);
+  const [pendingPhoto,setPhoto]=useState<{kind:string;file:File}>();
+ const [photoUrl,setPhotoUrl]=useState("");
+ useEffect(()=>{if(!pendingPhoto){setPhotoUrl("");return}const url=URL.createObjectURL(pendingPhoto.file);setPhotoUrl(url);return ()=>URL.revokeObjectURL(url)},[pendingPhoto]);
+ const [proofs, setProofs] = useState<ProofViewPayload[]>([]);
   const [textKind, setTextKind] = useState<string>("weight");
   const [textValue, setTextValue] = useState("");
 
@@ -159,7 +161,7 @@ export default function DriverPickupControls({ view, onChanged }: Props) {
     const form = new FormData();
     form.append("kind", kind);
     form.append("file", file);
-    await sendProof(form);
+    if(await sendProof(form))setPhoto(undefined);
   }
 
   async function addTextProof() {
@@ -248,7 +250,7 @@ export default function DriverPickupControls({ view, onChanged }: Props) {
             )}
           </div>
 
-          {canValidateCode && <PickupRequest id={mission.id}/>}
+
           {canValidateCode && (
             <div className="flex flex-col gap-2">
               <p className="text-xs font-semibold text-gray-700">
@@ -277,7 +279,7 @@ export default function DriverPickupControls({ view, onChanged }: Props) {
 
           <div className="flex flex-col gap-2">
             <p className="text-xs font-semibold text-gray-700">
-              Preuves de collecte (facultatives, §14)
+              Preuves de collecte
             </p>
             <div className="flex flex-wrap gap-2">
               {PROOF_UPLOAD_KINDS.map((kind) => (
@@ -292,13 +294,14 @@ export default function DriverPickupControls({ view, onChanged }: Props) {
                     className="hidden"
                     onChange={(event) => {
                       const file = event.target.files?.[0] ?? null;
-                      uploadProofFile(kind.value, file);
+                      if(file)setPhoto({kind:kind.value,file});
                       event.target.value = "";
                     }}
                   />
                 </label>
               ))}
             </div>
+            {pendingPhoto&&photoUrl&&<div className="space-y-2"><img src={photoUrl} alt="Aperçu de la preuve" className="h-36 object-contain"/><button type="button" disabled={busy} onClick={()=>void uploadProofFile(pendingPhoto.kind,pendingPhoto.file)}>Envoyer la photo</button><button type="button" disabled={busy} onClick={()=>setPhoto(undefined)}>Retirer</button></div>}
             <div className="flex flex-wrap items-center gap-2">
               <select
                 value={textKind}

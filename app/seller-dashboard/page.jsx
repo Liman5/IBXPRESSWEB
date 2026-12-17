@@ -114,6 +114,7 @@ export default function SellerDashboardPage() {
    */
   const { money } = useDisplayCurrency();
   const [activeTab, setActiveTab] = useState("overview");
+  useEffect(()=>{if(new URLSearchParams(location.search).has("missionId"))setActiveTab("shipments")},[]);
 
   /* products — SOURCE DE VÉRITÉ : l'API + la base (plus de localStorage) */
   const sellerProducts = useSellerProducts();

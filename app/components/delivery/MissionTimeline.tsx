@@ -77,7 +77,7 @@ export default function MissionTimeline({
         <p className="text-xs text-gray-500">Aucun événement enregistré.</p>
       ) : (
         <ol className="flex flex-col gap-3">
-          {events.map((event) => {
+          {events.filter(event=>!event.eventType.startsWith("LOCATION_")).slice(-20).map((event) => {
             const from = statusLabel(event.statusFrom);
             const to = statusLabel(event.statusTo);
             return (
@@ -88,7 +88,7 @@ export default function MissionTimeline({
                 />
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-gray-800">
-                    {EVENT_LABELS[event.eventType] ?? event.eventType}
+                    {EVENT_LABELS[event.eventType] ?? "Événement de livraison"}
                   </p>
                   <p className="text-[11px] text-gray-400">
                     {formatDateTime(event.createdAt)} ·{" "}

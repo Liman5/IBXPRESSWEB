@@ -661,9 +661,10 @@ export default function DriverMissionsPanel({
 
           {data.active.map((view: DriverMissionView) => {
             const { mission, events, payoutAmount } = view;
-            const open = expandedId === mission.id;
+            const open = expandedId === mission.id || (!expandedId && data.active[0]?.mission.id===mission.id);
             return (
               <div key={mission.id} className="border border-slate-200 bg-white rounded-2xl px-4 py-3">
+                {open&&<MissionMapPanel missionId={mission.id} status={mission.status}/> }
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-gray-900">
@@ -721,7 +722,7 @@ export default function DriverMissionsPanel({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setExpandedId(open ? null : mission.id)}
+                    onClick={() => setExpandedId(open ? ""+mission.id+"-closed" : mission.id)}
                     className="shrink-0 text-xs font-bold px-3 py-1.5 rounded-lg bg-white border border-orange-200 text-orange-700 hover:bg-orange-50"
                   >
                     {open ? "Masquer le suivi" : "Voir le suivi"}
@@ -730,7 +731,7 @@ export default function DriverMissionsPanel({
 
                 {open && (
                   <div className="mt-3 pt-3 border-t border-orange-100">
-                    <MissionTimeline events={events} title="Journal de la mission" />
+                    <details><summary>Historique détaillé</summary><MissionTimeline events={events} title="Historique"/></details>
                   </div>
                 )}
 
@@ -770,9 +771,7 @@ export default function DriverMissionsPanel({
                 >
                   Discuter avec le vendeur
                 </button>
-                <div className="mt-3">
-                  <MissionMapPanel missionId={mission.id} status={mission.status} />
-                </div>
+
 
                 <details className="mt-3">
                   <summary className="py-3 font-semibold cursor-pointer">

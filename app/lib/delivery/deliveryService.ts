@@ -84,7 +84,7 @@ function toCodeView(row: DbRow, includeCode: boolean): DeliveryCodeView {
 
 export async function issueDeliveryCode(
   supabase: ServiceClient,
-  params: { mission: DeliveryOrder; actorId: string | null; actorType: string; reissue: boolean },
+  params: { mission: DeliveryOrder; actorId: string | null; expected: number | null },
 ): Promise<DeliveryCodeView> {
   if (!isCodeServiceConfigured()) {
     throw new HttpError(
@@ -93,86 +93,14 @@ export async function issueDeliveryCode(
     );
   }
 
-  const { mission, actorId, actorType, reissue } = params;
-
-  if (!DELIVERY_CODE_USABLE_STATUSES.includes(mission.status)) {
-    throw new HttpError(
-      409,
-      "Un code de livraison ne peut être généré qu'après la prise en charge du colis.",
-      { status: mission.status },
-    );
-  }
-
-  const existingRes = await supabase
-    .from("delivery_codes")
-    .select("*")
-    .eq("delivery_id", mission.id)
-    .eq("purpose", CODE_PURPOSES.DELIVERY)
-    .maybeSingle();
-  assertDbOk(existingRes.error, "delivery_codes");
-  const existing = existingRes.data as DbRow | null;
-
-  if (existing && !reissue) {
-    const availability = evaluateCodeAvailability(
-      {
-        consumedAt: existing.consumed_at ? String(existing.consumed_at) : null,
-        expiresAt: String(existing.expires_at),
-        attempts: Number(existing.attempts ?? 0),
-        maxAttempts: Number(existing.max_attempts ?? DELIVERY_CONFIG.codes.maxAttempts),
-      },
-      new Date(),
-    );
-    // Un code expiré est réémis : l'acheteur doit toujours avoir un code valable.
-    if (availability.available) return toCodeView(existing, true);
-  }
-
-  const code = generateDeliveryCode();
-  const expiresAt = computeCodeExpiry(CODE_PURPOSES.DELIVERY);
-  const issueCount = existing ? Number(existing.issue_count ?? 1) + 1 : 1;
-
-  const { data, error } = await supabase
-    .from("delivery_codes")
-    .upsert(
-      {
-        delivery_id: mission.id,
-        purpose: CODE_PURPOSES.DELIVERY,
-        code_hash: hashDeliveryCode(code),
-        code_cipher: encryptDeliveryCode(code),
-        attempts: 0,
-        max_attempts: DELIVERY_CONFIG.codes.maxAttempts,
-        issue_count: issueCount,
-        expires_at: expiresAt,
-        consumed_at: null,
-        consumed_by: null,
-        issued_by: actorId,
-        issued_at: new Date().toISOString(),
-      },
-      { onConflict: "delivery_id,purpose" },
-    )
-    .select("*")
-    .maybeSingle();
-
-  assertDbOk(error, "delivery_codes");
-  if (!data) throw new HttpError(500, "Le code de livraison n'a pas pu être généré.");
-
-  // Journal (§27) : jamais le code, uniquement les métadonnées.
-  const { error: eventError } = await supabase.from("delivery_events").insert({
-    delivery_id: mission.id,
-    order_id: mission.orderId,
-    event_type: DELIVERY_EVENT_TYPES.DELIVERY_CODE_ISSUED,
-    actor_type: actorType,
-    actor_id: actorId,
-    status_from: mission.status,
-    status_to: mission.status,
-    source: "api",
-    metadata: {
-      purpose: CODE_PURPOSES.DELIVERY,
-      reissued: Boolean(existing),
-      issueCount,
-      expiresAt,
-    },
+  const { mission, actorId, expected } = params;
+  const secret = generateDeliveryCode();
+  const {data,error}=await supabase.rpc("delivery_issue_buyer_code",{
+  p_id:mission.id,p_actor:actorId,p_expected:expected,
+  p_hash:hashDeliveryCode(secret),p_cipher:encryptDeliveryCode(secret),
+  p_attempts:DELIVERY_CONFIG.codes.maxAttempts,p_expires:computeCodeExpiry(CODE_PURPOSES.DELIVERY),
   });
-  assertDbOk(eventError, "delivery_events");
+  if(error||!data)throw new HttpError(409,"Le code peut être généré par le client à l’arrivée du livreur.");
 
   return toCodeView(data as DbRow, true);
 }

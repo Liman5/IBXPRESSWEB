@@ -92,8 +92,8 @@ export async function issuePickupCode(supabase: ServiceClient, mission: Delivery
     p_hash:hashDeliveryCode(secret),p_cipher:encryptDeliveryCode(secret),p_attempts:DELIVERY_CONFIG.codes.maxAttempts
   });
   if (error || !data) throw new HttpError(409,error?.message.includes("pickup_limit") ?
-    "Cinq générations utilisées. Contactez l’assistance." : "Collecte indisponible. Vérifiez votre arrivée chez le vendeur.");
-  return toCodeView(Array.isArray(data)?data[0]:data,false);
+    "Cinq générations utilisées. Contactez l’assistance." : "Collecte indisponible. Attendez l’arrivée du livreur.");
+  return toCodeView(Array.isArray(data)?data[0]:data,true);
 }
 
 /** Lecture du code pour le vendeur / IBXpress (jamais pour le livreur). */

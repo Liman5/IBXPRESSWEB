@@ -44,6 +44,7 @@ export default function SellerPickupCodePanel({
   const [code, setCode] = useState<PickupCodeViewPayload | null>(null);
   const [error, setError] = useState("");
 
+  const [busy,setBusy]=useState(false);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -60,7 +61,7 @@ export default function SellerPickupCodePanel({
       }
       setCode(null);
     } else {
-      calibrate(Date.parse(result.data.code.serverTime) - Date.now());
+      calibrate(Date.parse(result.data.code?.serverTime??new Date().toISOString()) - Date.now());
       setCode(result.data.code);
     }
     setLoading(false);
@@ -70,7 +71,15 @@ export default function SellerPickupCodePanel({
     load();
   }, [load]);
 
-  const [now, setNow] = useState(Date.now);
+  async function issue(){
+ setBusy(true);setError("");
+ try{
+ const result=await deliveryApiFetch<PickupCodeResponse>(`/api/delivery/missions/${missionId}/pickup-code`,{method:"POST",body:JSON.stringify({expected:code?.issueCount})});
+ if(!result.ok){setError(result.error);return}
+ setCode(result.data.code);calibrate(Date.parse(result.data.code.serverTime)-Date.now());
+ }finally{setBusy(false)}
+ }
+ const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!code) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -81,11 +90,9 @@ export default function SellerPickupCodePanel({
   }
 
   if (!code) {
-    return error ? (
-      <p className="text-xs text-gray-500">{error}</p>
-    ) : (
+    return (
       <p className="text-xs text-gray-500">
-        Le livreur doit demander le code sur place. <button onClick={load}>Afficher le code</button>
+        {error&&<span role="alert">{error} </span>}Après remise du colis, <button disabled={busy} onClick={issue}>générer le code de collecte</button>.
       </p>
     );
   }
@@ -133,7 +140,7 @@ export default function SellerPickupCodePanel({
             Actualiser
           </button>
           <span className="text-[11px] text-gray-400">
-            Le livreur peut renouveler le code depuis sa mission.
+            {(seconds===0||code.attemptsRemaining===0)&&code.issueCount<5&&<button disabled={busy} onClick={issue}>Générer un nouveau code</button>}
           </span>
         </div>
       )}

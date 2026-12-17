@@ -30,11 +30,15 @@ function minutesAgo(minutes: number): string {
 }
 
 describe("code de livraison (§18)", () => {
-  it("a une durée de validité plus courte que le code de collecte", () => {
+  it("suit les durées validées : 30 minutes pour la collecte, 120 pour la livraison", () => {
     const pickup = codeTtlMinutes(CODE_PURPOSES.PICKUP);
     const delivery = codeTtlMinutes(CODE_PURPOSES.DELIVERY);
+    // Règle validée (§12) : le code de collecte expire au bout de 30 minutes ;
+    // le code de livraison, remis de la main à la main, garde ses 120 minutes.
+    assert.equal(pickup, 30);
+    assert.equal(delivery, 120);
+    assert.equal(pickup, DELIVERY_CONFIG.codes.ttlMinutesByPurpose.pickup);
     assert.equal(delivery, DELIVERY_CONFIG.codes.ttlMinutesByPurpose.delivery);
-    assert.ok(delivery < pickup);
   });
 
   it("la livraison n'est atteignable que par le code de livraison", () => {

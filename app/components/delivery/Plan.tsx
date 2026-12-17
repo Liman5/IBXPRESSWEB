@@ -23,6 +23,7 @@ export default function Plan({ reload }: { reload: () => unknown }) {
     copy,
     body,
   } = usePlan();
+  const [advanced,openAdvanced]=useState(false),[schedule,openSchedule]=useState(false);
   const [date, set] = useState("");
   useEffect(() => {
     void deliveryApiFetch<Settings>("/api/delivery/network?role=hours").then((r) =>
@@ -35,10 +36,17 @@ export default function Plan({ reload }: { reload: () => unknown }) {
       {ready && (
         <>
           <label>
-            <input type="checkbox" checked={enabled} onChange={() => toggle(!enabled)} /> Accepter des
-            missions
+            <input type="checkbox" checked={enabled} disabled={busy} onChange={async e=>{
+ const value=e.target.checked;lock(true);
+ try{
+ const r=await deliveryApiFetch("/api/delivery/drivers/me",{method:"PATCH",body:JSON.stringify({isAvailable:value})});
+ if(r.ok){toggle(value);reload()}else note(r.error);
+ }finally{lock(false)}
+ }} /> {enabled?"Vous êtes disponible":"Vous êtes indisponible"}
           </label>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex gap-2"><button onClick={()=>openSchedule(!schedule)}>Mes horaires de travail</button><button onClick={()=>openAdvanced(!advanced)}>Préférences de livraison</button></div>
+ {schedule&&<label><input type="checkbox" checked={h.automatic} onChange={()=>patch({automatic:!h.automatic})}/> Planning automatique</label>}
+ {advanced&&<><div className="flex flex-wrap gap-2">
             {choices.map((x) => (
               <button
                 className={duration === x ? "bg-slate-900 text-white" : ""}
@@ -50,7 +58,7 @@ export default function Plan({ reload }: { reload: () => unknown }) {
             ))}
           </div>
           <p>Une durée remplace les horaires jusqu’à son échéance. Les congés restent prioritaires.</p>
-          {(Object.keys(flags) as (keyof typeof flags)[]).map((k) => (
+          {(Object.keys(flags).filter(k=>k!=="automatic") as (keyof typeof flags)[]).map((k) => (
             <label key={k} className="block">
               <input type="checkbox" checked={h[k]} onChange={() => patch({ [k]: !h[k] })} /> {flags[k]}
             </label>
@@ -65,7 +73,8 @@ export default function Plan({ reload }: { reload: () => unknown }) {
               onChange={(e) => patch({ capacity: Number(e.target.value) })}
             />
           </label>
-          {h.automatic && (
+          </>}
+          {schedule&&h.automatic && (
             <>
               <div>
                 Fuseau <input value={h.zone} onChange={(e) => patch({ zone: e.target.value })} />
@@ -84,7 +93,7 @@ export default function Plan({ reload }: { reload: () => unknown }) {
                               <input
                                 key={k + x[k]}
                                 aria-label={k === "a" ? "Début" : "Fin"}
-                                className="w-20"
+                                type="time" className="w-28"
                                 defaultValue={clock(x[k])}
                                 onBlur={(e) => {
                                   const v = e.target.value;
@@ -137,8 +146,8 @@ export default function Plan({ reload }: { reload: () => unknown }) {
               </div>
             </>
           )}
-          <div>
-            Congés inclusifs{" "}
+          {advanced&&<div>
+            Mes congés{" "}
             {(["leave_from", "leave_to"] as const).map((k) => (
               <input
                 key={k}
@@ -147,9 +156,9 @@ export default function Plan({ reload }: { reload: () => unknown }) {
                 onChange={(e) => patch({ [k]: e.target.value || null })}
               />
             ))}
-          </div>
-          <button
-            className="bg-slate-900 text-white w-full"
+          </div>}
+          {(advanced||schedule)&&<button
+            className="bg-orange-600 text-white w-full"
             disabled={busy}
             onClick={async () => {
               lock(true);
@@ -160,7 +169,7 @@ export default function Plan({ reload }: { reload: () => unknown }) {
             }}
           >
             Enregistrer mes disponibilités
-          </button>
+          </button>}
         </>
       )}
       <p role="status">{message}</p>

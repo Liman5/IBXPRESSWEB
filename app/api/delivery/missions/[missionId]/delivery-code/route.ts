@@ -10,7 +10,7 @@
  * de vive voix une fois le colis remis (§18). Le vendeur n'y a pas accès.
  */
 
-import { handleApiError, jsonError, jsonOk } from "../../../../../lib/http";
+import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../../../../lib/http";
 import {
   createServiceClient,
   isAdminUser,
@@ -67,7 +67,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
       throw error;
     }
 
-    const { supabase, mission, userId, isAdmin } = contextData;
+    const { supabase, mission, userId } = contextData;
 
     if (!isDeliveryCodeAvailableStatus(mission.status)) {
       return jsonError(
@@ -85,14 +85,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
     }
     if (existing) return jsonOk({ code: existing, consumed: false });
 
-    const created = await issueDeliveryCode(supabase, {
-      mission,
-      actorId: isAdmin ? userId : null,
-      actorType: isAdmin ? "admin" : "system",
-      reissue: false,
-    });
-
-    return jsonOk({ code: created, consumed: false });
+    return jsonOk({ code: null, consumed: false });
   } catch (error) {
     return handleApiError(error);
   }
@@ -113,11 +106,13 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
 
     const { supabase, mission, userId, isAdmin } = contextData;
 
+    if(mission.buyerId!==userId)return jsonError(403,"Seul le client peut générer ce code.");
+    const {expected}=await readJsonBody(request);
+    if(expected!=null&&(typeof expected!=="number"||!Number.isInteger(expected)||expected<1))return jsonError(400,"Version de code invalide.");
     const code = await issueDeliveryCode(supabase, {
       mission,
       actorId: userId,
-      actorType: isAdmin ? "admin" : "buyer",
-      reissue: true,
+      expected:expected??null,
     });
 
     return jsonOk({ code, consumed: false });

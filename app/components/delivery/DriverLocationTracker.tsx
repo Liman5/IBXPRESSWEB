@@ -280,8 +280,8 @@ export default function DriverLocationTracker({ activeMissionIds, onChanged }: P
     <div className={`rounded-2xl border p-4 mb-4 ${styles[phase]}`}>
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h2 className="text-sm font-bold text-gray-900 mb-1">Suivi de position</h2>
-          <p className="text-xs text-gray-700">
+          <h2 role="status" className="text-sm font-bold text-gray-900 mb-1">{phase==="tracking"?"GPS actif":message?"GPS à vérifier":"Recherche de position…"}</h2>
+          <p hidden className="text-xs text-gray-700">
             La localisation est requise pendant une mission active. Elle sert au suivi de la
             livraison, est conservée {DELIVERY_CONFIG.location.retentionDays} jours puis purgée,
             et n'est partagée avec l'acheteur que sous forme arrondie.
@@ -294,14 +294,14 @@ export default function DriverLocationTracker({ activeMissionIds, onChanged }: P
           {message && <p className="text-xs font-semibold text-gray-800 mt-2">{message}</p>}
         </div>
 
-        <button
+        {phase!=="tracking"&&message&&<button
           type="button"
           onClick={resumeTracking}
-          disabled={busy || phase === "tracking"}
+          disabled={busy}
           className="shrink-0 text-xs font-bold px-3 py-2 rounded-lg bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 disabled:opacity-50"
         >
-          {busy ? "Vérification…" : "Rétablir la localisation"}
-        </button>
+          {busy ? "Vérification…" : "Résoudre"}
+        </button>}
       </div>
     </div>
   );

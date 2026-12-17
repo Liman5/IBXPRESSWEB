@@ -14,7 +14,7 @@ window.display=(i)=>root.render(<div style={{height:"100vh",display:"flex",flexD
 display(0);
 `;
 const mock = `
-export const setStringAsync=async()=>{},useDriverSpace=()=>({refreshCoverage:async()=>{}}),getAccessToken=async()=>"test",useRouter=()=>({}),useDeliveryCatalog=()=>({}),describeApiError=String,Art=()=>null;
+export const setStringAsync=async()=>{},useDriverSpace=()=>({refreshCoverage:async()=>{},setAvailability:async v=>{window.available=v;return {ok:true}}}),getAccessToken=async()=>"test",useRouter=()=>({}),useDeliveryCatalog=()=>({}),describeApiError=String,Art=()=>null;
 export const apiGet=async path=>path.includes("hours")?{enabled:true,hours:null}:path.includes("runs")?{runs:[{id:"d",stops:[{city:"Lomé"},{city:"Aného"}],minutes:40,km:15,from:"Lomé",amount:3000,currency:"XOF",kg:2,expires:"2030-01-01"}]}:{people:[{name:"Profil de test",label:"Disponible",available:true,cities:["Lomé"],vehicles:["Moto"],level:3,total:12,success:92,room:2}]};
 export const apiPost=async(path,body)=>{window.saved=body};
 `;
@@ -57,9 +57,13 @@ export const apiPost=async(path,body)=>{window.saved=body};
     await p.waitForTimeout(550);
     const assert = require("node:assert/strict");
 
+    await p.getByRole("switch",{name:"Disponible"}).click({timeout:2500});
+    assert.equal(await p.evaluate(()=>window.available),false);
+    await p.getByText("Préférences de livraison",{exact:true}).click({timeout:2500});
     await p.getByText("8 h", { exact: true }).click({ timeout: 2500 });
     await p.getByText("Enregistrer mes disponibilités").click({ timeout: 2500 });
     assert.equal(await p.evaluate(() => window.saved.duration), 8);
+    await p.getByText("Mes horaires de travail",{exact:true}).click({timeout:2500});
     await p.getByRole("switch").nth(1).click({ timeout: 2500 });
     for (let i = 0; i < 3; i++) {
       if (i) await p.evaluate((i) => window.display(i), i);

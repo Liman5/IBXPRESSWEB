@@ -14,7 +14,7 @@ import { createServiceClient, requireDriver } from "../../../../../../lib/supaba
 import { DELIVERY_CONFIG } from "../../../../../../lib/delivery/config";
 import { DELIVERY_STATUS, type DeliveryStatus } from "../../../../../../lib/delivery/constants";
 import { listDriverMissions } from "../../../../../../lib/delivery/driverMissionService";
-import { issuePickupCode, listProofs, verifyPickupCode } from "../../../../../../lib/delivery/pickupService";
+import { listProofs, verifyPickupCode } from "../../../../../../lib/delivery/pickupService";
 import { loadMission, loadMissionEvents } from "../../../../../../lib/delivery/missionService";
 import { materializeNotifications } from "../../../../../../lib/delivery/notificationService";
 
@@ -38,7 +38,8 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     const code = typeof payload.code === "string" ? payload.code.trim() : "";
     const expectedLength = DELIVERY_CONFIG.codes.length;
 
-    if (payload.action !== 'request' && !new RegExp(`^[0-9]{${expectedLength}}$`).test(code)) {
+    if (payload.action === "request") return jsonError(403, "Seul le vendeur peut générer le code de collecte.");
+    if (!new RegExp(`^[0-9]{${expectedLength}}$`).test(code)) {
       return jsonError(
         400,
         `Saisissez le code à ${expectedLength} chiffres communiqué par le vendeur.`,
@@ -57,12 +58,6 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       });
     }
 
-    if(payload.action==="request"){
-      const expected=payload.expected;
-      if(expected!=null && (typeof expected!=="number" || !Number.isInteger(expected) || expected<1 || expected>5)) return jsonError(400,"Version invalide.");
-      const status=await issuePickupCode(supabase,mission,driverId,user.id,expected??null);
-      return jsonOk({status});
-    }
 
     const updated = await verifyPickupCode(supabase, {
       mission,

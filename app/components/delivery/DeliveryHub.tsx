@@ -73,49 +73,6 @@ export function Journey({ status }: { status: string }) {
     </div>
   );
 }
-export function PickupRequest({ id }: { id: string }) {
-  const [ticket, set] = useState<Ticket | null>(null),
-    [start, begin] = useState(0),
-    [now, tick] = useState(0),
-    [busy, lock] = useState(false),
-    [error, fail] = useState("");
-  useEffect(() => {
-    if (!ticket) return;
-    const t = setInterval(() => tick(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [ticket]);
-  async function request() {
-    lock(true);
-    fail("");
-    const r = await deliveryApiFetch<{ status: Ticket }>(
-      "/api/delivery/driver/missions/" + id + "/pickup-code",
-      { method: "POST", body: JSON.stringify({ action: "request", expected: ticket?.issueCount }) },
-    );
-    lock(false);
-    if (!r.ok) return fail(r.error);
-    set(r.data.status);
-    begin(Date.now());
-    tick(Date.now());
-  }
-  return (
-    <section className={card}>
-      <Art name="securite" />
-      <p>
-        Assurez-vous d’être arrivé chez le vendeur avant de générer et d’utiliser votre code de collecte.
-      </p>
-      {ticket && (
-        <p className="font-bold">
-          {countdown(ticket, now - start)} · {Math.max(0, 5 - ticket.issueCount)} génération(s)
-          restante(s)
-        </p>
-      )}
-      <button className={btn} disabled={busy || (ticket?.issueCount ?? 0) >= 5} onClick={request}>
-        {ticket ? "Régénérer et invalider le précédent" : "Afficher mon code chez le vendeur"}
-      </button>
-      {error && <p role="alert">{error}</p>} <a href="/contact">Assistance</a>
-    </section>
-  );
-}
 export function Network({
   seller = false,
   value = "",

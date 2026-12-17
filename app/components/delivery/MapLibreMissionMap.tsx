@@ -27,6 +27,7 @@ import type { GeoPoint } from "../../lib/maps/types";
 
 interface Props {
   path: GeoPoint[];
+  nextPath?: GeoPoint[];
   pathIsEstimate: boolean;
   pickup: GeoPoint | null;
   dropoff: GeoPoint | null;
@@ -40,53 +41,7 @@ interface Props {
 const LINE_SOURCE = "ibx-route";
 const CONNECTOR_SOURCE = "ibx-connector";
 
-/** Seuil sous lequel on considère le point « sur la route » (pas de trait jaune). */
-const CONNECTOR_MIN_METERS = 12;
-
-function metersBetween(a: GeoPoint, b: GeoPoint): number {
-  const R = 6371000;
-  const toRad = (d: number) => (d * Math.PI) / 180;
-  const dLat = toRad(b.lat - a.lat);
-  const dLng = toRad(b.lng - a.lng);
-  const h =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
-}
-
-/**
- * LIGNES DE RACCORDEMENT (pointillés JAUNES).
- *
- * L'itinéraire routier ne peut démarrer/arriver que SUR une route : le
- * fournisseur « accroche » les points à la voirie la plus proche. Si la position
- * réelle du livreur (ou l'adresse du client) est hors chaussée, un trait jaune
- * pointillé relie le point précis au tracé — comme sur Google Maps.
- */
-function buildConnectors(path: GeoPoint[], start: GeoPoint | null, end: GeoPoint | null): Array<[number, number][]> {
-  if (path.length < 2) return [];
-
-  const first = path[0];
-  const last = path[path.length - 1];
-  const segments: Array<[number, number][]> = [];
-
-  if (start && metersBetween(start, first) > CONNECTOR_MIN_METERS) {
-    segments.push([
-      [start.lng, start.lat],
-      [first.lng, first.lat],
-    ]);
-  }
-
-  if (end && metersBetween(end, last) > CONNECTOR_MIN_METERS) {
-    segments.push([
-      [last.lng, last.lat],
-      [end.lng, end.lat],
-    ]);
-  }
-
-  return segments;
-}
-
-function addConnectorLayer(map: MapLibreMap, segments: Array<[number, number][]>) {
+function drawNextLeg(map: MapLibreMap, segments: Array<[number, number][]>) {
   const data = {
     type: "FeatureCollection" as const,
     features: segments.map((line) => ({
@@ -107,7 +62,7 @@ function addConnectorLayer(map: MapLibreMap, segments: Array<[number, number][]>
     type: "line",
     source: CONNECTOR_SOURCE,
     layout: { "line-cap": "round", "line-join": "round" },
-    paint: { "line-color": "#FACC15", "line-width": 3, "line-dasharray": [1.6, 1.6], "line-opacity": 1 },
+    paint: { "line-color": "#64748B", "line-width": 3, "line-dasharray": [1.6, 1.6], "line-opacity": 1 },
   });
 }
 
@@ -269,6 +224,7 @@ function addRouteLayers(map: MapLibreMap, geojson: unknown, estimate: boolean) {
 
 export default function MapLibreMissionMap({
   path,
+  nextPath,
   pathIsEstimate,
   pickup,
   dropoff,
@@ -391,78 +347,56 @@ export default function MapLibreMissionMap({
     addRouteLineLayer(map, pathIsEstimate);
   }, [geojson, pathIsEstimate]);
 
-  /* Raccords jaunes : position réelle → route, et route → cible réelle. */
-  const connectorsKey = useMemo(() => {
-    const start = driver ?? pickup;
-    /* Cible = l'extrémité du tracé la plus proche de l'un des deux points connus. */
-    const last = path.length >= 2 ? path[path.length - 1] : null;
-    const end =
-      last && pickup && dropoff
-        ? metersBetween(last, dropoff) <= metersBetween(last, pickup)
-          ? dropoff
-          : pickup
-        : (dropoff ?? pickup);
-    return buildConnectors(path, start, end);
-  }, [path, driver, pickup, dropoff]);
+  const nextSegments=useMemo(()=>nextPath&&nextPath.length>=2?[nextPath.map(p=>[p.lng,p.lat] as [number,number])]:[],[nextPath]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !loadedRef.current) return;
-    addConnectorLayer(map, connectorsKey);
-  }, [connectorsKey, activeStyle]);
+    drawNextLeg(map, nextSegments);
+  }, [nextSegments, activeStyle]);
 
+  const framed=useRef(false);
   /* Marqueurs ÉTIQUETÉS : boutique, client, livreur. */
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    markersRef.current.forEach((marker) => marker.remove());
-    markersRef.current = [];
 
     const points: Array<{ point: GeoPoint | null; color: string; label: string; caption: string }> = [
-      { point: pickup, color: "#2563EB", label: "V", caption: "Vendeur" },
+      { point: pickup, color: "#F97316", label: "V", caption: "Vendeur" },
       { point: dropoff, color: "#16A34A", label: "C", caption: "Client" },
-      { point: driver, color: "#F97316", label: "L", caption: "Livreur" },
+      { point: driver, color: "#2563EB", label: "L", caption: "Livreur" },
     ];
 
     const bounds = new maplibregl.LngLatBounds();
     let hasPoint = false;
 
     for (const item of points) {
-      if (!item.point) continue;
+      const previous=markersRef.current[points.indexOf(item)];
+      if(!item.point){previous?.remove();delete markersRef.current[points.indexOf(item)];continue;}
+      if(previous){previous.setLngLat([item.point.lng,item.point.lat]);continue;}
       const marker = new maplibregl.Marker({
         element: markerElement(item.color, item.label, item.caption),
         anchor: "bottom",
       })
         .setLngLat([item.point.lng, item.point.lat])
         .addTo(map);
-      markersRef.current.push(marker);
+      markersRef.current[points.indexOf(item)]=marker;
       bounds.extend([item.point.lng, item.point.lat]);
       hasPoint = true;
     }
 
-    if (hasPoint) map.fitBounds(bounds, { padding: 56, maxZoom: 17, duration: 0 });
+    if (hasPoint && !framed.current) {framed.current=true;map.fitBounds(bounds, { padding: 56, maxZoom: 17, duration: 0 });}
   }, [pickup, dropoff, driver, activeStyle]);
 
   return (
     <div className={className} style={{ position: "relative" }}>
-      {/* Sélecteur de plan : les 5 styles OpenFreeMap, identiques au mobile. */}
-      <details className="absolute left-2 top-2 z-10 max-w-[calc(100%-16px)] rounded-xl bg-white p-2 shadow">
-        <summary className="cursor-pointer font-bold text-sm">Plan</summary>
-        {MAP_STYLES.map((style) => (
-          <button
-            key={style.id}
-            type="button"
-            onClick={() => setActiveStyle(style.id)}
-            className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-bold ${
-              activeStyle === style.id ? "bg-orange-500 text-white" : "text-gray-700 hover:bg-gray-100"
-            }`}
-          >
-            {style.label}
-          </button>
-        ))}
-      </details>
+
       {driver&&<button type="button" className="absolute bottom-8 left-2 z-10 bg-white rounded-xl p-3" onClick={()=>mapRef.current?.easeTo({center:[driver.lng,driver.lat],zoom:16})}>Recentrer</button>}
+      <button type="button" className="absolute bottom-8 right-2 z-10 bg-white rounded-xl p-3" onClick={()=>{
+ const points=[...path,...(nextPath??[]),...[pickup,dropoff,driver].filter((p):p is GeoPoint=>p!==null)];
+ if(points.length)mapRef.current?.fitBounds(points.reduce((bounds,p)=>bounds.extend([p.lng,p.lat]),new maplibregl.LngLatBounds()),{padding:48,maxZoom:17});
+ }}>Trajet</button>
       <div
         ref={containerRef}
         style={{ height, width: "100%", borderRadius: 16, overflow: "hidden" }}
