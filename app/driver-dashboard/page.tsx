@@ -8,6 +8,7 @@ import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 
 import MainLayout from "../components/layout/MainLayout";
+const Plan=dynamic(()=>import("../components/delivery/Plan"));
 const DriverDocumentsPanel = dynamic(() => import("../components/delivery/DriverDocumentsPanel"));
 const DriverMissionsPanel = dynamic(() => import("../components/delivery/DriverMissionsPanel"));
 const DriverEarningsPanel = dynamic(() => import("../components/delivery/DriverEarningsPanel"));
@@ -68,7 +69,10 @@ export default function DriverDashboardPage() {
     load();
   }, [load, router, tab]);
 
-  async function toggleAvailability() {
+  useEffect(()=>{const next=me?.calendar?.next;if(!next)return;
+ const timer=setTimeout(()=>void load(),Math.min(2147483647,Math.max(5000,Date.parse(next)-Date.now()+1000)));
+ return ()=>clearTimeout(timer)},[me,load]);
+ async function toggleAvailability() {
     if (!me) return;
     setBusy(true);
     setError("");
@@ -184,6 +188,7 @@ export default function DriverDashboardPage() {
             { id: "gains", label: "Gains", icon: "payments" },
             { id: "messages", label: "Messages", icon: "chat" },
             { id: "documents", label: "Documents", icon: "folder" },
+            {id:"disponibilites",label:"Disponibilités",icon:"schedule"},
             { id: "profil", label: "Profil", icon: "person" },
           ].map((item) => (
             <button
@@ -210,6 +215,7 @@ export default function DriverDashboardPage() {
         </div>
 
         {tab === "accueil" && <Home me={me} go={setTab} toggle={toggleAvailability} busy={busy} />}
+        {tab==="disponibilites"&&<Plan reload={load}/>}
         {tab === "zones" && <Zones me={me} reload={load} />}
         {tab === "partenaires" && <Network />}
         {tab === "performances" && <Activity me={me} />}
@@ -280,7 +286,7 @@ export default function DriverDashboardPage() {
         {(tab === "missions" || driver.activeDeliveries > 0) && (
           <div hidden={tab !== "missions"}>
             <DriverMissionsPanel
-              owner={driver.userId}
+              owner={driver.userId} tours={me.calendar?.tours}
               trackingOnly={tab !== "missions"}
               onActivity={load}
             />

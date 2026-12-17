@@ -71,6 +71,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       return jsonError(403, "Cette mission n'est pas la vôtre.");
     }
 
+    if (mission.status === definition.to) return jsonOk({ mission, actedAs: "driver" });
     if (!definition.from.includes(mission.status) || !canTransition(mission.status, definition.to)) {
       return jsonError(
         409,

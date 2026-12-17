@@ -1,4 +1,5 @@
 export interface NetworkProfile {
+ calendar?:{tours?:boolean;state:string;next?:string}|null;
   avatar?: string | null;
   banner?: string | null;
   coverage?: { cities: string[]; intercity: boolean } | null;
@@ -12,7 +13,7 @@ export interface NetworkProfile {
     earnings: { currency: string; today: number; week: number; month: number }[];
   } | null;
 }
-export type Person = {
+export type Person = {label?:string;room?:number;urgent?:boolean;phone?:string;slots?:import('./workPlan').Span[];zone?:string;until?:string;tours?:boolean;
   id: string;
   recent?:Array<{reference:string;date:string;from:string|null;to:string|null}>;
   lastDelivery?: string | null;
@@ -30,7 +31,7 @@ export type Person = {
   level?: number;
   vehicles?: string[];
 };
-export type Directory = {
+export type Directory = {more?:boolean;
   people: Person[];
   offers?: { delivery_id: string; driver_id: string; state: string; expires_at: string }[];
 };
@@ -118,7 +119,7 @@ export function metrics(a: NetworkProfile["activity"]) {
 }
 export function description(p: Person) {
   return [
-    p.available ? "Disponible" : "Indisponible",
+    p.label??(p.available ? "Disponible" : "Indisponible"),
     p.rating == null ? "Sans avis" : p.rating + " / 5",
     p.total + " livraisons",
     p.success != null ? p.success + " % réussies" : null,

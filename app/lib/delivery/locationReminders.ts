@@ -96,7 +96,7 @@ export async function sendLocationReminders(
       continue;
     }
 
-    const { error: insertError } = await supabase.from("delivery_events").insert({
+    const { data: inserted, error: insertError } = await supabase.from("delivery_events").insert({
       delivery_id: missionId,
       event_type: DELIVERY_EVENT_TYPES.LOCATION_REMINDER,
       actor_type: "system",
@@ -106,8 +106,8 @@ export async function sendLocationReminders(
         maxAttempts: LOCATION_REMINDER_POLICY.maxCount,
         intervalMinutes: LOCATION_REMINDER_POLICY.intervalMinutes,
       },
-    });
-
+    }).select("delivery_id").maybeSingle();
+    if (!insertError && !inserted) continue;
     if (insertError) {
       console.warn("[delivery-api] rappel de localisation non journalisé :", insertError.message);
       continue;

@@ -14,6 +14,9 @@ let now = 200000,
   permission = true;
 const log = [],
   closed = new Set();
+let starts = 0,
+  network = true,
+  renewals = 0;
 let foreground = false,
   service = false,
   settings = false,
@@ -28,6 +31,13 @@ const app = {
 const point = () => ({ timestamp: now, coords: { latitude: 1, longitude: 2, accuracy: 5, speed: 4 } });
 const modules = {
   react: {},
+  "../../api/client": {
+    apiGet: async () => {
+      renewals++;
+      return { ids: ["m"] };
+    },
+  },
+  "../auth/accessToken": { getAccessToken: async () => "test" },
   "../auth/AuthProvider": {},
   "react-native": {
     AppState: app,
@@ -54,6 +64,7 @@ const modules = {
     getBackgroundPermissionsAsync: async () => ({ granted: permission }),
     hasStartedLocationUpdatesAsync: async () => !!options,
     startLocationUpdatesAsync: async (_, o) => {
+      starts++;
       options = o;
     },
     stopLocationUpdatesAsync: async () => {
@@ -85,6 +96,7 @@ const modules = {
     declareDriverLocation: async () => {},
     postDriverLocation: async (id) => {
       if (closed.has(id)) throw { status: 409 };
+      if (!network) throw Error("offline");
       log.push(id);
       return { recorded: true };
     },
@@ -117,6 +129,8 @@ permission = true;
 assert.ok(await api.readyPosition());
 assert.ok(service && settings && foreground);
 await api.track("A", ["m", "m", "n"]);
+await api.track("A", ["m", "n"]);
+assert.equal(starts, 1);
 assert.ok(options.foregroundService.notificationTitle);
 assert.equal(options.foregroundService.killServiceOnDestroy, true);
 app.currentState = "background";
@@ -128,7 +142,10 @@ await sample(9000, { mocked: true });
 await sample(8000, { timestamp: 0 });
 assert.equal(log.length, 2);
 await api.finishTracking("m");
-await sample();
+await sample(8000, { coords: { latitude: 1, longitude: 2, accuracy: 600 } });
+assert.ok(options);
+assert.equal(log.length, 2);
+await sample(45000, { coords: { latitude: 1, longitude: 2, accuracy: 180 } });
 assert.deepEqual(log, ["m", "n", "n"]);
 await sample();
 assert.equal(log.length, 3);
@@ -149,6 +166,18 @@ await api.finishTracking("m");
 await sample();
 assert.equal(log.length, 3);
 assert.ok(!options && !stored);
+await api.track("B", ["m"]);
+await sample(99000, { coords: { latitude: 1, longitude: 2, accuracy: 500 } });
+assert.equal(renewals, 1);
+network = false;
+await sample(24000);
+assert.ok(options);
+assert.match(api.gpsSnapshot(), /Transmission/);
+network = true;
+await sample(8000);
+assert.equal(log.length, 4);
+await api.finishTracking("m");
+assert.ok(!options);
 console.log(
   "OK simulation GPS, refus, notification, arrière-plan, filtrage, multi-mission, clôture, changement de compte, expiration.",
 );

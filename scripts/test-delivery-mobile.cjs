@@ -20,13 +20,13 @@ createRoot(document.getElementById("root")).render(<DriverProvider owner="u"><Hu
 const mock = `
 export let declareDriverLocation,releaseMission,postDeliveryCode,postDriverProgress,postPickupCode,respondToMission,uploadDriverProof; export const useAuth=()=>({profile:{id:"u"}});
 export const getSupabaseClient=()=>({channel(){window.channels++;return{on(a,b,cb){window.emit=(kind,revision)=>cb({new:{mission_id:"b",user_id:"u",kind,revision}});return this},subscribe(fn){window.statusEvent=fn;fn("SUBSCRIBED");return this}}},removeChannel(){window.channels--}});
-export const useAppActive=()=>true,useIsFocused=()=>true,useSafeAreaInsets=()=>({}),useLocalSearchParams=()=>({}),useRouter=()=>({push:x=>window.destination=x,navigate:()=>{}}),getAccessToken=async()=>"123";
-export const track=async (a,ids)=>window.gps.push(ids),finishTracking=async()=>{},readyPosition=()=>{},hasServicesEnabledAsync=async()=>true;
+export const useAppActive=()=>true,useIsFocused=()=>true,useSafeAreaInsets=()=>({}),useLocalSearchParams=()=>({}),useRouter=()=>({push:x=>window.destination=x,navigate:x=>window.destination=x}),getAccessToken=async()=>"123";
+export const track=async (a,ids)=>window.gps.push(ids),finishTracking=async()=>{},readyPosition=()=>{throw Error("GPS refusé")},hasServicesEnabledAsync=async()=>false;
 export const fetchDriverProfile=async()=>{window.calls.push("profile");return {driver:{userId:"u",fullName:"Ama Koffi",status:"approved",level:4,isAvailable:true,city:"Lomé"},avatar:"data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=",vehicles:[],missingDocuments:[],activity:{success:100,total:12,earnings:[]}}};
 export const fetchDriverEarnings=async()=>{window.calls.push("earn");return {wallet:{available:14400,currency:"XOF"},summary:{pending:0,currency:"XOF"},payouts:[]}};
 const view=id=>({mission:{id,status:id==="a"?"driver_accepted":"waiting_for_driver",pickup:{city:"Lomé"},dropoff:{city:"Aného"},pricing:{currency:"XOF"}},risk:{level:"low"},payoutAmount:2700});
 export const patchDriverProfile=async v=>window.calls.push("patch"),fetchDriverMissions=async id=>{window.calls.push(id||"list");return {active:id?[]:[view("a")],available:id?[view(id)]:[],history:[],isAvailable:true}};
-export const describeApiError=String,ui={row:{flexDirection:"row",gap:6},panel:{padding:10},title:{fontWeight:"bold"}},SvgXml=({xml,width,height})=><div style={{width,height}} dangerouslySetInnerHTML={{__html:xml}}/>;
+export const apiGet=async()=>{window.calls.push("runs");return {runs:[]}},apiPost=async()=>({});export const describeApiError=String,ui={row:{flexDirection:"row",gap:6},panel:{padding:10},title:{fontWeight:"bold"}},SvgXml=({xml,width,height})=><div style={{width,height}} dangerouslySetInnerHTML={{__html:xml}}/>;
 export const Card=()=>null,Button=()=>null,Notice=()=>null,Loading=()=>null,Alert=()=>null,PrimaryButton=()=>null,Body=()=>null,Row=()=>null,Network=()=>null,Zones=()=>null,CardTitle=()=>null;
 export default ()=>null;
 `;
@@ -71,7 +71,14 @@ export default ()=>null;
     const stats = () => p.evaluate(() => [window.calls, window.channels, window.gps]);
     console.log("open", await stats());
     await p.screenshot({ path: "dist/home.png" });
-    const change = async (name) =>
+    for(const [label,path] of [["Mes zones","/driver/zones"],["Partenaires","/driver/partenaires"],["Performances","/driver/performances"]]){
+ await p.getByText(label,{exact:true}).first().click({timeout:3000});
+ assert.equal(await p.evaluate(()=>window.destination),path)
+ }
+ await p.getByText(/Continuer la mission/i).first().click({timeout:3000});
+ assert.equal(await p.evaluate(()=>window.destination.params.missionId),"a");
+ console.log("OK 4 destinations GPS désactivé");
+ const change = async (name) =>
       p.evaluate(async (name) => {
         const start = performance.now();
         window.switchTab(name);

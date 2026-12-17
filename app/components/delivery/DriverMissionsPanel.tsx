@@ -14,7 +14,8 @@ import { filters, groupOf, distance } from "../../lib/delivery/networkView";
  * entre-temps), l'interface affiche le message renvoyé et recharge la liste.
  */
 
-import {supabase} from "../../lib/supabaseClient";
+import { supabase } from "../../lib/supabaseClient";
+import { Runs } from "./Runs";
 import { useCallback, useEffect, useState } from "react";
 
 import MissionTimeline from "./MissionTimeline";
@@ -28,11 +29,7 @@ import MissionIssuePanel from "./MissionIssuePanel";
 
 import MissionAcceptDialog from "./MissionAcceptDialog";
 import { startPolling } from "../../lib/client/polling";
-import {
-  deliveryApiFetch,
-  formatApiDetails,
-  declareDriverLocation,
-} from "../../lib/delivery/clientApi";
+import { deliveryApiFetch, formatApiDetails, declareDriverLocation } from "../../lib/delivery/clientApi";
 import { describeApproximateZone, describeDropoffDetails } from "../../lib/delivery/missionDisplay";
 import {
   DELIVERY_MODE_LABELS,
@@ -86,10 +83,15 @@ function formatAmount(amount: number | null, currency: string): string {
   return `${amount.toLocaleString("fr-FR")} ${currency}`;
 }
 
-export default function DriverMissionsPanel({ onActivity, trackingOnly=false,owner }: { owner?:string; trackingOnly?:boolean; onActivity?: () => void } = {}) {
+export default function DriverMissionsPanel({
+  onActivity,
+  trackingOnly = false,
+  owner,
+  tours,
+}: { owner?: string; tours?: boolean; trackingOnly?: boolean; onActivity?: () => void } = {}) {
+  const [live, connect] = useState(false);
   const [filter, select] = useState<number | null>(() =>
-    typeof window !== "undefined" &&
-    new URLSearchParams(location.search).get("section") === "direct"
+    typeof window !== "undefined" && new URLSearchParams(location.search).get("section") === "direct"
       ? 1
       : null,
   );
@@ -141,29 +143,58 @@ export default function DriverMissionsPanel({ onActivity, trackingOnly=false,own
    * interrogation n'a lieu si le livreur n'est pas disponible.
    */
   useEffect(() => {
-    if (trackingOnly || !data?.activeForMissions || !data.isAvailable) return;
+    if (live || trackingOnly || !data?.activeForMissions || !data.isAvailable) return;
 
-    // Radar des missions : 90 s tant que la page est REGARDÉE. En pause dès que
-    // l'onglet passe en arrière-plan (aucune requête inutile), avec rattrapage
-    // immédiat au retour — un livreur qui laisse l'onglet ouvert ne consomme plus
-    // des milliers de requêtes par jour.
-    const polling = startPolling(load, { intervalMs: 90000, runImmediately: false });
+    // Repli uniquement si le flux temps réel est indisponible.
+    const polling = startPolling(load, { intervalMs: 180000, runImmediately: false });
 
     return () => polling.stop();
-  }, [trackingOnly,data?.activeForMissions, data?.isAvailable, load]);
+  }, [live, trackingOnly, data?.activeForMissions, data?.isAvailable, load]);
 
-  useEffect(()=>{
-    if(!owner || !supabase || trackingOnly)return;
-    const client=supabase;
-    let timer:ReturnType<typeof setTimeout>|undefined;
-    const channel=client.channel("driver-inbox-"+owner).on("postgres_changes",
-      {event:"INSERT",schema:"public",table:"notifications",filter:"user_id=eq."+owner},
-      ({new:row}:{new:Record<string,unknown>})=>{
-        if(document.hidden || !String(row.event_key??row.notification_type).startsWith("delivery."))return;
-        clearTimeout(timer);timer=setTimeout(()=>void load(),400);
-      }).subscribe();
-    return ()=>{clearTimeout(timer);void client.removeChannel(channel)};
-  },[owner,trackingOnly,load]);
+  useEffect(() => {
+    if (!owner || !supabase || trackingOnly) return;
+    const client = supabase;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false,
+      missed = false;
+    const sync = () => {
+      if (stopped || document.hidden) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => void load(), 450);
+    };
+    const channel = client
+      .channel("driver-inbox-" + owner)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "delivery_signal", filter: "user_id=eq." + owner },
+        ({ new: row }) => {
+          if ((row as { kind?: string }).kind !== "snapshot") sync();
+        },
+      )
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "notifications", filter: "user_id=eq." + owner },
+        ({ new: row }) => {
+          if (row.event_key === "delivery.run") sync();
+        },
+      )
+      .subscribe((status) => {
+        if (stopped) return;
+        connect(status === "SUBSCRIBED");
+        if (status !== "SUBSCRIBED") missed = true;
+        else if (missed) {
+          missed = false;
+          sync();
+        }
+      });
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      stopped = true;
+      document.removeEventListener("visibilitychange", sync);
+      clearTimeout(timer);
+      void client.removeChannel(channel);
+    };
+  }, [owner, trackingOnly, load]);
 
   /** Met en évidence les missions qui viennent d'apparaître. */
   useEffect(() => {
@@ -231,9 +262,7 @@ export default function DriverMissionsPanel({ onActivity, trackingOnly=false,own
 
     setLocationBusy(false);
     setLocationMessage(
-      restored.ok
-        ? "Localisation rétablie : les missions sont de nouveau proposées."
-        : restored.error,
+      restored.ok ? "Localisation rétablie : les missions sont de nouveau proposées." : restored.error,
     );
     await load();
   }
@@ -368,9 +397,27 @@ export default function DriverMissionsPanel({ onActivity, trackingOnly=false,own
   useEffect(() => {
     if (count != null) onActivity?.();
   }, [count, onActivity]);
-  if(trackingOnly)return data?.activeForMissions?<DriverLocationTracker activeMissionIds={data.active.map(v=>v.mission.id)} onChanged={load}/>:null;
+  if (trackingOnly)
+    return data?.activeForMissions ? (
+      <DriverLocationTracker activeMissionIds={data.active.map((v) => v.mission.id)} onChanged={load} />
+    ) : null;
   return (
     <div className="bg-white rounded-2xl border border-gray-100 p-3">
+      {(tours || (data?.active.length ?? 0) > 1) && (
+        <Runs
+          key={
+            data?.active.map((x) => x.mission.id + x.mission.status).join() +
+            ":" +
+            data?.available.length
+          }
+          position={readCurrentPosition}
+          refresh={load}
+          nextStep={(id) => {
+            select(2);
+            setExpandedId(id);
+          }}
+        />
+      )}
       <div className="flex gap-2 flex-wrap mb-3">
         {filters.map((label, i) => (
           <button
@@ -400,8 +447,8 @@ export default function DriverMissionsPanel({ onActivity, trackingOnly=false,own
             Missions de livraison
           </h2>
           <p className="text-xs text-gray-400 mt-1">
-            Seules les missions compatibles avec votre niveau, votre zone et votre capacité vous
-            sont proposées.
+            Seules les missions compatibles avec votre niveau, votre zone et votre capacité vous sont
+            proposées.
           </p>
         </div>
         <button
@@ -434,8 +481,7 @@ export default function DriverMissionsPanel({ onActivity, trackingOnly=false,own
 
       {!loading && data && data.activeForMissions && !data.isAvailable && (
         <div className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5">
-          Vous êtes actuellement indisponible : activez votre disponibilité pour accepter des
-          missions.
+          Vous êtes actuellement indisponible : activez votre disponibilité pour accepter des missions.
         </div>
       )}
 
@@ -461,9 +507,7 @@ export default function DriverMissionsPanel({ onActivity, trackingOnly=false,own
           >
             {locationBusy ? "Activation…" : "Activer ma localisation maintenant"}
           </button>
-          {locationMessage !== "" && (
-            <p className="mt-2 text-[11px] text-red-50">{locationMessage}</p>
-          )}
+          {locationMessage !== "" && <p className="mt-2 text-[11px] text-red-50">{locationMessage}</p>}
         </div>
       )}
 
@@ -486,14 +530,12 @@ export default function DriverMissionsPanel({ onActivity, trackingOnly=false,own
         data.verificationLevel < data.requiredVerificationLevel && (
           <div className="mt-4 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5">
             <p className="font-bold">
-              Votre niveau de vérification n&apos;est pas encore suffisant pour recevoir des
-              missions.
+              Votre niveau de vérification n&apos;est pas encore suffisant pour recevoir des missions.
             </p>
             <p className="mt-1 text-xs">
-              Votre niveau {data.level} exige un niveau de vérification{" "}
-              {data.requiredVerificationLevel}, votre niveau enregistré est {data.verificationLevel}
-              . Tant qu&apos;IBXpress n&apos;a pas enregistré cette vérification, aucune mission ne
-              peut vous être proposée.
+              Votre niveau {data.level} exige un niveau de vérification {data.requiredVerificationLevel},
+              votre niveau enregistré est {data.verificationLevel}. Tant qu&apos;IBXpress n&apos;a pas
+              enregistré cette vérification, aucune mission ne peut vous être proposée.
             </p>
           </div>
         )}
@@ -507,8 +549,7 @@ export default function DriverMissionsPanel({ onActivity, trackingOnly=false,own
             <ul className="mt-1 text-xs list-disc list-inside">
               {data.rejectedReasons.map((reason) => (
                 <li key={reason}>
-                  {ELIGIBILITY_REASON_LABELS[reason as EligibilityReason] ??
-                    "Critère non satisfait"}
+                  {ELIGIBILITY_REASON_LABELS[reason as EligibilityReason] ?? "Critère non satisfait"}
                 </li>
               ))}
             </ul>
@@ -554,11 +595,12 @@ export default function DriverMissionsPanel({ onActivity, trackingOnly=false,own
                       {describeApproximateZone(mission.dropoff)}
                     </p>
 
+                    {view.urgent && (
+                      <strong className="text-orange-800">Demande urgente · hors horaires</strong>
+                    )}
                     {view.shopName && <p className="text-sm font-bold">{view.shopName}</p>}
                     {view.offerExpiresAt && (
-                      <p>
-                        Répondre avant le {new Date(view.offerExpiresAt).toLocaleString("fr-FR")}
-                      </p>
+                      <p>Répondre avant le {new Date(view.offerExpiresAt).toLocaleString("fr-FR")}</p>
                     )}
                     {/* Fiche colis : nature + caractéristiques logistiques seulement. */}
                     <div className="mt-2">
@@ -575,9 +617,7 @@ export default function DriverMissionsPanel({ onActivity, trackingOnly=false,own
                       <p className="text-[11px] text-gray-400 mt-1">{risk.reasons.join(" · ")}</p>
                     )}
                     {retakeNotice !== null && (
-                      <p className="text-[11px] font-semibold text-amber-700 mt-1">
-                        {retakeNotice}
-                      </p>
+                      <p className="text-[11px] font-semibold text-amber-700 mt-1">{retakeNotice}</p>
                     )}
                   </div>
                   <p className="text-xs text-slate-600">
@@ -617,18 +657,13 @@ export default function DriverMissionsPanel({ onActivity, trackingOnly=false,own
 
       {!loading && data && !trackingOnly && index === 2 && data.active.length > 0 && (
         <div className="flex flex-col gap-3 mt-6">
-          <p className="text-xs font-bold text-gray-700">
-            Missions en cours ({data.active.length})
-          </p>
+          <p className="text-xs font-bold text-gray-700">Missions en cours ({data.active.length})</p>
 
           {data.active.map((view: DriverMissionView) => {
             const { mission, events, payoutAmount } = view;
             const open = expandedId === mission.id;
             return (
-              <div
-                key={mission.id}
-                className="border border-slate-200 bg-white rounded-2xl px-4 py-3"
-              >
+              <div key={mission.id} className="border border-slate-200 bg-white rounded-2xl px-4 py-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-gray-900">
@@ -716,11 +751,25 @@ export default function DriverMissionsPanel({ onActivity, trackingOnly=false,own
                       ),
                   )}
                 </div>
-                <button className="py-3 font-bold text-slate-800" onClick={async()=>{
-                  const r=await deliveryApiFetch<{conversation:{id:string}}>("/api/chat/conversations",{method:"POST",body:JSON.stringify({sellerId:mission.sellerId})});
-                  if(r.ok) location.assign("/messages?c="+encodeURIComponent(r.data.conversation.id)+"&delivery="+encodeURIComponent(mission.id));
-                  else setError(r.error);
-                }}>Discuter avec le vendeur</button>
+                <button
+                  className="py-3 font-bold text-slate-800"
+                  onClick={async () => {
+                    const r = await deliveryApiFetch<{ conversation: { id: string } }>(
+                      "/api/chat/conversations",
+                      { method: "POST", body: JSON.stringify({ sellerId: mission.sellerId }) },
+                    );
+                    if (r.ok)
+                      location.assign(
+                        "/messages?c=" +
+                          encodeURIComponent(r.data.conversation.id) +
+                          "&delivery=" +
+                          encodeURIComponent(mission.id),
+                      );
+                    else setError(r.error);
+                  }}
+                >
+                  Discuter avec le vendeur
+                </button>
                 <div className="mt-3">
                   <MissionMapPanel missionId={mission.id} status={mission.status} />
                 </div>
@@ -749,9 +798,7 @@ export default function DriverMissionsPanel({ onActivity, trackingOnly=false,own
                         onClick={() => release(mission.id)}
                         className="shrink-0 text-xs font-bold px-4 py-2 rounded-xl bg-white border border-orange-300 text-orange-700 hover:bg-orange-50 disabled:opacity-50"
                       >
-                        {busyId === mission.id
-                          ? "Libération…"
-                          : "Je ne peux plus récupérer le colis"}
+                        {busyId === mission.id ? "Libération…" : "Je ne peux plus récupérer le colis"}
                       </button>
                     </div>
                   )}
@@ -822,8 +869,7 @@ export default function DriverMissionsPanel({ onActivity, trackingOnly=false,own
                             STATUS_STYLES[mission.status] ?? "bg-gray-100 text-gray-600"
                           }`}
                         >
-                          {DELIVERY_STATUS_LABELS[mission.status as DeliveryStatus] ??
-                            mission.status}
+                          {DELIVERY_STATUS_LABELS[mission.status as DeliveryStatus] ?? mission.status}
                         </span>
                       </p>
                       <p className="text-[11px] text-gray-500 mt-0.5">

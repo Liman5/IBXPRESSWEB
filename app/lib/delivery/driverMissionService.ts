@@ -68,6 +68,7 @@ export const DRIVER_CLOSED_STATUSES: readonly DeliveryStatus[] = [
 export interface DriverMissionView {
   shopName?: string|null;
   offerExpiresAt?:string|null;
+  urgent?:boolean;
   direct?: boolean;
   mission: DeliveryOrder;
   events: DeliveryEvent[];
@@ -369,7 +370,10 @@ export async function listDriverMissions(
   assertDbOk(pool.error,"delivery_candidates");
   type Candidate={mission_id:string;direct:boolean;shop_name:string|null;expires_at:string|null};
   const candidates=new Map<string,Candidate>((pool.data??[]).map((r:Candidate)=>[r.mission_id,r]));
-  const openRes = !candidates.size?{data:[],error:null}:await supabase
+  const directIds=[...candidates.values()].filter(c=>c.direct).map(c=>c.mission_id);
+ const urgent=directIds.length?await supabase.from("delivery_direct").select("delivery_id").in("delivery_id",directIds).eq("driver_id",driverId).eq("urgent",true):null;
+ const urgentIds=new Set(urgent?.data?.map(row=>row.delivery_id));
+ const openRes = !candidates.size?{data:[],error:null}:await supabase
     .from("delivery_orders")
     .select("*")
     .eq("status", DELIVERY_STATUS.WAITING_FOR_DRIVER)
@@ -454,6 +458,7 @@ export async function listDriverMissions(
     }
 
     available.push({
+      urgent:urgentIds.has(mission.id),
       direct:!!candidates.get(mission.id)?.direct,
       shopName:candidates.get(mission.id)?.shop_name,
       offerExpiresAt:candidates.get(mission.id)?.expires_at,

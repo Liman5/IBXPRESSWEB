@@ -221,6 +221,7 @@ export interface FindConversationParams {
   productVariantId?: string | null;
   /** Flux vendeur → acheteur : identifiant du client à contacter. */
   buyerId?: string | null;
+  deliveryContact?: boolean;
 }
 
 /**
@@ -279,7 +280,14 @@ export async function findOrCreateConversation(
     return (data as DbRow | null) ?? null;
   };
 
-  const existing = await findOpen();
+  async function protect(row:DbRow){
+ if(params.deliveryContact&&!row.delivery_contact){
+ const {error}=await supabase.from("conversations").update({delivery_contact:true}).eq("id",asString(row.id));
+ if(error)throw new HttpError(409,"Discussion professionnelle indisponible.");
+ }
+ return row;
+ }
+ const existing = await findOpen();
 
   if (existing) {
     /*
@@ -296,7 +304,7 @@ export async function findOrCreateConversation(
         return { ...existing, product_id: productId, product_variant_id: variantId };
       }
     }
-    return existing;
+    return protect(existing);
   }
 
   const { data: created, error: insertError } = await supabase
@@ -306,6 +314,7 @@ export async function findOrCreateConversation(
       seller_id: sellerId,
       product_id: productId,
       product_variant_id: variantId,
+      ...(params.deliveryContact?{delivery_contact:true}:{}),
       channel: "internal",
       status: "open",
     })
@@ -317,7 +326,7 @@ export async function findOrCreateConversation(
     // utilisateur — on la relit au lieu d'échouer.
     if (insertError.code === "23505" || /duplicate key/i.test(insertError.message)) {
       const raced = await findOpen();
-      if (raced) return raced;
+      if (raced) return protect(raced);
     }
     throw new HttpError(500, `Création de la conversation impossible : ${insertError.message}`);
   }
@@ -502,7 +511,7 @@ export async function listConversations(
       side === "buyer"
         ? asString(sellerRow?.shop_name, "Boutique")
         : asNullableString(buyerRow?.full_name) ??
-          asNullableString(buyerRow?.email) ??
+          (row.delivery_contact?"Livreur":asNullableString(buyerRow?.email)) ??
           "Client";
 
     summaries.push({
@@ -530,7 +539,7 @@ export async function listConversations(
       counterpartPhone:
         side === "buyer"
           ? sellerAccountPhone.get(asNullableString(sellerRow?.user_id) ?? "") ?? null
-          : asNullableString(buyerRow?.phone),
+          : row.delivery_contact?null:asNullableString(buyerRow?.phone),
       counterpartCountry: asNullableString(sellerRow?.country),
       orderId: asNullableString(row.order_id),
       channel: asString(row.channel, "internal") as ConversationSummary["channel"],
@@ -606,7 +615,7 @@ export async function loadConversationDetail(
   const counterpartPhone =
     side === "buyer"
       ? asNullableString((sellerAccount.data as { phone?: string | null } | null)?.phone)
-      : asNullableString(buyerRes.data?.phone);
+      : conversation.delivery_contact?null:asNullableString(buyerRes.data?.phone);
   const counterpartCountry = asNullableString(sellerRes.data?.country);
 
   /**
@@ -637,7 +646,7 @@ export async function loadConversationDetail(
       createdAt: asIso(conversation.created_at),
     }),
     side,
-    buyerName: asNullableString(buyerRes.data?.full_name) ?? asNullableString(buyerRes.data?.email),
+    buyerName: asNullableString(buyerRes.data?.full_name) ?? (conversation.delivery_contact?"Livreur":asNullableString(buyerRes.data?.email)),
     sellerName: asNullableString(sellerRes.data?.shop_name),
     sellerUserId: asNullableString(sellerRes.data?.user_id),
     buyerAvatarUrl,
@@ -1090,7 +1099,7 @@ async function loadCounterpartLabel(
     .eq("id", asString(conversation.buyer_id))
     .maybeSingle();
 
-  return asNullableString(data?.full_name) ?? asNullableString(data?.email) ?? "Un client";
+  return asNullableString(data?.full_name) ?? (conversation.delivery_contact?"Livreur":asNullableString(data?.email)) ?? "Un client";
 }
 
 /**

@@ -160,11 +160,12 @@ export async function GET(request: Request): Promise<Response> {
       for (const id of ids) {
         eventsByMission.set(id, []);
       }
-      const eventsRes = await supabase
+      let audit = supabase
         .from("delivery_events")
         .select("*")
-        .in("delivery_id", ids)
-        .order("created_at", { ascending: true });
+        .in("delivery_id", ids);
+      if(scope==="seller")audit=audit.not("event_type","in","(LOCATION_UPDATED,LOCATION_UNAVAILABLE,LOCATION_REMINDER,LOCATION_PURGED)");
+      const eventsRes=await audit.order("created_at",{ascending:true});
       assertDbOk(eventsRes.error, "delivery_events");
       for (const row of (eventsRes.data ?? []) as Array<Record<string, unknown>>) {
         const event = mapDeliveryEventRow(row);

@@ -166,7 +166,7 @@ export interface MissionActionResponse {
 /* ──────────────────── Missions côté livreur (§11, §12) ──────────────────── */
 
 export interface DriverMissionView {
- shopName?:string|null;offerExpiresAt?:string|null;direct?:boolean;
+ shopName?:string|null;offerExpiresAt?:string|null;direct?:boolean;urgent?:boolean;
   mission: DeliveryOrder;
   events: DeliveryEvent[];
   risk: { level: string; reasons: string[] };

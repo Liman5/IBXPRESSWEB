@@ -1097,9 +1097,10 @@ export async function notifyDriversMissionAvailable(
       return;
     }
 
+    const urgent=rows[0]?.direct&&(await supabase.from("delivery_direct").select("urgent").eq("delivery_id",mission.id).maybeSingle()).data?.urgent;
     /* L'événement `delivery.new_mission` est déjà au catalogue (public : livreurs). */
     await notifyEvent(supabase, {
-      eventKey: rows[0]?.direct?"delivery.direct_offer":"delivery.new_mission",
+      eventKey: urgent?"delivery.urgent":rows[0]?.direct?"delivery.direct_offer":"delivery.new_mission",
       recipients: driverUserIds.map((userId) => ({ userId, audience: "driver" as const })),
       params: {
         missionId: mission.id,

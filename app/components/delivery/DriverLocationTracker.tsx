@@ -68,7 +68,8 @@ export default function DriverLocationTracker({ activeMissionIds, onChanged }: P
       if (activeMissionIds.length === 0) return;
 
       const now = Date.now();
-      if (now-position.timestamp>30000 || position.coords.accuracy>100 || document.hidden || now-lastSentRef.current<(position.coords.speed!=null&&position.coords.speed>=1?8000:45000)) {
+      if(now-position.timestamp>=30000||position.timestamp>now||!(position.coords.accuracy>=0&&position.coords.accuracy<=250)){setPhase("warning");setMessage("Recherche de position · précision réduite");return;}
+      if (document.hidden || now-lastSentRef.current<(position.coords.speed!=null&&position.coords.speed>=1?8000:45000)) {
         return;
       }
       lastSentRef.current = now;
@@ -89,7 +90,7 @@ export default function DriverLocationTracker({ activeMissionIds, onChanged }: P
         failuresRef.current = 0;
         declaredRef.current = null;
         setPhase("tracking");
-        setMessage("");
+        setMessage(position.coords.accuracy>100?"Précision réduite":"");
         setLastSentAt(new Date().toISOString());
         return;
       }
@@ -170,7 +171,7 @@ export default function DriverLocationTracker({ activeMissionIds, onChanged }: P
 
       if (failuresRef.current >= DELIVERY_CONFIG.location.clientRetryAttempts) {
         setPhase("lost");
-        void declareUnavailable(label);
+        if(error.code===1)void declareUnavailable(label);
         return;
       }
 

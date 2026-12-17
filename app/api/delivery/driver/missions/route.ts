@@ -10,7 +10,7 @@
 
 import { handleApiError, jsonOk } from "../../../../lib/http";
 import { createServiceClient, requireDriver } from "../../../../lib/supabaseServer";
-import { listDriverMissions } from "../../../../lib/delivery/driverMissionService";
+import { DRIVER_ACTIVE_STATUSES,listDriverMissions } from "../../../../lib/delivery/driverMissionService";
 import { sendLocationReminders } from "../../../../lib/delivery/locationReminders";
 
 export const dynamic = "force-dynamic";
@@ -22,7 +22,12 @@ export async function GET(request: Request): Promise<Response> {
     const supabase = createServiceClient();
 
     const query=new URL(request.url).searchParams;
-    const id=query.get("mission");
+    if(query.has("tracking")){
+ const rows=await supabase.from("delivery_orders").select("id").eq("driver_id",driverId).in("status",[...DRIVER_ACTIVE_STATUSES]);
+ if(rows.error)throw rows.error;
+ return jsonOk({ids:rows.data.map(x=>x.id)});
+ }
+ const id=query.get("mission");
     const single=id && /^[a-f0-9-]{36}$/i.test(id)?id:undefined;
     const offset=Math.max(0,Math.min(100000,Math.floor(Number(query.get("offset"))||0)));
     const result = await listDriverMissions(supabase, driverId,single,offset);

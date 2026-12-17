@@ -1,3 +1,5 @@
+import { findOrCreateConversation } from "../../../lib/chat/service";
+import { notifyUser } from "../../../lib/notifications/service";
 import {
   createServiceClient,
   requireSeller,
@@ -12,8 +14,15 @@ export const dynamic = "force-dynamic";
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 export async function GET(request: Request) {
   try {
-    const role = new URL(request.url).searchParams.get("role");
+    const params = new URL(request.url).searchParams,
+      role = params.get("role");
     const db = createServiceClient();
+    if (role === "hours") {
+      const { driverId, isAvailable } = await requireDriver(request);
+      const h = await db.from("delivery_hours").select("*").eq("driver_id", driverId).maybeSingle();
+      assertDbOk(h.error, "delivery_hours");
+      return jsonOk({ enabled: isAvailable, hours: h.data });
+    }
     if (role === "admin") {
       await requireAdmin(request);
       const settings = await db.from("delivery_network_settings").select("*").single();
@@ -23,7 +32,16 @@ export async function GET(request: Request) {
     if (role === "seller") {
       const { sellerId } = await requireSeller(request);
       const [people, offers] = await Promise.all([
-        db.rpc("delivery_directory", { p_seller: sellerId }),
+        db.rpc("delivery_people", {
+          p_seller: sellerId,
+          p_tab: params.get("tab") || "discover",
+          p_query: (params.get("q") || "").trim().slice(0, 80),
+          p_city: (params.get("city") || "").trim().slice(0, 80),
+          p_vehicle: (params.get("vehicle") || "").slice(0, 30),
+          p_available: params.has("available"),
+          p_min: Math.min(50, Math.max(0, parseInt(params.get("min") || "0") || 0)),
+          p_page: Math.max(0, Math.min(500, parseInt(params.get("page") || "0") || 0)),
+        }),
         db
           .from("delivery_direct")
           .select("delivery_id,driver_id,state,expires_at,delivery_orders!inner(seller_id,status)")
@@ -33,7 +51,8 @@ export async function GET(request: Request) {
       assertDbOk(people.error, "delivery_directory");
       assertDbOk(offers.error, "delivery_direct");
       return jsonOk({
-        people: people.data,
+        people: people.data?.slice(0, 16),
+        more: people.data?.length > 16,
         offers: offers.data?.map((o) => ({
           ...o,
           state: o.state === "pending" && Date.parse(o.expires_at) <= Date.now() ? "expired" : o.state,
@@ -92,8 +111,68 @@ export async function POST(request: Request) {
   try {
     const b = await readJsonBody(request),
       db = createServiceClient(),
-      action = String(b.action),
-      id = String(b.id);
+      action = b.action === "offer" && String(b.id).startsWith("urgent:") ? "urgent" : String(b.action),
+      id = String(b.id).replace(/^urgent:/, "");
+    if (action === "discuss" && uuid.test(id)) {
+      if (b.seller === true) {
+        const { user, sellerId } = await requireSeller(request);
+        const directory = await db.rpc("delivery_directory", { p_seller: sellerId });
+        const person = directory.data?.find((p: { id: string }) => p.id === id);
+        if (
+          !person ||
+          (!person.nearby && person.state !== "accepted") ||
+          ["declined", "ended"].includes(person.state)
+        )
+          return jsonError(403, "Contact professionnel indisponible.");
+        const driver = await db
+          .from("delivery_drivers")
+          .select("user_id")
+          .eq("status", "approved")
+          .eq("id", id)
+          .single();
+        if (!driver.data) return jsonError(403, "Livreur indisponible.");
+        const conversation = await findOrCreateConversation(db, {
+          userId: user.id,
+          buyerId: driver.data.user_id,
+          deliveryContact: true,
+        });
+        return jsonOk({ conversation: { id: conversation.id } });
+      }
+      const { driverId, user } = await requireDriver(request);
+      const link = await db
+        .from("delivery_connections")
+        .select("state")
+        .match({ driver_id: driverId, seller_id: id, state: "accepted" })
+        .maybeSingle();
+      if (!link.data) return jsonError(403, "Partenariat inactif.");
+      const conversation = await findOrCreateConversation(db, {
+        userId: user.id,
+        sellerId: id,
+        deliveryContact: true,
+      });
+      return jsonOk({ conversation: { id: conversation.id } });
+    }
+    if (action === "hours") {
+      const { driverId, user } = await requireDriver(request);
+      if (b.enabled === true) {
+        const photo = await db.from("profiles").select("avatar_url").eq("id", user.id).maybeSingle();
+        if (!photo.data?.avatar_url) return jsonError(409, "Ajoutez votre photo dans Profil.");
+      }
+      if (typeof b.enabled !== "boolean" || ![0, 2, 4, 8, 12, 24].includes(Number(b.duration)))
+        return jsonError(400, "Durée invalide.");
+      const r = await db.rpc("delivery_save_hours", {
+        p_driver: driverId,
+        p_enabled: b.enabled,
+        p_data: b.hours,
+        p_hours: Number(b.duration),
+      });
+      if (r.error)
+        return jsonError(
+          400,
+          "Vérifiez les dates, le fuseau, les créneaux sans chevauchement et votre capacité.",
+        );
+      return jsonOk({ ok: true });
+    }
     if (action === "settings") {
       const admin = await requireAdmin(request);
       const banner = String(b.banner ?? "").trim(),
@@ -130,7 +209,13 @@ export async function POST(request: Request) {
           ))
       )
         return jsonError(400, "Vérifiez les titres et les images R2 du carrousel.");
+      if (
+        b.limit !== undefined &&
+        (!Number.isInteger(Number(b.limit)) || Number(b.limit) < 2 || Number(b.limit) > 8)
+      )
+        return jsonError(400, "Limite de tournée invalide.");
       const fields = {
+        ...(b.limit !== undefined ? { run_limit: Number(b.limit) } : {}),
         banner: banner || null,
         response_minutes: minutes,
         ...(slides ? { slides } : {}),
@@ -187,13 +272,13 @@ export async function POST(request: Request) {
       return jsonOk({ ok: true });
     }
     const { sellerId } = await requireSeller(request);
-    if (["offer", "cancel", "publish"].includes(action) && uuid.test(String(b.missionId))) {
+    if (["offer", "urgent", "cancel", "publish"].includes(action) && uuid.test(String(b.missionId))) {
       const mission = await loadMission(db, String(b.missionId));
       if (!mission || mission.sellerId !== sellerId) return jsonError(403, "Expédition inaccessible.");
       const result = await db.rpc("delivery_target", {
         p_id: mission.id,
         p_seller: sellerId,
-        p_driver: action === "offer" ? id : null,
+        p_driver: ["urgent", "offer"].includes(action) ? id : null,
         p_action: action,
       });
       if (result.error)
@@ -226,6 +311,16 @@ export async function POST(request: Request) {
               .select("state")
               .single();
       if (r.error) return jsonError(409, "Relation indisponible.");
+      if (action === "invite") {
+        const profile = await db.from("delivery_drivers").select("user_id").eq("id", id).single();
+        if (profile.data)
+          await notifyUser(db, {
+            eventKey: "delivery.partnership",
+            audience: "driver",
+            userId: profile.data.user_id,
+            params: { deepLink: "/driver-dashboard/partenaires" },
+          }).catch(() => console.warn("Invitation enregistrée, notification indisponible"));
+      }
     } else return jsonError(400, "Choix invalide.");
     return jsonOk({ ok: true });
   } catch (e) {
