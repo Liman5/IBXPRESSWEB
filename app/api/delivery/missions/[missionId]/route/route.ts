@@ -1,23 +1,7 @@
-/**
- * IBXpress – Livraison : itinéraire et positions d'une mission (§4, §16).
- *
- * GET ?leg=pickup|dropoff&route=0|1
- *
- * Sert UNIQUEMENT de relais : le tracé est calculé par le SERVEUR via Routes API
- * (clé serveur `GOOGLE_MAPS_API_KEY`). Aucune clé Google n'est jamais transmise
- * au navigateur ni au mobile — Web et Mobile consomment donc le même endpoint.
- *
- * Accès : acheteur, vendeur, livreur assigné, administration (le serveur décide
- * à partir du jeton, §33).
- *
- * Robustesse (§14) : une indisponibilité de Google (quota, clé, réseau) renvoie
- * `route: null` + un motif lisible, mais TOUJOURS les adresses et coordonnées
- * disponibles : la livraison n'est jamais bloquée par la carte.
- */
+/** Géométrie routière et positions limitées au rôle et à l’étape de la mission. */
 
 import { jsonOk, handleApiError, jsonError } from "../../../../../lib/http";
 import { createServiceClient, isAdminUser, requireUser } from "../../../../../lib/supabaseServer";
-import { DELIVERY_CONFIG } from "../../../../../lib/delivery/config";
 import { loadMissionTracking } from "../../../../../lib/delivery/locationService";
 import { loadMissionBundle, loadSellerIdForUser } from "../../../../../lib/delivery/missionService";
 import { describeMapsStatus, getMapsProvider } from "../../../../../lib/delivery/maps";
@@ -46,11 +30,17 @@ function place(place: DeliveryPlace) {
   };
 }
 
-function pointOf(place: {
-  lat: number | null;
-  lng: number | null;
-}): GeoPoint | null {
-  if (typeof place.lat !== "number" || typeof place.lng !== "number" || !Number.isFinite(place.lat) || !Number.isFinite(place.lng) || Math.abs(place.lat)>90 || Math.abs(place.lng)>180 || (place.lat===0&&place.lng===0)) return null;
+function pointOf(place: { lat: number | null; lng: number | null }): GeoPoint | null {
+  if (
+    typeof place.lat !== "number" ||
+    typeof place.lng !== "number" ||
+    !Number.isFinite(place.lat) ||
+    !Number.isFinite(place.lng) ||
+    Math.abs(place.lat) > 90 ||
+    Math.abs(place.lng) > 180 ||
+    (place.lat === 0 && place.lng === 0)
+  )
+    return null;
   return { lat: place.lat, lng: place.lng };
 }
 
@@ -90,10 +80,28 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
       return jsonError(403, "Vous n'avez pas accès à l'itinéraire de cette expédition.");
     }
 
-    const tracking = await loadMissionTracking(supabase, missionId, { includeExact: isAdmin || isDriver });
-    if (!isAdmin && (!["driver_accepted","driver_en_route_to_pickup","driver_arrived_pickup","pickup_verification","picked_up","in_transit","driver_arrived_delivery","delivery_verification"].includes(mission.status) || (isBuyer && !["picked_up","in_transit","driver_arrived_delivery","delivery_verification"].includes(mission.status)))) {
+    const tracking = await loadMissionTracking(supabase, missionId, {
+      includeExact: isAdmin || isDriver,
+    });
+    if (
+      !isAdmin &&
+      (![
+        "driver_accepted",
+        "driver_en_route_to_pickup",
+        "driver_arrived_pickup",
+        "pickup_verification",
+        "picked_up",
+        "in_transit",
+        "driver_arrived_delivery",
+        "delivery_verification",
+      ].includes(mission.status) ||
+        (isBuyer &&
+          !["picked_up", "in_transit", "driver_arrived_delivery", "delivery_verification"].includes(
+            mission.status,
+          )))
+    ) {
       tracking.shared = null;
-      if(!isAdmin)tracking.exact=null;
+      if (!isAdmin) tracking.exact = null;
     }
 
     // Position partagée (arrondie) pour tous ; exacte uniquement pour l'admin.
@@ -104,14 +112,21 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
           lng: position.lng,
           accuracyM: position.accuracyM,
           recordedAt: position.recordedAt,
+          heading: isDriver ? tracking.exact?.heading : undefined,
           coarsened: !(isAdmin || isDriver),
         }
       : null;
 
     const pickup = place(mission.pickup);
-    if(!pointOf(pickup)){pickup.lat=null;pickup.lng=null;}
+    if (!pointOf(pickup)) {
+      pickup.lat = null;
+      pickup.lng = null;
+    }
     const dropoff = place(mission.dropoff);
-    if(!pointOf(dropoff)){dropoff.lat=null;dropoff.lng=null;}
+    if (!pointOf(dropoff)) {
+      dropoff.lat = null;
+      dropoff.lng = null;
+    }
 
     const maps = describeMapsStatus();
     /* Moteur actif + style vectoriel (public) : l'interface choisit son rendu. */
@@ -143,7 +158,10 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
 
     const provider = getMapsProvider();
     const destination = leg === "pickup" ? pointOf(pickup) : pointOf(dropoff);
-    const origin = driver && !tracking.lost && tracking.status === 'active' ? { lat: driver.lat, lng: driver.lng } : null;
+    const origin =
+      driver && !tracking.lost && tracking.status === "active"
+        ? { lat: driver.lat, lng: driver.lng }
+        : null;
 
     if (
       withRoute &&
@@ -151,14 +169,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
       destination &&
       (origin.lat !== destination.lat || origin.lng !== destination.lng)
     ) {
-      /*
-       * BASCULE FOURNISSEUR (`MAP_PROVIDER`) :
-       *   * `osm` (défaut) → OpenRouteService, via le service `/lib/maps`
-       *     (cache PARTAGÉ + quota). AUCUN appel Google n'est émis.
-       *   * `google` → ancien chemin conservé (Routes API + cache court).
-       * En cas de quota atteint ou de service indisponible, on retombe sur le
-       * repli honnête (trait droit étiqueté) : jamais d'écran bloqué.
-       */
+      /* Le fournisseur configuré calcule le trajet. Le fond de carte reste indépendant. */
       if (resolveProviderId() === "osm") {
         try {
           const osm = await getRoute({ origin, destination, leg });
@@ -172,7 +183,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
           };
         } catch (osmError) {
           const code = osmError instanceof MapServiceError ? osmError.code : "upstream";
-          console.warn(`[maps] itinéraire OSM indisponible (${code}) : repli géométrique`);
+          console.warn(`[maps] itinéraire OSM indisponible (${code})`);
         }
       } else if (provider.configured) {
         // Cache court (§13) : un rafraîchissement de position ne doit pas
@@ -193,12 +204,51 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
       }
     }
 
-    let nextPoints:GeoPoint[]|undefined;
- const collect=pointOf(pickup),deliver=pointOf(dropoff);
- if(withRoute&&isDriver&&leg==="pickup"&&collect&&deliver&&resolveProviderId()==="osm"&&
- (collect.lat!==deliver.lat||collect.lng!==deliver.lng)){
- try{nextPoints=(await getRoute({origin:collect,destination:deliver,leg:"dropoff"})).points;}catch{/* La carte reste disponible. */}
- }
+    let courier:
+      { name: string; photo: string | null; vehicle: string | null; verified: boolean } | undefined;
+    if (withRoute && driver && mission.driverId && (isSeller || isBuyer)) {
+      const profile = await supabase
+        .from("delivery_drivers")
+        .select("user_id,full_name,status")
+        .eq("id", mission.driverId)
+        .maybeSingle();
+      if (profile.data) {
+        const [photo, vehicle] = await Promise.all([
+          supabase.from("profiles").select("avatar_url").eq("id", profile.data.user_id).maybeSingle(),
+          supabase
+            .from("driver_vehicles")
+            .select("vehicle_type")
+            .eq("driver_id", mission.driverId)
+            .eq("is_active", true)
+            .limit(1)
+            .maybeSingle(),
+        ]);
+        courier = {
+          name: profile.data.full_name,
+          photo: photo.data?.avatar_url ?? null,
+          vehicle: vehicle.data?.vehicle_type ?? null,
+          verified: profile.data.status === "approved",
+        };
+      }
+    }
+    let nextPoints: GeoPoint[] | undefined;
+    const collect = pointOf(pickup),
+      deliver = pointOf(dropoff);
+    if (
+      withRoute &&
+      isDriver &&
+      leg === "pickup" &&
+      collect &&
+      deliver &&
+      resolveProviderId() === "osm" &&
+      (collect.lat !== deliver.lat || collect.lng !== deliver.lng)
+    ) {
+      try {
+        nextPoints = (await getRoute({ origin: collect, destination: deliver, leg: "dropoff" })).points;
+      } catch {
+        /* La carte reste disponible. */
+      }
+    }
     return jsonOk({
       route: {
         missionId,
@@ -211,8 +261,19 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
         legs: plan.legs,
         primaryLeg: plan.primaryLeg,
         warnings: plan.warnings,
-        route:route&&route.points.length>=2?{...route,eta:driver&&tracking.status==='active'&&route.durationMinutes>0?new Date(Date.now()+route.durationMinutes*60000).toISOString():null}:null,
-        fallback:null,nextPoints,
+        route:
+          route && route.points.length >= 2
+            ? {
+                ...route,
+                eta:
+                  driver && tracking.status === "active" && route.durationMinutes > 0
+                    ? new Date(Date.now() + route.durationMinutes * 60000).toISOString()
+                    : null,
+              }
+            : null,
+        fallback: null,
+        nextPoints,
+        courier,
         tracking: {
           shared: tracking.shared !== null,
           lost: tracking.lost,

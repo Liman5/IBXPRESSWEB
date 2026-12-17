@@ -6,7 +6,8 @@ declare m delivery_orders; c delivery_codes;
 begin
  select * into m from delivery_orders where id=p_id for update;
  if m.driver_id is distinct from p_driver or m.status not in ('driver_arrived_pickup','pickup_verification')
- or m.id is null or p_driver is null or not exists(select 1 from seller_profiles where id=m.seller_id and user_id=p_actor)
+ or m.id is null or p_driver is null
+ or exists(select from delivery_drivers where id=p_driver and user_id=p_actor) or not exists(select 1 from seller_profiles where id=m.seller_id and user_id=p_actor)
  then raise exception 'pickup_unavailable'; end if;
  select * into c from delivery_codes where delivery_id=p_id and purpose='pickup' for update;
  if c.consumed_at is not null then raise exception 'pickup_consumed'; end if;

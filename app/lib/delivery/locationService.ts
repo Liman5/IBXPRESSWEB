@@ -33,6 +33,7 @@ export interface ExactLocation {
   lng: number;
   accuracyM: number | null;
   recordedAt: string;
+  heading?: number;
 }
 
 export interface MissionTrackingResult {
@@ -97,7 +98,16 @@ export async function loadMissionTracking(
   const row = missionRes.data as DbRow;
   const driverId = row.driver_id ? String(row.driver_id) : null;
 
-  const lastRes = await supabase.rpc("delivery_last_location", { p_delivery_id: deliveryId });
+  const lastRes =
+    options.includeExact && driverId
+      ? await supabase
+          .from("delivery_locations")
+          .select("lat,lng,accuracy_m,recorded_at,heading_deg,speed_mps")
+          .eq("delivery_id", deliveryId)
+          .eq("driver_id", driverId)
+          .order("recorded_at", { ascending: false })
+          .limit(1)
+      : await supabase.rpc("delivery_last_location", { p_delivery_id: deliveryId });
   assertDbOk(lastRes.error, "delivery_locations");
   const lastRow = firstRow(lastRes.data);
 
@@ -109,9 +119,7 @@ export async function loadMissionTracking(
       .eq("id", driverId)
       .maybeSingle();
     assertDbOk(driverRes.error, "delivery_drivers");
-    driverUnavailableAt = asNullableTimestamp(
-      (driverRes.data as DbRow | null)?.location_unavailable_at,
-    );
+    driverUnavailableAt = asNullableTimestamp((driverRes.data as DbRow | null)?.location_unavailable_at);
   }
 
   const declaredRaw = row.location_status ? String(row.location_status) : null;
@@ -141,7 +149,21 @@ export async function loadMissionTracking(
 
   const exact: ExactLocation | null =
     options.includeExact && hasPoint && pointAt !== null
-      ? { lat, lng, accuracyM, recordedAt: pointAt }
+      ? {
+          lat,
+          lng,
+          accuracyM,
+          recordedAt: pointAt,
+          heading:
+            secondsSinceLast !== null &&
+            secondsSinceLast < 30 &&
+            accuracyM !== null &&
+            accuracyM <= 100 &&
+            Number(lastRow?.speed_mps) >= 1 &&
+            lastRow?.heading_deg != null
+              ? Number(lastRow.heading_deg)
+              : undefined,
+        }
       : null;
 
   return {
@@ -156,7 +178,6 @@ export async function loadMissionTracking(
     label: describeTracking({ status, secondsSinceLast }),
   };
 }
-
 
 /* ─────────────────── Enregistrement d'un point (§15) ────────────────────── */
 
@@ -268,9 +289,9 @@ export async function assertDriverLocationAvailable(
 
   throw new HttpError(
     409,
-    "La localisation est requise pour cette mission. Rétablissez la localisation de votre "
-      + "appareil, puis réessayez."
-      + (state.reason ? ` (motif enregistré : ${state.reason})` : ""),
+    "La localisation est requise pour cette mission. Rétablissez la localisation de votre " +
+      "appareil, puis réessayez." +
+      (state.reason ? ` (motif enregistré : ${state.reason})` : ""),
   );
 }
 
@@ -327,4 +348,3 @@ export async function clearDriverLocationBlock(
 
 /** Statut par défaut d'une mission sans aucun point de suivi. */
 export const UNKNOWN_LOCATION_STATUS: MissionLocationStatus = MISSION_LOCATION_STATUS.UNKNOWN;
-

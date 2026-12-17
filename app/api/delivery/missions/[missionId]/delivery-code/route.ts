@@ -13,7 +13,6 @@
 import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../../../../lib/http";
 import {
   createServiceClient,
-  isAdminUser,
   requireUser,
 } from "../../../../../lib/supabaseServer";
 import {
@@ -24,24 +23,33 @@ import {
 import { loadMission } from "../../../../../lib/delivery/missionService";
 
 export const dynamic = "force-dynamic";
+function privateCode(payload:unknown){
+ const response=jsonOk(payload);
+ response.headers.set("Cache-Control","private, no-store");
+ return response;
+}
 
 interface RouteContext {
   params: Promise<{ missionId: string }>;
 }
 
-async function assertBuyerOrAdmin(request: Request, missionId: string) {
+async function assertCodeBuyer(request: Request, missionId: string) {
   const user = await requireUser(request);
   const supabase = createServiceClient();
 
   const mission = await loadMission(supabase, missionId);
   if (!mission) throw new Error("MISSION_NOT_FOUND");
 
-  const isAdmin = await isAdminUser(request);
-  if (!isAdmin && mission.buyerId !== user.id) {
+  if (mission.buyerId !== user.id) {
     throw new Error("NOT_ALLOWED");
   }
 
-  return { supabase, mission, userId: user.id, isAdmin };
+  if(mission.driverId){
+ const assigned=await supabase.from("delivery_drivers").select("user_id").eq("id",mission.driverId).maybeSingle();
+ if(assigned.error)throw assigned.error;
+ if(assigned.data?.user_id===user.id)throw new Error("NOT_ALLOWED");
+ }
+  return { supabase, mission, userId: user.id };
 }
 
 function mapAccessError(error: unknown): Response | null {
@@ -60,14 +68,14 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
 
     let contextData;
     try {
-      contextData = await assertBuyerOrAdmin(request, missionId);
+      contextData = await assertCodeBuyer(request, missionId);
     } catch (error) {
       const mapped = mapAccessError(error);
       if (mapped) return mapped;
       throw error;
     }
 
-    const { supabase, mission, userId } = contextData;
+    const { supabase, mission } = contextData;
 
     if (!isDeliveryCodeAvailableStatus(mission.status)) {
       return jsonError(
@@ -81,11 +89,11 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
     // Un code consommé reste consultable en lecture seule : l'acheteur doit
     // pouvoir vérifier ce qui a été utilisé.
     if (existing && existing.consumedAt !== null) {
-      return jsonOk({ code: existing, consumed: true });
+      return privateCode({ code: existing, consumed: true });
     }
-    if (existing) return jsonOk({ code: existing, consumed: false });
+    if (existing) return privateCode({ code: existing, consumed: false });
 
-    return jsonOk({ code: null, consumed: false });
+    return privateCode({ code: null, consumed: false });
   } catch (error) {
     return handleApiError(error);
   }
@@ -97,14 +105,14 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
 
     let contextData;
     try {
-      contextData = await assertBuyerOrAdmin(request, missionId);
+      contextData = await assertCodeBuyer(request, missionId);
     } catch (error) {
       const mapped = mapAccessError(error);
       if (mapped) return mapped;
       throw error;
     }
 
-    const { supabase, mission, userId, isAdmin } = contextData;
+    const { supabase, mission, userId } = contextData;
 
     if(mission.buyerId!==userId)return jsonError(403,"Seul le client peut générer ce code.");
     const {expected}=await readJsonBody(request);
@@ -115,7 +123,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       expected:expected??null,
     });
 
-    return jsonOk({ code, consumed: false });
+    return privateCode({ code, consumed: false });
   } catch (error) {
     return handleApiError(error);
   }

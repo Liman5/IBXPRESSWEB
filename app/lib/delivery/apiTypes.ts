@@ -648,6 +648,7 @@ export interface MissionRouteView {
   /** Tracé demandé (null si indisponible : voir `maps.message`). */
   route: MissionRouteLeg | null;
   nextPoints?: {lat:number;lng:number}[];
+  courier?:{name:string;photo:string|null;vehicle:string|null;verified:boolean};
   /** Marqueurs réels de la mission (coordonnées déjà partagées, §34). */
   markers?: MissionRouteMarker[];
   /** Trajets calculables (ex. livreur → vendeur, vendeur → client). */

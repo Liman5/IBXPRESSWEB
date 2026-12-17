@@ -26,7 +26,7 @@ export const fetchDriverProfile=async()=>{window.calls.push("profile");return {d
 export const fetchDriverEarnings=async()=>{window.calls.push("earn");return {wallet:{available:14400,currency:"XOF"},summary:{pending:0,currency:"XOF"},payouts:[]}};
 const view=id=>({mission:{id,status:id==="a"?"driver_accepted":"waiting_for_driver",pickup:{city:"Lomé"},dropoff:{city:"Aného"},pricing:{currency:"XOF"}},risk:{level:"low"},payoutAmount:2700});
 export const patchDriverProfile=async v=>window.calls.push("patch"),fetchDriverMissions=async id=>{window.calls.push(id||"list");return {active:id?[]:[view("a")],available:id?[view(id)]:[],history:[],isAvailable:true}};
-export const apiGet=async()=>{window.calls.push("runs");return {runs:[]}},apiPost=async()=>({});export const describeApiError=String,ui={row:{flexDirection:"row",gap:6},panel:{padding:10},title:{fontWeight:"bold"}},SvgXml=({xml,width,height})=><div style={{width,height}} dangerouslySetInnerHTML={{__html:xml}}/>;
+export const apiGet=async()=>{window.calls.push("runs");return {runs:[]}},apiPost=async()=>({});export const MissionMap=()=>null,useMissionMap=()=>({});export const describeApiError=String,ui={row:{flexDirection:"row",gap:6},panel:{padding:10},title:{fontWeight:"bold"}},SvgXml=({xml,width,height})=><div style={{width,height}} dangerouslySetInnerHTML={{__html:xml}}/>;
 export const Card=()=>null,Button=()=>null,Notice=()=>null,Loading=()=>null,Alert=()=>null,PrimaryButton=()=>null,Body=()=>null,Row=()=>null,Network=()=>null,Zones=()=>null,CardTitle=()=>null;
 export default ()=>null;
 `;
@@ -47,7 +47,7 @@ export default ()=>null;
           b.onResolve(
             {
               filter:
-                /(^expo-|^react-native-(svg|safe)|\/api\/|\/auth\/|\/tracking$|\/useAppActive$|\/Icon$|\/ui$|\/Network$|\/MissionAcceptModal$)/,
+                /(^expo-|^react-native-(svg|safe)|\/api\/|\/auth\/|\/tracking$|\/useAppActive$|\/Icon$|\/ui$|\/Network$|\/MissionAcceptModal$|\/delivery\/MissionMap$|\/delivery\/useMissionMap$)/,
             },
             (a) => ({ path: "mock", namespace: "mock" }),
           );
