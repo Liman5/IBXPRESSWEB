@@ -100,6 +100,28 @@ try {
   );
   await assert.rejects(edit(owner, "create", draft), /permission denied/);
   await db.exec("reset role");
+  await db.exec(readFileSync("prisma/sql/193_trust_draft_import.sql", "utf8"));
+  const models = JSON.parse(readFileSync("app/lib/trust/drafts.json", "utf8"));
+  const importAs = async (actor, drafts) => (
+    await rows("select trust_import_drafts($1,$2) imported", actor, JSON.stringify(drafts))
+  )[0].imported;
+  await db.exec("set role authenticated");
+  await assert.rejects(importAs(owner, models), /permission denied/);
+  await db.exec("set role service_role");
+  await assert.rejects(importAs(viewer, models), /query returned no rows/);
+  await assert.rejects(importAs(editor, models), /forbidden/);
+  await assert.rejects(importAs(owner, [models[0], { ...models[1], title: null }]));
+  assert.equal((await rows("select count(*)::int n from trust_versions"))[0].n, 2);
+  assert.equal(await importAs(owner, [models[0]]), 1);
+  const [existing] = await rows("select id from trust_versions where slug=$1", models[0].slug);
+  await edit(editor, "edit", { ...models[0], id: existing.id, revision: 1, title: "Texte personnalisé" });
+  assert.equal(await importAs(owner, models), models.length - 1);
+  assert.equal(await importAs(owner, models), 0);
+  assert.equal((await rows("select title from trust_versions where id=$1", existing.id))[0].title, "Texte personnalisé");
+  assert.equal((await rows("select count(*)::int n from trust_versions where status='draft'"))[0].n, 36);
+  assert.equal((await rows("select count(*)::int n from trust_current"))[0].n, 0);
+  await db.exec("reset role");
+  console.log("OK 193 : 36 brouillons validés, import atomique, sans doublon ni publication, droits vérifiés.");
   console.log(
     "OK • 163 • droits, brouillons, révisions, visa, publication, acceptation, trois liaisons, historique, archivage",
   );

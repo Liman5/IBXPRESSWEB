@@ -27,11 +27,12 @@ import {createRoot} from "react-dom/client"
 import Wallet from "./app/wallet/page"
 import Settings from "./app/admin/trust/settings/page"
 import Reader from "./app/trust/page"
+import AdminLegal from "./app/admin/trust/page"
 import Mediate from "./app/trust/mediation/page"
 import Protect from "./app/trust/protection/page"
 import Packing from "./app/trust/packing/page"
 import Review from "./app/admin/trust/review/page"
-const Current=({"/wallet":Wallet,"/admin/trust/settings":Settings,"/trust/mediation":Mediate,"/trust/protection":Protect,"/trust/packing":Packing,"/admin/trust/review":Review})[location.pathname]||Reader
+const Current=({"/wallet":Wallet,"/admin/trust":AdminLegal,"/admin/trust/settings":Settings,"/trust/mediation":Mediate,"/trust/protection":Protect,"/trust/packing":Packing,"/admin/trust/review":Review})[location.pathname]||Reader
 createRoot(document.getElementById("root")).render(<Current/>)`,
       loader: "tsx",
       resolveDir: process.cwd(),
@@ -134,6 +135,9 @@ try {
                 ?.includes(Buffer.from("piece-test.pdf")),
             }
           : req.postDataJSON();
+        if (u.pathname === "/api/trust/legal" && post?.action === "importDrafts") {
+          return route.fulfill({ json: { ok: true, data: { created: 36, existing: 0 } } });
+        }
         return route.fulfill({ json: { ok: true, data: { recorded: true } } });
       }
       return route.fulfill({ json: { ok: true, data } });
@@ -151,6 +155,18 @@ try {
     await page.addScriptTag({ content: JS });
   }
   const visible = (t) => page.getByText(t, { exact: false }).first().waitFor();
+  const empty = { rows: [], signedIn: true, more: false };
+  await render("/admin/trust", { ...empty, access: { owner: true, edit: true, review: true, publish: false } });
+  await visible("Le registre est vide");
+  await page.getByRole("button", { name: "Importer les brouillons" }).click();
+  await visible("36 brouillon(s) importé(s)");
+  assert.deepEqual(post, { action: "importDrafts" });
+  await render("/admin/trust", { ...empty, access: { owner: false, edit: true, review: true, publish: false } });
+  await visible("Le registre est vide");
+  assert.equal(await page.getByRole("button", { name: "Importer les brouillons" }).count(), 0);
+  await render("/trust", { ...empty, signedIn: false });
+  await visible("Aucun règlement n’est encore publié");
+  assert.equal(await page.getByRole("button", { name: "Importer les brouillons" }).count(), 0);
   await render("/trust?id=" + id + "#article-2", {
     signedIn: true,
     rows: [

@@ -53,6 +53,7 @@ const ADMIN_SECTIONS = [
   { id: "sellers", icon: "store", label: "Vendeurs" },
   { id: "drivers", icon: "delivery_dining", label: "Livreurs" },
   { id: "payouts", icon: "payments", label: "Rémunérations" },
+  { id: "reglements", icon: "gavel", label: "Règlements et politiques", href: "/admin/trust" },
   { id: "cases", icon: "report", label: "Incidents & litiges" },
   { id: "promotion", icon: "campaign", label: "Bannières & pub" },
   { id: "layout", icon: "view_quilt", label: "Organisation des pages" },
@@ -160,7 +161,12 @@ export default function AdminPage() {
           {/* Sidebar */}
           <aside className="lg:w-56 shrink-0">
             <nav className="bg-white rounded-2xl border border-gray-100 p-2 flex flex-row lg:flex-col gap-1 overflow-x-auto lg:overflow-visible">
-              {sections.map((s) => (
+              {sections.map((s) => s.href ? (
+                <Link key={s.id} href={s.href} className="flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-semibold shrink-0 text-orange-800 bg-orange-50 hover:bg-orange-100">
+                  <span className="material-icons text-base" aria-hidden="true">{s.icon}</span>
+                  {s.label}
+                </Link>
+              ) : (
                 <button
                   key={s.id}
                   onClick={() => setSection(s.id)}

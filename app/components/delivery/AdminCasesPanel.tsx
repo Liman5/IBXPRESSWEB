@@ -193,8 +193,9 @@ export default function AdminCasesPanel() {
 
       <div className="bg-white rounded-2xl border border-gray-100 p-5">
         <h2 className="text-sm font-bold text-gray-900 mb-3">
-          Incidents ({data?.incidents.length ?? 0})
+          Incidents de livraison{data ? ` (${data.incidents.length}${data.incidents.length === 200 ? "+" : ""})` : ""}
         </h2>
+        <p className="mb-3 text-sm text-gray-600">Signalements enregistrés dans les dossiers de livraison, tous statuts confondus. Cette liste n’est pas le registre des règlements.</p>
         {data && data.incidents.length === 0 && (
           <p className="text-sm text-gray-500">Aucun incident enregistré.</p>
         )}

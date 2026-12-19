@@ -3,6 +3,7 @@ import { useState, useEffect, type FormEvent } from "react";
 import Link from "next/link";
 import {
   ShieldCheck,
+  LibraryBig,
   Search,
   ChevronRight,
   Printer,
@@ -277,10 +278,20 @@ export default function TrustCenter({ admin = false }: { admin?: boolean }) {
     return path + "?" + p;
   }
   const offset = Number(params?.get("offset") || 0);
+  const filtered = Boolean(params?.get("q") || params?.get("category"));
+  const hasEmptyCatalog = Boolean(result && !result.rows.length && !id && !offset && !filtered && !params?.has("mine") && !params?.has("slug") && !suffix);
+  function importDrafts() {
+    if (!window.confirm("Importer les projets manquants en brouillons privés ? Aucun texte ne sera publié ni remplacé.")) return;
+    void run(async () => {
+      const { created, existing } = await api<{ created: number; existing: number }>("", { action: "importDrafts" });
+      setNotice(`${created} brouillon(s) importé(s), ${existing} règlement(s) existant(s) conservé(s). Aucun texte publié.`);
+      setReload((x) => x + 1);
+    });
+  }
   return (
     <main className="min-h-screen bg-gray-50 text-gray-900 px-4 py-7 print:p-0 print:bg-white">
       <div className="max-w-4xl mx-auto">
-        <header className="mb-6 print:hidden">
+        <header className="mb-6 rounded-2xl border border-orange-100 bg-gradient-to-br from-orange-50 via-white to-white px-5 py-6 sm:px-8 print:hidden">
           <Link className="text-sm text-gray-600" href={admin ? "/admin" : "/"}>
             ← {admin ? "Administration" : "Accueil IBXpress"}
           </Link>
@@ -288,11 +299,17 @@ export default function TrustCenter({ admin = false }: { admin?: boolean }) {
             <ShieldCheck className="text-orange-600 shrink-0" size={32} />
             <h1 className="text-2xl font-extrabold">
               {admin
-                ? "Administration juridique"
+                ? "Règlements et politiques"
                 : "Centre de confiance et de sécurité IBXpress"}
             </h1>
           </div>
+          <p className="mt-3 max-w-xl text-sm leading-6 text-gray-600">
+            {admin
+              ? "Préparez les textes, consultez leurs versions et suivez leur validation avant publication."
+              : "Retrouvez les règles applicables aux achats, aux boutiques, aux livraisons et à la sécurité de votre compte."}
+          </p>
           <nav className="flex flex-wrap gap-2 mt-4">
+            {admin && <Link className={button} href="/admin/trust/overview">Centre de confiance</Link>}
             <a
               className={button}
               href={suffix ? path + "?context=" + context : path}
@@ -362,6 +379,15 @@ export default function TrustCenter({ admin = false }: { admin?: boolean }) {
           <p role="status" className="p-3 bg-green-50 text-green-800">
             {notice}
           </p>
+        )}
+        {access?.owner && !id && !draft && (
+          <section className="mb-5 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-orange-100 bg-white p-4 sm:p-5">
+            <div>
+              <h2 className="flex items-center gap-2 font-bold"><LibraryBig size={20} className="text-orange-600" /> Recueil de départ</h2>
+              <p className="mt-1 text-sm text-gray-600">Importez les projets manquants pour les relire et les modifier. Les textes existants sont conservés.</p>
+            </div>
+            <button className={primary} onClick={importDrafts} disabled={busy}>Importer les brouillons</button>
+          </section>
         )}
         {org && (
           <section className="bg-white p-4 border rounded-xl mb-4 space-y-2">
@@ -553,7 +579,7 @@ export default function TrustCenter({ admin = false }: { admin?: boolean }) {
                     });
                   }}
                 >
-                  {doc.status === "draft" ? "Modifier" : "Dupliquer"}
+                  {doc.status === "draft" ? "Modifier" : "Préparer une nouvelle version"}
                 </button>
               )}
               {doc.status === "draft" && access?.edit && (
@@ -722,20 +748,24 @@ export default function TrustCenter({ admin = false }: { admin?: boolean }) {
                   </button>
                 </form>
               )}
-              <div className="divide-y bg-white border rounded-xl">
+              <div className="grid gap-3 sm:grid-cols-2">
                 {!result.rows.length && (
-                  <p className="p-6">
+                  <p className="rounded-xl border bg-white p-6 text-gray-600 sm:col-span-2">
                     {id
                       ? "Version inaccessible."
                       : params?.has("mine")
                         ? "Aucune acceptation enregistrée."
-                        : "Aucun règlement disponible pour cette sélection."}
+                        : hasEmptyCatalog
+                          ? admin
+                            ? "Le registre est vide. Importez les brouillons ou créez votre premier règlement."
+                            : "Aucun règlement n’est encore publié dans ce centre. Si vous avez une question, contactez l’assistance."
+                          : "Aucun règlement disponible pour cette sélection."}
                   </p>
                 )}
                 {result.rows.map((v) => (
                   <a
                     key={v.id}
-                    className="flex justify-between items-center p-4 hover:bg-orange-50"
+                    className="flex justify-between items-center gap-3 rounded-xl border border-gray-200 bg-white p-4 hover:border-orange-300 hover:bg-orange-50 focus-visible:outline-orange-600"
                     href={path + "?id=" + v.id + suffix}
                   >
                     <div>
@@ -743,8 +773,9 @@ export default function TrustCenter({ admin = false }: { admin?: boolean }) {
                         {v.category} · v{v.version} · {statuses[v.status]}
                       </div>
                       <div className="font-semibold mt-1">{v.title}</div>
+                      {v.summary && <p className="mt-1 line-clamp-2 text-sm text-gray-600">{v.summary}</p>}
                     </div>
-                    <ChevronRight size={18} />
+                    <ChevronRight size={18} className="shrink-0 text-orange-700" />
                   </a>
                 ))}
               </div>

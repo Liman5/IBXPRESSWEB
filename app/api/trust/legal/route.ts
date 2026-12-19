@@ -12,6 +12,7 @@ import {
 import {
   features,
   legalAction,
+  legalDraft,
   slugPattern,
   uuidPattern,
 } from "@/app/lib/trust/legal";
@@ -171,8 +172,22 @@ export async function POST(request: Request) {
     const user = await requireUser(request);
     if (Number(request.headers.get("content-length")) > 360000)
       throw new HttpError(413, "Document trop volumineux.");
-    const { action, data } = legalAction(await readJsonBody(request));
+    const input = await readJsonBody(request);
     const db = createServiceClient();
+    if (input.action === "importDrafts") {
+      if (!(await rights(db, user.id)).owner)
+        throw new HttpError(403, "Import réservé au propriétaire.");
+      const models = templates.map((template) => legalDraft(template));
+      const { data: created, error } = await db.rpc("trust_import_drafts", {
+        p_actor: user.id,
+        p_models: models,
+      });
+      if (error?.code === "PGRST202")
+        throw new HttpError(503, "L’import nécessite la migration 193.");
+      check(error);
+      return jsonOk({ created, existing: models.length - Number(created) });
+    }
+    const { action, data } = legalAction(input);
     if (action !== "accept") {
       const access = await rights(db, user.id);
       if (action === "publish" && !access.publish)
