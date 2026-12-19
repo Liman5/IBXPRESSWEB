@@ -507,6 +507,8 @@ export interface AdminCasesResponse {
     reason: string;
     reasonLabel: string;
     status: string;
+    statusLabel: string;
+    managed: boolean;
     feeAmount: number | null;
     currency: string;
     notes: string | null;
@@ -746,6 +748,9 @@ export interface MissionCasesPayload {
     id: string;
     reasonLabel: string;
     status: string;
+    statusLabel?: string;
+    managed?: boolean;
+    allowedActions?: Array<"confirm_custody" | "start_return" | "confirm_received">;
   }>;
   viewerRole?: string;
 }

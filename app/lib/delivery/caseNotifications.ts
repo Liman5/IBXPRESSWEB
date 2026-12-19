@@ -2,7 +2,7 @@ import { notifyEvent } from "../notifications/service";
 import type { NotificationAudience } from "../notifications/catalog";
 import type { ServiceClient } from "./missionService";
 
-type CaseEvent = "delivery.incident_decided" | "delivery.return_created" | "delivery.return_completed";
+type CaseEvent = "delivery.incident_decided" | "delivery.return_created" | "delivery.return_on_way" | "delivery.return_completed";
 type Party = { userId: unknown; role: unknown };
 type MissionParticipants = { sellerId: string; buyerId: string; driverId: string | null };
 
@@ -37,7 +37,7 @@ export async function notifyIncidentDecision(supabase: ServiceClient, missionId:
 
 export async function notifyReturnStatus(
   supabase: ServiceClient,
-  eventKey: "delivery.return_created" | "delivery.return_completed",
+  eventKey: "delivery.return_created" | "delivery.return_on_way" | "delivery.return_completed",
   missionId: string,
   mission?: MissionParticipants,
 ) {
@@ -49,6 +49,12 @@ export async function notifyReturnStatus(
         return;
       }
       mission = { sellerId: current.data.seller_id, buyerId: current.data.buyer_id, driverId: current.data.driver_id };
+    }
+    if (eventKey === "delivery.return_on_way") {
+      const seller = await supabase.from("seller_profiles").select("user_id").eq("id", mission.sellerId).maybeSingle();
+      if (seller.error) console.warn("[delivery] Destinataire vendeur indisponible", eventKey);
+      else await publish(supabase, eventKey, missionId, [{ userId: seller.data?.user_id, role: "seller" }]);
+      return;
     }
     const [seller, driver] = await Promise.all([
       supabase.from("seller_profiles").select("user_id").eq("id", mission.sellerId).maybeSingle(),

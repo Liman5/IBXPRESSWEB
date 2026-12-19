@@ -661,6 +661,15 @@ export default function DriverMissionsPanel({
 
           {data.active.map((view: DriverMissionView) => {
             const { mission, events, payoutAmount } = view;
+            if (["return_required", "return_assigned", "return_pickup", "return_in_transit"].includes(mission.status)) {
+              return (
+                <section key={mission.id} className="rounded-2xl border border-orange-200 bg-white px-4 py-3">
+                  <h3 className="font-semibold text-gray-900">Retour au vendeur · Commande #{mission.orderId.slice(0, 8)}</h3>
+                  <p className="mt-1 text-sm text-gray-700">Destination : {mission.pickup.address}</p>
+                  <MissionIssuePanel missionId={mission.id} />
+                </section>
+              );
+            }
             const open = expandedId === mission.id || (!expandedId && data.active[0]?.mission.id===mission.id);
             return (
               <div key={mission.id} className="border border-slate-200 bg-white rounded-2xl px-4 py-3">

@@ -19,6 +19,7 @@ import { loadMission } from "../../../../lib/delivery/missionService";
 import {
   addDisputeNote,
   advanceReturn,
+  manageReturn,
   createReturn,
   listAdminCases,
   resolveDispute,
@@ -118,14 +119,22 @@ export async function POST(request: Request): Promise<Response> {
       const mission = await loadMission(supabase, deliveryId);
       if (!mission) return jsonError(404, "Livraison introuvable.");
 
-      const created = await createReturn(supabase, {
-        mission,
-        actorId: admin.id,
-        reason: payload.reason,
-        notes: payload.notes,
-      });
+      const details = { actorId: admin.id, reason: payload.reason, notes: payload.notes };
+      const created = mission.mode === "ibxpress_driver"
+        ? await manageReturn(supabase, { ...details, missionId: mission.id, action: "create" })
+        : await createReturn(supabase, { ...details, mission });
 
       return jsonOk({ return: created }, 201);
+    }
+
+    if (action === "activate_return_tracking") {
+      const deliveryId = asText(payload.deliveryId);
+      const returnId = asText(payload.returnId);
+      if (!deliveryId || !returnId || !UUID_RE.test(deliveryId) || !UUID_RE.test(returnId)) {
+        return jsonError(400, "Référence de retour invalide.");
+      }
+      const tracked = await manageReturn(supabase, { missionId: deliveryId, returnId, actorId: admin.id, action: "adopt" });
+      return jsonOk({ return: tracked });
     }
 
     if (action === "advance_return") {

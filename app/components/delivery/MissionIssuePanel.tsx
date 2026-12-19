@@ -34,6 +34,17 @@ const DISPUTE_CATEGORIES = [
   { value: "other", label: "Autre" },
 ];
 
+const RETURN_ACTION_LABELS = {
+  confirm_custody: "Confirmer que j’ai le colis",
+  start_return: "Partir vers le vendeur",
+  confirm_received: "Confirmer la réception du colis",
+} as const;
+const RETURN_ACTION_CONFIRMATION = {
+  confirm_custody: "Confirmez-vous avoir le colis en main ?",
+  start_return: "Confirmez-vous partir avec le colis vers le vendeur ?",
+  confirm_received: "Confirmez-vous avoir reçu le colis du livreur ?",
+} as const;
+
 interface Props {
   missionId: string;
 }
@@ -60,6 +71,8 @@ export default function MissionIssuePanel({ missionId }: Props) {
 
   useEffect(() => {
     void load();
+    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, 30_000);
+    return () => window.clearInterval(timer);
   }, [load]);
 
   async function submit(payload: Record<string, unknown>) {
@@ -76,7 +89,7 @@ export default function MissionIssuePanel({ missionId }: Props) {
         setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
         return;
       }
-      setInfo("Déclaration enregistrée. Le support IBXpress en est informé.");
+      setInfo(payload.kind === "return_progress" ? "Étape du retour enregistrée." : "Déclaration enregistrée. Le support IBXpress en est informé.");
       setMode("");
       setIncidentDescription("");
       setSubject("");
@@ -199,9 +212,20 @@ export default function MissionIssuePanel({ missionId }: Props) {
             </p>
           ))}
           {cases?.returns.map((item) => (
-            <p key={item.id} className="text-[11px] text-gray-600">
-              Retour · {item.reasonLabel} · {item.status}
-            </p>
+            <div key={item.id} className="rounded-lg border border-orange-100 bg-orange-50 px-3 py-2">
+              <p className="text-sm font-semibold text-gray-900">Retour au vendeur · {item.statusLabel ?? item.status}</p>
+              <p className="text-xs text-gray-600">{item.reasonLabel}</p>
+              {item.allowedActions?.map((action) => (
+                <button key={action} type="button" disabled={busy}
+                  onClick={() => {
+                    if (window.confirm(RETURN_ACTION_CONFIRMATION[action]))
+                      void submit({ kind: "return_progress", returnId: item.id, action, confirmed: true });
+                  }}
+                  className="mt-2 rounded-lg bg-orange-700 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+                  {RETURN_ACTION_LABELS[action]}
+                </button>
+              ))}
+            </div>
           ))}
         </div>
       )}

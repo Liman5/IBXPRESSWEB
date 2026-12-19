@@ -16,7 +16,7 @@ import {
   requireUser,
 } from "../../../../../lib/supabaseServer";
 import { loadMission, loadSellerIdForUser } from "../../../../../lib/delivery/missionService";
-import { createIncident, listMissionCases, openDispute } from "../../../../../lib/delivery/caseService";
+import { createIncident, listMissionCases, openDispute, manageReturn, returnActions, MANAGED_RETURN_ACTIONS, type ManagedReturnAction } from "../../../../../lib/delivery/caseService";
 
 export const dynamic = "force-dynamic";
 
@@ -36,26 +36,30 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
     const isAdmin = await isAdminUser(request);
     const sellerId = await loadSellerIdForUser(supabase, user.id);
 
-    let isDriver = false;
-    if (!isAdmin && mission.driverId) {
+    let viewerDriverId: string | null = null;
+    if (mission.driverId) {
       const driverRes = await supabase
         .from("delivery_drivers")
         .select("id")
         .eq("user_id", user.id)
         .maybeSingle();
-      isDriver = Boolean(driverRes.data?.id && String(driverRes.data.id) === mission.driverId);
+      if (driverRes.data?.id === mission.driverId) viewerDriverId = mission.driverId;
     }
 
     const isBuyer = mission.buyerId === user.id;
     const isSeller = Boolean(sellerId && sellerId === mission.sellerId);
 
-    if (!isAdmin && !isBuyer && !isSeller && !isDriver) {
+    if (!isAdmin && !isBuyer && !isSeller && !viewerDriverId) {
       return jsonError(403, "Vous n'avez pas accès à cette expédition.");
     }
 
     const cases = await listMissionCases(supabase, missionId);
     return jsonOk({
       ...cases,
+      returns: cases.returns.map(({ driverId, ...record }) => ({
+        ...record,
+        allowedActions: returnActions({ ...record, driverId }, { seller: isSeller, driverId: viewerDriverId }),
+      })),
       viewerRole: isAdmin ? "admin" : isBuyer ? "buyer" : isSeller ? "seller" : "driver",
     });
   } catch (error) {
@@ -92,6 +96,15 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     }
 
     const kind = typeof payload.kind === "string" ? payload.kind : "";
+
+    if (kind === "return_progress") {
+      const action = payload.action as ManagedReturnAction;
+      const id = typeof payload.returnId === "string" ? payload.returnId : "";
+      if (!/^[0-9a-f-]{36}$/i.test(id) || !MANAGED_RETURN_ACTIONS.includes(action) || payload.confirmed !== true)
+        return jsonError(400, "Confirmation de retour invalide.");
+      const updated = await manageReturn(supabase, { missionId, returnId: id, actorId: user.id, action });
+      return jsonOk({ status: updated.status, statusLabel: updated.statusLabel });
+    }
 
     if (kind === "incident") {
       const incident = await createIncident(supabase, {

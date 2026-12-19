@@ -15,6 +15,7 @@ import {
   INCIDENT_TYPES,
   RETURN_REASONS,
   RETURN_STATUS,
+  RETURN_STATUS_LABELS,
   canAdvanceReturn,
   canAssignResponsibility,
   canTransitionDispute,
@@ -80,6 +81,9 @@ export interface ReturnRecord {
   reason: string;
   reasonLabel: string;
   status: ReturnStatus;
+  statusLabel: string;
+  managed: boolean;
+  driverId: string | null;
   feeAmount: number | null;
   currency: string;
   notes: string | null;
@@ -89,12 +93,16 @@ export interface ReturnRecord {
 
 export function mapReturnRow(row: DbRow): ReturnRecord {
   const reason = String(row.reason ?? "other");
+  const status = String(row.status ?? RETURN_STATUS.REQUIRED) as ReturnStatus;
   return {
     id: String(row.id),
     deliveryId: String(row.delivery_id),
     reason,
     reasonLabel: RETURN_REASONS[reason] ?? reason,
-    status: String(row.status ?? RETURN_STATUS.REQUIRED) as ReturnStatus,
+    status,
+    statusLabel: RETURN_STATUS_LABELS[status] ?? "Retour",
+    managed: row.managed_return === true,
+    driverId: asText(row.driver_id),
     feeAmount:
       row.fee_amount === null || row.fee_amount === undefined ? null : Number(row.fee_amount),
     currency: asText(row.currency) ?? "XOF",
@@ -470,6 +478,7 @@ export async function advanceReturn(
   if (!current) throw new HttpError(404, "Retour introuvable.");
 
   const row = current as DbRow;
+  if (row.managed_return === true) throw new HttpError(409, "Le livreur et le vendeur confirment ce retour depuis leur suivi.");
   const from = String(row.status) as ReturnStatus;
   const to = String(params.to) as ReturnStatus;
 
@@ -490,6 +499,7 @@ export async function advanceReturn(
     .from("delivery_returns")
     .update({ status: to, closed_at: closedAt })
     .eq("id", params.returnId)
+    .eq("managed_return", false)
     .eq("status", from)
     .select("*")
     .maybeSingle();
@@ -518,6 +528,43 @@ export async function advanceReturn(
   });
 
   if (to === RETURN_STATUS.RETURNED) await notifyReturnStatus(supabase, "delivery.return_completed", deliveryId);
+  return mapReturnRow(data as DbRow);
+}
+
+export const MANAGED_RETURN_ACTIONS = ["confirm_custody", "start_return", "confirm_received"] as const;
+export type ManagedReturnAction = (typeof MANAGED_RETURN_ACTIONS)[number];
+
+export function returnActions(record: ReturnRecord, viewer: { seller: boolean; driverId: string | null }): ManagedReturnAction[] {
+  if (!record.managed || !record.driverId) return [];
+  if (viewer.seller && record.status === RETURN_STATUS.IN_TRANSIT) return ["confirm_received"];
+  if (viewer.driverId !== record.driverId) return [];
+  if (record.status === RETURN_STATUS.ASSIGNED) return ["confirm_custody"];
+  if (record.status === RETURN_STATUS.PICKUP) return ["start_return"];
+  return [];
+}
+
+export async function manageReturn(
+  supabase: ServiceClient,
+  input: { missionId: string; returnId?: string; actorId: string; action: ManagedReturnAction | "create" | "adopt"; reason?: unknown; notes?: unknown },
+): Promise<ReturnRecord> {
+  const validation = input.action === "create" ? validateReturnInput({ reason: input.reason, notes: input.notes }) : null;
+  if (validation && !validation.ok) throw new HttpError(400, validation.errors[0]);
+  const { data, error } = await supabase.rpc("delivery_managed_return", {
+    p_mission: input.missionId, p_return: input.returnId ?? null, p_actor: input.actorId,
+    p_action: input.action, p_reason: validation?.reason ?? null, p_notes: validation?.notes ?? null,
+  });
+  if (error?.message === "RETURN_FORBIDDEN") throw new HttpError(403,"Vous ne pouvez pas confirmer cette étape.");
+  if (error?.message === "RETURN_NOT_ELIGIBLE") throw new HttpError(409,"Ce retour nécessite un colis déjà collecté, un livreur IBXpress et un vendeur distinct, ou doit être repris par l’assistance.");
+  if (error?.message === "RETURN_ALREADY_EXISTS") throw new HttpError(409,"Un dossier de retour existe déjà pour cette mission.");
+  if (error?.message === "RETURN_STATE_CHANGED") throw new HttpError(409,"L’étape a changé. Actualisez le suivi du retour.");
+  assertDbOk(error, "delivery_managed_return");
+  if (!data) throw new HttpError(500,"Le retour n’a pas pu être enregistré.");
+  if (input.action === "create" || input.action === "adopt")
+    await notifyReturnStatus(supabase, "delivery.return_created", input.missionId);
+  if (input.action === "start_return")
+    await notifyReturnStatus(supabase, "delivery.return_on_way", input.missionId);
+  if (input.action === "confirm_received")
+    await notifyReturnStatus(supabase, "delivery.return_completed", input.missionId);
   return mapReturnRow(data as DbRow);
 }
 

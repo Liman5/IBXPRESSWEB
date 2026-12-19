@@ -43,6 +43,10 @@ export const NOTIFICATION_TEMPLATES: Record<string, Template> = {
     title: "Retour enregistré",
     body: "Un retour a été enregistré. Consultez le suivi pour connaître la prochaine étape.",
   },
+  "delivery.return_on_way": {
+    title: "Le colis revient vers vous",
+    body: "Le livreur a lancé le retour. Confirmez sa réception seulement quand vous avez le colis en main.",
+  },
   "delivery.return_completed": {
     title: "Retour enregistré comme terminé",
     body: "Le colis a été marqué comme retourné au vendeur. Consultez le suivi pour la suite.",

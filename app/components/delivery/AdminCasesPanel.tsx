@@ -609,7 +609,8 @@ export default function AdminCasesPanel() {
 
         <div className="flex flex-col gap-3">
           {data?.returns.map((record) => {
-            const nextStatuses = RETURN_FLOW[record.status as ReturnStatus] ?? [];
+            const nextStatuses = record.managed ? [] : (RETURN_FLOW[record.status as ReturnStatus] ?? []);
+            const canActivate = !record.managed && ["return_required", "return_assigned"].includes(record.status);
 
             return (
               <div key={record.id} className="border border-gray-100 rounded-xl px-4 py-3">
@@ -626,8 +627,23 @@ export default function AdminCasesPanel() {
                 {record.notes && (
                   <p className="text-[11px] text-gray-600 mt-1">Notes : {record.notes}</p>
                 )}
+                {record.managed && (
+                  <p className="mt-2 text-xs text-gray-600">Suivi synchronisé. Le livreur confirme la prise en charge et le trajet ; le vendeur confirme la réception.</p>
+                )}
+                {canActivate && (
+                  <button type="button" disabled={busy === `return-${record.id}`}
+                    onClick={() => {
+                      if (!window.confirm("Confier le retour au livreur actuel et arrêter le parcours de remise au client ?")) return;
+                      void act(`return-${record.id}`, { action: "activate_return_tracking", returnId: record.id, deliveryId: record.deliveryId });
+                    }}
+                    className="mt-2 rounded-lg border border-orange-200 px-3 py-2 text-xs font-semibold text-orange-800">
+                    Activer le suivi du retour
+                  </button>
+                )}
                 {nextStatuses.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-2">
+                  <details className="mt-2">
+                    <summary className="cursor-pointer text-xs font-semibold text-gray-600">Ancien suivi manuel</summary>
+                    <div className="mt-2 flex flex-wrap gap-2">
                     {nextStatuses.map((status) => (
                       <button
                         key={status}
@@ -639,7 +655,8 @@ export default function AdminCasesPanel() {
                         {returnStatusLabel(status)}
                       </button>
                     ))}
-                  </div>
+                    </div>
+                  </details>
                 )}
               </div>
             );

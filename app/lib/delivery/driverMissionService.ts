@@ -359,7 +359,7 @@ export async function listDriverMissions(
     .from("delivery_orders")
     .select("*")
     .eq("driver_id", driverId)
-    .in("status", DRIVER_ACTIVE_STATUSES as unknown as string[])
+    .in("status", [...DRIVER_ACTIVE_STATUSES, DELIVERY_STATUS.RETURN_ASSIGNED, DELIVERY_STATUS.RETURN_PICKUP, DELIVERY_STATUS.RETURN_IN_TRANSIT])
     .match(single?{id:single}:{})
     .order("created_at", { ascending: false });
   assertDbOk(activeRes.error, "delivery_orders");
