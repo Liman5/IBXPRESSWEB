@@ -586,6 +586,7 @@ export interface MissionRoutePoint {
 
 /** Tracé routier calculé par le SERVEUR (Routes API) puis transmis. */
 export interface MissionRouteLeg {
+  kind?: "live" | "reference";
  eta?:string|null;
   leg: "pickup" | "dropoff";
   encodedPolyline: string;
@@ -662,6 +663,7 @@ export interface MissionRouteView {
   tracking?: {
     shared: boolean;
     lost: boolean;
+    live?: boolean;
     required: boolean;
     label: string;
   };

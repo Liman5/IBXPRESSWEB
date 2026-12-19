@@ -57,10 +57,11 @@ export async function cachedRoutePath(
   provider: MapsProvider,
   from: GeoPoint,
   to: GeoPoint,
+  scope = "default",
 ): Promise<RoutePath | null> {
   if (!provider.routePath) return null;
 
-  const key = `${provider.name}|${routeCacheKey(from, to)}`;
+  const key = `${provider.name}|${scope}|${routeCacheKey(from, to)}`;
   const now = Date.now();
   const hit = store.get(key);
 

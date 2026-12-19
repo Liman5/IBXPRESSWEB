@@ -49,6 +49,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
     return jsonOk({
       mission,
       events: bundle.events,
+      isBuyer,
       viewerRole: isAdmin ? "admin" : isBuyer ? "buyer" : isSeller ? "seller" : "driver",
     });
   } catch (error) {

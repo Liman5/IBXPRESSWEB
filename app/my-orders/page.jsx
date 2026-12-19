@@ -20,6 +20,7 @@ import {
   formatApiDetails,
   orderDeliveryQuoteAction,
 } from "../lib/delivery/clientApi";
+import { orderDeliveryStatusLabel } from "../lib/orders/deliveryWording";
 import { DELIVERY_MODE_LABELS } from "../lib/delivery/constants";
 
 const STATUS_CONFIG = {
@@ -27,6 +28,7 @@ const STATUS_CONFIG = {
   confirmed: { label: "Confirmée", icon: "check_circle", color: "bg-blue-100 text-blue-800" },
   paid: { label: "Payée", icon: "payments", color: "bg-blue-100 text-blue-800" },
   shipped: { label: "Expédiée", icon: "local_shipping", color: "bg-purple-100 text-purple-800" },
+  in_delivery: { label: "En livraison", icon: "delivery_dining", color: "bg-indigo-100 text-indigo-800" },
   delivered: { label: "Livrée", icon: "inventory", color: "bg-green-100 text-green-800" },
   cancelled: { label: "Annulée", icon: "cancel", color: "bg-red-100 text-red-800" },
   refunded: { label: "Remboursée", icon: "replay", color: "bg-gray-200 text-gray-700" },
@@ -66,7 +68,7 @@ const FILTERS = [
   { key: "all", label: "Toutes", match: () => true },
   { key: "pending", label: "En attente", match: (status) => status === "pending" },
   { key: "confirmed", label: "Confirmées", match: (status) => status === "confirmed" },
-  { key: "shipped", label: "Expédiées", match: (status) => status === "shipped" },
+  { key: "shipped", label: "En cours de livraison", match: (status) => ["shipped", "in_delivery"].includes(status) },
   { key: "pickup", label: "À retirer", match: (status) => status === "ready_for_pickup" },
   {
     key: "delivered",
@@ -299,7 +301,7 @@ export default function MyOrdersPage() {
               const cfg = STATUS_CONFIG[order.status] || STATUS_CONFIG.pending;
               const isExpanded = expanded === order.id;
               const steps = isPickupOrder(order) ? PICKUP_STEPS : DELIVERY_STEPS;
-              const stepIdx = steps.indexOf(order.status);
+              const stepIdx = steps.indexOf(order.status === "in_delivery" ? "shipped" : order.status);
 
               return (
                 <div
@@ -322,7 +324,7 @@ export default function MyOrdersPage() {
                           <span className="material-icons text-sm" aria-hidden="true">
                             {cfg.icon}
                           </span>
-                          {cfg.label}
+                          {orderDeliveryStatusLabel(order.status, cfg.label, order.isInternationalDelivery)}
                         </span>
                       </div>
                       <div className="text-sm text-gray-500 mt-0.5">
@@ -362,7 +364,7 @@ export default function MyOrdersPage() {
                                 key={s}
                                 className={`font-medium ${i <= stepIdx ? "text-orange-500" : ""}`}
                               >
-                                {STATUS_CONFIG[s]?.label}
+                                {orderDeliveryStatusLabel(s, STATUS_CONFIG[s]?.label ?? s, order.isInternationalDelivery)}
                               </span>
                             ))}
                           </div>

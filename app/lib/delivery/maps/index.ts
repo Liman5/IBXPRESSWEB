@@ -33,22 +33,23 @@ class NoMapsProvider implements MapsProvider {
   }
 }
 
-let cached: MapsProvider | null = null;
+const providers = new Map<string, MapsProvider>();
 
 function readEnv(name: string): string {
   const value = process.env[name];
   return typeof value === "string" ? value.trim() : "";
 }
 
-export function getMapsProvider(): MapsProvider {
+export function getMapsProvider(mode?: "google" | "none"): MapsProvider {
+  const requested = mode ?? (readEnv("DELIVERY_MAPS_PROVIDER") || "none").toLowerCase();
+  const cached = providers.get(requested);
   if (cached) return cached;
-
-  const requested = (readEnv("DELIVERY_MAPS_PROVIDER") || "none").toLowerCase();
   const apiKey = readEnv("GOOGLE_MAPS_API_KEY");
 
   if (requested === "google" && apiKey.length > 0) {
-    cached = new GoogleMapsProvider(apiKey);
-    return cached;
+    const provider = new GoogleMapsProvider(apiKey);
+    providers.set(requested, provider);
+    return provider;
   }
 
   if (requested !== "none" && apiKey.length === 0) {
@@ -57,13 +58,14 @@ export function getMapsProvider(): MapsProvider {
     );
   }
 
-  cached = new NoMapsProvider();
-  return cached;
+  const provider = new NoMapsProvider();
+  providers.set(requested, provider);
+  return provider;
 }
 
 /** Réinitialise le cache (utile aux tests). */
 export function resetMapsProviderCache(): void {
-  cached = null;
+  providers.clear();
 }
 
 export function describeMapsStatus(): MapsStatus {

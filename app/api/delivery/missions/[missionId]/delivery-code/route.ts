@@ -2,8 +2,8 @@
  * IBXpress – Livraison : code de livraison côté ACHETEUR (§18).
  *
  * GET  : affiche le code du client (généré automatiquement dès que le colis est
- *        pris en charge, réémis s'il a expiré) — réservé à l'acheteur de la
- *        commande et à IBXpress.
+ *        pris en charge) — réservé à l’acheteur de la commande, sauf
+ *        s’il est aussi le livreur assigné.
  * POST : régénère le code (perdu, expiré, verrouillé) — même autorisation.
  *
  * Le code n'est JAMAIS renvoyé au livreur : c'est le client qui le lui donne
@@ -47,7 +47,7 @@ async function assertCodeBuyer(request: Request, missionId: string) {
   if(mission.driverId){
  const assigned=await supabase.from("delivery_drivers").select("user_id").eq("id",mission.driverId).maybeSingle();
  if(assigned.error)throw assigned.error;
- if(assigned.data?.user_id===user.id)throw new Error("NOT_ALLOWED");
+ if (assigned.data?.user_id === user.id) throw new Error("BUYER_IS_ASSIGNED_DRIVER");
  }
   return { supabase, mission, userId: user.id };
 }
@@ -55,6 +55,9 @@ async function assertCodeBuyer(request: Request, missionId: string) {
 function mapAccessError(error: unknown): Response | null {
   if (error instanceof Error && error.message === "MISSION_NOT_FOUND") {
     return jsonError(404, "Livraison introuvable.");
+  }
+  if (error instanceof Error && error.message === "BUYER_IS_ASSIGNED_DRIVER") {
+    return jsonError(403, "Ce compte est à la fois l’acheteur et le livreur assigné. Il ne peut pas confirmer sa propre remise. Pour cette livraison, signalez le problème à l’assistance.", { reason: "buyer_is_assigned_driver" });
   }
   if (error instanceof Error && error.message === "NOT_ALLOWED") {
     return jsonError(403, "Seul l'acheteur de cette commande peut consulter ce code.");

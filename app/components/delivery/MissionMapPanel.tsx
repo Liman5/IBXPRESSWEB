@@ -181,7 +181,7 @@ export default function MissionMapPanel({ missionId, status = "", leg, className
         const next = result.data.route;
         if (withRoute) snapshot.current = { view: next, at: Date.now() };
         setView((prev) =>
-          !withRoute && prev?.missionId === next.missionId && prev.status === next.status && next.driver
+          !withRoute && prev?.missionId === next.missionId && prev.status === next.status && (prev.route?.kind === "reference" || (next.driver && (next.tracking?.live ?? !next.tracking?.lost)))
             ? { ...next, route: prev.route, nextPoints: prev.nextPoints, courier: prev.courier }
             : next,
         );
@@ -214,8 +214,9 @@ export default function MissionMapPanel({ missionId, status = "", leg, className
       const prev = snapshot.current;
       void load(
         !prev ||
+          (view.tracking?.live !== undefined && view.tracking.live !== prev.view.tracking?.live && Date.now() - prev.at >= 45000) ||
           shouldReroute(
-            view.driver,
+            view.tracking?.live === false ? null : view.driver,
             prev.view.driver,
             prev.view.route?.points ?? [],
             Date.now() - prev.at,
@@ -485,8 +486,10 @@ export default function MissionMapPanel({ missionId, status = "", leg, className
 
       {view?.route && (
         <p className="text-xs text-gray-600">
-          {view.route.leg === "pickup" ? "Itinéraire vers le vendeur" : "Itinéraire vers le client"} ·{" "}
-          {distance(view.route.distanceKm, view.route.durationMinutes)}
+          {view.route.kind === "reference"
+            ? "Itinéraire prévu du vendeur au client (hors suivi direct)"
+            : view.route.leg === "pickup" ? "Itinéraire vers le vendeur" : "Itinéraire vers le client"} ·{" "}
+          {distance(view.route.distanceKm, view.route.kind === "reference" ? null : view.route.durationMinutes)}
           {arrival(view.route.eta)}
         </p>
       )}

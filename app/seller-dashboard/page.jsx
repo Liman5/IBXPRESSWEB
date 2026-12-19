@@ -2,6 +2,7 @@
 import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useCallback } from "react";
+import { orderDeliveryStatusLabel } from "../lib/orders/deliveryWording";
 import { useAuth } from "../lib/AuthContext";
 import { cancelSellerOrder as cancelSellerOrderRequest } from "../lib/orders/orderActionsClient";
 import { deliveryApiFetch, formatApiDetails, orderDeliveryQuoteAction } from "../lib/delivery/clientApi";
@@ -36,7 +37,7 @@ const PRODUCT_CATEGORIES = CATEGORIES.filter((c) => c.value !== "All").map((c) =
 
 const DELIVERY_TRANSITIONS = {
   paid:        { next: "preparing",   label: "Commencer preparation", icon: "inventory_2",     color: "bg-yellow-500" },
-  preparing:   { next: "shipped",     label: "Marquer Expedie",       icon: "local_shipping",  color: "bg-purple-500" },
+  preparing:   { next: "shipped",     label: "Marquer en livraison",       icon: "local_shipping",  color: "bg-purple-500" },
   shipped:     { next: "in_delivery", label: "Demarrer la livraison", icon: "delivery_dining", color: "bg-cyan-500"   },
   in_delivery: { next: "delivered",   label: "Marquer Livre",         icon: "inventory",       color: "bg-green-500"  },
 };
@@ -500,6 +501,7 @@ export default function SellerDashboardPage() {
         customer: order.customer,
         total: order.total,
         status: order.status,
+        isInternationalDelivery: order.isInternationalDelivery,
         date: order.date ? new Date(order.date).toLocaleDateString("fr-FR") : "—",
       })),
     [sellerOrders],
@@ -666,7 +668,7 @@ export default function SellerDashboardPage() {
               {!compact && <td className="py-3 pr-3 text-sm text-gray-400">{o.date}</td>}
               <td className="py-3 pr-3">
                 <span className={`text-xs font-bold px-2.5 py-1 rounded-full whitespace-nowrap ${STATUS_BADGES[o.status] || "bg-gray-100 text-gray-600"}`}>
-                  {STATUS_LABELS[o.status] || o.status}
+                  {orderDeliveryStatusLabel(o.status, STATUS_LABELS[o.status] || o.status, o.isInternationalDelivery)}
                 </span>
               </td>
               <td className="py-3">
@@ -678,7 +680,7 @@ export default function SellerDashboardPage() {
                     className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-100 text-gray-700 text-xs font-bold rounded-xl hover:bg-gray-200 whitespace-nowrap"
                   >
                     <span className="material-icons text-sm" aria-hidden="true">local_shipping</span>
-                    Voir l&apos;expédition
+                    {o.isInternationalDelivery ? "Voir l’expédition" : "Voir la livraison"}
                   </button>
 
                   {!compact && (
@@ -1303,7 +1305,7 @@ export default function SellerDashboardPage() {
               <div className="bg-white rounded-2xl border border-gray-100 p-6">
                 <h2 className="font-bold text-gray-900 mb-1">Toutes les commandes</h2>
                 <p className="text-xs text-gray-400 mb-5">
-                  Le statut suit vos expéditions réelles : ouvrez l&apos;onglet Livraisons pour le faire avancer.
+                  Le statut suit vos livraisons réelles : ouvrez l&apos;onglet Livraisons pour le faire avancer.
                 </p>
 
                 {orderNotice.length > 0 && (
@@ -1351,7 +1353,7 @@ export default function SellerDashboardPage() {
                 <div>
                   <h2 className="text-xl font-extrabold text-gray-900">Livraisons</h2>
                   <p className="text-gray-500 text-sm">
-                    Préparez, confirmez et suivez les expéditions de vos commandes.
+                    Préparez, confirmez et suivez les livraisons de vos commandes.
                   </p>
                 </div>
                 <SellerShipmentsPanel />
@@ -1486,7 +1488,7 @@ export default function SellerDashboardPage() {
                     {[
                       { statuses: ["pending", "confirmed"], label: "En attente", color: "bg-blue-400" },
                       { statuses: ["paid", "preparing", "processing"], label: "En préparation", color: "bg-yellow-400" },
-                      { statuses: ["shipped", "in_delivery"], label: "Expédiées", color: "bg-purple-400" },
+                      { statuses: ["shipped", "in_delivery"], label: "En cours de livraison", color: "bg-purple-400" },
                       { statuses: ["delivered"], label: "Livrées", color: "bg-green-400" },
                       { statuses: ["cancelled"], label: "Annulées", color: "bg-red-400" },
                     ].map((row) => {

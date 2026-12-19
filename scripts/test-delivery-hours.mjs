@@ -123,6 +123,22 @@ update delivery_drivers set user_id=${b} where id=${b};`);
   await db.exec(
     `insert into delivery_orders select (jsonb_populate_record(null::delivery_orders,to_jsonb(o)||jsonb_build_object('id',${other}::uuid,'order_id',${other}::uuid))).* from delivery_orders o;`,
   );
+  const separation = fs.readFileSync("prisma/sql/194_delivery_buyer_driver_separation.sql", "utf8");
+  await db.exec(separation);
+  await db.exec(separation); // Déploiement répétable et droits hérités.
+  for (const role of ["anon", "authenticated", "service_role"]) {
+    const [row] = await sql(`select has_function_privilege('${role}', 'public.delivery_individual(uuid,uuid)', 'execute') as allowed`);
+    assert.equal(row.allowed, role === "service_role");
+  }
+  const individual = () => sql(`select * from delivery_individual(${d},${m})`);
+  assert.equal((await individual()).length, 1);
+  await db.exec(`update delivery_orders set buyer_id=${u} where id=${m}`);
+  assert.equal((await individual()).length, 0);
+  await assert.rejects(sql(`select delivery_accept_mission(${m},${d})`));
+  await assert.rejects(sql(`select * from delivery_make_run(${s},array[${m},${other}]::uuid[],${d},10,15)`));
+  await db.exec(`update delivery_orders set buyer_id=${b} where id=${m}`);
+  assert.equal((await individual()).length, 1);
+  console.log("OK séparation acheteur/livreur : offre, acceptation, tournée et droits");
   const make = () =>
     sql(`select * from delivery_make_run(${s},array[${m},${other}]::uuid[],${d},10,15)`);
   await db.exec("update driver_vehicles set capacity_weight_kg=3");

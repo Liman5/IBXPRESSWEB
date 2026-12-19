@@ -29,6 +29,7 @@ export interface OrderView {
   id: string;
   userId: string;
   status: string;
+  isInternationalDelivery?: boolean;
   totalAmount: number;
   currency: string;
   paymentMethod: string | null;

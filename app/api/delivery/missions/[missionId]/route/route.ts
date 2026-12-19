@@ -4,12 +4,13 @@ import { jsonOk, handleApiError, jsonError } from "../../../../../lib/http";
 import { createServiceClient, isAdminUser, requireUser } from "../../../../../lib/supabaseServer";
 import { loadMissionTracking } from "../../../../../lib/delivery/locationService";
 import { loadMissionBundle, loadSellerIdForUser } from "../../../../../lib/delivery/missionService";
-import { describeMapsStatus, getMapsProvider } from "../../../../../lib/delivery/maps";
+import { getMapsProvider } from "../../../../../lib/delivery/maps";
 /* BASCULE FOURNISSEUR (MAP_PROVIDER) : service cartes unique. */
 import { MapServiceError, getRoute } from "../../../../../lib/maps";
-import { resolveProviderId, getMapsConfig } from "../../../../../lib/maps/config";
+import { getMapsConfig } from "../../../../../lib/maps/config";
 import { decodePolylineSampled } from "../../../../../lib/delivery/maps/polyline";
 import { cachedRoutePath } from "../../../../../lib/delivery/maps/routeCache";
+import { missionRouteOrigin } from "../../../../../lib/delivery/maps/missionRouteOrigin";
 import { buildMissionRoutePlan } from "../../../../../lib/delivery/maps/routePlan";
 import type { GeoPoint } from "../../../../../lib/delivery/maps/types";
 import type { DeliveryPlace } from "../../../../../lib/delivery/types";
@@ -128,10 +129,9 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
       dropoff.lng = null;
     }
 
-    const maps = describeMapsStatus();
-    /* Moteur actif + style vectoriel (public) : l'interface choisit son rendu. */
-    const mapsEngine = resolveProviderId();
-    const mapsStyle = getMapsConfig().style;
+    const { provider: mapsEngine, style: mapsStyle, ors } = getMapsConfig();
+    const provider = getMapsProvider(mapsEngine === "google" ? "google" : "none");
+    const configured = mapsEngine === "osm" ? ors.configured : provider.configured;
 
     const plan = buildMissionRoutePlan({
       pickup,
@@ -154,25 +154,26 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
       distanceKm: number;
       durationMinutes: number;
       provider: string;
+      kind: "live" | "reference";
     } | null = null;
 
-    const provider = getMapsProvider();
     const destination = leg === "pickup" ? pointOf(pickup) : pointOf(dropoff);
-    const origin =
-      driver && !tracking.lost && tracking.status === "active"
-        ? { lat: driver.lat, lng: driver.lng }
-        : null;
-
-    if (
-      withRoute &&
-      origin &&
-      destination &&
-      (origin.lat !== destination.lat || origin.lng !== destination.lng)
-    ) {
+    const liveDriver = driver && !tracking.lost && tracking.status === "active" ? pointOf(driver) : null;
+    const origin = missionRouteOrigin({
+      leg,
+      status: mission.status,
+      liveDriver,
+      pickup: pointOf(pickup),
+      destination,
+      allowReference: (isBuyer || isSeller) && !isAdmin,
+    });
+    // Une géométrie privée (calculée depuis le GPS exact) ne peut pas alimenter le cache partagé.
+    const cacheScope = isAdmin || isDriver ? "private" : "shared";
+    if (withRoute && origin && destination) {
       /* Le fournisseur configuré calcule le trajet. Le fond de carte reste indépendant. */
-      if (resolveProviderId() === "osm") {
+      if (mapsEngine === "osm") {
         try {
-          const osm = await getRoute({ origin, destination, leg });
+          const osm = await getRoute({ origin: origin.point, destination, leg, cacheScope });
           route = {
             leg,
             encodedPolyline: "",
@@ -180,6 +181,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
             distanceKm: osm.distanceKm,
             durationMinutes: osm.durationMin,
             provider: `osm:${osm.profile}`,
+            kind: origin.kind,
           };
         } catch (osmError) {
           const code = osmError instanceof MapServiceError ? osmError.code : "upstream";
@@ -188,7 +190,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
       } else if (provider.configured) {
         // Cache court (§13) : un rafraîchissement de position ne doit pas
         // déclencher un appel facturé à Routes API à chaque battement d'interface.
-        const path = await cachedRoutePath(provider, origin, destination);
+        const path = await cachedRoutePath(provider, origin.point, destination, cacheScope);
         if (path) {
           route = {
             leg,
@@ -199,6 +201,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
             distanceKm: path.distanceKm,
             durationMinutes: path.durationMinutes,
             provider: path.provider,
+            kind: origin.kind,
           };
         }
       }
@@ -240,7 +243,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
       leg === "pickup" &&
       collect &&
       deliver &&
-      resolveProviderId() === "osm" &&
+      mapsEngine === "osm" &&
       (collect.lat !== deliver.lat || collect.lng !== deliver.lng)
     ) {
       try {
@@ -266,7 +269,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
             ? {
                 ...route,
                 eta:
-                  driver && tracking.status === "active" && route.durationMinutes > 0
+                  route.kind === "live" && driver && tracking.status === "active" && route.durationMinutes > 0
                     ? new Date(Date.now() + route.durationMinutes * 60000).toISOString()
                     : null,
               }
@@ -277,13 +280,18 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
         tracking: {
           shared: tracking.shared !== null,
           lost: tracking.lost,
+          live: liveDriver !== null,
           required: tracking.required,
           label: tracking.label,
         },
         maps: {
-          provider: maps.provider,
-          configured: maps.configured,
-          message: maps.message,
+          provider: configured ? mapsEngine : "none",
+          configured,
+          message: configured
+            ? withRoute && !route
+              ? "Aucun tracé routier disponible pour cette étape."
+              : ""
+            : "Aucun service d’itinéraire routier configuré.",
           /* `MAP_PROVIDER` : décide du moteur de dessin côté interface. */
           engine: mapsEngine,
           styleUrl: mapsStyle.url,

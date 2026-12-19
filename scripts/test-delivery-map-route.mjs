@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import ts from "typescript";
+import { missionRouteOrigin } from "../app/lib/delivery/maps/missionRouteOrigin.ts";
 
 const filename = "app/api/delivery/missions/[missionId]/route/route.ts";
 const code = ts.transpile(fs.readFileSync(filename, "utf8"), {
@@ -47,8 +48,7 @@ const modules = {
   },
   config: {
     DELIVERY_CONFIG: {},
-    getMapsConfig: () => ({ style: { url: "style", attribution: "OSM" } }),
-    resolveProviderId: () => "osm",
+    getMapsConfig: () => ({ provider: "osm", ors: { configured: true }, style: { url: "style", attribution: "OSM" } }),
   },
   locationService: {
     loadMissionTracking: async (_, __, opts) => ({
@@ -63,7 +63,6 @@ const modules = {
     loadSellerIdForUser: async () => (actor === "seller" ? "shop" : null),
   },
   maps: {
-    describeMapsStatus: () => ({ configured: true }),
     getMapsProvider: () => ({ configured: false }),
     MapServiceError: Error,
     getRoute: async (params) => {
@@ -80,6 +79,7 @@ const modules = {
   polyline: {},
   routeCache: {},
   routePlan: { buildMissionRoutePlan: () => ({ markers: [], legs: [] }) },
+  missionRouteOrigin: { missionRouteOrigin },
 };
 new Function("require", "exports", code)((name) => modules[name.split("/").at(-1)], out);
 const fetchRoute = (query = "leg=pickup") =>
@@ -106,6 +106,22 @@ const buyer = await view("leg=dropoff");
 assert.equal(buyer.driver.lat, shared.lat);
 assert.equal(buyer.driver.heading, undefined);
 assert.equal(buyer.nextPoints, undefined);
+assert.equal(buyer.maps.provider, "osm");
+assert.equal(buyer.route.kind, "live");
+assert.deepEqual(requests.at(-1).origin, { lat: shared.lat, lng: shared.lng });
+assert.equal(requests.at(-1).cacheScope, "shared");
+assert.equal(requests[0].cacheScope, "private");
+mission.status = "driver_arrived_delivery";
+lost = true;
+const reference = await view("leg=dropoff");
+assert.equal(reference.route.kind, "reference");
+assert.equal(reference.route.eta, null);
+assert.deepEqual(requests.at(-1).origin, { lat: 6, lng: 1 });
+assert.deepEqual(requests.at(-1).destination, { lat: 6.1, lng: 1.2 });
+const count = requests.length;
+assert.equal((await view("leg=dropoff&route=0")).route, null);
+assert.equal(requests.length, count);
+lost = false;
 actor = "outside";
 assert.equal((await fetchRoute()).status, 403);
 actor = "courier";

@@ -544,7 +544,7 @@ export default function ProfilePage() {
                 receipt_long
               </span>
               <h3 className="font-bold text-gray-700 mb-2">Mes commandes</h3>
-              {orders&&<div className="flex justify-center flex-wrap gap-2 mb-3">{Object.entries({pending:"En attente",confirmed:"Confirmées",paid:"Payées",shipped:"Expédiées",delivered:"Livrées",cancelled:"Annulées",refunded:"Remboursées",ready_for_pickup:"À retirer",picked_up:"Récupérées"}).map(([key,label])=>{
+              {orders&&<div className="flex justify-center flex-wrap gap-2 mb-3">{Object.entries({pending:"En attente",confirmed:"Confirmées",paid:"Payées",shipped:"En cours de livraison",delivered:"Livrées",cancelled:"Annulées",refunded:"Remboursées",ready_for_pickup:"À retirer",picked_up:"Récupérées"}).map(([key,label])=>{
                 const n=orders.filter(order=>order.status===key).length;
                 return n?<span className="rounded-xl bg-orange-50 text-orange-800 px-3 py-2 text-xs" key={key}>{label} · {n}</span>:null;
               })}</div>}
@@ -689,7 +689,7 @@ export default function ProfilePage() {
                   <div>
                     <div className="font-semibold text-sm text-gray-800">Alertes de commande</div>
                     <div className="text-xs text-gray-500">
-                      Recevez une alerte lorsque votre commande est expédiée.
+                      Recevez une alerte lorsque votre commande part en livraison.
                     </div>
                   </div>
                 </div>

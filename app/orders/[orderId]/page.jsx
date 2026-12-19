@@ -17,6 +17,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import MainLayout from "../../components/layout/MainLayout";
 import { deliveryApiFetch, formatApiDetails } from "../../lib/delivery/clientApi";
+import { orderDeliveryStatusLabel } from "../../lib/orders/deliveryWording";
 import { DELIVERY_MODE_LABELS } from "../../lib/delivery/constants";
 
 const STATUS_CONFIG = {
@@ -131,7 +132,7 @@ export default function OrderDetailPage() {
     (order?.deliveries || []).some((delivery) => delivery.mode === "seller_pickup"),
   );
   const steps = isPickup ? PICKUP_STEPS : DELIVERY_STEPS;
-  const stepIdx = order ? steps.indexOf(order.status) : -1;
+  const stepIdx = order ? steps.indexOf(order.status === "in_delivery" ? "shipped" : order.status) : -1;
   const cfg = order ? STATUS_CONFIG[order.status] || STATUS_CONFIG.pending : STATUS_CONFIG.pending;
 
 
@@ -187,7 +188,7 @@ export default function OrderDetailPage() {
                   className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full ${cfg.color}`}
                 >
                   <span className="material-icons text-sm" aria-hidden="true">{cfg.icon}</span>
-                  {cfg.label}
+                  {orderDeliveryStatusLabel(order.status, cfg.label, order.isInternationalDelivery)}
                 </span>
               </div>
 
@@ -210,7 +211,7 @@ export default function OrderDetailPage() {
                       key={step}
                       className={`font-semibold ${index <= stepIdx ? "text-orange-500" : ""}`}
                     >
-                      {STATUS_CONFIG[step]?.label ?? step}
+                      {orderDeliveryStatusLabel(step, STATUS_CONFIG[step]?.label ?? step, order.isInternationalDelivery)}
                     </span>
                   ))}
                 </div>

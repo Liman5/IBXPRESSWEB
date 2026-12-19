@@ -50,13 +50,13 @@ function parsePoints(raw: unknown): GeoPoint[] {
 }
 
 /** Enregistre un itinéraire calculé (idempotent sur la clé). */
-export async function writeRouteCache(origin: GeoPoint, destination: GeoPoint, route: RouteResult): Promise<void> {
+export async function writeRouteCache(origin: GeoPoint, destination: GeoPoint, route: RouteResult, scope?: "shared" | "private"): Promise<void> {
   const supabase = client();
   if (!supabase) return;
 
   const config = getMapsConfig();
   const decimals = config.cache.coordinateDecimals;
-  const key = routeCacheKey(origin, destination, route.profile, decimals);
+  const key = (scope ? scope + ":" : "") + routeCacheKey(origin, destination, route.profile, decimals);
   const expiresAt = new Date(Date.now() + config.cache.routeTtlHours * 3600_000).toISOString();
 
   const { error } = await supabase.from("map_route_cache").upsert(
@@ -160,12 +160,13 @@ export async function readRouteCache(
   destination: GeoPoint,
   profile: string,
   leg?: "pickup" | "dropoff",
+  scope?: "shared" | "private",
 ): Promise<RouteResult | null> {
   const supabase = client();
   if (!supabase) return null;
 
   const config = getMapsConfig();
-  const key = routeCacheKey(origin, destination, profile, config.cache.coordinateDecimals);
+  const key = (scope ? scope + ":" : "") + routeCacheKey(origin, destination, profile, config.cache.coordinateDecimals);
 
   const res = await supabase
     .from("map_route_cache")

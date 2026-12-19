@@ -12,6 +12,7 @@
  */
 
 import { HttpError } from "../http";
+import { internationalOrderIds } from "./deliveryWording";
 import type { ServiceClient } from "../delivery/missionService";
 import {
   describeOrderDatabaseError,
@@ -191,6 +192,15 @@ async function loadDeliveries(
   return map;
 }
 
+async function loadInternationalOrders(supabase: ServiceClient, orderIds: string[]): Promise<Set<string>> {
+  if (orderIds.length === 0) return new Set();
+  const result = await supabase.from("delivery_orders")
+    .select("order_id,coverage_level")
+    .in("order_id", orderIds)
+    .not("status", "in", "(cancelled,failed,returned_to_seller)");
+  return internationalOrderIds(result.error ? [] : result.data ?? []);
+}
+
 export interface OrderBundle {
   order: OrderView;
   /**
@@ -209,17 +219,21 @@ export async function loadOrderBundle(
   assertDbOk(error, "orders");
   if (!data) return null;
 
-  const [itemsByOrder, deliveriesByOrder] = await Promise.all([
+  const [itemsByOrder, deliveriesByOrder, internationalOrders] = await Promise.all([
     loadItems(supabase, [orderId]),
     loadDeliveries(supabase, [orderId]),
+    loadInternationalOrders(supabase, [orderId]),
   ]);
 
   const [order] = await attachPickupInstructions(supabase, [
-    mapOrderRow(
-      data as Record<string, unknown>,
-      itemsByOrder.get(orderId) ?? [],
-      deliveriesByOrder.get(orderId) ?? [],
-    ),
+    {
+      ...mapOrderRow(
+        data as Record<string, unknown>,
+        itemsByOrder.get(orderId) ?? [],
+        deliveriesByOrder.get(orderId) ?? [],
+      ),
+      isInternationalDelivery: internationalOrders.has(orderId),
+    },
   ]);
 
   return {
@@ -292,23 +306,21 @@ export async function listOrdersForUser(
   assertDbOk(error, "orders");
 
   const rows = (data ?? []) as Array<Record<string, unknown>>;
-  const itemsByOrder = await loadItems(
-    supabase,
-    rows.map((row) => String(row.id)),
-  );
+  const orderIds = rows.map((row) => String(row.id));
+  const [itemsByOrder, deliveriesByOrder, internationalOrders] = await Promise.all([
+    loadItems(supabase, orderIds),
+    loadDeliveries(supabase, orderIds),
+    loadInternationalOrders(supabase, orderIds),
+  ]);
 
-  const deliveriesByOrder = await loadDeliveries(
-    supabase,
-    rows.map((row) => String(row.id)),
-  );
-
-  const views = rows.map((row) =>
-    mapOrderRow(
+  const views = rows.map((row) => ({
+    ...mapOrderRow(
       row,
       itemsByOrder.get(String(row.id)) ?? [],
       deliveriesByOrder.get(String(row.id)) ?? [],
     ),
-  );
+    isInternationalDelivery: internationalOrders.has(String(row.id)),
+  }));
 
   /* E6 — « où se présenter » pour les commandes en retrait (aucune requête sinon). */
   return attachPickupInstructions(supabase, views);

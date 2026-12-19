@@ -31,6 +31,9 @@ try{
  await assert.rejects(buyer(b));
  await db.exec("update delivery_orders set status='driver_arrived_delivery'");
  await assert.rejects(buyer(u));await assert.rejects(buyer(s));
+ await db.exec(`update delivery_orders set buyer_id=${u}`);
+ await assert.rejects(buyer(u)); // Même compte acheteur et livreur assigné : aucun code.
+ await db.exec(`update delivery_orders set buyer_id=${b}`);
  assert.equal((await buyer(b)).issue_count,1);
  assert.equal((await buyer(b)).issue_count,1);
  await db.exec("update delivery_codes set consumed_at=now() where purpose='delivery'");

@@ -76,6 +76,7 @@ export interface RouteRequest {
   destination: GeoPoint;
   profile?: string;
   leg?: "pickup" | "dropoff" | null;
+  cacheScope?: "shared" | "private";
 }
 
 /**
@@ -86,7 +87,7 @@ export async function getRoute(request: RouteRequest): Promise<RouteResult> {
   const config = getMapsConfig();
   const profile = request.profile ?? config.ors.profile;
 
-  const cached = await readRouteCache(request.origin, request.destination, profile, request.leg ?? undefined);
+  const cached = await readRouteCache(request.origin, request.destination, profile, request.leg ?? undefined, request.cacheScope);
   if (cached) return cached;
 
   if (config.provider === "none") {
@@ -110,7 +111,7 @@ export async function getRoute(request: RouteRequest): Promise<RouteResult> {
     }
 
     const route = await fetchRoute(request.origin, request.destination, profile);
-    await writeRouteCache(request.origin, request.destination, route);
+    await writeRouteCache(request.origin, request.destination, route, request.cacheScope);
     return { ...route, leg: request.leg ?? undefined };
   } catch (error) {
     throw toServiceError(error);
@@ -124,7 +125,7 @@ async function getGoogleRoute(request: RouteRequest): Promise<RouteResult> {
     import("../delivery/maps/polyline"),
   ]);
 
-  const provider = getMapsProvider();
+  const provider = getMapsProvider("google");
   if (!provider.routePath) {
     throw new MapServiceError(MAP_ERRORS.NOT_CONFIGURED, 503, mapErrorMessage(MAP_ERRORS.NOT_CONFIGURED));
   }

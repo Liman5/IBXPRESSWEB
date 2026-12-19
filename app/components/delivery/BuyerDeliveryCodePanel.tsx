@@ -31,6 +31,8 @@ export default function BuyerDeliveryCodePanel({ missionId, status }: Props) {
   const [consumed, setConsumed] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [blocked, setBlocked] = useState(false);
 
   const enabled = CODE_STATUSES.has(status);
 
@@ -40,6 +42,8 @@ export default function BuyerDeliveryCodePanel({ missionId, status }: Props) {
       return;
     }
     setError("");
+    setLoaded(false);
+    setBlocked(false);
     const result = await deliveryApiFetch<{ code: DeliveryCodePayload; consumed?: boolean }>(
       `/api/delivery/missions/${missionId}/delivery-code`,
     );
@@ -47,7 +51,10 @@ export default function BuyerDeliveryCodePanel({ missionId, status }: Props) {
     if (result.ok) {
       setCode(result.data.code);
       setConsumed(result.data.consumed === true);
-    } else if (result.status !== 403) {
+      setLoaded(true);
+    } else {
+      setCode(null);
+      setBlocked(result.status === 403);
       setError(result.error);
     }
   }, [missionId, enabled]);
@@ -66,6 +73,7 @@ export default function BuyerDeliveryCodePanel({ missionId, status }: Props) {
       );
 
       if (!result.ok) {
+        if (result.status === 403) { setBlocked(true); setCode(null); }
         setError(result.error);
         return;
       }
@@ -84,9 +92,11 @@ export default function BuyerDeliveryCodePanel({ missionId, status }: Props) {
 
       {error && <p className="text-xs text-red-600">{error}</p>}
 
-      {!error && !code && <p className="text-xs text-gray-600">Communiquez ce code uniquement après avoir reçu le colis.</p>}
+      {!error && !loaded && <p className="text-xs text-gray-600">Vérification du code…</p>}
+      {error && !blocked && !loaded && <button type="button" onClick={() => void load()}>Réessayer</button>}
+      {!error && loaded && !code && <p className="text-xs text-gray-600">Communiquez ce code uniquement après avoir reçu le colis.</p>}
 
-      {!code&&["driver_arrived_delivery","delivery_verification"].includes(status)&&<button disabled={busy} onClick={reissue}>Générer mon code</button>}
+      {(loaded && !blocked && !code) && ["driver_arrived_delivery","delivery_verification"].includes(status) && <button type="button" className="mt-2 rounded-lg border border-orange-200 bg-white px-3 py-1.5 text-xs font-bold text-orange-700" disabled={busy} onClick={reissue}>{busy ? "Génération…" : "Générer mon code de livraison"}</button>}
       {!error && code && (
         <>
           <p className="text-2xl font-extrabold tracking-[0.3em] text-orange-700">

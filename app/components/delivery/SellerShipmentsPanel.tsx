@@ -873,7 +873,7 @@ export default function SellerShipmentsPanel() {
             <span className="material-icons text-orange-500 text-xl" aria-hidden="true">
               local_shipping
             </span>
-            Préparer une expédition
+            Préparer une livraison
           </h2>
           <a className="text-sm text-orange-700 underline" href="/trust?context=mission" target="_blank" rel="noreferrer">Règles de livraison et de protection</a>
           <p className="text-xs text-gray-400 mb-5">
@@ -902,7 +902,7 @@ export default function SellerShipmentsPanel() {
                 onChange={(event) => void selectOrder(event.target.value)}
                 className="sm:col-span-2 w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
               >
-                <option value="">Choisir une commande à expédier…</option>
+                <option value="">Choisir une commande à livrer…</option>
                 {shippableOrders.map((order) => (
                   <option key={order.orderId} value={order.orderId}>
                     {`Commande #${order.orderId.slice(0, 8)} · ${order.sellerAmount.toLocaleString(
@@ -1325,7 +1325,7 @@ export default function SellerShipmentsPanel() {
           </div>
         </div>
       </div>
-      {loading && <p className="text-sm text-gray-500">Chargement de vos expéditions…</p>}
+      {loading && <p className="text-sm text-gray-500">Chargement de vos livraisons…</p>}
 
       {/* HISTORIQUE : les livraisons terminées restent consultables. */}
       {!directory && group === "Historique" && !loading && history.length > 0 && (
@@ -1380,7 +1380,7 @@ export default function SellerShipmentsPanel() {
       )}
 
       {!loading && missions.length === 0 && (
-        <p className="text-sm text-gray-500">Aucune expédition enregistrée pour l&apos;instant.</p>
+        <p className="text-sm text-gray-500">Aucune livraison enregistrée pour l&apos;instant.</p>
       )}
 
       {!loading &&

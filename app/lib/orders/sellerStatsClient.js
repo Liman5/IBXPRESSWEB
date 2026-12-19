@@ -13,6 +13,7 @@
  */
 
 import { supabase } from "../supabaseClient";
+import { internationalOrderIds } from "./deliveryWording";
 
 /** Statuts pour lesquels la vente est considérée comme acquise. */
 const REVENUE_STATUSES = [
@@ -93,6 +94,12 @@ export async function fetchSellerOrders() {
       }
     }
 
+    const coverage = orderIds.length > 0
+      ? await supabase.from("delivery_orders").select("order_id,coverage_level")
+          .eq("seller_id", sellerId).in("order_id", orderIds).not("status", "in", "(cancelled,failed,returned_to_seller)")
+      : { data: [] };
+    const internationalOrders = internationalOrderIds(coverage.data ?? []);
+
     const orders = orderIds
       .map((orderId) => {
         const order = ordersById.get(orderId);
@@ -104,6 +111,7 @@ export async function fetchSellerOrders() {
           id: orderId,
           reference: orderId.slice(0, 8).toUpperCase(),
           status: String(order.status ?? "pending"),
+          isInternationalDelivery: internationalOrders.has(orderId),
           total: myItems.reduce((sum, row) => sum + num(row.total_price), 0),
           quantity: myItems.reduce((sum, row) => sum + num(row.quantity), 0),
           product: myItems[0]?.product_name ?? `${myItems.length} article(s)`,

@@ -201,7 +201,7 @@ export default function DeliveriesPage() {
             <p className="text-gray-500 text-sm mb-6">
               {orderFilter
                 ? "Le vendeur n'a pas encore créé la livraison : elle apparaîtra ici dès qu'elle existera."
-                : "Une expédition apparaît ici dès qu\u2019une commande réelle est validée auprès d\u2019un vendeur."}
+                : "Une livraison apparaît ici dès qu\u2019une commande réelle est validée auprès d\u2019un vendeur."}
             </p>
             {!orderFilter && (
               <Link
