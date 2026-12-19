@@ -16,11 +16,43 @@ import {
   RETURN_FLOW,
   RETURN_REASONS,
   RETURN_STATUS_LABELS,
+  RESPONSIBLE_PARTIES,
+  RESPONSIBLE_PARTY_LABELS,
+  type ResponsibleParty,
   type DisputeStatus,
   type ReturnStatus,
 } from "../../lib/delivery/casePolicy";
 
-const PARTIES = ["unknown", "seller", "buyer", "driver", "platform"];
+const PARTIES = RESPONSIBLE_PARTIES;
+const SECTIONS = [
+  ["incidents", "Signalements"],
+  ["disputes", "Litiges"],
+  ["returns", "Retours"],
+  ["tracking", "Alertes GPS"],
+] as const;
+type Section = (typeof SECTIONS)[number][0];
+type Incident = AdminCasesResponse["incidents"][number];
+
+function partyLabel(party: string) {
+  return RESPONSIBLE_PARTY_LABELS[party as ResponsibleParty] ?? "À déterminer";
+}
+
+function incidentStatusLabel(status: string) {
+  if (status === "open") return "À examiner";
+  if (status === "resolved") return "Résolu";
+  if (status === "closed") return "Clôturé";
+  return "En cours";
+}
+
+function groupTracking(incidents: Incident[]) {
+  const groups = new Map<string, Incident[]>();
+  for (const incident of incidents) {
+    const group = groups.get(incident.deliveryId) ?? [];
+    group.push(incident);
+    groups.set(incident.deliveryId, group);
+  }
+  return Array.from(groups.values());
+}
 
 interface DisputeDraft {
   status: string;
@@ -54,6 +86,8 @@ function returnStatusLabel(status: string): string {
 }
 
 export default function AdminCasesPanel() {
+  const [section, setSection] = useState<Section>("incidents");
+  const [showHistory, setShowHistory] = useState(false);
   const [data, setData] = useState<AdminCasesResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
@@ -178,8 +212,39 @@ export default function AdminCasesPanel() {
     );
   }
 
+  const incidentRows = data?.incidents ?? [];
+  const visibleIncidents = incidentRows.filter(
+    (incident) => showHistory || !["resolved", "closed"].includes(incident.status),
+  );
+  const trackingGroups = groupTracking(data?.trackingAlerts ?? []);
+  const counts = {
+    incidents: incidentRows.filter((incident) => !["resolved", "closed"].includes(incident.status)).length,
+    disputes: data?.disputes.length ?? 0,
+    returns: data?.returns.length ?? 0,
+    tracking: trackingGroups.length,
+  };
+
   return (
     <div className="flex flex-col gap-5">
+      <div className="rounded-2xl border border-gray-200 bg-white p-5">
+        <h2 className="text-lg font-bold text-gray-900">Incidents et litiges</h2>
+        <p className="mt-1 text-sm text-gray-600">Traitez les dossiers de livraison sans les confondre avec les alertes de suivi.</p>
+        <nav aria-label="Dossiers de livraison" className="mt-4 flex flex-wrap gap-2">
+          {SECTIONS.map(([key, label]) => (
+            <button key={key} type="button" aria-pressed={section === key}
+              onClick={() => setSection(key)}
+              className={section === key
+                ? "rounded-lg bg-orange-100 px-3 py-2 text-sm font-semibold text-orange-900"
+                : "rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"}>
+              {label}{data ? " (" + counts[key] + ")" : ""}
+            </button>
+          ))}
+        </nav>
+      </div>
+      {((section === "incidents" && data?.incidents.length === 200) ||
+        (section === "tracking" && data?.trackingAlerts.length === 200)) && (
+        <p className="text-sm text-gray-600">Les compteurs portent sur les 200 enregistrements les plus récents de cette rubrique.</p>
+      )}
       {error && (
         <p className="text-xs text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2">
           {error}
@@ -191,24 +256,34 @@ export default function AdminCasesPanel() {
         </p>
       )}
 
-      <div className="bg-white rounded-2xl border border-gray-100 p-5">
-        <h2 className="text-sm font-bold text-gray-900 mb-3">
-          Incidents de livraison{data ? ` (${data.incidents.length}${data.incidents.length === 200 ? "+" : ""})` : ""}
-        </h2>
-        <p className="mb-3 text-sm text-gray-600">Signalements enregistrés dans les dossiers de livraison, tous statuts confondus. Cette liste n’est pas le registre des règlements.</p>
-        {data && data.incidents.length === 0 && (
-          <p className="text-sm text-gray-500">Aucun incident enregistré.</p>
-        )}
-        <div className="flex flex-col gap-3">
-          {data?.incidents.map((incident) => (
-            <div key={incident.id} className="border border-gray-100 rounded-xl px-4 py-3">
-              <p className="text-xs font-bold text-gray-900">
-                {incident.incidentTypeLabel} · {incident.status} · responsable :{" "}
-                {incident.responsibleParty}
-              </p>
-              <p className="text-[11px] text-gray-600 mt-1">{incident.description ?? ""}</p>
-              {incident.status !== "resolved" && (
-                <div className="mt-2 flex flex-col sm:flex-row gap-2">
+      {section === "incidents" && (
+        <section className="rounded-2xl border border-gray-200 bg-white p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-bold text-gray-900">Signalements de livraison</h3>
+            <label className="flex items-center gap-2 text-sm text-gray-700">
+              <input type="checkbox" checked={showHistory} onChange={(event) => setShowHistory(event.target.checked)} />
+              Inclure les dossiers traités
+            </label>
+          </div>
+          {data && visibleIncidents.length === 0 && (
+            <p className="text-sm text-gray-600">{showHistory ? "Aucun signalement." : "Aucun signalement à examiner."}</p>
+          )}
+          <ul className="divide-y divide-gray-100">
+            {visibleIncidents.map((incident) => (
+              <li key={incident.id} className="py-3">
+                <details className="rounded-xl border border-gray-200 p-3">
+                  <summary className="cursor-pointer text-sm text-gray-800">
+                    <strong>{incident.incidentTypeLabel}</strong>
+                    <span className="ml-2 rounded-md bg-gray-100 px-2 py-1 text-xs font-semibold">{incidentStatusLabel(incident.status)}</span>
+                    <span className="mt-1 block text-xs text-gray-600">Mission #{incident.deliveryId.slice(0, 8)} · {formatDateTime(incident.createdAt)}</span>
+                  </summary>
+                  <p className="mt-3 text-sm text-gray-700">{incident.description}</p>
+                  <p className="mt-1 text-xs text-gray-600">Responsabilité : {partyLabel(incident.responsibleParty)}</p>
+                  {incident.resolution && <p className="mt-1 text-sm text-gray-700">Décision : {incident.resolution}</p>}
+                  {!["resolved", "closed"].includes(incident.status) && (
+                    <div className="mt-3">
+                      <p className="mb-2 text-xs text-gray-600">Choisir une partie désigne un responsable. Une décision écrite et des preuves sont nécessaires.</p>
+                      <div className="flex flex-col gap-2 sm:flex-row">
                   <input
                     value={notes[incident.id] ?? ""}
                     onChange={(event) =>
@@ -225,8 +300,8 @@ export default function AdminCasesPanel() {
                     className="border border-gray-200 rounded-lg px-2 py-2 text-xs"
                   >
                     {PARTIES.map((party) => (
-                      <option key={party} value={party}>
-                        {party}
+                      <option key={partyLabel(party)} value={partyLabel(party)}>
+                        {partyLabel(party)}
                       </option>
                     ))}
                   </select>
@@ -247,18 +322,48 @@ export default function AdminCasesPanel() {
                     }
                     className="shrink-0 text-xs font-bold px-3 py-2 rounded-lg bg-green-50 text-green-700 hover:bg-green-100 disabled:opacity-50"
                   >
-                    Résoudre
+                    Enregistrer la décision
                   </button>
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
+                      </div>
+                    </div>
+                  )}
+                </details>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {section === "tracking" && (
+        <section className="rounded-2xl border border-gray-200 bg-white p-5">
+          <h3 className="font-bold text-gray-900">Alertes techniques GPS</h3>
+          <p className="mb-4 mt-1 text-sm text-gray-600">Les remontées automatiques sont regroupées par mission. Une coupure GPS ne désigne aucun responsable.</p>
+          {data && trackingGroups.length === 0 && <p className="text-sm text-gray-600">Aucune alerte GPS.</p>}
+          <ul className="space-y-2">
+            {trackingGroups.map((group) => (
+              <li key={group[0].deliveryId}>
+                <details className="rounded-xl border border-gray-200 px-4 py-3">
+                  <summary className="cursor-pointer text-sm font-semibold text-gray-800">
+                    Mission #{group[0].deliveryId.slice(0, 8)} · {group.length} {group.length === 1 ? "alerte" : "alertes"}
+                    <span className="mt-1 block text-xs font-normal text-gray-600">Dernière remontée : {formatDateTime(group[0].createdAt)}</span>
+                  </summary>
+                  <ul className="mt-3 space-y-2 border-t border-gray-100 pt-3 text-sm text-gray-700">
+                    {group.map((incident) => (
+                      <li key={incident.id}>
+                        {formatDateTime(incident.createdAt)} · {incident.description || "Position indisponible"}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* LITIGES (§26) : absents avant ce correctif — l'administration ne voyait
           ni la plainte du client, ni les échanges, ni les décisions à prendre. */}
-      <div className="bg-white rounded-2xl border border-gray-100 p-5">
+      {section === "disputes" && <div className="bg-white rounded-2xl border border-gray-100 p-5">
         <h2 className="text-sm font-bold text-gray-900 mb-3">
           Litiges ({data?.disputes.length ?? 0})
         </h2>
@@ -276,8 +381,8 @@ export default function AdminCasesPanel() {
               <div key={dispute.id} className="border border-gray-100 rounded-xl px-4 py-3">
                 <p className="text-xs font-bold text-gray-900">
                   {disputeCategoryLabel(dispute.category)} ·{" "}
-                  {disputeStatusLabel(dispute.status)} · ouvert par {dispute.openerRole} ·
-                  responsable : {dispute.responsibleParty}
+                  {disputeStatusLabel(dispute.status)} · ouvert par {dispute.openerRole === "admin" ? "Assistance" : partyLabel(dispute.openerRole)} ·
+                  responsable : {partyLabel(dispute.responsibleParty)}
                 </p>
                 <p className="text-sm text-gray-800 mt-1">{dispute.subject}</p>
                 <a className="inline-block mt-1 text-sm font-semibold text-orange-700" href={"/trust/mediation?id="+dispute.id}>Accéder à la médiation</a>
@@ -363,8 +468,8 @@ export default function AdminCasesPanel() {
                         className="border border-gray-200 rounded-lg px-2 py-2 text-xs"
                       >
                         {PARTIES.map((party) => (
-                          <option key={party} value={party}>
-                            {party}
+                          <option key={partyLabel(party)} value={partyLabel(party)}>
+                            {partyLabel(party)}
                           </option>
                         ))}
                       </select>
@@ -409,11 +514,11 @@ export default function AdminCasesPanel() {
             );
           })}
         </div>
-      </div>
+      </div>}
 
       {/* RETOURS (§25) : même absence — le support ne pouvait ni voir ni faire
           progresser un retour, alors que l'API le permettait déjà. */}
-      <div className="bg-white rounded-2xl border border-gray-100 p-5">
+      {section === "returns" && <div className="bg-white rounded-2xl border border-gray-100 p-5">
         <h2 className="text-sm font-bold text-gray-900 mb-3">
           Retours ({data?.returns.length ?? 0})
         </h2>
@@ -504,7 +609,7 @@ export default function AdminCasesPanel() {
             </button>
           </div>
         </div>
-      </div>
+      </div>}
     </div>
   );
 }

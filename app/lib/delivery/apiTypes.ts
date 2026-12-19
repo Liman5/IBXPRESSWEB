@@ -464,6 +464,7 @@ export interface AdminPayoutsResponse {
 }
 
 export interface AdminCasesResponse {
+  trackingAlerts: AdminCasesResponse["incidents"];
   incidents: Array<{
     id: string;
     deliveryId: string;

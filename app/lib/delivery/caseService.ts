@@ -164,14 +164,21 @@ export interface MissionCases {
   returns: ReturnRecord[];
 }
 
+const ADMIN_CASES_LIMIT = 200;
+
 async function loadCases(
   supabase: ServiceClient,
-  filter: { deliveryId?: string; limit: number },
+  filter: { deliveryId?: string; limit: number; excludeAutomaticTracking?: boolean },
 ): Promise<MissionCases> {
+  const incidents = supabase.from("delivery_incidents").select("*").order("created_at", { ascending: false });
+  if (filter.deliveryId) incidents.eq("delivery_id", filter.deliveryId);
+  else incidents.limit(filter.limit);
+  if (filter.excludeAutomaticTracking) {
+    incidents.or("incident_type.neq.location_unavailable,detected_by.neq.system,detected_by.is.null");
+  }
+
   const [incidentsRes, disputesRes, returnsRes] = await Promise.all([
-    filter.deliveryId
-      ? supabase.from("delivery_incidents").select("*").eq("delivery_id", filter.deliveryId).order("created_at", { ascending: false })
-      : supabase.from("delivery_incidents").select("*").order("created_at", { ascending: false }).limit(filter.limit),
+    incidents,
     filter.deliveryId
       ? supabase.from("delivery_disputes").select("*").eq("delivery_id", filter.deliveryId).order("created_at", { ascending: false })
       : supabase.from("delivery_disputes").select("*").order("created_at", { ascending: false }).limit(filter.limit),
@@ -225,8 +232,15 @@ export async function listMissionCases(
   return loadCases(supabase, { deliveryId, limit: 200 });
 }
 
-export async function listAdminCases(supabase: ServiceClient): Promise<MissionCases> {
-  return loadCases(supabase, { limit: 200 });
+export async function listAdminCases(supabase: ServiceClient): Promise<MissionCases & { trackingAlerts: IncidentRecord[] }> {
+  const [cases, tracking] = await Promise.all([
+    loadCases(supabase, { limit: ADMIN_CASES_LIMIT, excludeAutomaticTracking: true }),
+    supabase.from("delivery_incidents").select("*")
+      .eq("incident_type", "location_unavailable").eq("detected_by", "system")
+      .order("created_at", { ascending: false }).limit(ADMIN_CASES_LIMIT),
+  ]);
+  assertDbOk(tracking.error, "delivery_incidents");
+  return { ...cases, trackingAlerts: ((tracking.data ?? []) as DbRow[]).map(mapIncidentRow) };
 }
 
 /* ─────────────────────────── Création de dossiers ───────────────────────── */
