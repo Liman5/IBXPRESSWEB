@@ -121,6 +121,7 @@ export default function AdminCasesPanel() {
   /** Message en cours de rédaction par litige. */
   const [messages, setMessages] = useState<Record<string, string>>({});
   /** Formulaire de création d'un retour. */
+  const [returnFormOpen, setReturnFormOpen] = useState(false);
   const [returnForm, setReturnForm] = useState({
     deliveryId: "",
     reason: "damaged",
@@ -151,10 +152,11 @@ export default function AdminCasesPanel() {
 
       if (!result.ok) {
         setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
-        return;
+        return false;
       }
-      setInfo("Décision enregistrée.");
+      setInfo(payload.action === "create_return" ? "Retour enregistré." : "Décision enregistrée.");
       await load();
+      return true;
     } finally {
       setBusy("");
     }
@@ -216,13 +218,16 @@ export default function AdminCasesPanel() {
       setError("Indiquez l'identifiant de l'expédition concernée.");
       return;
     }
-    await act("create-return", {
+    const saved = await act("create-return", {
       action: "create_return",
       deliveryId,
       reason: returnForm.reason,
       notes: returnForm.notes.trim() || null,
     });
-    setReturnForm({ deliveryId: "", reason: returnForm.reason, notes: "" });
+    if (saved) {
+      setReturnForm({ deliveryId: "", reason: returnForm.reason, notes: "" });
+      setReturnFormOpen(false);
+    }
   }
 
   if (loading) {
@@ -312,6 +317,7 @@ export default function AdminCasesPanel() {
                       <button type="button" className="rounded-lg border border-orange-300 px-3 py-2 text-sm font-semibold text-orange-900"
                         onClick={() => {
                           setReturnForm({ deliveryId: incident.deliveryId, reason: "transport_incident", notes: "" });
+                          setReturnFormOpen(true);
                           setSection("returns");
                         }}>
                         Préparer un retour
@@ -529,12 +535,77 @@ export default function AdminCasesPanel() {
       {/* RETOURS (§25) : même absence — le support ne pouvait ni voir ni faire
           progresser un retour, alors que l'API le permettait déjà. */}
       {section === "returns" && <div className="bg-white rounded-2xl border border-gray-100 p-5">
-        <h2 className="text-sm font-bold text-gray-900 mb-3">
-          Retours ({data?.returns.length ?? 0})
-        </h2>
-        {data && data.returns.length === 0 && (
-          <p className="text-sm text-gray-500">Aucun retour enregistré.</p>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-semibold text-gray-900">Retours ({data?.returns.length ?? 0})</h2>
+          <button type="button" aria-expanded={returnFormOpen} aria-controls="new-delivery-return"
+            onClick={() => setReturnFormOpen((show) => !show)}
+            className="rounded-lg border border-orange-200 px-3 py-1.5 text-sm font-semibold text-orange-900 hover:bg-orange-50">
+            {returnFormOpen ? "Masquer le formulaire" : "Nouveau retour"}
+          </button>
+        </div>
+        {data && data.returns.length === 0 && !returnFormOpen && (
+          <p className="text-sm text-gray-600">Aucun retour enregistré.</p>
         )}
+
+        {returnFormOpen && <form id="new-delivery-return"
+          className="mb-3 rounded-xl border border-gray-200 bg-gray-50 p-3 sm:p-4"
+          onSubmit={(event) => { event.preventDefault(); void createReturn(); }}>
+          <div className="grid items-start gap-3 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+            <label className="min-w-0 text-xs font-semibold text-gray-700">
+              Identifiant de l’expédition
+              <input required value={returnForm.deliveryId}
+                onChange={(event) => setReturnForm((previous) => ({ ...previous, deliveryId: event.target.value }))}
+                placeholder="Identifiant de la mission (UUID)"
+                className="mt-1 block h-9 w-full rounded-lg border border-gray-300 bg-white px-3 text-sm font-normal" />
+            </label>
+            <label className="min-w-0 text-xs font-semibold text-gray-700">
+              Motif du retour
+              <select value={returnForm.reason}
+                onChange={(event) => setReturnForm((previous) => ({ ...previous, reason: event.target.value }))}
+                className="mt-1 block h-9 w-full rounded-lg border border-gray-300 bg-white px-3 text-sm font-normal">
+                {Object.entries(RETURN_REASONS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+          </div>
+          <details className="mt-3 rounded-lg border border-gray-200 bg-white">
+            <summary className="cursor-pointer px-3 py-2 text-sm font-medium text-gray-700">
+              {returnForm.notes.trim() ? "Note ajoutée (facultative)" : "Ajouter une note (facultative)"}
+            </summary>
+            <div className="space-y-2 border-t border-gray-100 p-3">
+              <select aria-label="Insérer un modèle de note" value=""
+                onChange={(event) => {
+                  const model = RETURN_NOTE_TEMPLATES.find(({ label }) => label === event.target.value);
+                  if (!model) return;
+                  setReturnForm((previous) => {
+                    const current = previous.notes.trim();
+                    if (current.includes(model.text)) return previous;
+                    const notes = current ? current + "\n\n" + model.text : model.text;
+                    return notes.length <= 1000 ? { ...previous, notes } : previous;
+                  });
+                }}
+                className="block h-9 w-full rounded-lg border border-gray-300 bg-white px-2 text-sm sm:max-w-xs">
+                <option value="">Insérer un modèle de note</option>
+                {RETURN_NOTE_TEMPLATES.map(({ label, text }) => {
+                  const existing = returnForm.notes.trim();
+                  return <option key={label} value={label}
+                    disabled={existing.includes(text) || existing.length + (existing ? 2 : 0) + text.length > 1000}>
+                    {label}
+                  </option>;
+                })}
+              </select>
+              <textarea aria-label="Note facultative" value={returnForm.notes}
+                onChange={(event) => setReturnForm((previous) => ({ ...previous, notes: event.target.value }))}
+                rows={2} maxLength={1000} placeholder="Écrire une consigne…"
+                className="block w-full resize-y rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+            </div>
+          </details>
+          <div className="mt-3 flex justify-end">
+            <button type="submit" disabled={busy === "create-return" || !returnForm.deliveryId.trim()}
+              className="inline-flex h-9 items-center rounded-lg bg-orange-700 px-4 text-sm font-semibold text-white hover:bg-orange-800 disabled:opacity-50">
+              {busy === "create-return" ? "Enregistrement…" : "Créer le retour"}
+            </button>
+          </div>
+        </form>}
 
         <div className="flex flex-col gap-3">
           {data?.returns.map((record) => {
@@ -575,78 +646,7 @@ export default function AdminCasesPanel() {
           })}
         </div>
 
-        <div className="mt-4 border-t border-gray-100 pt-3">
-          <p className="text-[11px] font-bold text-gray-600 mb-2">
-            Ouvrir un retour sur une expédition
-          </p>
-          <div className="flex flex-col sm:flex-row gap-2">
-            <input
-              value={returnForm.deliveryId}
-              onChange={(event) =>
-                setReturnForm((previous) => ({ ...previous, deliveryId: event.target.value }))
-              }
-              placeholder="Identifiant de l'expédition (UUID)"
-              className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-xs"
-            />
-            <select
-              value={returnForm.reason}
-              onChange={(event) =>
-                setReturnForm((previous) => ({ ...previous, reason: event.target.value }))
-              }
-              className="border border-gray-200 rounded-lg px-2 py-2 text-xs"
-            >
-              {Object.entries(RETURN_REASONS).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-            <div className="min-w-0 flex-1 space-y-2">
-              <label className="block text-xs font-semibold text-gray-700">
-                Note facultative
-                <textarea
-                  value={returnForm.notes}
-                  onChange={(event) =>
-                    setReturnForm((previous) => ({ ...previous, notes: event.target.value }))
-                  }
-                  rows={3}
-                  maxLength={1000}
-                  placeholder="Ajoutez une consigne ou choisissez un modèle."
-                  className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-                />
-              </label>
-              <div className="flex flex-wrap gap-1.5" aria-label="Modèles de note de retour">
-                {RETURN_NOTE_TEMPLATES.map(({ label, text }) => {
-                  const existing = returnForm.notes.trim();
-                  const alreadyAdded = existing.includes(text);
-                  const tooLong = existing.length + (existing ? 2 : 0) + text.length > 1000;
-                  return (
-                    <button type="button" key={label}
-                      disabled={alreadyAdded || tooLong}
-                      onClick={() => setReturnForm((previous) => {
-                        const current = previous.notes.trim();
-                        if (current.includes(text)) return previous;
-                        const notes = current ? current + "\n\n" + text : text;
-                        return notes.length <= 1000 ? { ...previous, notes } : previous;
-                      })}
-                      className="rounded-md border border-orange-200 px-2 py-1 text-xs font-medium text-orange-900 hover:bg-orange-50 disabled:opacity-50">
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="text-xs text-gray-600">Un modèle ajoute du texte sans créer le retour ni envoyer d’alerte. Vérifiez la note avant l’enregistrement.</p>
-            </div>
-            <button
-              type="button"
-              disabled={busy === "create-return"}
-              onClick={createReturn}
-              className="shrink-0 text-xs font-bold px-3 py-2 rounded-lg bg-orange-500 text-white hover:bg-orange-600 disabled:opacity-50"
-            >
-              Créer le retour
-            </button>
-          </div>
-        </div>
+
       </div>}
     </div>
   );
