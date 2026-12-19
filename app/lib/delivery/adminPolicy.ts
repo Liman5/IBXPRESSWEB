@@ -98,7 +98,23 @@ export const ADMIN_LEVEL_PERMISSIONS: Record<AdminLevel, readonly string[]> = {
 };
 
 /** Toutes les permissions connues (documentation + validation). */
+export const TRUST_PERMISSIONS = {
+  "trust.edit": "Rédaction des règlements",
+  "trust.review": "Relecture juridique",
+  "trust.preserve":"Conservation et inventaire des preuves",
+  "trust.kyc":"Contrôle des justificatifs des boutiques",
+  "trust.mediate": "Médiation et instruction",
+  "trust.supervise": "Supervision et réexamen",
+  "trust.finance": "Validation des propositions financières",
+};
+
+export function canManageTrustAccess(actorLevel: AdminLevel, current: readonly string[], next: readonly string[]) {
+  return actorLevel === ADMIN_LEVELS.OWNER ||
+    ![...current,...next].some(permission => permission.startsWith("trust."));
+}
+
 export const ADMIN_PERMISSIONS: readonly string[] = [
+  ...Object.keys(TRUST_PERMISSIONS),
   "platform.manage",
   "admins.manage",
   "drivers.review",

@@ -162,51 +162,8 @@ export async function approveAdjustment(
     };
   }
 
-  const { error: applyError } = await supabase.rpc("wallet_adjustment_apply", {
-    p_adjustment_id: params.adjustmentId,
-    p_approver_id: params.approverId,
-    p_idempotency_key: `${String(adjustment.idempotency_key ?? adjustment.reference)}:apply`,
-  });
-
-  if (applyError) {
-    const message = String(applyError.message ?? "");
-    if (/AUTRE personne/i.test(message)) {
-      return {
-        ok: false,
-        errors: ["Un ajustement doit être approuvé par une personne autre que le demandeur."],
-        adjustment: null,
-      };
-    }
-    assertDbOk(applyError, "wallet_adjustment_apply");
-  }
-
-  const { data: updated, error: updateError } = await supabase
-    .from("wallet_adjustments")
-    .update({ status: "applied" })
-    .eq("id", params.adjustmentId)
-    .select("*")
-    .maybeSingle();
-
-  assertDbOk(updateError, "wallet_adjustments");
-
-  await recordWalletAudit(supabase, {
-    actorId: params.approverId,
-    walletId: String(adjustment.wallet_id),
-    action: "adjustment.applied",
-    entityType: "wallet_adjustment",
-    entityId: params.adjustmentId,
-    details: {
-      reference: String(adjustment.reference ?? ""),
-      amount: Number(adjustment.amount) || 0,
-      direction: String(adjustment.direction),
-      requestedBy: String(adjustment.requested_by),
-      approvedBy: params.approverId,
-    },
-    ip: params.ip ?? null,
-    device: params.device ?? null,
-  });
-
-  return { ok: true, errors: [], adjustment: updated ? mapAdjustmentRow(updated as DbRow) : null };
+  // Une double signature ne prouve pas l’origine du financement.
+  return {ok:false,adjustment:null,errors:["Ajustement suspendu. Un rapprochement documenté avec le financement d’origine est nécessaire."]};
 }
 
 /** Refus motivé : rien ne bouge, la demande reste consultable. */

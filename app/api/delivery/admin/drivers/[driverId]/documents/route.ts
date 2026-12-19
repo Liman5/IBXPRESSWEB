@@ -16,7 +16,7 @@ import {
   jsonOk,
   readJsonBody,
 } from "../../../../../../lib/http";
-import { assertDbOk, createServiceClient, requireAdmin } from "../../../../../../lib/supabaseServer";
+import { assertDbOk, createServiceClient, requireDriverReviewer } from "../../../../../../lib/supabaseServer";
 import { mapDriverDocumentRow } from "../../../../../../lib/delivery/driverMappers";
 import {
   createDocumentSignedUrl,
@@ -36,7 +36,7 @@ const DOCUMENT_SELECT =
 
 export async function GET(request: Request, context: RouteContext): Promise<Response> {
   try {
-    await requireAdmin(request);
+    await requireDriverReviewer(request);
     const { driverId } = await context.params;
     const docId = getQueryParam(request, "docId");
 
@@ -68,7 +68,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
 
 export async function PATCH(request: Request, context: RouteContext): Promise<Response> {
   try {
-    const admin = await requireAdmin(request);
+    const admin = await requireDriverReviewer(request);
     const { driverId } = await context.params;
     const payload = await readJsonBody(request);
 
@@ -103,11 +103,14 @@ export async function PATCH(request: Request, context: RouteContext): Promise<Re
       })
       .eq("id", docId)
       .eq("driver_id", driverId)
+      .eq("storage_path", document.storagePath)
+      .eq("status", document.status)
+      .or(status === "approved" ? "expires_at.is.null,expires_at.gt." + new Date().toISOString() : "id.not.is.null")
       .select(DOCUMENT_SELECT)
       .maybeSingle();
 
     assertDbOk(error, "driver_documents");
-    if (!data) return jsonError(404, "Document introuvable.");
+    if (!data) return jsonError(409, "Le document a changé ou sa validité a expiré.");
 
     return jsonOk({ document: mapDriverDocumentRow(data), reviewedBy: admin.email });
   } catch (error) {

@@ -134,12 +134,13 @@ export async function PUT(request: Request): Promise<Response> {
 
     const docsRes = await supabase
       .from("driver_documents")
-      .select("doc_type, status")
+      .select("doc_type, status, expires_at")
       .eq("driver_id", driverId);
     assertDbOk(docsRes.error, "driver_documents");
 
     const documents = (docsRes.data ?? []).map((row) => ({
       docType: String(row.doc_type),
+      expiresAt: row.expires_at,
       status: String(row.status),
     }));
     const missingDocuments = missingRequiredDocuments(documents);

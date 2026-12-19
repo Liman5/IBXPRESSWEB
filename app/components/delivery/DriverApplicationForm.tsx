@@ -115,6 +115,7 @@ export default function DriverApplicationForm({
   return (
     <div className="bg-white rounded-3xl border border-gray-100 shadow-sm p-8">
       <h2 className="text-2xl font-extrabold text-gray-900 mb-1">Devenir livreur IBXpress</h2>
+      <a href="/trust?context=kyc" className="text-sm font-semibold text-orange-700 hover:underline">Conditions de vérification et de confidentialité</a>
       <p className="text-gray-500 text-sm mb-6">
         Renseignez vos informations, puis déposez vos documents. Votre dossier est examiné par
         IBXpress : aucune mission ne peut être attribuée avant approbation.

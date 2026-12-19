@@ -629,6 +629,7 @@ export default function ProfilePage() {
         {tab === "paramètres" && (
           <div className="bg-white rounded-2xl border border-gray-100 p-6">
             <h2 className="font-bold text-gray-900 mb-6">Paramètres du compte</h2>
+            <a href="/trust" className="text-sm font-semibold text-orange-700 hover:underline">Centre de confiance et de sécurité</a>
             <div className="grid gap-4">
               {/* ── Apparition dans les lives (déplacé ici : c'est un réglage) ── */}
               {user ? (

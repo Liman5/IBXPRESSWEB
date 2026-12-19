@@ -90,6 +90,11 @@ function translatePayoutError(message: string, fallback: string): HttpError {
       { reason: "hold_period" },
     );
   }
+  if (text.includes("TRUST_DRIVER_REVIEW_OR_DELAY")) {
+    return new HttpError(409, "Rémunération en attente du délai de protection ou d’une vérification.", {
+      reason: "hold_period",
+    });
+  }
   if (text.includes("DELIVERY_NOT_COMPLETED")) {
     return new HttpError(
       409,

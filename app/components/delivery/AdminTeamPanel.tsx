@@ -9,6 +9,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
+import { TRUST_PERMISSIONS } from "../../lib/delivery/adminPolicy";
 
 import { deliveryApiFetch, formatApiDetails } from "../../lib/delivery/clientApi";
 import type { AdminTeamResponse, AdminRecordPayload } from "../../lib/delivery/apiTypes";
@@ -166,6 +167,28 @@ export default function AdminTeamPanel() {
                     {admin.email} · {admin.effectivePermissions.length} permission(s)
                     {admin.notes ? ` · ${admin.notes}` : ""}
                   </p>
+                  {data?.me.level === "owner" && data.me.userId !== admin.userId && admin.isActive && admin.level !== "owner" && (
+                    <details className="mt-2 text-xs text-gray-800">
+                      <summary className="cursor-pointer font-semibold text-orange-800">Habilitations du centre de confiance</summary>
+                      <form key={admin.permissions.join(",")} className="mt-3 grid gap-2" onSubmit={event=>{
+                        event.preventDefault();
+                        const form = new FormData(event.currentTarget);
+                        const permissions = [...admin.permissions.filter(p => !p.startsWith("trust.")), ...form.getAll("permission")];
+                        void act(admin.userId, {action:"update", userId:admin.userId, permissions, notes:form.get("reason")});
+                      }}>
+                        {Object.entries(TRUST_PERMISSIONS).map(([value,label])=>(
+                          <label key={value} className="flex items-center gap-2">
+                            <input name="permission" type="checkbox" value={value} defaultChecked={admin.permissions.includes(value)}/>
+                            {label}
+                          </label>
+                        ))}
+                        <label>Motif de la modification
+                          <input className="block mt-1 w-full rounded border px-2 py-2" name="reason" required minLength={5} maxLength={500}/>
+                        </label>
+                        <button className="rounded bg-orange-700 px-3 py-2 text-white disabled:opacity-50" disabled={!!busy}>Enregistrer les habilitations</button>
+                      </form>
+                    </details>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">

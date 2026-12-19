@@ -55,7 +55,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
      * encaissement, ni incident motivé), la remise est refusée — c'est ce qui
      * empêche de livrer sans être payé par simple oubli.
      */
-    await assertCodSettledBeforeDelivery(supabase, mission);
+    const cash = await assertCodSettledBeforeDelivery(supabase, mission);
 
     const updated = await verifyDeliveryCode(supabase, {
       mission,
@@ -64,24 +64,34 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       code,
     });
 
-    // §21 : la livraison rend la rémunération ÉLIGIBLE. Le dépôt dans le
-    // portefeuille du livreur est IMMÉDIAT (holdHours = 0) : la course est
-    // terminée, le livreur doit voir son argent. L'échec n'annule pas la livraison.
-    let earningWarning: string | null = null;
-    try {
-      await syncDriverEarning(supabase, mission.id);
-
-      /* Crédit (portefeuille livreur) puis mise à disposition immédiate. */
-      await releaseEarning(supabase, {
-        deliveryId: mission.id,
-        actorId: user.id,
-        force: false,
-        note: null,
-      });
-    } catch (error) {
-      earningWarning =
-        error instanceof Error ? error.message : "La rémunération n'a pas pu être déposée.";
-      console.error("[delivery-api] payout sync/release:", earningWarning);
+    // Une indisponibilité après la remise ne doit pas invalider le code consommé.
+    // L'ancienne libération est réservée aux commandes sans calendrier protégé.
+    let protectedOrder = false;
+    let scheduleError = false;
+    if (process.env.TRUST_PROTECTION === "enabled") {
+      try {
+        const terms = await supabase.from("trust_order_terms").select("order_id")
+          .eq("order_id", mission.orderId).maybeSingle();
+        scheduleError = Boolean(terms.error);
+        protectedOrder = Boolean(terms.data);
+      } catch {
+        scheduleError = true;
+      }
+    }
+    const waiting = scheduleError ? "Échéance à vérifier auprès de l’assistance." : null;
+    let earningWarning: string | null = cash ? null : waiting;
+    if (!cash) {
+      try {
+        await syncDriverEarning(supabase, mission.id);
+        if (!scheduleError && !protectedOrder) {
+          await releaseEarning(supabase, {
+            deliveryId: mission.id, actorId: user.id, force: false, note: null,
+          });
+        }
+      } catch (error) {
+        earningWarning = error instanceof Error ? error.message : "Rémunération à vérifier.";
+        console.error("[delivery-api] payout sync/release:", earningWarning);
+      }
     }
 
     // §35 : la livraison déclenche les notifications (in-app immédiatement ;
@@ -95,15 +105,8 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       );
     }
 
-    /*
-     * PART VENDEUR : elle est libérée (en attente → disponible) au moment de la
-     * livraison. Sans cet appel, l'argent du vendeur restait en attente pour
-     * toujours (`wallet_release_sale` n'était jamais appelée).
-     * Le montant est la part EXACTE calculée à la création (produit − commission) :
-     * la part livraison revient au livreur, pas au vendeur.
-     */
-    let sellerReleaseWarning: string | null = null;
-    if (mission.pricing.sellerAmount !== null && mission.pricing.sellerAmount > 0) {
+    let sellerReleaseWarning: string | null = waiting;
+    if (!scheduleError && !protectedOrder && !cash?.incident && mission.pricing.sellerAmount !== null && mission.pricing.sellerAmount > 0) {
       try {
         const releaseResult = await releaseOrderFunds(supabase, {
           orderId: mission.orderId,

@@ -1,4 +1,4 @@
-import { requireUser, requireAdmin, createServiceClient, assertDbOk } from "../../../lib/supabaseServer";
+import { requireUser, requireAdmin, requireActivePermission, createServiceClient, assertDbOk } from "../../../lib/supabaseServer";
 import { jsonError, jsonOk, readJsonBody, handleApiError } from "../../../lib/http";
 import { writeAudit } from "../../../lib/admin/adminService";
 import { uploadFile, STORAGE_SCOPES } from "../../../lib/storage";
@@ -63,7 +63,15 @@ export async function POST(request: Request) {
       assertDbOk(receipt.error, "delivery_rule_receipts");
       return jsonOk({ ok: true });
     }
-    const admin = await requireAdmin(request);
+    const admin = await requireActivePermission(request, "trust.edit");
+    if (b.action === "publish" || b.action === "archive") {
+      const owner = await db.from("admins").select("user_id").eq("user_id",admin.id)
+        .eq("level","owner").eq("is_active",true).maybeSingle();
+      if (!owner.data || (b.action === "publish" && process.env.TRUST_LEGACY_PUBLICATION !== "enabled"))
+        return jsonError(403, "Publication ou archivage non autorisé.");
+      if (b.action === "publish" && Date.parse(String(b.effective)) < Date.now())
+        return jsonError(400, "L’entrée en vigueur ne peut pas être rétroactive.");
+    }
     const current = await db.from("delivery_rules").select("*").eq("id", id).single();
     if (!current.data) return jsonError(404, "Version introuvable.");
     const row = current.data;

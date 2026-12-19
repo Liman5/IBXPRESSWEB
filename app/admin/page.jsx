@@ -38,8 +38,6 @@ import AdminSellerApplicationsPanel from "../components/admin/AdminSellerApplica
 import { loadAdminLives } from "../lib/live/client";
 import { useLiveEnabled } from "../lib/live/featureFlag";
 
-const ADMIN_EMAILS = ["admin@ibxpress.com"];
-
 const ADMIN_SECTIONS = [
   { id: "overview", icon: "dashboard", label: "Vue d'ensemble" },
   { id: "users", icon: "people", label: "Utilisateurs" },
@@ -130,9 +128,6 @@ export default function AdminPage() {
     };
   }, [section, liveEnabled]);
 
-  // TODO: re-enable admin guard before production
-  // const isAdmin = user && (ADMIN_EMAILS.includes(user.email) || user.email?.endsWith("@ibxpress.com"));
-
   /*
    * Les candidatures vendeurs ne sont PLUS lues ici : la lecture navigateur ne
    * voyait que les boutiques publiques (RLS) et l'écriture était refusée sans
@@ -150,6 +145,8 @@ export default function AdminPage() {
             </div>
             <div>
               <h1 className="text-2xl font-extrabold text-gray-900">Administration IBXpress</h1>
+              <a href="/admin/trust/overview" className="text-sm font-semibold text-orange-700 hover:underline">Centre de confiance et de sécurité</a>
+              <a href="/admin/trust" className="ml-3 text-sm font-semibold text-orange-700 hover:underline">Règlements</a>
               <p className="text-gray-500 text-sm">Connecté en tant que {user?.email || "Visiteur"}</p>
             </div>
           </div>

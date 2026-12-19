@@ -32,8 +32,7 @@ export interface SellerRequestContext {
   sellerId: string;
 }
 
-/** Email de référence de l'administration IBXpress (voir prisma/sql/10_*.sql). */
-export const ADMIN_REFERENCE_EMAIL = "admin@ibxpress.com";
+
 
 export interface DriverRequestContext {
   user: AuthenticatedUser;
@@ -209,8 +208,7 @@ export interface AdminRequestContext {
 
 /**
  * Contexte administrateur, lu dans `public.admins` (source de vérité).
- * Rétrocompatibilité : un compte `profiles.role = 'admin'` ou l'e-mail de
- * référence historique est traité comme administrateur « admin ».
+ * Une ligne active est requise, y compris pour les anciens comptes.
  */
 export async function getAdminContext(request: Request): Promise<AdminRequestContext | null> {
   const user = await getRequestUser(request);
@@ -218,12 +216,13 @@ export async function getAdminContext(request: Request): Promise<AdminRequestCon
 
   const supabase = createServiceClient();
 
-  const { data: adminRow } = await supabase
+  const { data: adminRow, error: adminError } = await supabase
     .from("admins")
     .select("level, permissions, is_active")
     .eq("user_id", user.id)
     .maybeSingle();
 
+  if (adminError || (adminRow && adminRow.is_active !== true)) return null;
   if (adminRow && adminRow.is_active === true) {
     const level = isAdminLevel(adminRow.level) ? adminRow.level : ADMIN_LEVELS.SUPPORT;
     const extra = Array.isArray(adminRow.permissions)
@@ -239,22 +238,7 @@ export async function getAdminContext(request: Request): Promise<AdminRequestCon
     };
   }
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  const isLegacyAdmin = profile?.role === "admin" || user.email === ADMIN_REFERENCE_EMAIL;
-  if (!isLegacyAdmin) return null;
-
-  const level = ADMIN_LEVELS.ADMIN;
-  return {
-    user,
-    level,
-    permissions: resolveAdminPermissions(level),
-    canManageAdmins: true,
-  };
+  return null;
 }
 
 /** L'utilisateur authentifié est-il administrateur IBXpress ? (sans exception) */
@@ -267,6 +251,22 @@ export async function requireAdmin(request: Request): Promise<AuthenticatedUser>
   const user = await requireUser(request);
   if (!(await isAdminUser(request))) {
     throw new HttpError(403, "Accès réservé à l'administration IBXpress.");
+  }
+  return user;
+}
+
+/** Les justificatifs privés exigent une habilitation active, même pour les anciens comptes. */
+export async function requireDriverReviewer(request: Request): Promise<AuthenticatedUser> {
+  return requireActivePermission(request, "drivers.review");
+}
+
+export async function requireActivePermission(request: Request, permission: string): Promise<AuthenticatedUser> {
+  const user = await requireUser(request);
+  const { data, error } = await createServiceClient().from("admins")
+    .select("level, permissions").eq("user_id", user.id).eq("is_active", true).maybeSingle();
+  if (error || !data || !isAdminLevel(data.level) ||
+    !(data.level === "owner" || resolveAdminPermissions(data.level, data.permissions ?? []).includes(permission))) {
+    throw new HttpError(403, "Habilitation administrative active requise.");
   }
   return user;
 }

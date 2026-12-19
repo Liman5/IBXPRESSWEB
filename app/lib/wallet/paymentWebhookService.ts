@@ -1,19 +1,17 @@
-/**
- * IBXpress – Traitement des webhooks de paiement (SERVEUR).
- *
- * Ordre IMPOSÉ : signature → référence connue → montant → devise → événement déjà
- * traité → crédit au registre. Un webhook refusé est CONSERVÉ (c'est une
- * information de sécurité) et la réponse reste `200` : un partenaire qui reçoit une
- * erreur rejoue indéfiniment.
- */
-
+/** Aucun crédit sans concordance avec une vérification serveur indépendante. */
+import { createHash } from "node:crypto";
 import { assertDbOk } from "../supabaseServer";
-import { WALLET_CURRENCY } from "./constants";
-import { roundAmount } from "./rules";
-import { recordWalletAudit } from "./walletAudit";
-import { normalizeWebhookEvent, verifyHexSignature, type PaymentProvider } from "./webhook";
-import { ensureWallet, type ServiceClient } from "./walletService";
+import { HttpError } from "../http";
+import {
+  normalizeWebhookEvent,
+  verifyHexSignature,
+  constantTimeEquals,
+  type PaymentProvider,
+} from "./webhook";
+import type { ServiceClient } from "./walletService";
 
+type Event = ReturnType<typeof normalizeWebhookEvent>;
+type Provider = Exclude<PaymentProvider, "manual">;
 export interface WebhookProcessingResult {
   ok: boolean;
   status: string;
@@ -21,14 +19,58 @@ export interface WebhookProcessingResult {
   credited: number;
 }
 
-function readSignature(provider: PaymentProvider, request: Request): string | null {
-  if (provider === "paystack") return request.headers.get("x-paystack-signature");
-  if (provider === "flutterwave") return request.headers.get("verif-hash");
-  return null;
+export function chargeMatches(
+  provider: Provider,
+  event: Event,
+  raw: Record<string, unknown>,
+) {
+  const data = raw.data as Record<string, unknown> | undefined;
+  return Boolean(
+    data &&
+    String(data.id) === event.eventId &&
+    data.currency === "XOF" &&
+    event.currency === "XOF" &&
+    event.amount !== null &&
+    data.amount === event.amount * (provider === "paystack" ? 100 : 1) &&
+    (provider === "paystack"
+      ? data.reference === event.providerReference &&
+        data.status === "success" &&
+        raw.status === true
+      : data.tx_ref === event.providerReference &&
+        data.status === "successful" &&
+        raw.status === "success"),
+  );
 }
-
+async function verifyRemote(provider: Provider, event: Event) {
+  const key =
+    provider === "paystack"
+      ? process.env.PAYSTACK_SECRET_KEY
+      : process.env.FLUTTERWAVE_SECRET_KEY;
+  const permitted=event.providerReference?.startsWith("COM-") ? process.env.TRUST_CASH_PROCESSOR : process.env.TRUST_VERIFIED_TOPUPS
+  if (!key || permitted !== provider)
+    throw new HttpError(503, "Connecteur en attente de validation.");
+  const url =
+    provider === "paystack"
+      ? "https://api.paystack.co/transaction/verify/" +
+        encodeURIComponent(event.providerReference!)
+      : "https://api.flutterwave.com/v3/transactions/" +
+        event.eventId +
+        "/verify";
+  try {
+    const response = await fetch(url, {
+      headers: { Authorization: "Bearer " + key },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(7000),
+    });
+    if (response.ok) return (await response.json()) as Record<string, unknown>;
+  } catch {
+    /* Ne jamais inclure une réponse du prestataire dans le journal. */
+  }
+  throw new HttpError(503, "Vérification temporairement indisponible.");
+}
 export async function processPaymentWebhook(
-  supabase: ServiceClient,
+  db: ServiceClient,
   params: {
     provider: PaymentProvider;
     rawBody: string;
@@ -37,172 +79,96 @@ export async function processPaymentWebhook(
     secret: string | null;
   },
 ): Promise<WebhookProcessingResult> {
-  const event = normalizeWebhookEvent(params.provider, params.payload);
-  const signature = readSignature(params.provider, params.request);
-
-  // Partenaire « manual » : encaissement constaté par un administrateur, non signé.
-  const signatureValid =
-    params.provider === "manual"
-      ? true
-      : params.secret !== null
-        ? verifyHexSignature({ rawBody: params.rawBody, secret: params.secret, signature })
-        : false;
-
-  const { data: webhookRow, error: webhookError } = await supabase
-    .from("payment_webhooks")
-    .insert({
-      provider: params.provider,
-      event_id: event.eventId,
-      event_type: event.eventType,
-      signature_valid: signatureValid,
-      payload: params.payload,
-      headers: { signature: signature ?? null },
-    })
-    .select("id")
+  const { provider, secret, rawBody, request } = params;
+  if (provider === "manual")
+    throw new HttpError(403, "Aucun encaissement manuel par webhook.");
+  const header = request.headers.get(
+    provider === "paystack" ? "x-paystack-signature" : "verif-hash",
+  );
+  const verified =
+    !!secret &&
+    !!header &&
+    (provider === "paystack"
+      ? verifyHexSignature({ rawBody, secret, signature: header })
+      : constantTimeEquals(header, secret));
+  const digest = createHash("sha256").update(rawBody).digest("hex");
+  async function reject(reason: string) {
+    const { error } = await db
+      .from("payment_webhooks")
+      .insert({
+        provider,
+        signature_valid: verified,
+        payload: { sha256: digest },
+        process_result: reason,
+      });
+    assertDbOk(error, "payment_webhooks");
+    return { ok: false, status: reason, message: "Aucun crédit.", credited: 0 };
+  }
+  if (!verified) return reject("rejected_signature");
+  const payload = JSON.parse(rawBody);
+  if (!payload || typeof payload !== "object" || Array.isArray(payload))
+    return reject("rejected_payload");
+  const event = normalizeWebhookEvent(provider, payload);
+  if (
+    event.eventType !==
+      (provider === "paystack" ? "charge.success" : "charge.completed") ||
+    event.status !== "succeeded"
+  )
+    return reject("ignored_event");
+  if (
+    !event.eventId ||
+    !/^\d{1,20}$/.test(event.eventId) ||
+    !event.providerReference ||
+    !/^(?:TOP|COM)-[a-zA-Z0-9-]{1,100}$/.test(event.providerReference) ||
+    event.amount === null ||
+    event.currency !== "XOF"
+  )
+    return reject("rejected_incomplete");
+  const { data: intent, error } = await db
+    .from("payment_intents")
+    .select("id,amount,currency,user_id,purpose,status,provider_ref")
+    .eq("provider", provider)
+    .eq("reference", event.providerReference)
     .maybeSingle();
-
-  // Même `event_id` déjà reçu : l'événement a déjà été traité.
-  if (webhookError && /duplicate|unique/i.test(String(webhookError.message))) {
+  assertDbOk(error, "payment_intents");
+  if (
+    !intent ||
+    intent.purpose !== (event.providerReference.startsWith("COM-")?"commission":"wallet_topup") ||
+    Number(intent.amount) !== event.amount ||
+    intent.currency !== event.currency ||
+    (intent.provider_ref && intent.provider_ref !== event.providerReference)
+  )
+    return reject("rejected_mismatch");
+  if (intent.status === "succeeded" && intent.purpose!=="commission")
     return {
       ok: true,
       status: "duplicate",
-      message: "Événement déjà reçu : aucun mouvement supplémentaire.",
+      message: "Déjà traité.",
       credited: 0,
     };
-  }
-
-  assertDbOk(webhookError, "payment_webhooks");
-
-  const webhookId = webhookRow ? String(webhookRow.id) : null;
-
-  const finish = async (status: string, message: string, credited: number) => {
-    if (webhookId) {
-      await supabase
-        .from("payment_webhooks")
-        .update({
-          processed: status === "credited",
-          process_result: status,
-          process_error: signatureValid ? null : "signature invalide",
-          processed_at: new Date().toISOString(),
-        })
-        .eq("id", webhookId);
-    }
-    return { ok: true, status, message, credited };
-  };
-
-  if (!signatureValid) {
-    return finish(
-      "rejected_signature",
-      "Signature invalide : aucun crédit appliqué. L'événement est conservé pour analyse.",
-      0,
-    );
-  }
-
-  if (event.status !== "succeeded") {
-    return finish(`ignored_${event.status}`, "Événement non concluant : rien à créditer.", 0);
-  }
-
-  if (!event.providerReference) {
-    return finish("rejected_missing_reference", "Référence absente : crédit impossible.", 0);
-  }
-
-  return creditKnownIntent(supabase, params, event, finish);
-}
-
-type Finish = (status: string, message: string, credited: number) => Promise<WebhookProcessingResult>;
-
-/**
- * Crédite le portefeuille APRÈS avoir confronté l'événement à l'intention connue.
- * Chaque échec de contrôle donne un statut explicite : on saura toujours pourquoi
- * un paiement n'a pas été crédité.
- */
-async function creditKnownIntent(
-  supabase: ServiceClient,
-  params: { provider: PaymentProvider; payload: Record<string, unknown> },
-  event: ReturnType<typeof normalizeWebhookEvent>,
-  finish: Finish,
-): Promise<WebhookProcessingResult> {
-  const { data: intent, error: intentError } = await supabase
-    .from("payment_intents")
-    .select("*")
-    .eq("provider", params.provider)
-    .or(`provider_ref.eq.${event.providerReference},reference.eq.${event.providerReference}`)
-    .maybeSingle();
-
-  assertDbOk(intentError, "payment_intents");
-
-  if (!intent) {
-    return finish(
-      "rejected_unknown_reference",
-      "Aucune intention ne correspond à cette référence : crédit refusé.",
-      0,
-    );
-  }
-
-  const intentAmount = roundAmount(Number(intent.amount) || 0);
-
-  if (event.amount !== null && roundAmount(event.amount) !== intentAmount) {
-    return finish(
-      "rejected_amount_mismatch",
-      `Montant reçu (${event.amount}) différent de l'intention (${intentAmount}) : crédit refusé.`,
-      0,
-    );
-  }
-
-  if (event.currency && String(intent.currency).toUpperCase() !== event.currency) {
-    return finish("rejected_currency_mismatch", "Devise différente de l'intention : crédit refusé.", 0);
-  }
-
-  const currency = String(intent.currency ?? WALLET_CURRENCY);
-
-  // Contrainte d'unicité (provider, provider_reference) : double crédit impossible.
-  const { error: txError } = await supabase.from("payment_transactions").insert({
-    intent_id: String(intent.id),
-    provider: params.provider,
-    provider_reference: event.providerReference,
-    amount: intentAmount,
-    currency,
-    status: "succeeded",
-    raw_payload: params.payload,
-  });
-
-  if (txError) {
-    if (/duplicate|unique/i.test(String(txError.message))) {
-      return finish("already_credited", "Paiement déjà crédité : aucun doublon créé.", 0);
-    }
-    assertDbOk(txError, "payment_transactions");
-  }
-
-  await ensureWallet(supabase, String(intent.user_id), "customer", currency);
-
-  const { error: depositError } = await supabase.rpc("wallet_deposit_topup", {
-    p_user_id: String(intent.user_id),
-    p_amount: intentAmount,
-    p_idempotency_key: `${params.provider}:${event.providerReference}`,
-    p_provider: params.provider,
-    p_provider_ref: event.providerReference,
-    p_currency: currency,
-  });
-
-  assertDbOk(depositError, "wallet_deposit_topup");
-
-  await supabase
-    .from("payment_intents")
-    .update({ status: "succeeded", provider_ref: event.providerReference })
-    .eq("id", String(intent.id));
-
-  await recordWalletAudit(supabase, {
-    actorId: String(intent.user_id),
-    walletId: null,
-    action: "wallet.topup",
-    entityType: "payment_intent",
-    entityId: String(intent.id),
-    details: {
-      provider: params.provider,
-      providerReference: event.providerReference,
-      amount: intentAmount,
+  if (intent.status !== "pending" && intent.status!=="succeeded") return reject("rejected_state");
+  const remote = await verifyRemote(provider, event);
+  if (!chargeMatches(provider, event, remote))
+    return reject("rejected_verification");
+  const { data: posted, error: postError } = await db.rpc(
+    intent.purpose==="commission"?"trust_settle_commission":"trust_verified_topup",
+    {
+      ...(intent.purpose==="commission"?{p_success:true}:{}),
+      p_provider: provider,
+      p_reference: event.providerReference,
+      p_event: event.eventId,
+      p_amount: event.amount,
+      p_user: intent.user_id,
+      p_intent: intent.id,
+      p_digest: digest,
     },
-  });
-
-  return finish("credited", `Recharge de ${intentAmount} créditée.`, intentAmount);
+  );
+  assertDbOk(postError, "règlement vérifié");
+  if(intent.purpose==="commission")return {ok:true,status:posted?"confirmed":"duplicate",message:"Commission rapprochée.",credited:0}
+  return {
+    ok: true,
+    status: posted ? "credited" : "duplicate",
+    message: posted ? "Crédit confirmé." : "Déjà traité.",
+    credited: posted ? event.amount : 0,
+  };
 }

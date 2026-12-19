@@ -601,11 +601,12 @@ export async function resolveDispute(
       resolved_at: new Date().toISOString(),
     })
     .eq("id", params.disputeId)
+    .eq("status", currentStatus)
     .select("*")
     .maybeSingle();
 
   assertDbOk(error, "delivery_disputes");
-  if (!data) throw new HttpError(500, "La décision n'a pas pu être enregistrée.");
+  if (!data) throw new HttpError(409, "Le dossier a changé. Actualisez-le avant de statuer.");
 
   await logCaseEvent(supabase, {
     missionId: String(row.delivery_id),

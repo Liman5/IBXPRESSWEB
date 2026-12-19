@@ -159,10 +159,9 @@ test("équipe du vendeur ou livraison par lui-même : la part livraison lui revi
     sellerExecutes: true,
   });
 
-  assert.equal(split.platformFee, 200);
+  assert.equal(split.platformFee, 0);
   assert.equal(split.driverAmount, 0);
-  /* Produit + livraison − commission plateforme. */
-  assert.equal(split.sellerAmount, 11_800);
+  assert.equal(split.sellerAmount, 12_000);
 });
 
 test("réseau IBXpress : la part livraison va au livreur, pas au vendeur", () => {

@@ -277,6 +277,7 @@ export interface DeliveryPlace {
 }
 
 export interface DeliveryParcel {
+  volumeLitres?:number|null;
   description: string | null;
   /** Valeur déclarée : sert au contrôle de capacité du livreur (§9, §12). */
   value: number;
@@ -483,4 +484,3 @@ export interface SellerOrderPricing {
   /** Le client a payé : le prix de livraison est verrouillé. */
   locked: boolean;
 }
-

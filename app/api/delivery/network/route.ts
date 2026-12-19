@@ -1,3 +1,4 @@
+import {recommendations} from "../../../lib/trust/scores"
 import { findOrCreateConversation } from "../../../lib/chat/service";
 import { notifyUser } from "../../../lib/notifications/service";
 import {
@@ -50,8 +51,13 @@ export async function GET(request: Request) {
       ]);
       assertDbOk(people.error, "delivery_directory");
       assertDbOk(offers.error, "delivery_direct");
+      let entries=people.data?.slice(0,16)??[]
+      if(process.env.TRUST_RECOMMENDATIONS==="enabled" && entries.length && (params.get("tab")||"discover")==="discover"){
+        const [c,r]=await Promise.all([db.from("trust_config").select("values_json").maybeSingle(),db.rpc("trust_sample",{p_drivers:entries.map((x:{id:string})=>x.id)})])
+        if(c.data&&!r.error)entries=recommendations(entries,r.data??[],c.data.values_json)
+      }
       return jsonOk({
-        people: people.data?.slice(0, 16),
+        people: entries,
         more: people.data?.length > 16,
         offers: offers.data?.map((o) => ({
           ...o,

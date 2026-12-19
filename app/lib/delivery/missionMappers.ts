@@ -134,6 +134,7 @@ export function toDeliveryOrderInsertRow(values: DeliveryOrderInsertValues): DbR
     parcel_description: values.parcel.description,
     parcel_value: values.parcel.value,
     parcel_weight_kg: values.parcel.weightKg,
+    ...(values.parcel.volumeLitres!=null?{parcel_volume_litres:values.parcel.volumeLitres}:{}),
     parcel_is_fragile: values.parcel.isFragile,
     rate_model: values.pricing.rateModel,
     currency: values.pricing.currency,
@@ -181,6 +182,7 @@ export function mapDeliveryOrderRow(row: DbRow): DeliveryOrder {
     description: asNullableString(row.parcel_description),
     value: asNumber(row.parcel_value) ?? 0,
     weightKg: asNumber(row.parcel_weight_kg),
+    ...(row.parcel_volume_litres!=null?{volumeLitres:asNumber(row.parcel_volume_litres)}:{}),
     isFragile: asBool(row.parcel_is_fragile, false),
   };
 

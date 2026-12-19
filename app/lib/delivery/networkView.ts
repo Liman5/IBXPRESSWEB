@@ -13,7 +13,7 @@ export interface NetworkProfile {
     earnings: { currency: string; today: number; week: number; month: number }[];
   } | null;
 }
-export type Person = {label?:string;room?:number;urgent?:boolean;phone?:string;slots?:import('./workPlan').Span[];zone?:string;until?:string;tours?:boolean;
+export type Person = {confidence?:number|null;evaluated?:number;minimum?:number;explanation?:{factor:string;weight:number;n:number;percent:number|null}[];label?:string;room?:number;urgent?:boolean;phone?:string;slots?:import('./workPlan').Span[];zone?:string;until?:string;tours?:boolean;
   id: string;
   recent?:Array<{reference:string;date:string;from:string|null;to:string|null}>;
   lastDelivery?: string | null;

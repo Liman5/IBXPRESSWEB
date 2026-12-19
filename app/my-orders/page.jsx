@@ -216,6 +216,7 @@ export default function MyOrdersPage() {
           <span className="material-icons text-3xl text-orange-500" aria-hidden="true">receipt_long</span>
           <div>
             <h1 className="text-2xl font-extrabold text-gray-900">Mes commandes</h1>
+            <a href="/trust" className="text-sm font-semibold text-orange-700 hover:underline">Centre de confiance et de sécurité</a>
             <p className="text-gray-500 text-sm">
               {orders.length} commande{orders.length > 1 ? "s" : ""} · {totalItems} article
               {totalItems > 1 ? "s" : ""} · données réelles IBXpress
@@ -651,6 +652,7 @@ export default function MyOrdersPage() {
                       >
                         Suivre ma livraison
                       </Link>
+                        <Link href={`/trust/protection?order=${order.id}`} className="block text-center py-2 text-sm text-orange-700 font-semibold">Vérifier mes articles ou signaler un problème</Link>
                     </div>
                   )}
                 </div>

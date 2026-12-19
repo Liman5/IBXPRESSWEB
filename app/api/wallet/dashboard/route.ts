@@ -13,6 +13,7 @@ import { getQueryParam, handleApiError, jsonError, jsonOk } from "../../../lib/h
 import { createServiceClient, requireUser } from "../../../lib/supabaseServer";
 import { WALLET_TYPES, type WalletType } from "../../../lib/wallet/constants";
 import { getWalletDashboard } from "../../../lib/wallet/walletFacade";
+import { withdrawalsEnabled } from "../../../lib/wallet/withdrawalService";
 
 export const dynamic = "force-dynamic";
 
@@ -63,7 +64,10 @@ export async function GET(request: Request): Promise<Response> {
     }
 
     const dashboard = await getWalletDashboard(supabase, user.id, walletType);
-    return jsonOk(dashboard);
+    return jsonOk({
+      ...dashboard,
+      withdrawalsEnabled: walletType !== WALLET_TYPES.CUSTOMER && withdrawalsEnabled(),
+    });
   } catch (error) {
     return handleApiError(error);
   }

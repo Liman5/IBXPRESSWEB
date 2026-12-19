@@ -59,19 +59,27 @@ test("startPolling – exécute immédiatement, puis à la cadence, puis s'arrê
   assert.equal(calls, afterStop, "stop() doit arrêter définitivement le sondage");
 });
 
-test("startPolling – runImmediately=false n'appelle pas tout de suite", async () => {
+test("startPolling – runImmediately=false n'appelle pas tout de suite", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   let calls = 0;
   const handle = startPolling(() => {
     calls += 1;
   }, { intervalMs: 30, runImmediately: false });
 
-  await sleep(10);
-  assert.equal(calls, 0);
-
-  await sleep(40);
-  assert.equal(calls, 1);
-
-  handle.stop();
+  try {
+    t.mock.timers.tick(29);
+    assert.equal(calls, 0);
+    t.mock.timers.tick(1);
+    assert.equal(calls, 1);
+    // Laisser le callback asynchrone programmer le prochain appel.
+    await Promise.resolve();
+    t.mock.timers.tick(29);
+    assert.equal(calls, 1);
+    t.mock.timers.tick(1);
+    assert.equal(calls, 2);
+  } finally {
+    handle.stop();
+  }
 });
 
 test("startPolling – jamais deux appels simultanés", async () => {

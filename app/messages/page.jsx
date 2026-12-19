@@ -53,6 +53,8 @@ function MessagesContent() {
         </span>
         Messages
       </h1>
+      <Link href="/trust/mediation" className="inline-block mb-3 font-semibold text-orange-700">Mes médiations</Link>
+      <Link href="/trust?context=chat" className="inline-block mb-3 ml-3 text-sm underline">Règles de messagerie</Link>
 
       {/* La clé remonte l'espace de messagerie quand le fil demandé change :
           l'ouverture depuis un lien repart donc proprement sur ce fil. */}

@@ -14,7 +14,7 @@
  */
 
 import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../../../lib/http";
-import { createServiceClient, requireAdmin } from "../../../../lib/supabaseServer";
+import { createServiceClient, requireActivePermission } from "../../../../lib/supabaseServer";
 import { loadMission } from "../../../../lib/delivery/missionService";
 import {
   addDisputeNote,
@@ -41,7 +41,7 @@ function asOptionalAmount(value: unknown): number | null {
 
 export async function GET(request: Request): Promise<Response> {
   try {
-    await requireAdmin(request);
+    await requireActivePermission(request,"cases.manage");
     const supabase = createServiceClient();
     const cases = await listAdminCases(supabase);
     return jsonOk(cases);
@@ -52,7 +52,7 @@ export async function GET(request: Request): Promise<Response> {
 
 export async function POST(request: Request): Promise<Response> {
   try {
-    const admin = await requireAdmin(request);
+    const admin = await requireActivePermission(request,"cases.manage");
     const payload = await readJsonBody(request);
     const supabase = createServiceClient();
 

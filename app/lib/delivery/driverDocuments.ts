@@ -20,6 +20,7 @@ export const DRIVER_DOCUMENT_TYPES = {
   INSURANCE: "insurance",
   CRIMINAL_RECORD: "criminal_record",
   ADDRESS_PROOF: "address_proof",
+  SELFIE:"selfie",AUTHORIZATION:"authorization",COMMERCIAL:"commercial",OWNER_CONSENT:"owner_consent",
   OTHER: "other",
 } as const;
 
@@ -34,6 +35,7 @@ export const DRIVER_DOCUMENT_LABELS: Record<DriverDocumentType, string> = {
   insurance: "Attestation d'assurance",
   criminal_record: "Casier judiciaire",
   address_proof: "Justificatif de domicile",
+  selfie:"Vérification photo",authorization:"Autorisation professionnelle",commercial:"Documents commerciaux",owner_consent:"Autorisation du propriétaire",
   other: "Autre document",
 };
 
@@ -143,13 +145,14 @@ export function buildDriverDocumentPath(
 export interface DocumentRef {
   docType: string;
   status: string;
+  expiresAt?: string | Date | null;
 }
 
 /** Documents exigés qui ne sont pas (encore) validés. */
 export function missingRequiredDocuments(documents: readonly DocumentRef[]): DriverDocumentType[] {
   const valid = new Set(
     documents
-      .filter((document) => document.status === DRIVER_DOCUMENT_STATUS.APPROVED)
+      .filter((document) => documentIsValid(document))
       .map((document) => document.docType),
   );
   return REQUIRED_DRIVER_DOCUMENTS.filter((docType) => !valid.has(docType));
@@ -161,7 +164,9 @@ export function submittedRequiredDocuments(
 ): DriverDocumentType[] {
   const submitted = new Set(
     documents
-      .filter((document) => document.status !== DRIVER_DOCUMENT_STATUS.REJECTED)
+      .filter((document) => document.status === DRIVER_DOCUMENT_STATUS.PENDING
+        ? document.expiresAt == null || new Date(document.expiresAt).getTime() > Date.now()
+        : documentIsValid(document))
       .map((document) => document.docType),
   );
   return REQUIRED_DRIVER_DOCUMENTS.filter((docType) => submitted.has(docType));
@@ -173,6 +178,7 @@ export function documentIsValid(
   now: Date = new Date(),
 ): boolean {
   if (document.status !== DRIVER_DOCUMENT_STATUS.APPROVED) return false;
+  if (document.expiresAt != null && !Number.isFinite(new Date(document.expiresAt).getTime())) return false;
   return !isDocumentExpired(document.expiresAt ?? null, now);
 }
 
@@ -183,6 +189,5 @@ export function isDocumentExpired(
   if (!expiresAt) return false;
   const date = expiresAt instanceof Date ? expiresAt : new Date(expiresAt);
   if (Number.isNaN(date.getTime())) return false;
-  return date.getTime() < now.getTime();
+  return date.getTime() <= now.getTime();
 }
-

@@ -443,6 +443,7 @@ export default function RegisterPage() {
                     pour les livreurs, position pendant une mission active).
                   </label>
                 </div>
+                <Link className="text-sm text-orange-700 underline" href="/trust?context=registration">Centre de confiance et de sécurité</Link>
 
                 <button
                   type="submit"

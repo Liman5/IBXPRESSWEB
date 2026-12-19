@@ -79,6 +79,21 @@ const FORBIDDEN: { pattern: RegExp; why: string }[] = [
   },
 ];
 
+// La clé des présentations doit correspondre à md5(trim(video_url)) de la migration 151.
+// L’exception vise cette expression exacte, jamais le fichier ni ses autres hachages.
+function secretSource(file:string,content:string){
+ if(file.replaceAll("\\","/")!=="app/lib/live/presentations.ts")return content
+ return content.replace(/videoKey:\s*createHash\("md5"\)\s*\.update\(String\(row\.video_url\)\.trim\(\)\)\s*\.digest\("hex"\),/,"")
+}
+test("l’exception vidéo ne couvre aucun hachage de mot de passe",()=>{
+ const file="app/lib/live/presentations.ts", video='videoKey: createHash("md5").update(String(row.video_url).trim()).digest("hex"),'
+ const forbidden=(path:string,s:string)=>FORBIDDEN.some(r=>r.pattern.test(secretSource(path,s)))
+ assert.equal(forbidden(file,video),false)
+ assert.equal(forbidden("app/other.ts",video),true)
+ assert.equal(forbidden(file,video.replace("video_url","password")),true)
+ assert.equal(forbidden(file,video+'createHash("md5").update(secret)'),true)
+ assert.equal(forbidden(file,video+'createHash("sha1").update(pin)'),true)
+})
 test("aucun mot de passe en clair n'est stocké ou comparé (web et serveur de dev)", () => {
   const findings: string[] = [];
 
@@ -88,7 +103,7 @@ test("aucun mot de passe en clair n'est stocké ou comparé (web et serveur de d
       const relative = file.replace(`${ROOT}\\`, "").replace(`${ROOT}/`, "");
 
       for (const rule of FORBIDDEN) {
-        if (rule.pattern.test(content)) {
+        if (rule.pattern.test(secretSource(relative,content))) {
           findings.push(`${relative} → ${rule.why}`);
         }
       }

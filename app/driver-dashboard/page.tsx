@@ -148,6 +148,7 @@ export default function DriverDashboardPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-extrabold text-gray-900">IBXpress Livraison</h1>
+            <a href="/trust?context=mission" className="text-sm font-semibold text-orange-700 hover:underline">Règlements applicables aux missions</a>
             <p className="text-gray-500 text-sm">
               {driver.fullName} · Niveau {driver.level}
             </p>

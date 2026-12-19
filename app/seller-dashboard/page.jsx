@@ -1115,6 +1115,7 @@ export default function SellerDashboardPage() {
         <div className="flex items-center justify-between mb-8 flex-wrap gap-4">
           <div>
             <h1 className="text-2xl font-extrabold text-gray-900">Tableau de bord vendeur</h1>
+            <a href="/trust" className="text-sm font-semibold text-orange-700 hover:underline">Centre de confiance et de sécurité</a>
             <p className="text-gray-500 text-sm">Bienvenue, {user?.displayName || user?.email?.split("@")[0] || "Visiteur"}</p>
           </div>
           <div className="flex gap-3 flex-wrap">

@@ -11,7 +11,7 @@
  */
 
 import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../../../../lib/http";
-import { createServiceClient, requireAdmin } from "../../../../../lib/supabaseServer";
+import { createServiceClient, requireActivePermission } from "../../../../../lib/supabaseServer";
 import { settleWithdrawal } from "../../../../../lib/wallet/withdrawalSettlement";
 
 export const dynamic = "force-dynamic";
@@ -25,21 +25,19 @@ const UUID_RE =
 
 export async function POST(request: Request, context: RouteContext): Promise<Response> {
   try {
-    const admin = await requireAdmin(request);
+    const admin = await requireActivePermission(request,"trust.finance");
     const { withdrawalId } = await context.params;
 
     if (!UUID_RE.test(withdrawalId)) return jsonError(400, "Demande de retrait invalide.");
 
     const body = await readJsonBody(request);
-    const succeeded = body.succeeded === true;
+    if (typeof body.succeeded !== "boolean") return jsonError(400,"Résultat requis.");
+    const succeeded = body.succeeded;
 
     const supabase = createServiceClient();
     const withdrawal = await settleWithdrawal(supabase, {
       withdrawalId,
       succeeded,
-      provider: typeof body.provider === "string" ? body.provider : null,
-      providerReference: typeof body.providerReference === "string" ? body.providerReference : null,
-      failureReason: typeof body.failureReason === "string" ? body.failureReason : null,
       actorId: admin.id,
     });
 

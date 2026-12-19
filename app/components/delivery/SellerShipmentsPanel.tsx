@@ -68,6 +68,7 @@ const EMPTY_FORM = {
   description: "",
   value: "",
   weightKg: "",
+  volumeLitres: "",
   isFragile: false,
   address: "",
   city: "",
@@ -442,6 +443,7 @@ export default function SellerShipmentsPanel() {
           description: form.description.trim() || null,
           value: form.value.trim() === "" ? 0 : Number(form.value),
           weightKg: form.weightKg.trim() === "" ? null : Number(form.weightKg),
+          volumeLitres: form.volumeLitres.trim() === "" ? null : Number(form.volumeLitres.replace(",", ".")),
           isFragile: form.isFragile,
         },
         dropoff: {
@@ -873,6 +875,7 @@ export default function SellerShipmentsPanel() {
             </span>
             Préparer une expédition
           </h2>
+          <a className="text-sm text-orange-700 underline" href="/trust?context=mission" target="_blank" rel="noreferrer">Règles de livraison et de protection</a>
           <p className="text-xs text-gray-400 mb-5">
             Choisissez la commande, vérifiez le client et le prix déjà défini, puis confirmez :
             l&apos;expédition est créée et confirmée en un seul geste. Aucun montant n&apos;est saisi
@@ -1225,6 +1228,14 @@ export default function SellerShipmentsPanel() {
               onChange={(event) => setForm({ ...form, weightKg: event.target.value })}
               placeholder="Poids (kg)"
               inputMode="numeric"
+              className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+            />
+            <input
+              value={form.volumeLitres}
+              onChange={(event) => setForm({ ...form, volumeLitres: event.target.value })}
+              placeholder="Volume du colis (litres)"
+              aria-label="Volume du colis en litres"
+              inputMode="decimal"
               className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
             />
           </div>

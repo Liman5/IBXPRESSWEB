@@ -13,6 +13,8 @@ import { HttpError } from "../http";
 import { assertDbOk } from "../supabaseServer";
 import {
   ADMIN_LEVELS,
+  ADMIN_PERMISSIONS,
+  canManageTrustAccess,
   canGrantAdmin,
   canRevokeAdmin,
   canUpdateAdmin,
@@ -188,6 +190,8 @@ export async function grantAdmin(
     });
   }
 
+  if (!canManageTrustAccess(params.actorLevel, [], validation.permissions ?? []))
+    throw new HttpError(403, "Habilitations réservées au propriétaire.");
   const profile = await findProfileByEmail(supabase, validation.email);
   const { admins } = await listAdmins(supabase);
   const alreadyAdmin = admins.some(
@@ -258,6 +262,8 @@ export async function updateAdmin(
 
   if (!target) throw new HttpError(404, "Cet administrateur n'existe pas.");
 
+  if (!target.isActive || target.userId === params.actorId)
+    throw new HttpError(403, "Modification de ce compte refusée.");
   const newLevel = isAdminLevel(params.input.level) ? params.input.level : target.level;
 
   const decision = canUpdateAdmin({
@@ -276,6 +282,10 @@ export async function updateAdmin(
         (value): value is string => typeof value === "string",
       )
     : target.permissions;
+  if (permissions.some(permission => !ADMIN_PERMISSIONS.includes(permission)))
+    throw new HttpError(400, "Habilitation inconnue.");
+  if (!canManageTrustAccess(params.actorLevel, target.permissions, permissions))
+    throw new HttpError(403, "Accès réservé au propriétaire pour ce compte.");
 
   const { data, error } = await supabase
     .from("admins")
@@ -288,11 +298,14 @@ export async function updateAdmin(
           : target.notes,
     })
     .eq("user_id", params.userId)
+    .eq("level", target.level)
+    .eq("is_active", true)
+    .eq("permissions", "{" + target.permissions.join(",") + "}")
     .select("*")
     .maybeSingle();
 
   assertDbOk(error, "admins");
-  if (!data) throw new HttpError(500, "La modification n'a pas abouti.");
+  if (!data) throw new HttpError(409, "Habilitations modifiées. Actualisez l’équipe.");
 
   const updated = mapAdminRow(data as DbRow);
 
@@ -310,13 +323,16 @@ export async function updateAdmin(
 
 export async function revokeAdmin(
   supabase: ServiceClient,
-  params: { actorId: string; actorEmail: string | null; userId: string; reason: string | null },
+  params: { actorId: string; actorLevel: AdminLevel; actorEmail: string | null; userId: string; reason: string | null },
 ): Promise<AdminRecord> {
   const { admins, activeOwners } = await listAdmins(supabase);
   const target = admins.find((admin) => admin.userId === params.userId);
 
   if (!target) throw new HttpError(404, "Cet administrateur n'existe pas.");
   if (!target.isActive) return target;
+  if (!canManageTrustAccess(params.actorLevel, target.permissions, []) ||
+      !canUpdateAdmin({actorLevel:params.actorLevel,targetLevel:target.level,newLevel:target.level,activeOwners}).allowed)
+    throw new HttpError(403, "Révocation de ce compte refusée.");
 
   const decision = canRevokeAdmin({
     actorUserId: params.actorId,
@@ -338,6 +354,9 @@ export async function revokeAdmin(
       notes: params.reason ?? target.notes,
     })
     .eq("user_id", params.userId)
+    .eq("level", target.level)
+    .eq("is_active", true)
+    .eq("permissions", "{" + target.permissions.join(",") + "}")
     .select("*")
     .maybeSingle();
 

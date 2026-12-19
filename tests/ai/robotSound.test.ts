@@ -65,9 +65,9 @@ describe("notes jouées", () => {
     }
   });
 
-  it("le volume reste discret (bureau partagé)", () => {
+  it("le volume correspond au niveau retenu pour les haut-parleurs du portable", () => {
     assert.ok(ROBOT_SOUND_VOLUME > 0);
-    assert.ok(ROBOT_SOUND_VOLUME <= 0.15, "au-delà, ce serait gênant");
+    assert.equal(ROBOT_SOUND_VOLUME, 0.35, "niveau documenté dans robotSound, son désactivable");
   });
 });
 

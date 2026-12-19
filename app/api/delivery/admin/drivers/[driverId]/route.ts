@@ -13,7 +13,7 @@ import {
   jsonOk,
   readJsonBody,
 } from "../../../../../lib/http";
-import { assertDbOk, createServiceClient, requireAdmin } from "../../../../../lib/supabaseServer";
+import { assertDbOk, createServiceClient, requireDriverReviewer } from "../../../../../lib/supabaseServer";
 import { DRIVER_STATUS } from "../../../../../lib/delivery/constants";
 import { loadDriverBundle } from "../../../../../lib/delivery/driverQueries";
 import {
@@ -30,7 +30,7 @@ interface RouteContext {
 
 export async function GET(request: Request, context: RouteContext): Promise<Response> {
   try {
-    await requireAdmin(request);
+    await requireDriverReviewer(request);
     const { driverId } = await context.params;
 
     const supabase = createServiceClient();
@@ -52,7 +52,7 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
 
 export async function PATCH(request: Request, context: RouteContext): Promise<Response> {
   try {
-    const admin = await requireAdmin(request);
+    const admin = await requireDriverReviewer(request);
     const { driverId } = await context.params;
     const payload = await readJsonBody(request);
 
@@ -96,6 +96,9 @@ export async function PATCH(request: Request, context: RouteContext): Promise<Re
     if (action.verificationLevel !== null) update.verification_level = action.verificationLevel;
 
     if (action.status === DRIVER_STATUS.APPROVED) {
+      const bundle = await loadDriverBundle(supabase, driverId);
+      if (!bundle || bundle.missingDocuments.length)
+        return jsonError(409, "Des documents obligatoires sont absents, expirés ou non vérifiés.");
       update.approved_at = nowIso;
       update.suspended_at = null;
     }
@@ -103,8 +106,10 @@ export async function PATCH(request: Request, context: RouteContext): Promise<Re
       update.suspended_at = nowIso;
     }
 
-    const { error } = await supabase.from("delivery_drivers").update(update).eq("id", driverId);
+    const { data: changed, error } = await supabase.from("delivery_drivers").update(update)
+      .eq("id", driverId).eq("status", currentStatus).select("id").maybeSingle();
     assertDbOk(error, "delivery_drivers");
+    if (!changed) return jsonError(409, "Dossier modifié. Actualisez la page.");
 
     // Historique des suspensions (§10) : compteur tenu par le serveur uniquement.
     if (action.status === DRIVER_STATUS.SUSPENDED && currentStatus !== DRIVER_STATUS.SUSPENDED) {

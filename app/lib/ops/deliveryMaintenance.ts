@@ -165,6 +165,9 @@ export async function releaseDueEarnings(
     supabase.from("delivery_returns").select("delivery_id, status").in("delivery_id", deliveryIds),
   ]);
 
+  if ([missionsRes, incidentsRes, disputesRes, returnsRes].some((result) => result.error)) {
+    throw new HttpError(503, "Libération suspendue. Impossible de vérifier tous les dossiers liés.");
+  }
   const missions = new Map<string, DbRow>();
   for (const row of (missionsRes.data ?? []) as DbRow[]) missions.set(str(row.id), row);
 

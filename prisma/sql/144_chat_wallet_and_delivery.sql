@@ -83,7 +83,8 @@ BEGIN
 
   -- Sérialise les paiements simultanés de factures du même acheteur.
   PERFORM pg_advisory_xact_lock(hashtextextended('chat-invoice-wallet:' || p_buyer_id::text, 0));
-  fee := least(round(charge_amount * p_fee_percent / 100, 2), charge_amount - 0.01);
+  fee := case when inv.currency='XOF' then least(round(charge_amount * p_fee_percent / 100), charge_amount-1)
+    else least(round(charge_amount * p_fee_percent / 100, 2), charge_amount - 0.01) end;
   charge := public.wallet_charge_order(
     order_key, p_buyer_id, inv.seller_id, charge_amount, fee, 'ORD-' || order_key::text, inv.currency
   );

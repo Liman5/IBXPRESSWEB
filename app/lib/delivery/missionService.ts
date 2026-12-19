@@ -247,6 +247,12 @@ async function loadDeliveryAddress(
   };
 }
 
+async function networkCommission(supabase: ServiceClient):Promise<number> {
+  if(process.env.TRUST_SETTINGS_APPLY!=="enabled")return DELIVERY_CONFIG.platformDeliveryFeePercent;
+  const result=await supabase.from("trust_config").select("values_json").maybeSingle();
+  assertDbOk(result.error,"barème de livraison");
+  return result.data ? Number(result.data.values_json.commission)/100 : DELIVERY_CONFIG.platformDeliveryFeePercent;
+}
 export async function createMission(
   supabase: ServiceClient,
   params: CreateMissionParams,
@@ -691,7 +697,7 @@ export async function createMission(
           productAmount,
           deliveryFee,
           currency: pricingCurrency,
-          platformFeePercent: DELIVERY_CONFIG.platformDeliveryFeePercent,
+          platformFeePercent: await networkCommission(supabase),
           /* Équipe du vendeur ou livraison par lui-même : la part livraison lui revient. */
           sellerExecutes: input.mode === DELIVERY_MODES.SELLER_DRIVER,
         });
@@ -1248,7 +1254,8 @@ export async function validateMissionQuote(
     productAmount: mission.pricing.productAmount,
     deliveryFee: applied,
     currency: mission.pricing.currency,
-    platformFeePercent: DELIVERY_CONFIG.platformDeliveryFeePercent,
+    platformFeePercent: await networkCommission(supabase),
+    sellerExecutes: mission.mode === DELIVERY_MODES.SELLER_DRIVER,
   });
 
   const { data, error } = await supabase

@@ -55,19 +55,15 @@ export function constantTimeEquals(a: string, b: string): boolean {
 }
 
 /**
- * Signature HMAC-SHA256 du corps brut de la requête.
+ * Signature HMAC-SHA512 du corps brut de la requête.
  * ⚠️ On signe le corps BRUT (jamais un objet re-sérialisé : l'ordre des clés
  * changerait la signature).
  */
 export function computeHmacSignature(rawBody: string, secret: string): string {
-  return createHmac("sha256", secret).update(rawBody, "utf8").digest("hex");
+  return createHmac("sha512", secret).update(rawBody, "utf8").digest("hex");
 }
 
-/**
- * Vérifie une signature SHA-256 en hexadécimal (Paystack) ou en base64
- * (Flutterwave). Renvoie `false` — jamais une exception — pour que l'appelant
- * décide : un webhook non signé est CONSERVÉ puis rejeté.
- */
+/** Signature historique Paystack, HMAC SHA-512 hexadécimal. */
 export function verifyHexSignature(params: {
   rawBody: string;
   secret: string;
@@ -77,19 +73,10 @@ export function verifyHexSignature(params: {
   return constantTimeEquals(computeHmacSignature(params.rawBody, params.secret), params.signature);
 }
 
-export function verifyBase64Signature(params: {
-  rawBody: string;
-  secret: string;
-  signature: string | null;
-}): boolean {
-  if (!params.signature) return false;
-  const expected = createHmac("sha256", params.secret).update(params.rawBody, "utf8").digest("base64");
-  return constantTimeEquals(expected, params.signature);
-}
 
 /**
  * Normalise un événement entrant : ne garde que ce dont le moteur a besoin.
- * Tout le reste est conservé brut dans `payment_webhooks.payload`, pour l'audit.
+ * Le registre ne reçoit ni secret ni corps brut.
  */
 export interface NormalizedWebhookEvent {
   eventId: string | null;
@@ -105,9 +92,9 @@ export function normalizeWebhookEvent(
   payload: Record<string, unknown>,
 ): NormalizedWebhookEvent {
   const data = (payload?.data ?? {}) as Record<string, unknown>;
-  const source = provider === "paystack" ? data : payload;
+  const source = data;
 
-  const rawAmount = Number(source?.amount ?? data?.amount);
+  const rawAmount = typeof data.amount === "number" ? data.amount : NaN;
   /**
    * Paystack exprime le montant en sous-unités (kobo/pesewa). Un montant en FCFA
    * est donc divisé par 100 : c'est la cause d'erreur la plus fréquente d'un
@@ -126,12 +113,12 @@ export function normalizeWebhookEvent(
           : "unknown";
 
   return {
-    eventId: String(payload?.id ?? payload?.event_id ?? source?.id ?? "") || null,
+    eventId: String(source?.id ?? "") || null,
     eventType: String(payload?.event ?? payload?.event_type ?? "") || null,
     providerReference: String(
-      source?.reference ?? source?.tx_ref ?? data?.reference ?? data?.tx_ref ?? "",
+      (provider === "paystack" ? data.reference : data.tx_ref) ?? "",
     ) || null,
-    amount: Number.isFinite(rawAmount) ? Math.round((rawAmount / divisor) * 100) / 100 : null,
+    amount: Number.isSafeInteger(rawAmount) && rawAmount>0 && rawAmount%divisor===0 ? rawAmount / divisor : null,
     currency: String(source?.currency ?? data?.currency ?? "").toUpperCase() || null,
     status,
   };

@@ -110,5 +110,6 @@ test("tous les types de documents ont un libellé d'interface", () => {
   for (const docType of ALL_DRIVER_DOCUMENT_TYPES) {
     assert.equal(typeof docType, "string");
   }
-  assert.equal(ALL_DRIVER_DOCUMENT_TYPES.length, 8);
+  assert.equal(ALL_DRIVER_DOCUMENT_TYPES.length, 12);
+  for(const key of ["selfie","authorization","commercial","owner_consent"])assert.ok(ALL_DRIVER_DOCUMENT_TYPES.some(t=>t===key));
 });

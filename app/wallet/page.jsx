@@ -24,6 +24,7 @@ import Link from "next/link";
 
 import MainLayout from "../components/layout/MainLayout";
 import { getAccessToken } from "../lib/delivery/clientApi";
+import { beginWithdrawal } from "../lib/wallet/withdrawalAttempt";
 import {
   ACCOUNT_KIND_LABELS,
   LEDGER_TX_LABELS,
@@ -51,13 +52,6 @@ import { supabase } from "../lib/supabaseClient";
 const OFFLINE_MESSAGE =
   "Connexion indisponible. Vérifiez votre accès à Internet, puis réessayez : votre solde s'affichera dès que la connexion revient.";
 
-/**
- * Champ de CODE PIN du portefeuille.
- *
- * Affiché UNIQUEMENT quand l'utilisateur a activé un PIN : c'est lui qui a
- * demandé cette protection, on ne l'impose à personne. Un seul champ, réutilisé
- * par le retrait et le transfert, pour que le geste soit identique.
- */
 /**
  * Date courte d'une commande (« 29/09/2026 »).
  *
@@ -167,6 +161,7 @@ export default function WalletPage() {
    * l'autre et le solde d'un portefeuille s'affichait sous l'étiquette d'un autre.
    */
   const requestSeq = useRef(0);
+  const withdrawing = useRef(false);
 
   /** Convertit un montant du registre (FCFA par défaut) puis le formate. */
   const money = useCallback(
@@ -451,37 +446,47 @@ export default function WalletPage() {
    * que côté vendeur, mais la règle est appliquée CÔTÉ SERVEUR, pas ici.
    */
   async function submitWithdrawal() {
+    if (withdrawing.current) return;
+    withdrawing.current = true;
     setBusy(true);
     setError("");
     setNotice("");
-
-    const result = await call("/api/wallet/withdrawals", {
-      method: "POST",
-      body: JSON.stringify({
-        wallet: walletType,
-        amount: Number(withdrawAmount),
-        method: withdrawMethod,
-        destination: withdrawDestination,
-        /** Code PIN : exigé par le serveur dès que l'utilisateur en a activé un. */
-        pin: pinInput,
-        /** Mode simulation : la demande est réglée tout de suite (serveur requis). */
-        sandbox: sandbox.enabled === true,
-      }),
-    });
-
-    setBusy(false);
-    if (!result.ok) {
-      setError(result.error);
-      return;
+    let attempt;
+    try {
+      attempt = await beginWithdrawal(dashboard?.walletId, Number(withdrawAmount), withdrawMethod, withdrawDestination);
+      const result = await call("/api/wallet/withdrawals", {
+        method: "POST",
+        body: JSON.stringify({
+          wallet: walletType,
+          idempotencyKey: attempt.key,
+          amount: Number(withdrawAmount),
+          method: withdrawMethod,
+          destination: withdrawDestination,
+          pin: pinInput,
+          sandbox: sandbox.enabled === true,
+        }),
+      });
+      if (!result.ok || !result.data?.withdrawal?.id) {
+        setError(result.error || "Réponse incomplète. Vérifiez votre historique avant de réessayer.");
+        return;
+      }
+      const status = WITHDRAWAL_STATUS_LABELS[result.data.withdrawal.status] ?? "À vérifier dans Retraits";
+      const cleared = await attempt.confirm().then(() => true, () => false);
+      setWithdrawAmount("");
+      setWithdrawDestination("");
+      setPinInput("");
+      setNotice("Demande de retrait retrouvée ou enregistrée. " + status +
+        (cleared ? "" : ". Vérifiez votre historique avant toute nouvelle demande."));
+      setPanel(null);
+      await load(walletType);
+    } catch {
+      setError(attempt
+        ? "Vérifiez les retraits puis réessayez avec les mêmes informations si nécessaire."
+        : "Vérifiez les informations et le stockage de votre navigateur. Aucune nouvelle demande envoyée.");
+    } finally {
+      withdrawing.current = false;
+      setBusy(false);
     }
-
-    setWithdrawAmount("");
-    setWithdrawDestination("");
-    setPinInput("");
-    setNotice(
-      "Demande de retrait enregistrée. Les fonds sont réservés jusqu'au paiement : ils restent sur votre portefeuille dans l'intervalle.",
-    );
-    await load(walletType);
   }
 
   async function cancelWithdrawal(withdrawalId) {
@@ -792,6 +797,8 @@ export default function WalletPage() {
               </span>
               Portefeuille et paiements
             </h1>
+              <a href="/trust" className="text-sm font-semibold text-orange-700 hover:underline">Centre de confiance et de sécurité</a>
+            <a href="/trust/protection" className="block text-sm font-semibold text-orange-700 hover:underline">Litiges vendeur et reçus de livraison</a>
             <p className="text-sm text-gray-500">
               {isEarningWallet
                 ? "Vos ventes, vos gains et vos retraits."
@@ -970,7 +977,9 @@ export default function WalletPage() {
                   </div>
                   <p className="text-xs text-white/80 mt-1.5">
                     {isEarningWallet
-                      ? "Disponible : retirable dès maintenant."
+                      ? (dashboard?.withdrawalsEnabled
+                        ? "Retrait soumis à vérification du bénéficiaire et du PIN."
+                        : "Les demandes de retrait sont temporairement indisponibles.")
                       : "Disponible pour payer vos commandes sur IBXpress."}
                   </p>
                 </div>
@@ -998,7 +1007,7 @@ export default function WalletPage() {
                     Envoyer
                   </button>
 
-                  {/* CODE PIN : protection volontaire, réglée depuis l'icône
+                  {/* CODE PIN requis pour les retraits, réglé depuis l'icône
                       « paramètres » en haut de cette carte (pas ici : les actions
                       du quotidien restent Déposer / Envoyer / Recevoir / Retirer). */}
 
@@ -1018,13 +1027,17 @@ export default function WalletPage() {
                   {isEarningWallet && (
                     <button
                       type="button"
-                      onClick={() => setPanel("withdraw")}
+                      disabled={!dashboard?.withdrawalsEnabled}
+                      onClick={() => {
+                        setError("");
+                        setPanel(pinState.enabled ? "withdraw" : "pin");
+                      }}
                       className="flex items-center gap-1.5 px-4 py-2 bg-white/15 text-white font-bold text-sm rounded-xl hover:bg-white/25 transition-colors"
                     >
                       <span className="material-icons text-base" aria-hidden="true">
                         arrow_upward
                       </span>
-                      Retirer
+                      {!dashboard?.withdrawalsEnabled ? "Retrait indisponible" : pinState.enabled ? "Retirer" : "Activer le PIN"}
                     </button>
                   )}
                 </div>
@@ -1605,7 +1618,7 @@ export default function WalletPage() {
               <p className="text-xs text-gray-500 mb-3">
                 {pinState.enabled
                   ? "Votre code PIN est actif : il est demandé à chaque retrait et à chaque transfert."
-                  : "Activez un code PIN pour protéger votre argent. C'est vous qui décidez : sans code, rien ne change."}
+                  : "Activez votre PIN avant tout retrait. Il protégera aussi vos transferts."}
               </p>
 
               {pinState.locked && (
@@ -1940,9 +1953,10 @@ export default function WalletPage() {
                 className="w-full border border-gray-200 rounded-2xl px-4 py-3 text-sm bg-gray-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-orange-400 focus:border-orange-300 transition-colors"
               />
 
-              {/* CODE PIN : remplace l'ancienne case à cocher « je confirme mon
-                  identité », qui ne prouvait rien. Dès qu'un PIN est activé, le
-                  serveur l'exige pour ce retrait. */}
+              <Link href="/trust?context=withdrawal" className="my-2 block text-sm font-medium text-orange-700">
+                Consulter les règles du portefeuille et des retraits
+              </Link>
+              {error && <p role="alert" className="my-2 text-sm text-red-700">{error}</p>}
               <PinField
                 enabled={pinState.enabled}
                 value={pinInput}
@@ -1957,10 +1971,10 @@ export default function WalletPage() {
                   busy
                   || withdrawAmount.length === 0
                   || withdrawDestination.trim().length < 4
-                  || (pinState.enabled && pinInput.trim().length < 4)
+                  || !dashboard?.withdrawalsEnabled || !pinState.enabled || pinInput.trim().length < 4
                 }
                 onClick={() => {
-                  void submitWithdrawal().then(() => setPanel(null));
+                  void submitWithdrawal();
                 }}
                 className="mt-4 w-full py-3 bg-orange-500 text-white font-bold rounded-xl text-sm hover:bg-orange-600 shadow-lg shadow-orange-500/25 disabled:opacity-50"
               >

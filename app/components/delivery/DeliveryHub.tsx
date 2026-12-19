@@ -297,6 +297,11 @@ export function Network({
                     ))}
                   </div>
                   {!p.total && <p>Nouveau · historique insuffisant</p>}
+                  {p.explanation && <details><summary className="cursor-pointer font-semibold">
+                    {p.confidence==null?"Score en attente · minimum "+p.minimum+" missions et avis vérifiés":"Confiance "+p.confidence+"/100 · "+p.evaluated+" missions"}
+                  </summary>
+                  {p.explanation.map(x=><p key={x.factor}>{({delivered:"Réussite",onTime:"Durée prévue",safe:"Sécurité",kept:"Engagements",review:"Avis"} as Record<string,string>)[x.factor]} · {x.percent==null?"Non évalué":x.percent+" %"} · poids {x.weight} %</p>)}
+                  <p>Les incidents en examen et les litiges ouverts sont exclus. Le délai est mesuré depuis la collecte.</p></details>}
                 </div>
               )}
               {seller && (

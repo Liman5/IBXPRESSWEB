@@ -68,7 +68,18 @@ async function run(request: Request): Promise<Response> {
     const automationEnabled = (process.env.DELIVERY_AUTOMATION_MODE ?? "").trim() === "apply";
     const delivery = await runDeliveryMaintenance(supabase, { apply: automationEnabled && !dryRun });
 
-    return jsonOk({ storage, delivery, dryRun, automationEnabled });
+    const protection = process.env.TRUST_PROTECTION === "enabled"
+      ? await supabase.rpc("trust_release_due", {p_apply: automationEnabled && !dryRun})
+        .then(({data,error})=>error?{error:"Lot de protection à reprendre."}:{count:data,applied:automationEnabled&&!dryRun})
+      : {disabled:true};
+    const driverProtection = process.env.TRUST_PROTECTION === "enabled"
+      ? await supabase.rpc("trust_driver_batch", {p_apply: automationEnabled && !dryRun})
+        .then(({data,error})=>error?{error:"Lot livreur à reprendre."}:{count:data,applied:automationEnabled&&!dryRun})
+      : {disabled:true};
+    const notices = process.env.TRUST_NOTIFICATIONS === "enabled" && !dryRun && automationEnabled
+      ? await supabase.rpc("trust_tick").then(({data,error})=>error?{error:"Notifications à reprendre."}:{count:data})
+      : {disabled:true};
+    return jsonOk({ storage, delivery, protection, driverProtection,notices, dryRun, automationEnabled });
   } catch (error) {
     return handleApiError(error);
   }

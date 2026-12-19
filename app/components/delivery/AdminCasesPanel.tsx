@@ -261,6 +261,7 @@ export default function AdminCasesPanel() {
         <h2 className="text-sm font-bold text-gray-900 mb-3">
           Litiges ({data?.disputes.length ?? 0})
         </h2>
+        <a className="text-sm text-orange-700 underline" href="/trust?category=Assistance">Règles de médiation et de recours</a>
         {data && data.disputes.length === 0 && (
           <p className="text-sm text-gray-500">Aucun litige enregistré.</p>
         )}
@@ -278,6 +279,7 @@ export default function AdminCasesPanel() {
                   responsable : {dispute.responsibleParty}
                 </p>
                 <p className="text-sm text-gray-800 mt-1">{dispute.subject}</p>
+                <a className="inline-block mt-1 text-sm font-semibold text-orange-700" href={"/trust/mediation?id="+dispute.id}>Accéder à la médiation</a>
                 <p className="text-[11px] text-gray-400 mt-1">
                   Expédition #{dispute.deliveryId.slice(0, 8)} · déposé le{" "}
                   {formatDateTime(dispute.createdAt)}

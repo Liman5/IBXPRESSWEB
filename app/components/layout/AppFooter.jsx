@@ -46,6 +46,7 @@ export default function AppFooter() {
               <li><Link href="/about" className="hover:text-orange-400 transition-colors">À propos</Link></li>
               <li><Link href="/blog" className="hover:text-orange-400 transition-colors">Blog</Link></li>
               <li><Link href="/contact" className="hover:text-orange-400 transition-colors">Contact</Link></li>
+              <li><Link href="/trust" className="hover:text-orange-400 transition-colors">Centre de confiance et de sécurité</Link></li>
               <li><Link href="/privacy-policy" className="hover:text-orange-400 transition-colors">Confidentialité</Link></li>
               <li><Link href="/terms-of-use" className="hover:text-orange-400 transition-colors">Conditions d&apos;utilisation</Link></li>
             </ul>

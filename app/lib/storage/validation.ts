@@ -218,10 +218,10 @@ export const SCOPE_POLICIES: Record<StorageScope, ScopePolicy> = {
     kind: "document",
     folder: "disputes",
     bucket: "private",
-    mimeTypes: DOC_MIME,
+    mimeTypes: [...DOC_MIME,"video/mp4"],
     maxSizeBytes: 10 * MB,
     maxPerResource: 20,
-    extension: (mime) => extFromMap(DOC_EXT, mime),
+    extension: (mime) => mime==="video/mp4"?"mp4":extFromMap(DOC_EXT, mime),
   },
   [STORAGE_SCOPES.BANNER_IMAGE]: {
     kind: "image",

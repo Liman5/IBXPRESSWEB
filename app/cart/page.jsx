@@ -1875,10 +1875,11 @@ export default function CartPage() {
                   <span className="material-icons text-base" aria-hidden="true">lock</span>
                   {submitting ? "Enregistrement…" : "Passer la commande"}
                 </button>
+                <a href="/trust?context=checkout" target="_blank" rel="noreferrer" className="block text-center text-sm text-orange-700 mt-3 underline">Conditions de vente, protection et recours</a>
 
                 <div className="flex items-center justify-center gap-2 mt-4 text-xs text-gray-400">
                   <span className="material-icons text-sm" aria-hidden="true">verified_user</span>
-                  Paiement 100% sécurisé
+                  Vérifiez le montant avant de payer
                 </div>
               </div>
             </div>

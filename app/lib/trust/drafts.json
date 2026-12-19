@@ -1,0 +1,535 @@
+[
+  {
+    "slug": "cgu",
+    "title": "Conditions générales d’utilisation",
+    "category": "Compte",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "all"
+    ],
+    "summary": "Première édition • Conditions générales d’utilisation",
+    "acceptance": true,
+    "body": "# Accès au service\n## Exploitant et objet\nLes mentions d’exploitation jointes à cette version identifient l’entité qui exploite IBXpress et son contact. IBXpress met en relation acheteurs, boutiques et intervenants de livraison. Vérifiez sur la fiche de commande qui vend, qui transporte et qui traite le paiement. Chacun répond des obligations qui lui incombent.\n## Éligibilité et inscription\nCréez un compte si vous pouvez légalement vous engager ou disposez de la représentation requise. Un mandataire doit pouvoir justifier de ses pouvoirs. Indiquez des coordonnées exactes, corrigez tout changement et utilisez les parcours de vérification adaptés à votre activité.\n## Sécurité\nGardez confidentiels votre mot de passe, votre code de portefeuille et vos codes à usage unique. Fermez les sessions partagées. En cas de perte du téléphone, signalez rapidement les opérations inconnues et demandez la protection de votre accès. Un agent ne doit jamais demander un secret.\n## Usage autorisé\nVous pouvez rechercher, vendre ou acheter dans les limites de vos droits. Respectez les personnes et la propriété intellectuelle. Sont interdits l’usurpation, le détournement des paiements, l’extraction de données privées, la manipulation des évaluations et le contournement des limites de sécurité.\n# Continuité et différends\n## Disponibilité\nUne maintenance, une panne réseau ou une défaillance du prestataire peut retarder une action. En cas de doute, consultez son historique avant de la répéter. IBXpress doit examiner les erreurs signalées et informer les personnes concernées des conséquences connues.\n## Suspension et fermeture\nUne mesure de protection doit être proportionnée au risque, expliquée dans les limites permises et réexaminable. Pour fermer le compte, contactez l’assistance. Les engagements en cours, les droits sur les fonds et les recours subsistent. Les données restent régies par la politique de confidentialité.\n## Modifications\nLa version consultable au moment de l’engagement sert de référence. Les modifications importantes doivent être présentées avant leur application, avec demande d’accord lorsque nécessaire. Un refus peut limiter de nouveaux engagements sans supprimer l’accès aux réclamations ni aux droits acquis.\nLa fiche de version précise la modification, sa date de publication et sa date d’effet. Conservez une copie des engagements applicables à chaque opération. Lorsqu’un nouvel accord est demandé, une notification ou la simple consultation du texte ne vaut pas acceptation.\n## Droit et recours\nPour une opération au Togo, les dispositions impératives togolaises et les règles régionales applicables sont préservées. Adressez une réclamation référencée au contact indiqué. La recherche d’une solution amiable laisse ouverte la saisine de l’autorité ou de la juridiction compétente."
+  },
+  {
+    "slug": "vente",
+    "title": "Conditions générales d’achat et de vente",
+    "category": "Achats",
+    "audience": [
+      "buyer",
+      "seller"
+    ],
+    "features": [
+      "order"
+    ],
+    "summary": "Première édition • Conditions générales d’achat et de vente",
+    "acceptance": true,
+    "body": "# Avant le paiement\n## Offre\nLe vendeur identifie le produit, son état, ses dimensions, sa variante, ses accessoires, ses restrictions et les garanties proposées. L’acheteur vérifie la référence choisie. Un changement de couleur, de quantité ou de modèle après validation exige son accord.\n## Prix et frais\nLe récapitulatif distingue prix, devise, remises, taxes applicables, frais de livraison et sommes à régler à la remise. Vérifiez les montants par boutique. Toute correction d’un prix accepté qui augmente le coût doit être soumise au client avant exécution.\n## Commande\nRelisez l’adresse et le contenu avant de confirmer. La référence de demande permet de suivre le traitement. Les parties vérifient l’acceptation par la boutique et le statut effectif du paiement. Une capture d’écran ne suffit pas à établir que le règlement est acquis.\n# Exécution\n## Stock et préparation\nLe vendeur réserve la quantité confirmée, protège les articles et informe rapidement de toute rupture. Il propose un délai acceptable, une substitution consentie ou l’annulation de la partie indisponible avec examen des sommes à restituer.\n## Expédition et réception\nChaque boutique peut donner lieu à un colis distinct. Les parties suivent chaque expédition, documentent les retards et vérifient les scellés à la réception. La remise physique laisse ouverte la vérification du contenu.\n## Conformité et garanties\nComparez les caractéristiques annoncées et celles reçues. Pour une pièce absente, un défaut visible ou découvert à l’usage, indiquez la date de découverte, les symptômes et la ligne concernée. Conservez le produit si cela ne présente aucun danger. Les garanties impératives demeurent applicables.\nSi le défaut apparaît après l’ouverture ou lors du premier usage, précisez la date de découverte, les conditions normales d’utilisation et les symptômes. Gardez l’article et ses accessoires à disposition pour examen. Si plusieurs boutiques figurent sur le reçu, indiquez celle dont provient l’article concerné.\n## Annulation et retour\nPrécisez la cause et l’état de préparation. Avant renvoi, demandez les consignes de transport et l’identité du destinataire. La décision doit préciser réparation, remplacement ou restitution totale ou partielle, frais justifiés et moyen de paiement. Le vendeur répond de la conformité et le transporteur de ses propres actes."
+  },
+  {
+    "slug": "vendeurs",
+    "title": "Règlement des vendeurs",
+    "category": "Boutiques",
+    "audience": [
+      "seller"
+    ],
+    "features": [
+      "registration",
+      "order",
+      "kyc"
+    ],
+    "summary": "Première édition • Règlement des vendeurs",
+    "acceptance": true,
+    "body": "# Ouverture et catalogue\n## Titulaire\nIdentifiez le titulaire de la boutique et un représentant habilité. Selon votre statut et les produits, justifiez identité, téléphone, immatriculation, identification fiscale, mandat et autorisations. Utilisez des coordonnées de règlement vérifiées. Signalez immédiatement les changements affectant ces éléments.\n## Fiches et authenticité\nConservez factures d’origine, licences et autorisations de marque. Décrivez précisément l’état et les limites de chaque variante. Retirez tout article interdit, suspect de contrefaçon ou dépourvu de justificatif requis. Répondez aux demandes de traçabilité sans diffuser les données de tiers.\n## Stock, prix et promotion\nSynchronisez le stock réellement vendable après vente, retour ou casse. Affichez prix et frais dans la bonne devise. Documentez le prix de référence et les dates de remise. Les faux rabais, stocks artificiellement limités et frais dissimulés sont interdits.\n# Vente et règlement\n## Préparation\nAnnoncez un délai réaliste, vérifiez chaque quantité et adaptez l’emballage au poids et à la fragilité. Déclarez la valeur réelle et les risques. Remettez le colis au livreur identifié, après vérification de la mission. Ne communiquez le code de collecte qu’au transfert effectif.\n## Relations\nRespectez le choix du client et l’autonomie du livreur du réseau avant acceptation. Utilisez les coordonnées reçues uniquement pour l’opération. Prévenez d’un retard et proposez une solution écrite. Le choix d’une équipe personnelle vous oblige à identifier les intervenants et à superviser la remise.\n## Commissions et retraits\nContrôlez le détail par vente, y compris les remises et la commission produit. La part en attente ne peut être retirée avant son éligibilité. Vérifiez le bénéficiaire et signalez une différence par référence de transaction. Les règles de livraison restent distinctes.\nRapprochez séparément le prix des articles après remise, les frais de vente, le coût du transport et les sommes déjà libérées. Une contestation sur une seule unité doit pouvoir être retrouvée sur le relevé sans immobiliser les autres ventes. Signalez immédiatement toute différence avec la référence de l’expédition.\n## Réclamations et fin d’activité\nRépondez avec la fiche initiale et les preuves de préparation. Organisez le retour, le remplacement ou la restitution retenue. Une restriction doit être motivée et contestable. Avant fermeture, traitez les expéditions et maintenez un contact pour garanties et litiges restant ouverts."
+  },
+  {
+    "slug": "clients",
+    "title": "Règlement des clients",
+    "category": "Achats",
+    "audience": [
+      "buyer"
+    ],
+    "features": [
+      "order",
+      "delivery"
+    ],
+    "summary": "Première édition • Règlement des clients",
+    "acceptance": false,
+    "body": "# De la commande à la réception\n## Informations\nVérifiez la variante, la quantité, les sommes à payer, l’adresse précise et le numéro permettant la livraison. Pour un tiers destinataire, assurez-vous de pouvoir transmettre ses coordonnées et indiquez-lui les modalités de remise.\n## Disponibilité\nPrévoyez une personne habilitée à la réception. En cas d’empêchement, prévenez par la messagerie et demandez une solution avant le déplacement. Un changement de destination doit être confirmé, ainsi que son éventuel coût.\n## Remise\nNe payez que la somme annoncée pour cette expédition. Vérifiez l’identité du livreur, le nombre de colis et leur état apparent. Ne donnez le code qu’en présence du colis. Si le montant enregistré diffère, signalez-le et conservez le reçu.\n# Vérification et droits\n## Conformité\nOuvrez le colis dans de bonnes conditions. Vérifiez les articles et accessoires avant de confirmer volontairement la conformité. Cette action peut affecter la disponibilité des fonds lorsque la protection le prévoit. Vos droits impératifs et garanties sur les défauts ultérieurs demeurent.\n## Réclamation et retour\nPrécisez le produit, la quantité et le problème. Conservez emballage et preuves utiles et protégez les coordonnées visibles sur les images. Demandez les consignes avant retour et gardez la preuve de remise au transporteur.\nVous pouvez transmettre une facture, une photo ou un constat. Si une image est impossible à produire, décrivez les faits et demandez une autre modalité de preuve. Occultez les visages, adresses et références bancaires sans rapport avec la demande.\n## Loyauté\nLes fausses déclarations, retours d’un autre article, demandes multiples pour une même somme, menaces et diffusion des coordonnées d’un intervenant sont interdits. Une demande rejetée de bonne foi peut être contestée sans être assimilée à une fraude."
+  },
+  {
+    "slug": "livreurs",
+    "title": "Contrat du réseau de livreurs IBXpress",
+    "category": "Livraison",
+    "audience": [
+      "driver",
+      "carrier"
+    ],
+    "features": [
+      "delivery",
+      "kyc"
+    ],
+    "summary": "Première édition • Contrat du réseau de livreurs IBXpress",
+    "acceptance": true,
+    "body": "# Admission et choix des courses\n## Candidature\nFournissez votre identité, un téléphone vérifiable, une adresse et les justificatifs requis pour le véhicule, son usage professionnel et votre droit de le conduire. Les contrôles documentaires et la compétence conditionnent l’accès. Aucune caution financière obligatoire n’est demandée.\n## Véhicule et disponibilité\nSignalez tout changement de véhicule, permis, assurance ou capacité. Définissez zones et plages de travail réalistes, interrompez les propositions quand vous êtes indisponible. Ne conduisez jamais en consultant l’écran.\n## Propositions\nExaminez destination, rémunération, frais, poids et exigences avant d’accepter. Vous pouvez refuser une proposition. Après accord, respectez le parcours convenu, signalez tout obstacle et ne déléguez pas la course à une personne non autorisée.\n## Niveau et confiance\nLes plafonds dépendent des compétences, vérifications et capacités. Les performances doivent tenir compte des causes vérifiées. Demandez l’explication d’une modification de niveau ou de score et transmettez vos observations. Un simple refus de proposition ne constitue pas une faute.\nLes indicateurs présentés distinguent les missions abouties, les délais, l’intégrité du colis, les avis vérifiés et les engagements tenus. Un historique trop court reste sans note représentative. Signalez une panne, un accident ou un retard imputable à un tiers pour examen avant toute appréciation défavorable.\n# Garde des colis\n## Collecte\nComparez la référence, l’emballage, le nombre, la valeur déclarée et les risques visibles. Refusez une charge interdite ou dangereuse et signalez la difficulté. Saisissez le code présenté par le vendeur seulement lorsque vous prenez effectivement le colis.\n## Transport groupé\nMaintenez séparés les colis, destinations et preuves. Contrôlez le poids et le volume cumulés. Préservez les scellés et les conditions de transport. Ne communiquez à aucun client les adresses des autres destinataires.\n## Position et confidentialité\nAutorisez le suivi utile à la mission selon l’information fournie sur l’appareil. Signalez une panne GPS. Les coordonnées ne doivent servir qu’à la course. Ne les conservez pas dans un carnet commercial et ne publiez aucune photo du destinataire.\n## Remise\nVérifiez le point de remise et la personne autorisée. Saisissez le code qu’elle présente sur place. Consignez séparément le montant effectivement reçu. Ne sollicitez ni supplément non approuvé ni communication anticipée du code. Une remise échouée doit être documentée.\n# Rémunération et incidents\n## Espèces\nLes espèces reçues restent physiquement entre vos mains. La part due à IBXpress est à régulariser selon le relevé. Aucun second crédit numérique ne correspond à ces espèces. Le plafond peut suspendre les nouvelles missions jusqu’à confirmation du règlement sans interrompre les courses acceptées.\nAucune caution ni avance de commission n’est requise. Le plafond annoncé tient compte des engagements déjà pris. Une fois atteint, il suspend les nouvelles attributions, y compris les propositions directes. Terminez les missions acceptées. La confirmation du règlement rétablit l’accès si les autres critères restent satisfaits.\n## Numérique\nVérifiez le net annoncé, la commission et le statut de disponibilité avant de demander un retrait au bénéficiaire vérifié. Signalez une différence avec la référence de mission. Un retard du prestataire doit être distingué du temps d’éligibilité du gain.\n## Sécurité\nEn cas de panne, accident ou agression, mettez-vous en sécurité et prévenez les secours compétents si nécessaire. Signalez ensuite les colis exposés, la chronologie et les mesures de sauvegarde. Pour une perte, un vol ou une détérioration, conservez les éléments disponibles sans vous exposer davantage.\n## Retour et annulation\nEn cas d’absence, d’adresse inutilisable ou d’annulation, demandez une instruction de retour ou de nouvelle tentative. Identifiez le dépositaire et conservez la preuve de restitution. Une indemnité de déplacement suppose une base applicable et une décision documentée.\n## Litiges et sortie\nCoopérez à l’examen des faits et apportez vos preuves. La prise en charge seule ne suffit pas à établir votre faute. Une suspension ou une exclusion exige des motifs et une voie de recours. La fin de participation ne supprime ni les droits acquis ni les obligations de restitution."
+  },
+  {
+    "slug": "transporteurs",
+    "title": "Transporteurs professionnels",
+    "category": "Livraison",
+    "audience": [
+      "carrier"
+    ],
+    "features": [
+      "delivery",
+      "kyc"
+    ],
+    "summary": "Première édition • Transporteurs professionnels",
+    "acceptance": true,
+    "body": "# Dossier et affectation\n## Entreprise et conducteur\nIdentifiez le transporteur contractant, le responsable et le conducteur affecté. Fournissez les autorisations professionnelles applicables, un permis adapté, les pièces du véhicule, la preuve du droit d’usage et l’assurance pertinente. Vérifiez la validité territoriale et les exclusions de garantie.\nPour chaque trajet, identifiez l’entreprise responsable, le conducteur habilité et le véhicule effectivement utilisé. Signalez les changements avant la collecte. Joignez l’autorisation du propriétaire si le véhicule est mis à disposition et les pièces professionnelles correspondant à la catégorie du transport.\n## Motos et taxis\nÀ moto, utilisez une fixation stable et limitez le gabarit pour préserver équilibre et visibilité. Pour un taxi, vérifiez que le transport de marchandises est permis par le titre d’exploitation et couvert pour cet usage. Séparez les colis des passagers.\n## Voitures et utilitaires\nUtilisez le coffre ou un espace arrimé, sans masquer les dispositifs de sécurité. Pour un utilitaire, contrôlez charge utile, accès de chargement et moyens de manutention. Refusez une charge nécessitant un équipement absent.\n# Transport spécialisé\n## Camions\nVérifiez le poids total, la répartition par essieu, les dimensions, les contraintes d’itinéraire et les documents d’accompagnement requis. Convenez des opérations de chargement et de déchargement avant de partir. Tracez toute réserve sur les scellés.\n## Autres véhicules\nN’engagez qu’une catégorie autorisée pour la zone et le chargement. Si une marchandise nécessite température contrôlée ou autorisation particulière, justifiez la capacité correspondante avant prise en charge. En cas de doute, suspendez la collecte.\n## Responsabilité\nTenez un relevé des relais, incidents et remises. Déclarez le sinistre au partenaire ou assureur concerné selon les délais applicables. L’examen porte sur les actes de chaque intervenant, les documents et les garanties réellement souscrites. Toute décision peut être contestée."
+  },
+  {
+    "slug": "equipes",
+    "title": "Livraison par le vendeur et ses équipes",
+    "category": "Livraison",
+    "audience": [
+      "seller",
+      "driver"
+    ],
+    "features": [
+      "delivery"
+    ],
+    "summary": "Première édition • Livraison par le vendeur et ses équipes",
+    "acceptance": true,
+    "body": "# Choix du mode\n## Vendeur en personne\nLe vendeur qui transporte lui-même vérifie son aptitude, les contraintes du véhicule, l’adresse et la preuve de remise. Il assume l’organisation de cette prestation. Aucune commission IBXpress de livraison ne s’applique à ce mode.\n## Équipe personnelle\nLe vendeur identifie chaque intervenant, vérifie son habilitation, limite son accès aux coordonnées de la course et conserve la trace de l’affectation. Il supervise sécurité et retours. Cette équipe ne supporte aucune commission IBXpress sur les frais de livraison.\nLe vendeur désigne les membres habilités, contrôle leur identité et retire les accès à leur départ. Il vérifie les documents du véhicule et les autorisations nécessaires au trajet. La livraison par son équipe personnelle ne supporte aucune commission de livraison IBXpress.\n# Réseau\n## Indépendant\nUne mission confiée au réseau suppose un livreur éligible et une acceptation volontaire. Les conditions tarifaires et contrôles du réseau s’appliquent. La commission sur le produit demeure indépendante du mode d’acheminement.\n## Partenaire de confiance\nAjouter un favori ou accepter un partenariat ne transforme pas l’indépendant en membre de l’équipe personnelle. Chaque proposition reste libre et soumise aux mêmes plafonds, commissions et contrôles que les autres missions réseau. Signalez toute mauvaise classification avant départ."
+  },
+  {
+    "slug": "paiement",
+    "title": "Politique de paiement",
+    "category": "Finances",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "payment",
+      "order"
+    ],
+    "summary": "Première édition • Politique de paiement",
+    "acceptance": false,
+    "body": "# Autorisation\n## Choix\nUtilisez uniquement les moyens affichés pour la transaction. Vérifiez le bénéficiaire, la devise, le prix des produits et les éventuels frais à remettre en espèces. Le prix des produits reste payable en ligne dans le parcours de livraison décrit ici.\n## Prestataire\nL’identité du prestataire et ses conditions applicables doivent être communiquées avant validation. Saisissez vos secrets uniquement dans le canal sécurisé prévu. Un vendeur ou livreur ne peut demander de transfert supplémentaire vers un compte personnel.\n## Confirmation\nConservez la référence. Une opération en attente peut correspondre à une réponse réseau tardive. La confirmation suppose une concordance entre le prestataire et l’opération attendue, notamment pour le montant, la devise, la référence et le bénéficiaire.\n# Contrôle\n## Répartition\nLe traitement distingue le droit du vendeur, la rémunération logistique et les commissions applicables. L’affichage de fonds en attente n’autorise pas leur retrait. Toute conservation ou répartition dépend du cadre de paiement autorisé.\n## Échec ou doublon\nAprès un débit sans confirmation, évitez de recommencer avant vérification. Signalez chaque référence, le montant et l’heure, en masquant les données sensibles. Le rapprochement doit déterminer si une correction, une restitution ou la confirmation de la commande est requise.\nEn cas de coupure après la confirmation, consultez l’historique avant une nouvelle tentative. Signalez les deux références si vous observez deux débits. Le rapprochement porte sur le bénéficiaire, le montant, la devise et la référence du prestataire. Une capture d’écran seule ne déclenche aucun crédit.\n## Fraude et contestation\nAvertissez immédiatement le prestataire et l’assistance d’une opération inconnue. Protégez vos accès et conservez les avis reçus. La vérification peut justifier une retenue ciblée. Le recours ouvert auprès du prestataire demeure possible."
+  },
+  {
+    "slug": "portefeuille",
+    "title": "Portefeuilles et retraits",
+    "category": "Finances",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "wallet",
+      "withdrawal"
+    ],
+    "summary": "Première édition • Portefeuilles et retraits",
+    "acceptance": false,
+    "body": "# Lire son relevé\n## Nature du compte\nLe portefeuille récapitule les écritures et droits économiques liés à l’activité. Les opérations de paiement relèvent des partenaires et accords applicables. L’affichage d’un montant ne constitue ni un agrément bancaire d’IBXpress ni une promesse de rendement.\n## Soldes\nLe disponible peut faire l’objet d’une demande sous réserve des contrôles. Les sommes en attente dépendent de la livraison et de la protection. Une réserve de retrait ou une retenue sous litige doit être identifiée séparément et ne doit pas être comptée une seconde fois.\n## Espèces\nLes frais encaissés physiquement et les commissions à reverser sont des renseignements de règlement distincts. Vérifiez-les à partir des reçus. Une compensation exige une base légale et contractuelle ainsi qu’une écriture traçable.\n# Demander un retrait\n## Identité et sécurité\nContrôlez le titulaire, le numéro de destination masqué, les limites, les frais et le montant net. Une modification récente du bénéficiaire ou un accès suspect peut exiger une nouvelle vérification. Ne communiquez jamais votre code personnel.\n## Traitement\nUne demande réservée réduit la somme disponible. Le délai annoncé pour l’exécution dépend du canal choisi et commence selon les conditions présentées. Surveillez le statut avant toute nouvelle demande. Un envoi en cours ne prouve pas le paiement au bénéficiaire.\nAprès une modification du bénéficiaire, vérifiez le délai de sécurité indiqué. Le montant réservé sort du disponible pendant le traitement. En cas de réponse incertaine, attendez le rapprochement. Une nouvelle demande pour le même retrait expose à un second ordre de paiement.\n## Échec et recours\nUne annulation dépend de l’état d’exécution. Après échec confirmé, la réserve doit être rapprochée et restituée si aucune sortie n’a eu lieu. Demandez le motif d’une restriction et son réexamen avec la référence concernée, sans communiquer les secrets de paiement."
+  },
+  {
+    "slug": "remuneration",
+    "title": "Rémunération des vendeurs et livreurs",
+    "category": "Finances",
+    "audience": [
+      "seller",
+      "driver",
+      "carrier"
+    ],
+    "features": [
+      "delivery",
+      "wallet"
+    ],
+    "summary": "Première édition • Rémunération des vendeurs et livreurs",
+    "acceptance": false,
+    "body": "# Décompte\n## Vente\nLe relevé doit relier le prix réellement payé, les remises attribuées, les taxes applicables et la commission de vente à chaque droit du vendeur. Un paiement confirmé peut rester indisponible jusqu’à la livraison effective et la fin de la protection convenue.\n## Mission\nPour le réseau, vérifiez le brut, la commission de livraison et le gain net avant acceptation. En espèces, le livreur détient le brut et doit la commission. En numérique, seul le gain éligible passe au disponible. Le vendeur qui livre par ses propres moyens conserve le régime sans commission de livraison.\n# Échéances proposées\n## Part vendeur\nPour les opérations auxquelles cette règle validée s’applique, le message est le suivant. Vos fonds seront normalement disponibles sous 24 heures après confirmation de la livraison, sauf litige ou vérification justifiée. La période de protection convenue est préservée.\n## Part livreur\nLe délai normal proposé pour le gain numérique est de cinq heures au plus après confirmation de livraison. Une question sur la seule qualité du produit ne justifie pas à elle seule la retenue du gain logistique. Une difficulté propre à la course doit être examinée séparément.\n## Écart de règlement\nLes délais de disponibilité restent distincts du traitement d’un retrait. Pour contester une exception, indiquez la mission, la date, le montant attendu et la différence observée. Demandez le motif, le périmètre et la prochaine étape de vérification.\nComparez le montant de départ, le taux retenu lors de l’acceptation et le montant net en francs CFA. Pour les espèces, joignez le reçu de collecte et la référence de régularisation. Pour un paiement numérique, indiquez la date de livraison confirmée et la ligne encore en attente."
+  },
+  {
+    "slug": "reception",
+    "title": "Livraison et réception",
+    "category": "Livraison",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "delivery"
+    ],
+    "summary": "Première édition • Livraison et réception",
+    "acceptance": false,
+    "body": "# Préparation et transport\n## Préparation\nLe vendeur vérifie référence, quantité et protection du colis. Il annonce les contraintes de manutention, de délai et d’accès. Le destinataire renseigne un point de remise utilisable et un contact disponible.\n## Collecte\nLe vendeur présente son code au moment de la prise en charge. Le livreur le saisit et formule ses réserves sur les dommages visibles. En cas d’écart avec la mission, il demande une correction avant départ.\nLe vendeur et le transporteur consignent les réserves visibles sur le nombre de colis, l’état extérieur et le conditionnement. La collecte horodatée identifie le début de la prise en charge. Elle ne tranche pas à elle seule un désaccord sur un défaut intérieur.\n## Trajet\nLe transporteur adapte l’arrimage et les conditions de transport. Si une adresse est erronée, il sollicite une instruction vérifiable. Toute modification de destination ou de prix doit être acceptée par les parties concernées.\n# Remise\n## Destinataire présent\nLe client présente le code seulement au moment de la remise. Le livreur le saisit et consigne les frais effectivement encaissés à part. La preuve de remise ne vaut ni reconnaissance du paiement ni acceptation de l’état interne des articles.\n## Absence ou refus\nDocumentez la tentative et le moyen de contact sans publier de coordonnées. Ne laissez pas le colis à un tiers non habilité. Demandez les modalités de nouvelle présentation ou de retour et conservez la preuve de chaque transfert."
+  },
+  {
+    "slug": "annulation",
+    "title": "Annulations",
+    "category": "Achats",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "order",
+      "delivery"
+    ],
+    "summary": "Première édition • Annulations",
+    "acceptance": false,
+    "body": "# Moment de la demande\n## Avant préparation\nIndiquez la référence et les articles à annuler. La boutique doit vérifier si la préparation peut être arrêtée et confirmer les lignes retirées. Distinguez autorisation de paiement, débit effectif et somme restant à restituer.\n## Après préparation, avant départ\nLa boutique vérifie les coûts engagés et la possibilité de remettre les produits en stock. Informez immédiatement le livreur affecté. Aucun coût ne peut être imputé sans justification, information préalable et base applicable.\n## Après départ\nSignalez l’annulation au transporteur dès que possible. Avant collecte, demandez l’arrêt de la mission. Après collecte, organisez une restitution traçable avec un destinataire habilité. Un déplacement ne donne pas automatiquement droit à une indemnité.\nAprès collecte, le détenteur du colis suit les instructions de restitution et fait constater la remise. Les frais de trajet éventuels sont examinés séparément, selon la règle acceptée et la cause documentée. Aucun déplacement ne déclenche à lui seul une indemnité.\n# Cause et conséquences\n## Vendeur ou client\nUne rupture ou une erreur du vendeur ne doit pas produire de frais injustifiés pour le client. Un changement d’avis ou une adresse erronée doit être évalué au vu des droits du consommateur, du stade d’exécution et des conditions acceptées.\n## Livreur ou événement extérieur\nEn cas de désistement après acceptation, panne, accident ou force majeure alléguée, recueillez les faits et examinez réattribution, report et retour. Aucune faute n’est déduite de la seule interruption. La décision indique les montants concernés et les possibilités de réexamen."
+  },
+  {
+    "slug": "retours",
+    "title": "Retours et remboursements",
+    "category": "Achats",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "order",
+      "dispute"
+    ],
+    "summary": "Première édition • Retours et remboursements",
+    "acceptance": false,
+    "body": "# Admissibilité\n## Défaut ou erreur\nIdentifiez la ligne, la quantité manquante, la mauvaise référence ou le défaut. Si le produit présente un danger, cessez de l’utiliser. Joignez les observations utiles au diagnostic. La procédure interne ne réduit pas les garanties légales.\n## Dommage ou absence\nPour un colis endommagé, documentez l’extérieur et le contenu si possible. Pour une non-livraison, précisez la tentative connue et vérifiez le destinataire autorisé. Une preuve impossible à produire ne doit pas être exigée comme condition automatique.\n## Retour volontaire\nDemandez les conditions avant réexpédition. Vérifiez les délais applicables, l’état attendu et les frais annoncés. Une exclusion liée à la nature du bien, par exemple un bien personnalisé, doit avoir une base applicable et ne supprime pas la garantie de conformité.\n# Exécution\n## Acheminement\nConfirmez adresse, transport, responsable des frais et échéance. Suivez les consignes d’emballage, conservez une preuve d’envoi et demandez la confirmation de réception. Un remplacement doit identifier le produit initial et son substitut.\n## Calcul\nLa restitution peut porter sur une ou plusieurs unités ou sur la totalité du paiement. Déduire les restitutions déjà confirmées et tenir compte des remises effectivement reçues. Chaque retenue doit être détaillée. Un défaut imputable au vendeur ne justifie pas de pénalité pour le client.\nLe détail distingue le prix après remise, la quantité, le transport, le coût réel de retour et toute exemption. En cas de défaut imputable au vendeur ou à IBXpress, aucun coût injustifié ne doit être reporté sur le client. Pour un changement d’avis, le motif, la méthode de calcul et le plafond doivent être communiqués avant validation.\n## Délai et canal\nLa décision doit indiquer montant brut, frais permis, net, date, moyen de remboursement et délai annoncé. Privilégier le moyen initial lorsque possible. Un ordre en traitement reste à confirmer auprès du partenaire. Signalez le dépassement du délai avec la référence de décision.\nLa décision précise le brut, les frais admis, le net, le moyen envisagé et le délai annoncé. Selon le règlement applicable, ce délai peut être de 24, 48 ou 72 heures. Une réservation ou une transmission au prestataire reste en attente de confirmation. En cas d’échec, la référence d’origine permet de suivre la reprise."
+  },
+  {
+    "slug": "protection",
+    "title": "Protection des transactions",
+    "category": "Finances",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "order",
+      "delivery",
+      "dispute"
+    ],
+    "summary": "Première édition • Protection des transactions",
+    "acceptance": false,
+    "body": "# Vérifier la commande\n## Départ du délai\nLa période communiquée pour la commande démarre à la livraison effective. Consultez son échéance exacte et vérifiez chaque référence, quantité et accessoire. Une modification des conditions futures ne raccourcit pas la durée promise.\n## Signalement\nIndiquez les articles contestés et la nature du problème pendant cette période. La retenue éligible doit rester limitée aux droits concernés. Les montants d’une autre boutique ou d’une prestation logistique sans lien avec le litige suivent leur traitement normal.\nPour une livraison partielle, identifiez le colis remis, les lignes absentes et le nombre d’unités en cause. Le suivi des autres expéditions continue séparément. Le montant éventuellement gelé correspond aux droits encore protégés sur les unités contestées.\n# Effets financiers\n## Confirmation volontaire\nUne confirmation explicite de conformité peut permettre une disponibilité anticipée uniquement si les conditions annoncées et la capacité de restitution le permettent. Avant de confirmer, terminez les vérifications. Le code de remise seul ne déclenche pas cet accord.\n## Après expiration\nAprès libération, contactez l’assistance pour un défaut découvert ultérieurement, une garantie ou une fraude. L’examen peut conduire à un recours contre le responsable selon les moyens disponibles. Il ne crée ni gel rétroactif automatique ni remboursement garanti. Les droits impératifs subsistent."
+  },
+  {
+    "slug": "litiges",
+    "title": "Résolution des litiges",
+    "category": "Assistance",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "dispute"
+    ],
+    "summary": "Première édition • Résolution des litiges",
+    "acceptance": false,
+    "body": "# Ouverture et instruction\n## Dossier\nPrécisez l’opération, les lignes concernées, les montants discutés, la chronologie et la solution demandée. Si un dossier existe déjà pour les mêmes faits, complétez-le pour éviter des instructions contradictoires.\n## Participants\nL’agent vérifie les parties et peut associer le livreur concerné lorsque son intervention est nécessaire. La médiation ne doit rendre accessibles que les éléments utiles. N’y publiez ni secret, pièce d’identité complète ni coordonnées financières privées.\nUn médiateur peut ajouter le livreur directement si son intervention est nécessaire. L’accès est limité à la période autorisée et peut être retiré. Les notes internes restent confidentielles. Toute information destinée à une partie doit être communiquée dans le dossier partagé ou dans une décision qui la concerne.\n## Éléments et délais\nRépondez aux demandes avant l’échéance notifiée ou demandez un délai motivé. Les pièces doivent rester lisibles, datées et pertinentes. L’agent recueille les versions contradictoires et distingue faits établis et points incertains. Un silence ne vaut pas automatiquement aveu.\n# Décision et recours\n## Protection et médiation\nLa retenue dépend de l’éligibilité et du montant réellement exposé. Les parties peuvent proposer un accord, un retour ou un remplacement. L’agent explique les conséquences avant toute acceptation et cite la règle applicable au moment de l’opération.\n## Décision\nLes motifs, montants, frais, parties concernées et prochaines échéances doivent être précisés. Une décision de remboursement ou de libération reste distincte de son exécution financière. Conservez la référence et vérifiez le statut réel.\n## Réexamen\nContestez dans le délai communiqué en indiquant erreur, preuve nouvelle ou difficulté de procédure. Un autre responsable examine si possible. Une réouverture conserve la première décision. La clôture interne ne prive personne de médiation externe, de saisine administrative ou de recours judiciaire."
+  },
+  {
+    "slug": "incidents",
+    "title": "Incidents et indemnisations",
+    "category": "Assistance",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "delivery",
+      "dispute"
+    ],
+    "summary": "Première édition • Incidents et indemnisations",
+    "acceptance": false,
+    "body": "# Premières mesures\n## Accident ou agression\nPrivilégiez la sécurité des personnes. Sollicitez les secours locaux si nécessaire. Une fois en sécurité, indiquez les circonstances, l’heure et les expéditions affectées. N’affrontez personne pour récupérer un bien ou obtenir une image.\n## Vol ou perte\nSignalez la dernière prise en charge connue, les étapes et toute rupture de garde. Conservez les références des déclarations éventuelles auprès des autorités ou de l’assureur. Les informations privées ne sont communiquées qu’après vérification du fondement et de l’autorisation.\n## Détérioration\nDocumentez les scellés, l’emballage, les indications de fragilité et la manipulation. En cas de contenu interdit ou dangereux suspecté, évitez toute manipulation risquée. Demandez une instruction adaptée.\n# Analyse et réparation\n## Responsabilité\nComparer emballage, valeur déclarée, réserves, preuves de remise et événements extérieurs. Examiner chaque faute alléguée, y compris mauvaise déclaration et force majeure. Le seul fait de transporter le colis n’autorise pas un prélèvement automatique sur le livreur.\n## Indemnisation\nVérifier préjudice démontré, lien de causalité, contrat, obligations légales et couverture effectivement souscrite. Les conditions de l’assureur éventuel s’appliquent dans leur champ. Aucune couverture générale n’est promise. Demandez une décision motivée et exercez le recours indiqué en cas de désaccord.\nToute éventuelle réserve interne dépend des ressources propres d’IBXpress. Les fonds des utilisateurs ne la financent pas. Demandez le fondement de l’indemnisation, la méthode de calcul, le responsable et le justificatif de versement. L’ouverture d’un dossier ne garantit aucune prise en charge."
+  },
+  {
+    "slug": "confidentialite",
+    "title": "Confidentialité et données personnelles",
+    "category": "Vie privée",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "all"
+    ],
+    "summary": "Première édition • Confidentialité et données personnelles",
+    "acceptance": false,
+    "body": "# Traitements\n## Responsable\nLes mentions jointes à cette version identifient l’exploitant et le contact pour exercer vos droits. Selon l’opération, le vendeur, le transporteur et le prestataire de paiement peuvent aussi déterminer des traitements dont ils doivent rendre compte.\n## Compte et activité\nLes coordonnées, identifiants, adresses et commandes servent à gérer le compte et exécuter les demandes. Les journaux techniques nécessaires à la sécurité permettent d’examiner un incident. Chaque usage doit reposer sur un fondement applicable, notamment contrat, obligation légale, intérêt légitime admis après examen ou consentement spécifique.\n## Vérification et règlement\nLes données d’identité, véhicules, mandats et références de paiement servent à vérifier l’éligibilité, rapprocher les opérations et prévenir les abus. Ne joignez pas de code secret à un document. Les justificatifs KYC sont réservés aux personnes chargées du contrôle.\n## Livraison et échanges\nAdresse, position utile et preuves de remise facilitent l’acheminement. Messages, photos, vidéos et enregistrements vocaux sont destinés aux participants autorisés. Un examen limité peut être nécessaire pour instruire un signalement. Évitez de transmettre des données relatives à des tiers.\n# Circulation et conservation\n## Destinataires\nLes intervenants reçoivent les renseignements nécessaires à leur rôle. Hébergement, stockage, notification et paiement peuvent mobiliser des prestataires. Les lieux effectifs d’hébergement, leurs sous-traitants et les garanties de transfert international doivent être précisés dans l’information applicable avant traitement.\n## Durée\nDistinguer données actives, journaux de sécurité, pièces comptables, preuves et dossiers de vérification. Chaque durée dépend de sa finalité et des prescriptions applicables. À échéance, supprimer ou anonymiser les données inutiles, sauf obligation documentée de conservation ou procédure en cours.\nLa revue de conservation distingue dossiers actifs, justificatifs de paiement, pièces d’identité et preuves de médiation. Une obligation de conservation ou une contestation en cours peut limiter l’effacement. Demandez le motif de cette limitation et la prochaine date de réexamen.\n## Sécurité\nLes accès doivent être restreints et les incidents examinés. Signalez une consultation suspecte par le canal d’assistance. Pour demander copie ou rectification, indiquez le compte et les éléments concernés sans envoyer de document sensible par messagerie ordinaire.\n## Droits\nDemandez information, accès, rectification, opposition, restriction ou suppression selon les conditions applicables. Retirez un consentement facultatif pour l’avenir. En cas de conservation obligatoire, demandez le motif et la durée correspondante. Le recours auprès de l’autorité compétente demeure ouvert."
+  },
+  {
+    "slug": "geolocalisation",
+    "title": "Géolocalisation",
+    "category": "Vie privée",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "delivery"
+    ],
+    "summary": "Première édition • Géolocalisation",
+    "acceptance": false,
+    "body": "# Activation\n## Permission\nL’application peut demander la position pour situer un point de livraison ou suivre une mission. Examinez le niveau de précision demandé et les réglages du téléphone. L’autorisation du système ne couvre pas automatiquement une utilisation commerciale.\n## Arrière-plan\nLorsqu’une course nécessite un suivi hors écran, le livreur doit recevoir l’information sur la durée, les destinataires et l’effet d’un refus. Le suivi doit être limité à la mission active. Une disponibilité déclarée ne justifie pas un suivi permanent.\n# Usage et arrêt\n## Accès\nLe client et la boutique ne doivent voir que la progression utile à leur envoi. En tournée, préserver l’adresse des autres clients. Seules les équipes habilitées peuvent examiner les positions nécessaires à un incident.\n## Précision et conservation\nUne mesure peut être ancienne ou imprécise. Elle doit être rapprochée des événements de course avant toute conclusion. À la fin des missions, le suivi associé doit cesser. Les positions doivent être effacées à l’échéance applicable, sous réserve de conservation légitime ciblée.\nSignalez un point erroné en précisant l’heure, le colis et la précision indiquée. Une position isolée peut être affectée par le réseau ou l’appareil. Elle doit être rapprochée des codes, des heures de remise et des observations des parties.\n## Réglages\nModifiez les permissions sur l’appareil et signalez tout suivi inattendu. En cas d’indisponibilité du GPS, prévenez l’assistance pour examiner la poursuite de la course sans compromettre la sécurité."
+  },
+  {
+    "slug": "identite",
+    "title": "Vérification des identités et KYC",
+    "category": "Compte",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "kyc",
+      "withdrawal"
+    ],
+    "summary": "Première édition • Vérification des identités et KYC",
+    "acceptance": false,
+    "body": "# Pièces demandées\n## Personnes\nUtilisez le dépôt privé indiqué pour le justificatif d’identité, l’adresse et, lorsque justifié, une photo ou un contrôle de présence. Vérifiez votre téléphone. Une image envoyée ne vaut pas authentification. Ne transmettez jamais le dossier au client ou à la boutique d’un tiers.\n## Vendeurs\nSelon le statut déclaré, justifiez nom commercial, immatriculation, identification fiscale, pouvoirs du représentant, compte de règlement et autorisations sectorielles applicables. Une exigence de société doit être adaptée au cas du particulier.\n## Véhicules\nPrésentez les documents applicables à la catégorie, notamment permis, carte grise, plaque, photo, assurance, autorisation du propriétaire et titre professionnel. Déclarez capacités et zones. Toute modification pertinente exige une mise à jour avant nouvelle mission incompatible.\n# Décisions\n## Examen\nLes agents habilités vérifient lisibilité, cohérence, dates et concordance du titulaire. Un complément peut être demandé. Une pièce expirée ou non vérifiable peut restreindre l’activité concernée durant le contrôle.\n## Renouvellement et recours\nDéposez une nouvelle pièce avant échéance. En cas de refus, demandez le motif communicable et le réexamen avec une pièce corrigée. Une restriction d’éligibilité ne supprime ni les voies de recours ni les droits sur les opérations déjà réalisées.\nUne pièce renouvelée est examinée pour le rôle et le véhicule déclarés. Le dépôt seul ne rétablit pas l’éligibilité. Une restriction portant sur les nouvelles missions laisse ouverte la possibilité de transmettre des observations et de demander un réexamen."
+  },
+  {
+    "slug": "fraude",
+    "title": "Prévention de la fraude",
+    "category": "Sécurité",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "all"
+    ],
+    "summary": "Première édition • Prévention de la fraude",
+    "acceptance": false,
+    "body": "# Situations à signaler\n## Identité et apparence\nSont interdits faux comptes, documents falsifiés, usurpation d’une boutique ou d’un agent et prêt d’un profil vérifié. Signalez toute demande de code, changement inattendu de bénéficiaire ou contact se présentant comme le service financier.\n## Argent et livraison\nNe fabriquez pas de preuve de paiement, ne sollicitez pas un double retrait et ne modifiez pas artificiellement un solde. La simulation de livraison, le partage anticipé des codes et l’entente pour contourner un plafond compromettent les droits des autres parties.\n## Abus collectifs\nLa collusion pour détourner une promotion, acheter des avis ou organiser de faux litiges est interdite. Un agent doit déclarer tout conflit d’intérêts et s’abstenir de statuer sur ses propres opérations.\n# Instruction\n## Indices\nLes incohérences de références, répétitions inhabituelles et contradictions entre preuves peuvent conduire à une vérification. Un indicateur isolé ne suffit pas à démontrer une fraude. Recueillir les explications et limiter toute mesure conservatoire au risque justifié.\nUn écart de montant, des références réutilisées ou une série de contestations peuvent justifier une vérification. L’examen tient compte des incidents techniques et du volume d’activité. Un signal isolé ne suffit pas à établir une fraude.\n## Réexamen\nDemandez les éléments communicables, corrigez une confusion d’identité et produisez les références pertinentes. Une décision grave exige une intervention humaine et un motif traçable. La confidentialité du signalant doit être protégée."
+  },
+  {
+    "slug": "produits",
+    "title": "Produits interdits et réglementés",
+    "category": "Boutiques",
+    "audience": [
+      "seller",
+      "carrier",
+      "driver"
+    ],
+    "features": [
+      "order",
+      "delivery"
+    ],
+    "summary": "Première édition • Produits interdits et réglementés",
+    "acceptance": false,
+    "body": "# Classement\n## Interdictions\nNe proposez aucun bien volé, contrefait, rappelé pour danger, de provenance illicite ou interdit à la vente ou au transport. Sont exclus les stupéfiants illicites et les armes ou explosifs non autorisés. Un changement de nom ou de catégorie ne rend pas une offre admissible.\n## Restrictions\nAvant toute offre de médicaments, denrées périssables, substances dangereuses, alcool ou autres biens réglementés, vérifiez autorisations, conditions d’âge, conservation et destination. Sans filière autorisée et contrôle adapté, abstenez-vous de publier et d’expédier.\n# Contrôle\n## Vendeur et transporteur\nLe vendeur conserve les justificatifs et déclare les contraintes réelles. Le transporteur vérifie la compatibilité avec son titre, son véhicule et son assurance. En cas de risque, interrompez la prise en charge et contactez les personnes compétentes.\n## Retrait\nSignalez la référence et le danger constaté sans manipuler le produit. L’annonce peut être masquée pendant examen. Le vendeur peut produire une autorisation ou contester une erreur de classement. Examiner séparément les commandes en cours et les rappels nécessaires.\nEn cas de retrait, conservez le numéro de lot et l’avis reçu. Ne renvoyez pas de marchandise dangereuse par un circuit ordinaire. Demandez au vendeur les modalités de mise à l’écart et signalez les commandes déjà expédiées."
+  },
+  {
+    "slug": "propriete",
+    "title": "Propriété intellectuelle",
+    "category": "Boutiques",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "order",
+      "ads",
+      "live"
+    ],
+    "summary": "Première édition • Propriété intellectuelle",
+    "acceptance": false,
+    "body": "# Droits\n## Contenus\nN’utilisez que les photographies, textes, vidéos, musiques et dessins dont vous détenez les droits ou l’autorisation pertinente. Une facture d’achat d’un article ne confère pas nécessairement le droit de copier les images du fabricant.\n## Marques\nDécrivez fidèlement l’origine. N’entretenez aucune confusion sur une affiliation officielle, une compatibilité ou une licence. Conservez les éléments d’authenticité et retirez un produit suspect pendant la vérification.\n# Réclamation\n## Notification\nIdentifiez le droit revendiqué, le titulaire, le mandat éventuel et les liens précis des contenus. Expliquez l’atteinte et fournissez les justificatifs utiles par le canal indiqué. Évitez d’exposer des informations étrangères au signalement.\n## Réponse\nL’auteur de l’annonce doit pouvoir présenter licence, preuve d’origine ou observations. Une restriction, un retrait ou un rétablissement doit tenir compte des éléments contradictoires et des décisions des autorités compétentes.\nLe répondant peut fournir une licence, une facture ou une autorisation en précisant le territoire et la période couverts. Les informations confidentielles sans rapport avec la preuve doivent être masquées."
+  },
+  {
+    "slug": "avis",
+    "title": "Avis et évaluations",
+    "category": "Achats",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "order",
+      "delivery"
+    ],
+    "summary": "Première édition • Avis et évaluations",
+    "acceptance": false,
+    "body": "# Publication\n## Expérience réelle\nÉvaluez le produit ou la course effectivement concernés. Distinguez qualité, emballage et prestation logistique. La mention d’achat vérifié exige un rapprochement avec une opération réelle. Elle ne certifie pas chaque opinion exprimée.\n## Indépendance\nIl est interdit de payer pour une note favorable, d’exiger le retrait d’un avis contre remboursement ou de multiplier les profils pour influencer le classement. Signalez les conflits d’intérêts et les sollicitations suspectes.\n# Modération\n## Contenu\nDécrivez les faits sans insulte, menace, coordonnées personnelles ou accusation sans fondement. Une critique négative argumentée ne constitue pas à elle seule un abus. Un professionnel peut répondre sur les faits en préservant la confidentialité.\n## Recours\nPour signaler une manipulation, précisez l’avis et le lien avec l’opération. Une modération doit être motivée. Demandez un nouvel examen si la suppression résulte d’une confusion ou si de nouveaux éléments sont disponibles.\nPour contester une évaluation, indiquez la livraison, le passage et le motif précis. Une réponse publique ne doit révéler ni le numéro privé du client ni son adresse. Conservez les justificatifs pour l’examen confidentiel."
+  },
+  {
+    "slug": "messagerie",
+    "title": "Communication et messagerie",
+    "category": "Sécurité",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "chat",
+      "dispute"
+    ],
+    "summary": "Première édition • Communication et messagerie",
+    "acceptance": false,
+    "body": "# Conversations\n## Respect\nN’utilisez pas les échanges pour harceler, menacer, insulter, envoyer du spam ou diriger un utilisateur vers une escroquerie. Une relance doit rester proportionnée à la commande. La prospection exige une base valable et le respect des préférences.\n## Confidentialité\nNe demandez aucun secret de connexion ou de paiement. Limitez le partage de coordonnées à la prestation. Avant l’envoi d’une pièce, masquez les informations inutiles et vérifiez les destinataires. Ne republiez pas les échanges privés.\n# Médiation\n## Dossier\nLe fil de médiation peut comprendre un agent et les participants nécessaires à l’examen. Vérifiez le rôle affiché et répondez aux demandes de preuve dans le canal prévu. Un échange commercial antérieur ne doit pas être partagé intégralement par défaut.\nAvant chaque dépôt, vérifiez les participants du dossier. Retirez les données étrangères au litige et ne transmettez aucun code de retrait. Si le document ne peut pas être partagé avec toutes les parties, demandez un canal restreint au médiateur.\n## Signalement\nConservez la référence, la date et les messages utiles. Signalez les contenus abusifs à l’assistance. L’archivage d’une conversation ne doit pas faire disparaître une pièce nécessaire à un dossier. La conservation prend fin selon la finalité et les obligations applicables."
+  },
+  {
+    "slug": "sanctions",
+    "title": "Sanctions et contestations",
+    "category": "Sécurité",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "all"
+    ],
+    "summary": "Première édition • Sanctions et contestations",
+    "acceptance": false,
+    "body": "# Mesures\n## Proportionnalité\nApprécier gravité, circonstances, répétition, impact et rôle. Un rappel ou avertissement peut suffire. Une restriction doit préciser son périmètre et les conditions de régularisation. La limitation due au plafond de commissions relève du règlement financier distinct.\n## Protection immédiate\nUne suspension conservatoire peut protéger les personnes ou une opération pendant l’examen d’un risque sérieux. Indiquer son objet et la date de réexamen dans les limites permises. Une suspension temporaire doit comporter une échéance.\n## Exclusion\nUne exclusion définitive exige une justification circonstanciée et une décision humaine après examen contradictoire, sous réserve des mesures urgentes permises. Elle ne vaut pas confiscation du portefeuille.\n# Défense\n## Notification\nLa personne concernée reçoit les motifs communicables, les articles visés, la durée, les conditions de rétablissement et les modalités de contestation. Les preuves et l’auteur de la décision doivent être conservés dans un journal protégé.\nL’avis précise le périmètre de la mesure, sa durée éventuelle, les conditions de rétablissement, la règle citée et la voie de contestation. Le traitement des commandes déjà engagées et des sommes acquises fait l’objet d’un suivi distinct.\n## Contestations\nIndiquez la référence, les erreurs alléguées et les éléments nouveaux avant l’échéance communiquée. Un responsable distinct réexamine si possible. Toute réduction, confirmation ou levée doit être motivée et conserver la décision initiale."
+  },
+  {
+    "slug": "publicite",
+    "title": "Publicités sponsorisées",
+    "category": "Boutiques",
+    "audience": [
+      "seller"
+    ],
+    "features": [
+      "ads"
+    ],
+    "summary": "Première édition • Publicités sponsorisées",
+    "acceptance": false,
+    "body": "# Campagne\n## Annonceur\nIdentifiez la boutique bénéficiaire, la période et l’emplacement demandé. Conservez les droits sur les visuels et la justification des allégations. Le caractère sponsorisé doit être reconnaissable avant interaction.\n## Réservation\nVérifiez tarif, devise, disponibilité et statut du paiement. Une demande ou un débit en vérification ne garantit pas une diffusion immédiate. Aucune vente ni nombre minimal de contacts ne doit être déduit de la réservation seule.\n# Contrôle\n## Diffusion\nComparez dates et emplacement avec le récapitulatif. En cas de refus, fournissez les éléments demandés pour corriger la création. Une annonce trompeuse peut être suspendue pendant examen.\n## Écart\nSignalez la référence de campagne, le créneau et les montants contestés. La décision doit distinguer la prestation exécutée, les interruptions constatées et la part éventuellement restituable selon le contrat.\nPrécisez la période de diffusion, le support, le budget accepté et l’écart observé dans le relevé. Une correction de statistiques ne constitue pas un remboursement. La facturation doit être rapprochée des prestations vérifiables."
+  },
+  {
+    "slug": "promotions",
+    "title": "Promotions et coupons",
+    "category": "Achats",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "order",
+      "live"
+    ],
+    "summary": "Première édition • Promotions et coupons",
+    "acceptance": false,
+    "body": "# Information préalable\n## Conditions\nLe vendeur indique produits, variante, période, prix de référence, minimum d’achat et limite d’utilisation. Il précise si une réduction se cumule avec un code ou une offre de direct. Aucun prix de référence artificiel n’est admis.\n## Application\nContrôlez l’avantage dans le récapitulatif avant paiement. Un coupon expiré ou réservé à un autre produit doit être retiré du calcul. En cas de désaccord, conservez la référence de l’offre.\n# Après paiement\n## Retour\nLe calcul d’un remboursement tient compte de la part de remise affectée à la quantité concernée. Une réduction collective doit être ventilée de façon traçable entre les lignes éligibles sans double déduction.\nPour une commande fractionnée, l’avantage est ventilé entre les lignes éligibles. Le décompte doit permettre de reconstituer le prix payé sans appliquer deux fois le même coupon.\n## Détournement\nLes identités fictives et accords visant à contourner une limite sont interdits. Une adresse partagée ne suffit pas à établir un abus. Demandez le réexamen d’une exclusion erronée."
+  },
+  {
+    "slug": "direct",
+    "title": "Commerce en direct",
+    "category": "Boutiques",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "live"
+    ],
+    "summary": "Première édition • Commerce en direct",
+    "acceptance": false,
+    "body": "# Présentation\n## Animateur\nIdentifiez la boutique et toute relation commerciale. Présentez la variante réellement proposée et les limites de la démonstration. N’utilisez ni musique ni image d’un tiers sans droit approprié.\n## Achat\nVérifiez la fiche, le prix, la quantité restante et la durée de validité du coupon. Un commentaire ou une réaction au direct ne forme pas une commande. Vérifiez le récapitulatif avant validation.\n# Participation\n## Modération\nLes spectateurs évitent injures, divulgations d’adresses et liens de paiement externes. Signalez l’intervention problématique avec l’heure et le nom du direct. Une modération doit respecter les critiques légitimes.\n## Différend\nPour une présentation contestée, précisez le produit montré et la différence constatée. Joignez seulement les extraits utiles obtenus licitement. Une rediffusion ou une conservation complète du direct n’est pas garantie.\nConservez la référence de la session, l’heure de présentation et la fiche validée au moment de la commande. En cas de divergence, signalez le propos ou l’image concernés sans republier les échanges privés."
+  },
+  {
+    "slug": "numerique",
+    "title": "Services numériques",
+    "category": "Compte",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "ai",
+      "payment"
+    ],
+    "summary": "Première édition • Services numériques",
+    "acceptance": false,
+    "body": "# Périmètre\n## Accès\nCes conditions visent les fonctions numériques effectivement proposées dans l’interface. Vérifiez les caractéristiques, limites d’usage, durée, crédit éventuellement consommé et prix indiqué. Elles n’autorisent pas une boutique à commercialiser un service absent du catalogue.\n## Activation\nVérifiez l’état du droit d’accès après confirmation. En cas de coupure pendant une demande payante, consultez l’historique avant de recommencer pour éviter deux consommations.\n# Anomalies\n## Preuve\nConservez la référence d’achat et l’heure de la tentative. Signalez un droit absent ou un résultat indisponible avec le minimum de données nécessaires au diagnostic. Ne transmettez pas votre mot de passe.\n## Correction\nExaminer le service réellement rendu, les crédits consommés et la possibilité de rétablissement. Une correction de quota et un remboursement financier doivent être distingués dans la réponse. Les droits impératifs restent préservés.\nEn cas de double consommation apparente, précisez les heures des tentatives et le service demandé. Le relevé distingue les crédits utilisés, les crédits rétablis et les mouvements financiers éventuels."
+  },
+  {
+    "slug": "abonnements",
+    "title": "Abonnements et crédits",
+    "category": "Compte",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "ai",
+      "payment"
+    ],
+    "summary": "Première édition • Abonnements et crédits",
+    "acceptance": false,
+    "body": "# Offre\n## Choix\nVérifiez le nom du forfait, son prix, la période couverte, les fonctions accessibles et les plafonds. Seules les modalités explicitement proposées et acceptées peuvent justifier un renouvellement payant.\n## Droits\nConsultez la date de prise d’effet et l’historique de consommation. Les crédits techniques indiquent une possibilité d’usage dans le forfait. Ils ne constituent pas un solde retirable ou un moyen de transfert à un tiers.\n# Fin de période\n## Évolution\nAvant changement de formule, vérifiez la date de bascule et le traitement des droits non utilisés. Une offre future ne doit pas altérer rétroactivement les droits acquis.\nAvant tout renouvellement annoncé, vérifiez la période, le tarif, les limites d’usage et le moyen de résiliation. Gardez la confirmation de résiliation et sa date d’effet pour contester un prélèvement postérieur.\n## Contestation\nPour un débit répété ou une demande de fin d’abonnement, transmettez les références et la période litigieuse. Vérifiez si une échéance future reste programmée et demandez confirmation de la prise en compte."
+  },
+  {
+    "slug": "ibx-ai",
+    "title": "Usage d’IBX AI",
+    "category": "Compte",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "ai"
+    ],
+    "summary": "Première édition • Usage d’IBX AI",
+    "acceptance": false,
+    "body": "# Utilisation\n## Entrées\nCommuniquez uniquement les données nécessaires à la recherche ou à la création demandée. Évitez documents KYC, coordonnées de paiement, codes et conversations privées de tiers. Respectez les droits attachés aux images fournies.\n## Résultats\nLes réponses peuvent être inexactes ou incomplètes. Vérifiez disponibilité, prix, caractéristiques et conditions sur la fiche officielle avant de commander ou publier. Un contenu généré ne constitue pas une preuve d’authenticité.\n# Contrôle\n## Actions\nRelisez le destinataire, le montant éventuel et les effets avant toute action proposée. Une suggestion de l’assistant ne vaut pas confirmation d’exécution. Consultez l’état réel du service et les crédits consommés.\nAvant une opération engageante, contrôlez le destinataire, la quantité et le total à payer sur l’écran de confirmation. Si le résultat paraît incertain, vérifiez l’historique de l’opération avant de reformuler la demande.\n## Retour\nSignalez une erreur avec l’action et l’heure, en masquant toute donnée sensible. Une décision touchant à une sanction, un droit financier ou une identité doit pouvoir être examinée par un interlocuteur habilité."
+  },
+  {
+    "slug": "international",
+    "title": "Offres internationales",
+    "category": "Achats",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "order"
+    ],
+    "summary": "Première édition • Offres internationales",
+    "acceptance": false,
+    "body": "# Portée géographique\n## Disponibilité\nUne rubrique internationale peut présenter des offres ou projets. Elle ne garantit ni expédition à l’étranger ni dédouanement. Vérifiez pays admissible, devise de règlement, destination et capacité de retour avant validation.\n## Prix\nDistinguez une conversion indicative du prix effectivement facturé. Les frais de change, droits, taxes et la personne chargée des formalités doivent être déterminés avant engagement lorsqu’ils s’appliquent.\n# Acheminement\n## Restrictions\nVérifiez les autorisations de sortie, d’entrée et de transit ainsi que les restrictions du transporteur. Ne sous-déclarez jamais la valeur pour éviter des droits. Conservez les justificatifs d’origine.\n## Réclamation\nDocumentez le suivi, les frais réclamés et les avis douaniers. En cas de blocage, vérifiez la cause et les conditions de retour avant tout nouveau paiement. Les protections impératives territorialement applicables subsistent.\nJoignez les justificatifs de transport et de dédouanement disponibles. Distinguez les sommes facturées par la boutique, celles du transporteur et les prélèvements des autorités concernées."
+  },
+  {
+    "slug": "notifications",
+    "title": "Notifications commerciales",
+    "category": "Vie privée",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "all"
+    ],
+    "summary": "Première édition • Notifications commerciales",
+    "acceptance": false,
+    "body": "# Choix\n## Finalité\nLes nouvelles offres, campagnes et relances commerciales sont distinctes des messages concernant une commande, la sécurité ou une demande de paiement. Un accord contractuel ne doit pas servir de consentement général à la prospection.\n## Canaux\nVérifiez les préférences disponibles par canal et les autorisations du téléphone. La permission technique de recevoir des notifications ne remplace pas un consentement spécifique lorsque celui-ci est nécessaire.\n# Maîtrise\n## Retrait\nUtilisez les réglages ou contactez l’assistance pour faire cesser la prospection concernée. La désactivation commerciale ne doit pas empêcher l’accès aux références de transaction ni aux alertes indispensables.\n## Incident\nSignalez les doublons et les contenus trompeurs en indiquant l’heure et le canal. Évitez de transmettre une capture comportant des secrets. Une notification tardive doit être vérifiée dans l’historique du compte.\nEn cas de notification tardive, indiquez l’heure de réception et celle de l’événement affiché. Signalez toute conséquence sur votre possibilité de répondre afin que la demande de réexamen en tienne compte."
+  },
+  {
+    "slug": "cookies",
+    "title": "Cookies et stockage local",
+    "category": "Vie privée",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "all"
+    ],
+    "summary": "Première édition • Cookies et stockage local",
+    "acceptance": false,
+    "body": "# Technologies\n## Fonctionnement\nDes informations de session, de panier ou de préférences peuvent être conservées sur le navigateur ou le téléphone. La suppression des données locales peut imposer une reconnexion ou effacer un choix non synchronisé.\n## Mesure et publicité\nTout usage facultatif de traceurs doit être documenté par finalité, fournisseur et durée. Obtenir le choix préalable requis avant activation. L’affichage d’une bannière sponsorisée n’autorise pas en soi un suivi entre services.\n# Contrôle\n## Préférences\nUtilisez les commandes disponibles et les réglages du navigateur pour restreindre le stockage. Un refus d’usage facultatif doit rester modifiable et ne doit pas interdire l’exercice des droits.\n## Appareil partagé\nFermez la session et effacez les données locales si nécessaire. Pour une demande d’accès aux données conservées sur les serveurs, utilisez le contact de confidentialité. Un nettoyage local ne supprime pas les écritures de commande.\nSur un appareil partagé, déconnectez le compte et vérifiez les préférences du navigateur. La suppression locale des identifiants peut nécessiter une nouvelle connexion et ne supprime pas les commandes conservées dans le compte."
+  },
+  {
+    "slug": "accessibilite",
+    "title": "Accessibilité et assistance",
+    "category": "Assistance",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "all"
+    ],
+    "summary": "Première édition • Accessibilité et assistance",
+    "acceptance": false,
+    "body": "# Utilisation\n## Lecture\nLes informations essentielles de prix, d’état et de délai doivent être exprimées en texte compréhensible, au-delà d’une couleur ou d’une icône. Signalez les éléments illisibles en précisant le niveau de zoom et l’appareil.\n## Action\nSi une commande au clavier, un lecteur d’écran ou un geste empêche la validation, évitez les tentatives de paiement répétées. Vérifiez la référence éventuelle puis demandez un accompagnement sans communiquer de secret.\n# Signalement\n## Description\nIndiquez la page, l’action souhaitée, le résultat observé et le canal de réponse accessible. Vous pouvez préciser l’outil d’assistance utilisé sans révéler de diagnostic médical.\n## Traitement\nL’équipe examine les obstacles affectant l’accès aux fonds, aux litiges et aux délais en priorité. Demandez une autre modalité de transmission si nécessaire. Aucune certification d’accessibilité n’est présumée.\nSi un obstacle vous empêche de respecter une échéance, indiquez au support l’étape inaccessible et le mode de réponse souhaité. Demandez un accusé daté sans transmettre d’informations médicales inutiles."
+  },
+  {
+    "slug": "securite",
+    "title": "Signalements de sécurité",
+    "category": "Sécurité",
+    "audience": [
+      "all"
+    ],
+    "features": [
+      "all"
+    ],
+    "summary": "Première édition • Signalements de sécurité",
+    "acceptance": false,
+    "body": "# Alerte\n## Compte\nEn cas d’accès suspect, protégez le compte depuis un appareil fiable et vérifiez les moyens de récupération. Signalez les références inconnues à l’assistance et, si nécessaire, au prestataire concerné.\n## Confidentialité\nSi des données d’autrui apparaissent, interrompez la consultation. Ne copiez, ne modifiez et ne publiez aucun contenu privé. Indiquez uniquement la page et l’heure nécessaires à l’identification de l’incident.\n# Suivi\n## Transmission\nUtilisez le contact officiel pour demander le canal de transmission adapté. Décrivez le comportement observé, le type d’appareil et les conséquences possibles en masquant jetons, liens privés et identifiants sensibles.\n## Examen\nLe personnel habilité limite les accès, conserve les traces utiles et apprécie les mesures de protection et obligations d’information. Un signalement ne constitue pas une autorisation de tester d’autres comptes ni une promesse de récompense.\nConservez les références d’opération et l’heure de découverte. Signalez rapidement toute destination de retrait inconnue. Les vérifications portent séparément sur la sécurisation du compte et le rapprochement des opérations contestées."
+  }
+]

@@ -632,6 +632,7 @@ export interface MissionCreateValue {
     description: string | null;
     value: number;
     weightKg: number | null;
+    volumeLitres?: number | null;
     isFragile: boolean;
   };
   dropoff: {
@@ -683,6 +684,7 @@ export function validateMissionCreateInput(payload: unknown): ValidationResult<M
   if (!rawParcel) errors.push("Informations du colis requises.");
 
   let parcelValue = 0;
+  let volumeLitres: number | null = null;
   let parcelWeightKg: number | null = null;
   if (rawParcel) {
     const rawValue = rawParcel.value;
@@ -695,6 +697,10 @@ export function validateMissionCreateInput(payload: unknown): ValidationResult<M
       }
     }
 
+    if (rawParcel.volumeLitres!=null && rawParcel.volumeLitres!=="") {
+      volumeLitres=num(rawParcel.volumeLitres);
+      if(volumeLitres===null||volumeLitres<0.001||volumeLitres>1_000_000) errors.push("Volume du colis invalide (litres).");
+    }
     if (rawParcel.weightKg !== undefined && rawParcel.weightKg !== null && rawParcel.weightKg !== "") {
       const parsed = num(rawParcel.weightKg);
       if (parsed === null || parsed <= 0 || parsed > 5_000) {
@@ -751,6 +757,7 @@ export function validateMissionCreateInput(payload: unknown): ValidationResult<M
         description: str(rawParcel.description, 200),
         value: parcelValue,
         weightKg: parcelWeightKg,
+        ...(volumeLitres!==null?{volumeLitres}:{}),
         isFragile: rawParcel.isFragile === true,
       },
       dropoff: {
@@ -808,7 +815,3 @@ export function validateMissionActionInput(payload: unknown): ValidationResult<M
 
   return { ok: true, errors: [], value: { action, quoteAmount, reason } };
 }
-
-
-
-

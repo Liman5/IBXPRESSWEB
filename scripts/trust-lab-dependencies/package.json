@@ -1,0 +1,8 @@
+{
+  "dependencies": {
+    "@embedded-postgres/windows-x64": "^19.0.0-beta.20",
+    "pg": "^8.23.1",
+    "pglite-vec": "npm:@electric-sql/pglite@^0.2.17",
+    "playwright-core": "^1.66.0"
+  }
+}

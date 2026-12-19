@@ -8,7 +8,7 @@
  */
 
 import { getQueryParam, handleApiError, jsonOk } from "../../../../lib/http";
-import { assertDbOk, createServiceClient, requireAdmin } from "../../../../lib/supabaseServer";
+import { assertDbOk, createServiceClient, requireDriverReviewer } from "../../../../lib/supabaseServer";
 import { missingRequiredDocuments } from "../../../../lib/delivery/driverDocuments";
 import { mapDriverRow } from "../../../../lib/delivery/driverMappers";
 import type { DbRow } from "../../../../lib/delivery/mappers";
@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request): Promise<Response> {
   try {
-    await requireAdmin(request);
+    await requireDriverReviewer(request);
     const statusFilter = getQueryParam(request, "status");
 
     const supabase = createServiceClient();
@@ -43,7 +43,7 @@ export async function GET(request: Request): Promise<Response> {
     const docsRes = driverIds.length
       ? await supabase
           .from("driver_documents")
-          .select("driver_id, doc_type, status")
+          .select("driver_id, doc_type, status, expires_at")
           .in("driver_id", driverIds)
       : null;
     assertDbOk(docsRes?.error, "driver_documents");
@@ -51,14 +51,15 @@ export async function GET(request: Request): Promise<Response> {
     const documentRows = (docsRes?.data ?? []) as Array<{
       driver_id: string;
       doc_type: string;
+      expires_at: string | null;
       status: string;
     }>;
 
-    const docsByDriver = new Map<string, { docType: string; status: string }[]>();
+    const docsByDriver = new Map<string, { docType: string; status: string; expiresAt: string | null }[]>();
     for (const row of documentRows) {
       const key = String(row.driver_id);
       const list = docsByDriver.get(key) ?? [];
-      list.push({ docType: String(row.doc_type), status: String(row.status) });
+      list.push({ docType: String(row.doc_type), status: String(row.status), expiresAt: row.expires_at });
       docsByDriver.set(key, list);
     }
 

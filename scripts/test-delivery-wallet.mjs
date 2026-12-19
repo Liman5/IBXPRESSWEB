@@ -168,6 +168,38 @@ insert into order_deliveries(id,order_id,seller_id) values(${ref},${x},${s});`);
   console.log(
     "OK réseau, direct, collecte, clôture, annulation, incident, équipe, rejeux, retenues et accès. 7 transactions équilibrées.",
   );
+  if (process.argv.includes("--trust")) {
+    await db.exec(`reset role;
+      alter table orders add column payment_method text,add column payment_status text,add column cod_expected_amount numeric;
+      create table trust_order_terms(order_id uuid primary key,driver_min integer);
+      create table if not exists delivery_incidents(delivery_id uuid,status text,responsible_party text,incident_type text);
+      create table if not exists delivery_disputes(delivery_id uuid,status text,responsible_party text,category text);
+      create table if not exists delivery_returns(delivery_id uuid,status text,reason text);
+      insert into orders values(${m},'wallet','paid',0);
+      insert into trust_order_terms values(${m},300);
+      update delivery_orders set status='delivered',driver_id=${d},delivered_at=now(),driver_amount=100 where id=${m};`);
+    await db.exec(part("170_trust_driver_clock",1));
+    const batch=async(apply)=>(await sql("select trust_driver_batch("+apply+") n"))[0].n;
+    await sync(m);
+    await assert.rejects(release(m),/TRUST_DRIVER_REVIEW_OR_DELAY/);
+    assert.equal(await batch(true),0);
+    await balance(100,100,200);
+    await db.exec(`begin;
+      update delivery_orders set delivered_at=now()-interval '5 hours' where id=${m};
+      update delivery_payouts set eligible_at=now()-interval '5 hours' where delivery_id=${m};
+      insert into delivery_disputes values(${m},'open','unknown','driver_conduct');commit;`);
+    assert.equal(await batch(true),0);
+    await assert.rejects(release(m),/TRUST_DRIVER_REVIEW_OR_DELAY/);
+    await db.exec(`update delivery_disputes set category='not_as_described' where delivery_id=${m}`);
+    assert.equal(await batch(false),1);
+    await balance(100,100,200);
+    assert.equal(await batch(true),1);
+    assert.equal(await batch(true),0);
+    await balance(0,200,200);
+    await db.exec("set role authenticated");
+    await assert.rejects(batch(true),/permission denied/);
+    console.log("OK 170 • calendrier 5 h, litige, simulation, pont 157 et rejeu");
+  }
 } catch (e) {
   console.error(e.message, e.position, e.where, e.stack?.split("\n").slice(0, 4));
   process.exitCode = 1;

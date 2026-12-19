@@ -53,6 +53,8 @@ export const NOTIFICATION_TEMPLATES: Record<string, Template> = {
   "order.delivered": { title: "Commande livrée", body: "Votre commande a été livrée. Merci de votre confiance.", image: true },
   "order.dispute_opened": { title: "Litige enregistré", body: "Un litige a été ouvert. Le support IBXpress l'examine." },
   "order.dispute_updated": { title: "Litige mis à jour", body: "Le litige de cette commande a été mis à jour." },
+  "trust.update": { title: "Suivi de votre dossier", body: "Ouvrez votre espace sécurisé pour consulter les détails." },
+  "trust.mediation": { title: "Médiation IBXpress", body: "Une nouvelle activité vous concerne dans un dossier de médiation." },
   /* E10 — retrait chez le vendeur + mission acceptée */
   "order.ready_for_pickup": {
     title: "Commande prête à retirer",

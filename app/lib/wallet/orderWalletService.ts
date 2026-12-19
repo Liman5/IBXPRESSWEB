@@ -12,6 +12,7 @@
  *   * l'opération est IDEMPOTENTE (`ORD-<commande>`) : rejouer n'ébite qu'une fois.
  */
 
+import { integerCommission } from "../delivery/pricing";
 import { assertDbOk } from "../supabaseServer";
 import { isWrittenOff } from "../orders/paymentPolicy";
 import { describeWalletFailure, throwIfSchemaError } from "./schemaErrors";
@@ -36,9 +37,10 @@ export function platformFeePercent(): number {
   return raw;
 }
 
-export function computePlatformFee(amount: number): number {
+export function computePlatformFee(amount: number, currency:string=WALLET_CURRENCY): number {
   const percent = platformFeePercent();
   if (percent === 0) return 0;
+  if(currency==="XOF")return Math.max(0,Math.min(integerCommission(amount,percent),amount-1));
   // Jamais la totalité : le vendeur doit toujours recevoir quelque chose.
   return Math.min(roundAmount((roundAmount(amount) * percent) / 100), roundAmount(amount) - 0.01);
 }
@@ -130,18 +132,29 @@ export async function payOrderWithWallet(
     };
   }
 
+  if(process.env.TRUST_PROTECTION==="enabled"){
+    const terms=await supabase.from("trust_order_terms").select("order_id").eq("order_id",params.orderId).maybeSingle();
+    assertDbOk(terms.error,"protection");
+    if(terms.data){
+      const paid=await supabase.rpc("trust_purchase",{p_actor:params.userId,p_order:params.orderId,p_expected:amount,p_rate:platformFeePercent()})
+      if(paid.error||!paid.data)return {ok:false,errors:["Paiement non confirmé. Vérifiez le solde, le détail des colis et le montant de la commande."],amount:0,transactionId:null,availableAfter:0};
+      return {ok:true,errors:[],amount,transactionId:String(paid.data),availableAfter:0}
+    }
+  }
   // Le vendeur : lu depuis les lignes de la commande, jamais supposé.
-  const { data: itemRows, error: itemError } = await supabase
+  const { data: itemRows, error: itemError, count: itemCount } = await supabase
     .from("order_items")
-    .select("seller_id")
+    .select("seller_id", {count:"exact"})
     .eq("order_id", params.orderId)
-    .limit(1);
+    .limit(1000);
 
   assertDbOk(itemError, "order_items");
 
-  const sellerId = ((itemRows ?? []) as { seller_id?: unknown }[])
-    .map((row) => (row.seller_id ? String(row.seller_id) : ""))
-    .find((value) => value.length > 0);
+  const sellerId = itemRows?.[0]?.seller_id;
+  if (itemRows?.some((row: { seller_id: string | null }) => row.seller_id !== sellerId) || itemRows?.length !== itemCount) {
+    return {ok:false, errors:["Répartition entre boutiques à vérifier avant paiement."],
+      amount:0, transactionId:null, availableAfter:0};
+  }
 
   if (!sellerId) {
     return {
@@ -153,7 +166,7 @@ export async function payOrderWithWallet(
     };
   }
 
-  const fee = computePlatformFee(amount);
+  const fee = computePlatformFee(amount,currency);
 
   const { data: txData, error: txError } = await supabase.rpc("wallet_charge_order", {
     p_order_id: params.orderId,
@@ -183,23 +196,8 @@ export async function payOrderWithWallet(
   const transaction = (Array.isArray(txData) ? txData[0] : txData) as Record<string, unknown> | null;
   const transactionId = transaction?.id ? String(transaction.id) : null;
 
-  const { error: updateError } = await supabase
-    .from("orders")
-    .update({
-      payment_status: "paid",
-      payment_method: "wallet",
-      wallet_transaction_id: transactionId,
-      paid_at: new Date().toISOString(),
-    })
-    .eq("id", params.orderId);
-
-  /**
-   * Si ce marquage échoue à cause du SCHÉMA, ce n'est pas un simple avertissement :
-   * l'argent a été débité sans que la commande soit marquée payée. On le dit
-   * explicitement (503 + migration à exécuter) plutôt que de le noyer dans un log.
-   */
-  throwIfSchemaError(updateError, "orders");
-  if (updateError) console.warn(`[wallet] commande non marquée payée : ${updateError.message}`);
+  // La migration 179 lie le débit et le paiement de la commande dans la même transaction.
+  if(!transactionId)return {ok:false,errors:["Rapprochement de la commande requis."],amount:0,transactionId:null,availableAfter:0};
 
   await recordWalletAudit(supabase, {
     actorId: params.userId,
@@ -336,27 +334,30 @@ export async function releaseOrderFunds(
     };
   }
 
-  let sellerId = params.sellerId ?? null;
-  if (!sellerId) {
-    const { data: itemRows } = await supabase
-      .from("order_items")
-      .select("seller_id")
-      .eq("order_id", params.orderId)
-      .limit(1);
-
-    sellerId =
-      ((itemRows ?? []) as { seller_id?: unknown }[])
-        .map((row) => (row.seller_id ? String(row.seller_id) : ""))
-        .find((value) => value.length > 0) ?? null;
+  const { data: items, error: itemsError, count } = await supabase
+    .from("order_items")
+    .select("seller_id", { count: "exact" })
+    .eq("order_id", params.orderId)
+    .limit(1000);
+  const sellerId = items?.[0]?.seller_id;
+  if (itemsError || !sellerId || items.length !== count ||
+      items.some((row: { seller_id: string | null }) => row.seller_id !== sellerId) ||
+      (params.sellerId && params.sellerId !== sellerId) || !params.deliveryId) {
+    return { ok: false, errors: ["Attribution de la vente à vérifier."], released: 0 };
+  }
+  const delivery = await supabase.from("delivery_orders")
+    .select("id,seller_id,status,delivered_at,seller_amount")
+    .eq("order_id", params.orderId).maybeSingle();
+  const mission = delivery.data;
+  if (delivery.error || !mission || mission.id !== params.deliveryId ||
+      mission.seller_id !== sellerId || mission.status !== "delivered" || !mission.delivered_at) {
+    return { ok: false, errors: ["Livraison non confirmée."], released: 0 };
   }
 
-  if (!sellerId) return { ok: false, errors: ["Vendeur introuvable pour cette commande."], released: 0 };
-
-  const total = roundAmount(Number(order.total_amount) || 0);
-  let net =
-    params.amount !== null && params.amount !== undefined && Number.isFinite(params.amount)
-      ? roundAmount(Number(params.amount))
-      : roundAmount(total - computePlatformFee(total));
+  let net = Number(mission.seller_amount);
+  if (!Number.isFinite(net) || params.amount !== net) {
+    return { ok: false, errors: ["Part vendeur à vérifier."], released: 0 };
+  }
 
   if (order.payment_method === "cash_on_delivery") {
     // Une facture avec frais à la remise crédite en attente uniquement la part réglée via Wallet.

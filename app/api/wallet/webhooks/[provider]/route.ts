@@ -28,7 +28,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
     const { provider: rawProvider } = await context.params;
     const provider = String(rawProvider ?? "").toLowerCase();
 
-    if (!isKnownProvider(provider)) {
+    if (!isKnownProvider(provider) || provider === "manual") {
       // Un partenaire inconnu est REFUSÉ : on ne devine pas comment vérifier sa
       // signature, et on n'accepte donc aucune annonce de paiement.
       return jsonError(404, "Partenaire de paiement inconnu.");
@@ -55,8 +55,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
       secret: providerSecret(provider),
     });
 
-    // Toujours 200 : un partenaire qui reçoit une erreur rejoue indéfiniment le
-    // même événement. Le statut réel est dans le corps et dans la base.
+    if (result.status === "rejected_signature") return jsonError(401, "Signature invalide.");
     return jsonOk(result);
   } catch (error) {
     return handleApiError(error);

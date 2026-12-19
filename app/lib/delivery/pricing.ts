@@ -228,8 +228,12 @@ export function splitDeliveryAmounts(input: AmountSplitInput): DeliveryAmountSpl
 
   const productAmount = roundAmount(Math.max(0, input.productAmount), currency);
   const deliveryFee = roundAmount(Math.max(0, input.deliveryFee), currency);
-  const platformFee = roundAmount((deliveryFee * percent) / 100, currency);
   const sellerExecutes = input.sellerExecutes === true;
+  // La commission produit est calculée séparément. Pour les devises entières,
+  // arrondir une seule fois, après multiplication du taux décimal exact.
+  const platformFee = sellerExecutes ? 0 : isZeroDecimalCurrency(currency)
+    ? integerCommission(deliveryFee, percent)
+    : roundAmount((deliveryFee * percent) / 100, currency);
 
   /*
    * QUI REÇOIT LA LIVRAISON ?
@@ -250,6 +254,14 @@ export function splitDeliveryAmounts(input: AmountSplitInput): DeliveryAmountSpl
     driverAmount,
     currency,
   };
+}
+
+export function integerCommission(fee: number, percent: number): number {
+  if (!Number.isSafeInteger(fee)) throw new RangeError("Frais de livraison invalides.");
+  const [whole, fraction = ""] = String(percent).split(".");
+  if (!/^\d+$/.test(whole + fraction)) throw new RangeError("Taux de livraison invalide.");
+  const divisor = 100n * 10n ** BigInt(fraction.length);
+  return Number((BigInt(fee) * BigInt(whole + fraction) + divisor / 2n) / divisor);
 }
 
 /**

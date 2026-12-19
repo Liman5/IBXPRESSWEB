@@ -100,6 +100,8 @@ export async function loadWalletSettings(supabase: ServiceClient): Promise<Walle
 export async function loadSandboxSettings(supabase: ServiceClient): Promise<SandboxSettings> {
   const { settings, missingTable } = await loadWalletSettings(supabase);
 
+  if (process.env.NODE_ENV !== "test" || process.env.TRUST_ISOLATED_SANDBOX !== "enabled")
+    return {...defaultSandboxSettings(),enabled:false};
   if (missingTable) return defaultSandboxSettings();
 
   return {

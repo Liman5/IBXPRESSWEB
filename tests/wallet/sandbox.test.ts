@@ -155,13 +155,15 @@ test("sans configuration, la commission est nulle", () => {
   else process.env.IBX_WALLET_PLATFORM_FEE_PERCENT = previous;
 });
 
-test("une commission configurée s'applique au pourcentage, arrondie au centime", () => {
+test("une commission configurée s'applique au pourcentage, arrondie au franc XOF", () => {
   const previous = process.env.IBX_WALLET_PLATFORM_FEE_PERCENT;
 
   process.env.IBX_WALLET_PLATFORM_FEE_PERCENT = "10";
   assert.equal(platformFeePercent(), 10);
   assert.equal(computePlatformFee(10_000), 1000);
-  assert.equal(computePlatformFee(9999), 999.9);
+  assert.equal(computePlatformFee(9999), 1000);
+  assert.equal(computePlatformFee(9995), 1000);
+  assert.equal(computePlatformFee(9994), 999);
 
   if (previous === undefined) delete process.env.IBX_WALLET_PLATFORM_FEE_PERCENT;
   else process.env.IBX_WALLET_PLATFORM_FEE_PERCENT = previous;

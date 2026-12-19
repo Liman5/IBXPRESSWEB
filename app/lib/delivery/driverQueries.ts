@@ -76,7 +76,7 @@ export async function loadDriverBundle(
   assertDbOk(scoreRes.error, "driver_scores");
 
   const documents = (docsRes.data ?? []).map((row) => mapDriverDocumentRow(row));
-  const refs = documents.map((document) => ({ docType: document.docType, status: document.status }));
+  const refs = documents;
 
   return {
     driver,

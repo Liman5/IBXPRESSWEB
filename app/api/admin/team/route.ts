@@ -12,7 +12,7 @@
  */
 
 import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../../lib/http";
-import { createServiceClient, requireAdminManager } from "../../../lib/supabaseServer";
+import { createServiceClient, requireAdminManager, requireActivePermission } from "../../../lib/supabaseServer";
 import { grantAdmin, listAdmins, listAuditLog, revokeAdmin, updateAdmin } from "../../../lib/admin/adminService";
 import { ADMIN_LEVEL_PERMISSIONS, ADMIN_LEVEL_VALUES } from "../../../lib/delivery/adminPolicy";
 
@@ -53,10 +53,15 @@ export async function GET(request: Request): Promise<Response> {
 export async function POST(request: Request): Promise<Response> {
   try {
     const context = await requireAdminManager(request);
+    await requireActivePermission(request, "admins.manage");
     const payload = await readJsonBody(request);
     const supabase = createServiceClient();
 
     const action = typeof payload.action === "string" ? payload.action : "";
+    if (Array.isArray(payload.permissions) && payload.permissions.some(p=>String(p).startsWith("trust.")) &&
+        context.level !== "owner") {
+      return jsonError(403, "Le propriétaire attribue les habilitations du centre de confiance.");
+    }
 
     if (action === "grant") {
       const admin = await grantAdmin(supabase, {
@@ -98,6 +103,7 @@ export async function POST(request: Request): Promise<Response> {
     if (action === "revoke") {
       const admin = await revokeAdmin(supabase, {
         actorId: context.user.id,
+        actorLevel: context.level,
         actorEmail: context.user.email,
         userId,
         reason: typeof payload.reason === "string" ? payload.reason : null,

@@ -30,5 +30,5 @@ DROP POLICY IF EXISTS "profiles_admin_role_review" ON public.profiles;
 CREATE POLICY "profiles_admin_role_review"
   ON public.profiles FOR UPDATE
   USING (auth.jwt() ->> 'email' = 'admin@ibxpress.com')
-  WITH CHECK (auth.jwt() ->> 'email' = 'admin@ibxpress.com'), 
-  
+  WITH CHECK (auth.jwt() ->> 'email' = 'admin@ibxpress.com');
+-- Les droits transitoires de candidature sont remplacés dans 185.
