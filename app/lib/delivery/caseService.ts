@@ -9,6 +9,7 @@
 import { HttpError } from "../http";
 import { assertDbOk } from "../supabaseServer";
 import { DELIVERY_EVENT_TYPES } from "./constants";
+import { notifyIncidentDecision, notifyReturnStatus } from "./caseNotifications";
 import {
   INCIDENT_SEVERITIES,
   INCIDENT_TYPES,
@@ -451,6 +452,7 @@ export async function createReturn(
     metadata: { reason: validation.reason, chargeable: returnIsChargeable() },
   });
 
+  await notifyReturnStatus(supabase, "delivery.return_created", params.mission.id, params.mission);
   return mapReturnRow(data as DbRow);
 }
 
@@ -488,11 +490,12 @@ export async function advanceReturn(
     .from("delivery_returns")
     .update({ status: to, closed_at: closedAt })
     .eq("id", params.returnId)
+    .eq("status", from)
     .select("*")
     .maybeSingle();
 
   assertDbOk(error, "delivery_returns");
-  if (!data) throw new HttpError(500, "La mise à jour du retour n'a pas abouti.");
+  if (!data) throw new HttpError(409, "Le retour a changé. Actualisez le dossier.");
 
   const deliveryId = String(row.delivery_id);
 
@@ -514,6 +517,7 @@ export async function advanceReturn(
     metadata: { from, to },
   });
 
+  if (to === RETURN_STATUS.RETURNED) await notifyReturnStatus(supabase, "delivery.return_completed", deliveryId);
   return mapReturnRow(data as DbRow);
 }
 
@@ -578,6 +582,7 @@ export async function resolveIncident(
     metadata: { responsibleParty: party, resolution },
   });
 
+  await notifyIncidentDecision(supabase, String(row.delivery_id), { userId: row.reported_by, role: row.detected_by });
   return mapIncidentRow(row);
 }
 

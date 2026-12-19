@@ -24,6 +24,12 @@ import {
 } from "../../lib/delivery/casePolicy";
 
 const PARTIES = RESPONSIBLE_PARTIES;
+const RETURN_NOTE_TEMPLATES = [
+  { label: "Incident de transport", text: "Retour au vendeur demandé à la suite d’un incident de transport. Confirmer la remise au vendeur avant de clôturer le retour." },
+  { label: "Client injoignable", text: "Le client n’a pas pu être joint à l’arrivée. Organiser le retour au vendeur et consigner la confirmation de remise." },
+  { label: "Colis endommagé", text: "Dommage signalé sur le colis. Demander une photo avant le retour si possible, puis noter l’état du colis lors de la remise au vendeur." },
+  { label: "Nouvelle livraison à envisager", text: "Après réception du colis par le vendeur, vérifier si une nouvelle livraison est possible avec l’acheteur. Ne pas relancer avant confirmation du retour." },
+] as const;
 const SECTIONS = [
   ["incidents", "Signalements"],
   ["disputes", "Litiges"],
@@ -595,14 +601,42 @@ export default function AdminCasesPanel() {
                 </option>
               ))}
             </select>
-            <input
-              value={returnForm.notes}
-              onChange={(event) =>
-                setReturnForm((previous) => ({ ...previous, notes: event.target.value }))
-              }
-              placeholder="Notes (facultatif)"
-              className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-xs"
-            />
+            <div className="min-w-0 flex-1 space-y-2">
+              <label className="block text-xs font-semibold text-gray-700">
+                Note facultative
+                <textarea
+                  value={returnForm.notes}
+                  onChange={(event) =>
+                    setReturnForm((previous) => ({ ...previous, notes: event.target.value }))
+                  }
+                  rows={3}
+                  maxLength={1000}
+                  placeholder="Ajoutez une consigne ou choisissez un modèle."
+                  className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                />
+              </label>
+              <div className="flex flex-wrap gap-1.5" aria-label="Modèles de note de retour">
+                {RETURN_NOTE_TEMPLATES.map(({ label, text }) => {
+                  const existing = returnForm.notes.trim();
+                  const alreadyAdded = existing.includes(text);
+                  const tooLong = existing.length + (existing ? 2 : 0) + text.length > 1000;
+                  return (
+                    <button type="button" key={label}
+                      disabled={alreadyAdded || tooLong}
+                      onClick={() => setReturnForm((previous) => {
+                        const current = previous.notes.trim();
+                        if (current.includes(text)) return previous;
+                        const notes = current ? current + "\n\n" + text : text;
+                        return notes.length <= 1000 ? { ...previous, notes } : previous;
+                      })}
+                      className="rounded-md border border-orange-200 px-2 py-1 text-xs font-medium text-orange-900 hover:bg-orange-50 disabled:opacity-50">
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-xs text-gray-600">Un modèle ajoute du texte sans créer le retour ni envoyer d’alerte. Vérifiez la note avant l’enregistrement.</p>
+            </div>
             <button
               type="button"
               disabled={busy === "create-return"}

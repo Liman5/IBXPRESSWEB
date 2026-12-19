@@ -35,6 +35,18 @@ interface Template {
  * remplacés par les paramètres de l'événement.
  */
 export const NOTIFICATION_TEMPLATES: Record<string, Template> = {
+  "delivery.incident_decided": {
+    title: "Décision sur votre signalement",
+    body: "L’assistance a traité votre signalement. Ouvrez le suivi de la livraison.",
+  },
+  "delivery.return_created": {
+    title: "Retour enregistré",
+    body: "Un retour a été enregistré. Consultez le suivi pour connaître la prochaine étape.",
+  },
+  "delivery.return_completed": {
+    title: "Retour enregistré comme terminé",
+    body: "Le colis a été marqué comme retourné au vendeur. Consultez le suivi pour la suite.",
+  },
   /* Commandes */
   "order.created": {
     title: "Nouvelle commande reçue",

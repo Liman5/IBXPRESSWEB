@@ -70,6 +70,11 @@ const BOTH_AND_ADMIN = ["buyer", "seller", "admin"] as const;
  * un texte dans `render.ts`). Aucune autre modification n'est nécessaire.
  */
 export const NOTIFICATION_EVENTS: readonly NotificationEventSpec[] = [
+  ...["delivery.incident_decided", "delivery.return_created", "delivery.return_completed"].map((key): NotificationEventSpec => ({
+    key, category: "delivery", level: "transactional", priority: "high",
+    channels: ["in_app", "push"], retentionDays: 90, noImage: true,
+    audiences: ["buyer", "seller", "driver", "admin"],
+  })),
   {
     key: "trust.update", category: "support", level: "transactional", priority: "high",
     channels: ["in_app"], retentionDays: 90, noImage: true,
