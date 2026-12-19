@@ -464,7 +464,8 @@ export interface AdminPayoutsResponse {
 }
 
 export interface AdminCasesResponse {
-  trackingAlerts: AdminCasesResponse["incidents"];
+  mediationEnabled: boolean;
+  trackingAlerts: Array<Omit<AdminCasesResponse["incidents"][number], "reporter">>;
   incidents: Array<{
     id: string;
     deliveryId: string;
@@ -474,6 +475,7 @@ export interface AdminCasesResponse {
     status: string;
     responsibleParty: string;
     description: string | null;
+    reporter: { role: string; name: string | null; phone: string | null };
     evidence: Record<string, unknown>;
     resolution: string | null;
     resolvedAt: string | null;

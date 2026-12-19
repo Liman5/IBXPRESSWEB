@@ -31,7 +31,21 @@ const SECTIONS = [
   ["tracking", "Alertes GPS"],
 ] as const;
 type Section = (typeof SECTIONS)[number][0];
-type Incident = AdminCasesResponse["incidents"][number];
+type TrackingAlert = AdminCasesResponse["trackingAlerts"][number];
+const DECISION_MODELS = [
+  { id: "role-conflict", label: "Conflit de rôles confirmé", text: "L’acheteur et le livreur de cette mission utilisent le même compte. La remise ne peut pas être validée par ce compte. Aucune responsabilité individuelle n’est attribuée." },
+  { id: "duplicate", label: "Signalement en double", text: "Ce signalement fait doublon avec un dossier déjà ouvert pour la même livraison. Le traitement se poursuit dans le dossier initial." },
+  { id: "resumed", label: "Reprise confirmée", text: "Le problème empêchant la livraison a été réglé. La reprise de la mission a été confirmée." },
+  { id: "returned", label: "Retour au vendeur confirmé", text: "Le vendeur a confirmé la réception du colis retourné. Le signalement de livraison peut être clôturé." },
+  { id: "unconfirmed", label: "Signalement non confirmé", text: "Les éléments disponibles ne permettent pas de confirmer le signalement ni de désigner un responsable." },
+] as const;
+
+function reporterRole(role: string) {
+  if (role === "system") return "Automatique";
+  if (role === "admin" || role === "support") return "Assistance";
+  if (role === "unknown") return "Rôle non renseigné";
+  return role in RESPONSIBLE_PARTY_LABELS ? partyLabel(role) : "Rôle non renseigné";
+}
 
 function partyLabel(party: string) {
   return RESPONSIBLE_PARTY_LABELS[party as ResponsibleParty] ?? "À déterminer";
@@ -44,8 +58,8 @@ function incidentStatusLabel(status: string) {
   return "En cours";
 }
 
-function groupTracking(incidents: Incident[]) {
-  const groups = new Map<string, Incident[]>();
+function groupTracking(incidents: TrackingAlert[]) {
+  const groups = new Map<string, TrackingAlert[]>();
   for (const incident of incidents) {
     const group = groups.get(incident.deliveryId) ?? [];
     group.push(incident);
@@ -93,6 +107,7 @@ export default function AdminCasesPanel() {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
+  const [models, setModels] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [parties, setParties] = useState<Record<string, string>>({});
   /** Brouillons de décision par litige (statut suivant, décision, responsable, impact). */
@@ -275,56 +290,64 @@ export default function AdminCasesPanel() {
                   <summary className="cursor-pointer text-sm text-gray-800">
                     <strong>{incident.incidentTypeLabel}</strong>
                     <span className="ml-2 rounded-md bg-gray-100 px-2 py-1 text-xs font-semibold">{incidentStatusLabel(incident.status)}</span>
-                    <span className="mt-1 block text-xs text-gray-600">Mission #{incident.deliveryId.slice(0, 8)} · {formatDateTime(incident.createdAt)}</span>
+                    <span className="mt-1 block text-xs text-gray-600">Mission #{incident.deliveryId.slice(0, 8)} · {formatDateTime(incident.createdAt)} · {reporterRole(incident.reporter.role)}{incident.reporter.name ? " : " + incident.reporter.name : ""}</span>
                   </summary>
+                  <dl className="mt-3 space-y-1 rounded-lg bg-gray-50 p-3 text-sm text-gray-700">
+                    <div><dt className="inline font-semibold">Signalé par : </dt><dd className="inline">{reporterRole(incident.reporter.role)} · {incident.reporter.name ?? "Nom non renseigné"}</dd></div>
+                    {incident.reporter.role !== "system" && (
+                      <div><dt className="inline font-semibold">Téléphone du profil : </dt><dd className="inline">{incident.reporter.phone ?? "Non renseigné"}</dd></div>
+                    )}
+                  </dl>
                   <p className="mt-3 text-sm text-gray-700">{incident.description}</p>
                   <p className="mt-1 text-xs text-gray-600">Responsabilité : {partyLabel(incident.responsibleParty)}</p>
                   {incident.resolution && <p className="mt-1 text-sm text-gray-700">Décision : {incident.resolution}</p>}
                   {!["resolved", "closed"].includes(incident.status) && (
-                    <div className="mt-3">
-                      <p className="mb-2 text-xs text-gray-600">Choisir une partie désigne un responsable. Une décision écrite et des preuves sont nécessaires.</p>
-                      <div className="flex flex-col gap-2 sm:flex-row">
-                  <input
-                    value={notes[incident.id] ?? ""}
-                    onChange={(event) =>
-                      setNotes((current) => ({ ...current, [incident.id]: event.target.value }))
-                    }
-                    placeholder="Décision écrite (obligatoire si responsabilité désignée)"
-                    className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-xs"
-                  />
-                  <select
-                    value={parties[incident.id] ?? "unknown"}
-                    onChange={(event) =>
-                      setParties((current) => ({ ...current, [incident.id]: event.target.value }))
-                    }
-                    className="border border-gray-200 rounded-lg px-2 py-2 text-xs"
-                  >
-                    {PARTIES.map((party) => (
-                      <option key={partyLabel(party)} value={partyLabel(party)}>
-                        {partyLabel(party)}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    disabled={busy === incident.id}
-                    onClick={() =>
-                      act(incident.id, {
-                        action: "resolve_incident",
-                        incidentId: incident.id,
-                        resolution: notes[incident.id] ?? "",
-                        responsibleParty: parties[incident.id] ?? "unknown",
-                        evidence:
-                          Object.keys(incident.evidence ?? {}).length > 0
-                            ? incident.evidence
-                            : undefined,
-                      })
-                    }
-                    className="shrink-0 text-xs font-bold px-3 py-2 rounded-lg bg-green-50 text-green-700 hover:bg-green-100 disabled:opacity-50"
-                  >
-                    Enregistrer la décision
-                  </button>
+                    <div className="mt-4 space-y-3 border-t border-gray-100 pt-4">
+                      <button type="button" className="rounded-lg border border-orange-300 px-3 py-2 text-sm font-semibold text-orange-900"
+                        onClick={() => {
+                          setReturnForm({ deliveryId: incident.deliveryId, reason: "transport_incident", notes: "" });
+                          setSection("returns");
+                        }}>
+                        Préparer un retour
+                      </button>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <label className="text-xs font-semibold text-gray-700">
+                          Modèle de décision
+                          <select value={models[incident.id] ?? ""} className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                            onChange={(event) => {
+                              const id = event.target.value;
+                              const model = DECISION_MODELS.find((option) => option.id === id);
+                              setModels((current) => ({ ...current, [incident.id]: id }));
+                              if (model) setNotes((current) => ({ ...current, [incident.id]: model.text }));
+                            }}>
+                            <option value="">Rédiger sans modèle</option>
+                            {DECISION_MODELS.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
+                          </select>
+                        </label>
+                        <label className="text-xs font-semibold text-gray-700">
+                          Responsabilité (facultative)
+                          <select value={parties[incident.id] ?? "unknown"}
+                            onChange={(event) => setParties((current) => ({ ...current, [incident.id]: event.target.value }))}
+                            className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+                            {PARTIES.map((party) => <option key={party} value={party}>{partyLabel(party)}</option>)}
+                          </select>
+                        </label>
                       </div>
+                      <label className="block text-xs font-semibold text-gray-700">
+                        Texte de la décision (modifiable)
+                        <textarea rows={3} maxLength={2000} value={notes[incident.id] ?? ""}
+                          onChange={(event) => setNotes((current) => ({ ...current, [incident.id]: event.target.value }))}
+                          className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+                      </label>
+                      <p className="text-xs text-gray-600">Le modèle remplit le texte uniquement. Clôturer le signalement ne modifie pas la mission. Une responsabilité exige des preuves.</p>
+                      <button type="button" disabled={busy === incident.id || !notes[incident.id]?.trim()}
+                        onClick={() => void act(incident.id, {
+                          action: "resolve_incident", incidentId: incident.id, resolution: notes[incident.id],
+                          responsibleParty: parties[incident.id] ?? "unknown",
+                        })}
+                        className="rounded-lg bg-green-50 px-3 py-2 text-sm font-semibold text-green-800 disabled:opacity-50">
+                        Enregistrer et clôturer le signalement
+                      </button>
                     </div>
                   )}
                 </details>
@@ -361,160 +384,141 @@ export default function AdminCasesPanel() {
         </section>
       )}
 
-      {/* LITIGES (§26) : absents avant ce correctif — l'administration ne voyait
-          ni la plainte du client, ni les échanges, ni les décisions à prendre. */}
-      {section === "disputes" && <div className="bg-white rounded-2xl border border-gray-100 p-5">
-        <h2 className="text-sm font-bold text-gray-900 mb-3">
-          Litiges ({data?.disputes.length ?? 0})
-        </h2>
-        <a className="text-sm text-orange-700 underline" href="/trust?category=Assistance">Règles de médiation et de recours</a>
-        {data && data.disputes.length === 0 && (
-          <p className="text-sm text-gray-500">Aucun litige enregistré.</p>
-        )}
-
-        <div className="flex flex-col gap-3">
+      {section === "disputes" && (
+        <section className="space-y-4" aria-label="Litiges de livraison">
+          <header className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-gray-200 bg-white p-5">
+            <div>
+              <h3 className="text-lg font-bold text-gray-900">Litiges de livraison</h3>
+              <p className="mt-1 text-sm text-gray-600">Ouvrez un dossier pour consulter les échanges et traiter la demande.</p>
+            </div>
+            <a href="/trust?category=Assistance" className="rounded-lg border border-gray-200 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50">
+              Règles de médiation et de recours
+            </a>
+            {data && !data.mediationEnabled && (
+              <p className="w-full rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                La médiation est désactivée. Les échanges du dossier restent accessibles ici.
+              </p>
+            )}
+          </header>
+          {data && data.disputes.length === 0 && (
+            <p className="rounded-2xl border border-dashed border-gray-300 bg-white p-6 text-sm text-gray-600">Aucun litige enregistré.</p>
+          )}
           {data?.disputes.map((dispute) => {
             const nextStatuses = DISPUTE_FLOW[dispute.status as DisputeStatus] ?? [];
             const closed = ["closed", "resolved", "rejected"].includes(dispute.status);
-
+            const draft = draftOf(dispute);
+            const needsReason = draft.status === "resolved" || draft.status === "rejected";
             return (
-              <div key={dispute.id} className="border border-gray-100 rounded-xl px-4 py-3">
-                <p className="text-xs font-bold text-gray-900">
-                  {disputeCategoryLabel(dispute.category)} ·{" "}
-                  {disputeStatusLabel(dispute.status)} · ouvert par {dispute.openerRole === "admin" ? "Assistance" : partyLabel(dispute.openerRole)} ·
-                  responsable : {partyLabel(dispute.responsibleParty)}
-                </p>
-                <p className="text-sm text-gray-800 mt-1">{dispute.subject}</p>
-                <a className="inline-block mt-1 text-sm font-semibold text-orange-700" href={"/trust/mediation?id="+dispute.id}>Accéder à la médiation</a>
-                <p className="text-[11px] text-gray-400 mt-1">
-                  Expédition #{dispute.deliveryId.slice(0, 8)} · déposé le{" "}
-                  {formatDateTime(dispute.createdAt)}
-                  {dispute.resolvedAt ? ` · traité le ${formatDateTime(dispute.resolvedAt)}` : ""}
-                  {dispute.financialImpact !== null
-                    ? ` · impact financier ${dispute.financialImpact.toLocaleString("fr-FR")}`
-                    : ""}
-                </p>
-
-                {dispute.resolution && (
-                  <p className="text-xs text-green-700 bg-green-50 border border-green-100 rounded-lg px-3 py-2 mt-2">
-                    Décision : {dispute.resolution}
-                  </p>
-                )}
-
-                <div className="mt-3 border-t border-gray-100 pt-2">
-                  <p className="text-[11px] font-bold text-gray-600 mb-1">
-                    Échanges ({dispute.notes.length})
-                  </p>
-                  {dispute.notes.length === 0 && (
-                    <p className="text-[11px] text-gray-400">Aucun message pour ce dossier.</p>
+              <details key={dispute.id} className="rounded-2xl border border-gray-200 bg-white shadow-sm">
+                <summary className="cursor-pointer rounded-2xl px-4 py-4 text-sm text-gray-900 hover:bg-gray-50 sm:px-5">
+                  <span className="inline-flex flex-wrap items-center gap-2 align-middle">
+                    <strong className="break-words text-base">{dispute.subject}</strong>
+                    <span className={closed
+                      ? "rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-700"
+                      : "rounded-full bg-orange-100 px-2.5 py-1 text-xs font-semibold text-orange-900"}>
+                      {disputeStatusLabel(dispute.status)}
+                    </span>
+                  </span>
+                  <span className="mt-1 block text-xs text-gray-600">
+                    {disputeCategoryLabel(dispute.category)} · Mission #{dispute.deliveryId.slice(0, 8)} · {formatDateTime(dispute.createdAt)}
+                  </span>
+                </summary>
+                <div className="space-y-4 border-t border-gray-100 p-4 sm:p-5">
+                  <dl className="grid gap-3 rounded-xl bg-gray-50 p-3 text-sm sm:grid-cols-3">
+                    <div><dt className="text-xs text-gray-600">Ouvert par</dt><dd className="font-semibold text-gray-900">{reporterRole(dispute.openerRole)}</dd></div>
+                    <div><dt className="text-xs text-gray-600">Responsabilité</dt><dd className="font-semibold text-gray-900">{partyLabel(dispute.responsibleParty)}</dd></div>
+                    <div><dt className="text-xs text-gray-600">Impact financier enregistré</dt><dd className="font-semibold text-gray-900">
+                      {dispute.financialImpact === null ? "Non renseigné" : dispute.financialImpact.toLocaleString("fr-FR") + " FCFA"}
+                    </dd></div>
+                  </dl>
+                  {dispute.resolution && (
+                    <div className="rounded-xl border border-emerald-100 bg-emerald-50 p-3 text-sm text-emerald-900">
+                      <h4 className="font-semibold">Décision enregistrée{dispute.resolvedAt ? " · " + formatDateTime(dispute.resolvedAt) : ""}</h4>
+                      <p className="mt-1 whitespace-pre-wrap">{dispute.resolution}</p>
+                    </div>
                   )}
-                  <ul className="flex flex-col gap-1">
-                    {dispute.notes.map((note) => (
-                      <li key={note.id} className="text-[11px] text-gray-600">
-                        <span className="font-bold text-gray-700">{note.authorRole}</span> ·{" "}
-                        {formatDateTime(note.createdAt)} — {note.body}
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="mt-2 flex flex-col sm:flex-row gap-2">
-                    <input
-                      value={messages[dispute.id] ?? ""}
-                      onChange={(event) =>
-                        setMessages((previous) => ({
-                          ...previous,
-                          [dispute.id]: event.target.value,
-                        }))
-                      }
-                      placeholder="Ajouter un message au dossier"
-                      className="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-xs"
-                    />
-                    <button
-                      type="button"
-                      disabled={busy === `note-${dispute.id}`}
-                      onClick={() => sendDisputeMessage(dispute)}
-                      className="shrink-0 text-xs font-bold px-3 py-2 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 disabled:opacity-50"
-                    >
-                      Envoyer
-                    </button>
+
+                  <div className="grid gap-4 xl:grid-cols-2">
+                    <section className="min-w-0 rounded-xl border border-gray-200 p-3 sm:p-4">
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="font-semibold text-gray-900">Échanges ({dispute.notes.length})</h4>
+                        {data?.mediationEnabled && (
+                          <a className="text-sm font-semibold text-orange-800 underline" href={"/trust/mediation?id=" + dispute.id}>Accéder à la médiation</a>
+                        )}
+                      </div>
+                      {dispute.notes.length === 0 && <p className="text-sm text-gray-600">Aucun message pour ce dossier.</p>}
+                      <ol className="max-h-72 space-y-2 overflow-auto">
+                        {dispute.notes.map((note) => (
+                          <li key={note.id} className="rounded-lg bg-gray-50 px-3 py-2">
+                            <p className="text-xs text-gray-600">
+                              <strong className="text-gray-800">{reporterRole(note.authorRole)}</strong> · {formatDateTime(note.createdAt)}
+                            </p>
+                            <p className="mt-1 whitespace-pre-wrap break-words text-sm text-gray-800">{note.body}</p>
+                          </li>
+                        ))}
+                      </ol>
+                      <label className="mt-3 block text-xs font-semibold text-gray-700">
+                        Message au dossier
+                        <textarea rows={2} value={messages[dispute.id] ?? ""}
+                          onChange={(event) => setMessages((previous) => ({ ...previous, [dispute.id]: event.target.value }))}
+                          className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+                      </label>
+                      <button type="button"
+                        disabled={busy === `note-${dispute.id}` || !messages[dispute.id]?.trim()}
+                        onClick={() => void sendDisputeMessage(dispute)}
+                        className="mt-2 rounded-lg bg-gray-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                        Envoyer le message
+                      </button>
+                    </section>
+
+                    {!closed && nextStatuses.length > 0 && (
+                      <section className="min-w-0 rounded-xl border border-gray-200 p-3 sm:p-4">
+                        <h4 className="mb-3 font-semibold text-gray-900">Traiter le litige</h4>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <label className="text-xs font-semibold text-gray-700">
+                            Nouveau statut
+                            <select value={draft.status}
+                              onChange={(event) => updateDisputeDraft(dispute, { status: event.target.value })}
+                              className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+                              {nextStatuses.map((status) => <option key={status} value={status}>{disputeStatusLabel(status)}</option>)}
+                            </select>
+                          </label>
+                          <label className="text-xs font-semibold text-gray-700">
+                            Responsabilité
+                            <select value={draft.responsibleParty}
+                              onChange={(event) => updateDisputeDraft(dispute, { responsibleParty: event.target.value })}
+                              className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm">
+                              {PARTIES.map((party) => <option key={party} value={party}>{partyLabel(party)}</option>)}
+                            </select>
+                          </label>
+                        </div>
+                        <label className="mt-3 block text-xs font-semibold text-gray-700">
+                          Impact financier à consigner (FCFA, facultatif)
+                          <input value={draft.financialImpact}
+                            onChange={(event) => updateDisputeDraft(dispute, { financialImpact: event.target.value })}
+                            inputMode="numeric" className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+                        </label>
+                        <label className="mt-3 block text-xs font-semibold text-gray-700">
+                          Décision écrite {needsReason ? "(10 caractères minimum)" : "(facultative)"}
+                          <textarea rows={3} value={draft.resolution}
+                            onChange={(event) => updateDisputeDraft(dispute, { resolution: event.target.value })}
+                            className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+                        </label>
+                        <button type="button"
+                          disabled={busy === `dispute-${dispute.id}` || (needsReason && draft.resolution.trim().length < 10)}
+                          onClick={() => void saveDispute(dispute)}
+                          className="mt-3 rounded-lg bg-orange-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                          Enregistrer la décision
+                        </button>
+                      </section>
+                    )}
                   </div>
                 </div>
-
-                {!closed && (
-                  <div className="mt-3 border-t border-gray-100 pt-3 flex flex-col gap-2">
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <select
-                        value={draftOf(dispute).status}
-                        onChange={(event) =>
-                          updateDisputeDraft(dispute, { status: event.target.value })
-                        }
-                        className="border border-gray-200 rounded-lg px-2 py-2 text-xs"
-                      >
-                        {nextStatuses.length === 0 && (
-                          <option value={dispute.status}>
-                            {disputeStatusLabel(dispute.status)}
-                          </option>
-                        )}
-                        {nextStatuses.map((status) => (
-                          <option key={status} value={status}>
-                            {disputeStatusLabel(status)}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        value={draftOf(dispute).responsibleParty}
-                        onChange={(event) =>
-                          updateDisputeDraft(dispute, { responsibleParty: event.target.value })
-                        }
-                        className="border border-gray-200 rounded-lg px-2 py-2 text-xs"
-                      >
-                        {PARTIES.map((party) => (
-                          <option key={partyLabel(party)} value={partyLabel(party)}>
-                            {partyLabel(party)}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        value={draftOf(dispute).financialImpact}
-                        onChange={(event) =>
-                          updateDisputeDraft(dispute, { financialImpact: event.target.value })
-                        }
-                        placeholder="Impact financier (FCFA)"
-                        inputMode="numeric"
-                        className="w-44 border border-gray-200 rounded-lg px-3 py-2 text-xs"
-                      />
-                    </div>
-                    <textarea
-                      value={draftOf(dispute).resolution}
-                      onChange={(event) =>
-                        updateDisputeDraft(dispute, { resolution: event.target.value })
-                      }
-                      placeholder="Décision écrite (10 caractères minimum pour « Résolu » ou « Rejeté »)"
-                      rows={2}
-                      className="w-full border border-gray-200 rounded-lg px-3 py-2 text-xs"
-                    />
-                    <div className="flex flex-wrap items-center gap-3">
-                      <button
-                        type="button"
-                        disabled={busy === `dispute-${dispute.id}`}
-                        onClick={() => saveDispute(dispute)}
-                        className="text-xs font-bold px-4 py-2 rounded-lg bg-green-500 text-white hover:bg-green-600 disabled:opacity-50"
-                      >
-                        Enregistrer la décision
-                      </button>
-                      <span className="text-[11px] text-gray-400">
-                        Transitions autorisées :{" "}
-                        {nextStatuses.length === 0
-                          ? "aucune"
-                          : nextStatuses.map((status) => disputeStatusLabel(status)).join(" · ")}
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
+              </details>
             );
           })}
-        </div>
-      </div>}
+        </section>
+      )}
 
       {/* RETOURS (§25) : même absence — le support ne pouvait ni voir ni faire
           progresser un retour, alors que l'API le permettait déjà. */}

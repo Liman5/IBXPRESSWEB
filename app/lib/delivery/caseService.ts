@@ -166,6 +166,9 @@ export interface MissionCases {
 
 const ADMIN_CASES_LIMIT = 200;
 
+type ReporterDetails = { role: string; name: string | null; phone: string | null };
+type AdminIncident = IncidentRecord & { reporter: ReporterDetails };
+
 async function loadCases(
   supabase: ServiceClient,
   filter: { deliveryId?: string; limit: number; excludeAutomaticTracking?: boolean },
@@ -219,7 +222,11 @@ async function loadCases(
   }
 
   return {
-    incidents: ((incidentsRes.data ?? []) as DbRow[]).map(mapIncidentRow),
+    incidents: ((incidentsRes.data ?? []) as DbRow[]).map((row) =>
+      filter.excludeAutomaticTracking
+        ? { ...mapIncidentRow(row), reporterId: asText(row.reported_by) }
+        : mapIncidentRow(row),
+    ),
     disputes,
     returns: ((returnsRes.data ?? []) as DbRow[]).map(mapReturnRow),
   };
@@ -232,7 +239,9 @@ export async function listMissionCases(
   return loadCases(supabase, { deliveryId, limit: 200 });
 }
 
-export async function listAdminCases(supabase: ServiceClient): Promise<MissionCases & { trackingAlerts: IncidentRecord[] }> {
+export async function listAdminCases(supabase: ServiceClient): Promise<
+  Omit<MissionCases, "incidents"> & { incidents: AdminIncident[]; trackingAlerts: IncidentRecord[] }
+> {
   const [cases, tracking] = await Promise.all([
     loadCases(supabase, { limit: ADMIN_CASES_LIMIT, excludeAutomaticTracking: true }),
     supabase.from("delivery_incidents").select("*")
@@ -240,7 +249,21 @@ export async function listAdminCases(supabase: ServiceClient): Promise<MissionCa
       .order("created_at", { ascending: false }).limit(ADMIN_CASES_LIMIT),
   ]);
   assertDbOk(tracking.error, "delivery_incidents");
-  return { ...cases, trackingAlerts: ((tracking.data ?? []) as DbRow[]).map(mapIncidentRow) };
+  const incidents = cases.incidents as (IncidentRecord & { reporterId?: string | null })[];
+  const ids = Array.from(new Set(incidents.flatMap(({ reporterId }) => reporterId ? [reporterId] : [])));
+  const profiles = ids.length
+    ? await supabase.from("profiles").select("id,full_name,phone").in("id", ids)
+    : { data: [], error: null };
+  assertDbOk(profiles.error, "profiles");
+  const byId = new Map((profiles.data ?? []).map((row) => [String(row.id), row]));
+  return {
+    ...cases,
+    incidents: incidents.map(({ reporterId, ...incident }) => {
+      const profile = reporterId ? byId.get(reporterId) : null;
+      return { ...incident, reporter: { role: incident.detectedBy, name: asText(profile?.full_name), phone: asText(profile?.phone) } };
+    }),
+    trackingAlerts: ((tracking.data ?? []) as DbRow[]).map(mapIncidentRow),
+  };
 }
 
 /* ─────────────────────────── Création de dossiers ───────────────────────── */
@@ -503,16 +526,23 @@ export async function resolveIncident(
     actorId: string;
     resolution: unknown;
     responsibleParty: unknown;
-    hasEvidence: boolean;
   },
 ): Promise<IncidentRecord> {
   const resolution =
     typeof params.resolution === "string" ? params.resolution.trim().slice(0, 2000) : "";
 
+  if (!resolution) throw new HttpError(400, "Choisissez un modèle ou saisissez une décision écrite.");
+  const current = await supabase.from("delivery_incidents").select("status,evidence,detected_by").eq("id", params.incidentId).maybeSingle();
+  assertDbOk(current.error, "delivery_incidents");
+  if (!current.data) throw new HttpError(404, "Incident introuvable.");
+  if (current.data.status === "resolved" || current.data.status === "closed")
+    throw new HttpError(409, "Ce signalement a déjà été traité.");
   const party = resolveResponsibility(params.responsibleParty);
-
+  const evidence = current.data.evidence;
   const decision = canAssignResponsibility({
-    hasEvidence: params.hasEvidence,
+    hasEvidence: current.data.detected_by !== "system" && evidence !== null &&
+      typeof evidence === "object" && !Array.isArray(evidence) &&
+      Object.keys(evidence).some((key) => key !== "missionStatus"),
     hasResolutionNote: resolution.length > 0,
     party,
   });
@@ -530,11 +560,12 @@ export async function resolveIncident(
       resolved_at: new Date().toISOString(),
     })
     .eq("id", params.incidentId)
+    .eq("status", current.data.status)
     .select("*")
     .maybeSingle();
 
   assertDbOk(error, "delivery_incidents");
-  if (!data) throw new HttpError(404, "Incident introuvable.");
+  if (!data) throw new HttpError(409, "Le signalement a changé. Actualisez le dossier.");
 
   const row = data as DbRow;
 

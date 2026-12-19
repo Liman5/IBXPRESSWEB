@@ -44,7 +44,7 @@ export async function GET(request: Request): Promise<Response> {
     await requireActivePermission(request,"cases.manage");
     const supabase = createServiceClient();
     const cases = await listAdminCases(supabase);
-    return jsonOk(cases);
+    return jsonOk({ ...cases, mediationEnabled: process.env.TRUST_MEDIATION === "enabled" });
   } catch (error) {
     return handleApiError(error);
   }
@@ -69,7 +69,6 @@ export async function POST(request: Request): Promise<Response> {
         actorId: admin.id,
         resolution: payload.resolution,
         responsibleParty: payload.responsibleParty,
-        hasEvidence: Boolean(payload.evidence && typeof payload.evidence === "object"),
       });
 
       return jsonOk({ incident });
