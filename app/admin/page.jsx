@@ -6,6 +6,8 @@ import Link from "next/link";
 import {Settings as DeliverySettings} from "../components/delivery/DeliveryHub";
 import AdminDriversPanel from "../components/delivery/AdminDriversPanel";
 import AdminPayoutsPanel from "../components/delivery/AdminPayoutsPanel";
+import dynamic from "next/dynamic";
+const CampaignStudio = dynamic(()=>import("../components/admin/appearance/Studio"),{ssr:false});
 import AdminBannersPanel from "../components/admin/AdminBannersPanel";
 import AdminPromotionPanel from "../components/admin/AdminPromotionPanel";
 import AdminPagesPanel from "../components/admin/AdminPagesPanel";
@@ -55,6 +57,7 @@ const ADMIN_SECTIONS = [
   { id: "payouts", icon: "payments", label: "Rémunérations" },
   { id: "reglements", icon: "gavel", label: "Règlements et politiques", href: "/admin/trust" },
   { id: "cases", icon: "report", label: "Incidents & litiges" },
+  { id: "appearance", icon: "auto_awesome", label: "Campagnes et apparence" },
   { id: "promotion", icon: "campaign", label: "Bannières & pub" },
   { id: "layout", icon: "view_quilt", label: "Organisation des pages" },
   { id: "blog", icon: "rss_feed", label: "Blog" },
@@ -289,6 +292,7 @@ export default function AdminPage() {
             {section === "international" && <AdminInternationalPanel />}
 
             {/* BANNIÈRES & PUBLICITÉ DU MARKETPLACE – migration 42 */}
+            {section === "appearance" && <CampaignStudio />}
             {section === "promotion" && (
           <div className="grid grid-cols-1 gap-8">
             {/* Régie complète : campagnes payées, emplacements, réglages, file
@@ -396,7 +400,7 @@ export default function AdminPage() {
               </div>
             )}
 
-            {!['overview', 'users', 'sellers', 'drivers', 'payouts', 'cases', 'partners', 'relay', 'team', 'promotion', 'orders', 'order-health', 'currency', 'wallet', 'ai', 'lives', 'live-clusters', 'notifications', 'layout', 'products', 'blog'].includes(section) && (
+            {!['overview', 'users', 'sellers', 'drivers', 'payouts', 'cases', 'partners', 'relay', 'team', 'promotion', 'appearance', 'orders', 'order-health', 'currency', 'wallet', 'ai', 'lives', 'live-clusters', 'notifications', 'layout', 'products', 'blog'].includes(section) && (
               <div className="flex flex-col items-center justify-center py-24 gap-4 bg-white rounded-2xl border border-gray-100">
                 <span className="material-icons text-5xl text-gray-300" aria-hidden="true">
                   {ADMIN_SECTIONS.find((s) => s.id === section)?.icon || "settings"}

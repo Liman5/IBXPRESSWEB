@@ -25,8 +25,6 @@
  *   admin/{fileId}.{ext}
  */
 
-import { randomUUID } from "node:crypto";
-
 import { STORAGE_SCOPES, type StorageScope } from "./types";
 import { SCOPE_POLICIES } from "./validation";
 
@@ -40,7 +38,7 @@ const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,60}$/;
 
 /** Identifiant de fichier : UUID sans tiret ni point → aucun chemin dangereux. */
 export function newFileId(): string {
-  return randomUUID().replace(/-/g, "");
+  return globalThis.crypto.randomUUID().replace(/-/g, "");
 }
 
 export function isSafeUuid(value: unknown): value is string {
