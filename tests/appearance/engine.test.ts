@@ -95,6 +95,21 @@ test("contrat et plages de diffusion", () => {
     parse({ ...preset("widget"), pages: ["search"], slot: "middle" }),
   );
 });
+test("fréquence du pop-up : nouveaux réglages et conservation des campagnes existantes", () => {
+  const fresh=preset("popup");
+  assert.equal(fresh.maxViews,0);
+  assert.equal(fresh.frequency,0);
+  const {maxViews:_,...legacy}={...fresh,frequency:24};
+  const old=unpack({...pack(legacy,actor),id,revision:3});
+  assert.equal(old.maxViews,undefined);
+  assert.equal(old.frequency,24);
+  assert.deepEqual(parse({...fresh,maxViews:3}),{...fresh,maxViews:3});
+  for(const maxViews of [-1,1.5,1001,"3",null]){
+    assert.throws(()=>parse({...fresh,maxViews}));
+  }
+  assert.throws(()=>parse({...fresh,frequency:24,maxViews:3}));
+  assert.throws(()=>parse({...preset("launch"),maxViews:3}));
+});
 const p = {
   id,
   name: "A",

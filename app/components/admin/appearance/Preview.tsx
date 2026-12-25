@@ -88,12 +88,14 @@ export default function Preview({
   const wait = popup && (f.trigger === "tap" || f.role === "select") && !only;
   const expired =
     (!!when && !inWindow(d, now)) ||
-    ((playing||!!when)&&!!d.ends && Date.parse(d.ends) <= now) ||
     items.some((p) => !!p.expires && p.expires <= now);
   function seek(k: number, autoplay: boolean, one = false) {
     if (timer.current) clearTimeout(timer.current);
     spin(false);
     scratch([]);
+    select(Object.fromEntries(items.filter((p) => !p.choice).map((p) => [p.id, 1])));
+    rotate(0);
+    rail.current?.scrollTo({left: 0});
     show(false);
     confirm(false);
     say("");
@@ -106,6 +108,7 @@ export default function Preview({
     startAt(Date.now());
   }
   useEffect(() => {
+    if (command.start && !command.only) setWhen("");
     seek(
       Math.min(command.index, scenes.length - 1),
       command.start,
@@ -457,7 +460,7 @@ export default function Preview({
     <aside className={s.aside}>
       <div className={s.row}>
         <strong>Simulation</strong>
-        <button onClick={() => seek(0, true)}>Rejouer</button>
+        <button onClick={() => {setWhen(""); seek(0, true);}}>Rejouer</button>
         <button onClick={() => toggle(!dark)}>
           {dark ? "Clair" : "Sombre"}
         </button>
@@ -524,7 +527,7 @@ export default function Preview({
           onClick={() =>
             playing
               ? run(false)
-              : ended || elapsed >= f.ms
+              : ended || confirmed || offers || elapsed >= f.ms
                 ? seek(0, true)
                 : run(true)
           }
@@ -558,11 +561,12 @@ export default function Preview({
           onChange={(e) => setWhen(fromZone(e.target.value, plan.zone))}
         />
       </label>
+      {!when && !inWindow(d, Date.now()) && <p>Hors période réelle : aperçu visuel seulement. La diffusion publique reste inchangée.</p>}
       {when && (
         <button onClick={() => setWhen("")}>Revenir à maintenant</button>
       )}
       <p>
-        Simulation locale · aucun achat. Prix et stocks actuels du catalogue.
+        Simulation locale · aucun achat. Prix et stocks actuels du catalogue. Rejouer recommence du début hors calendrier, sans modifier la diffusion publique.
       </p>
     </aside>
   );

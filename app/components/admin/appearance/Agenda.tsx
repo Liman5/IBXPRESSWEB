@@ -35,6 +35,7 @@ export function Agenda({
   zone,
   calendar,
   start,
+  hidden, showHidden, toggleHidden, hide,
 }: {
   rows: Campaign[];
   open: (c: Campaign) => void;
@@ -43,10 +44,17 @@ export function Agenda({
   zone: string;
   calendar: boolean;
   start: (k: Kind) => void;
+  hidden: string[];
+  showHidden: boolean;
+  toggleHidden: () => void;
+  hide: (id: string, hidden: boolean) => void;
 }) {
   const [filter, show] = useState(-1);
   const now = when ? Date.parse(when) : Date.now();
-  const sorted = [...rows].sort(
+  // Never hide a live or future enabled campaign, even when simulating a different date.
+  const removable = (c: Campaign) => !c.enabled || (!!c.ends && Date.parse(c.ends) <= Date.now());
+  const archived = (c: Campaign) => removable(c) && hidden.includes(c.id);
+  const sorted = rows.filter(c => showHidden || !archived(c)).sort(
     (a, b) => a.starts.localeCompare(b.starts) || b.priority - a.priority,
   );
   const status = (v: Campaign) =>
@@ -159,15 +167,17 @@ export function Agenda({
           </p>
         </>
       )}
+      <p>Retirer une ancienne campagne masque son entrée dans ce calendrier et cette vue sur cet appareil, sans annuler sa programmation ni supprimer ses versions. Pour arrêter une campagne active ou planifiée, ouvrez-la et désactivez-la.</p>
+      <button aria-pressed={showHidden} onClick={toggleHidden}>{showHidden ? "Masquer les campagnes retirées" : "Afficher les campagnes retirées"} ({rows.filter(archived).length})</button>
       <h3>{filter !== -1 ? names[filter] : "Prochaines publications"}</h3>
       {sorted
         .filter((x) => status(x) === (filter === -1 ? 1 : filter))
         .map((x) => (
-          <button className={w.entry} key={x.id} onClick={() => open(x)}>
+          <div key={x.id}><button className={w.entry} onClick={() => open(x)}>
             {x.title} · {sections[x.kind]} ·{" "}
             {zoneInput(x.starts, zone).replace("T", " ") || "Sans début"} →{" "}
             {zoneInput(x.ends, zone).replace("T", " ") || "Sans fin"}
-          </button>
+          </button>{removable(x) && <button onClick={() => hide(x.id, !archived(x))}>{archived(x) ? "Restaurer dans le calendrier" : "Retirer du calendrier"}</button>}</div>
         ))}
       {!sorted.some((x) => status(x) === (filter === -1 ? 1 : filter)) && (
         <p>Aucune campagne dans cette vue.</p>

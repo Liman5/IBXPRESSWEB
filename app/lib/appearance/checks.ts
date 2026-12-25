@@ -227,6 +227,8 @@ export function faults(
   ] as const)
     if (!range(d[key], a, b) || (key !== "speed" && !Number.isInteger(d[key])))
       add(key, "Entrez une valeur entre " + a + " et " + b + ".");
+  if (d.maxViews !== undefined && (d.kind !== "popup" || !Number.isInteger(d.maxViews) || !range(d.maxViews, 0, 1000) || d.frequency !== 0))
+    add("maxViews", "Choisissez entre 0 et 1000 affichages, ou conservez l’ancienne fréquence.");
   const s = d.studio;
   if (s) {
     const e = scoreError(s);

@@ -120,6 +120,27 @@ export default function Studio({ showProfileCards = false }: { showProfileCards?
   });
   const [notice, say] = useState("Chargement…");
   const [busy, setBusy] = useState(false);
+  const [hiddenRevisions, setHiddenRevisions] = useState<string[]>([]);
+  const [hiddenCampaigns, setHiddenCampaigns] = useState<string[]>([]);
+  const [showHiddenHistory, setShowHiddenHistory] = useState(false);
+  const [showHiddenCampaigns, setShowHiddenCampaigns] = useState(false);
+  useEffect(() => {
+    const readHidden = (key: string): string[] => {
+      try {
+        const value = JSON.parse(localStorage.getItem(key) || "[]");
+        return Array.isArray(value) ? value.filter((x): x is string => typeof x === "string").slice(-1000) : [];
+      } catch { return []; }
+    };
+    setHiddenRevisions(readHidden("ibx:studio:hidden-revisions:v1"));
+    setHiddenCampaigns(readHidden("ibx:studio:hidden-campaigns:v1"));
+  }, []);
+  function hideEntry(key: string, id: string, hidden: boolean) {
+    const revisions = key === "revisions";
+    const next = (revisions ? hiddenRevisions : hiddenCampaigns).filter(x => x !== id);
+    if (hidden) next.push(id);
+    (revisions ? setHiddenRevisions : setHiddenCampaigns)(next);
+    try { localStorage.setItem("ibx:studio:hidden-" + key + ":v1", JSON.stringify(next.slice(-1000))); } catch {}
+  }
   const [states, set] = useState(
     () =>
       Object.fromEntries(
@@ -524,6 +545,10 @@ export default function Studio({ showProfileCards = false }: { showProfileCards?
           zone={zone}
           calendar={mode === "agenda"}
           start={(k) => open(preset(k))}
+          hidden={hiddenCampaigns}
+          showHidden={showHiddenCampaigns}
+          toggleHidden={() => setShowHiddenCampaigns(v => !v)}
+          hide={(id, hidden) => hideEntry("campaigns", id, hidden)}
         />
       )}
       {issues.length > 0 && (
@@ -802,8 +827,8 @@ export default function Studio({ showProfileCards = false }: { showProfileCards?
                   )}
                 </div>
                 <p>
-                  Les dates encadrent la diffusion. La fréquence limite les
-                  ouvertures par appareil. La fin de diffusion borne également
+                  Les dates encadrent la diffusion. La fréquence des pop-ups est indépendante du calendrier.
+                  La fin de diffusion borne également
                   le décompte commercial.
                 </p>
 
@@ -824,11 +849,27 @@ export default function Studio({ showProfileCards = false }: { showProfileCards?
                     "number",
                     { min: 0, max: 9999 },
                   )}
-                  {kind === "popup" &&
-                    field("frequency", "Délai entre deux vues (h)", "number", {
-                      min: 0,
-                      max: 8760,
-                    })}
+                  {kind === "popup" && (
+                    <div data-field="maxViews" data-error={!!err("maxViews")}>
+                      <label>Fréquence d'affichage du pop-up
+                        <select value={d.maxViews === undefined ? "legacy" : d.maxViews === 0 ? "opening" : "limit"}
+                          onChange={e => {
+                            if (e.target.value === "legacy") patch({maxViews: undefined, frequency: 24});
+                            else patch({maxViews: e.target.value === "opening" ? 0 : 1, frequency: 0});
+                          }}>
+                          {d.maxViews === undefined && <option value="legacy">Ancien réglage (conservé)</option>}
+                          <option value="opening">À chaque ouverture</option>
+                          <option value="limit">Limiter le nombre total d'affichages</option>
+                        </select>
+                      </label>
+                      {d.maxViews === undefined && field("frequency", "Délai entre deux vues (h)", "number", {min: 0, max: 8760})}
+                      {!!d.maxViews && <label>Nombre maximum d’affichages pendant la campagne
+                        <input type="number" min={1} max={1000} step={1} value={d.maxViews} onChange={e => {const n=Number(e.target.value); if(Number.isInteger(n) && n>=1 && n<=1000) patch({maxViews:n});}} />
+                      </label>}
+                      <p>Une seule fois par ouverture, sur les pages ciblées et pendant la période programmée. Le plafond est mémorisé par compte sur l’appareil de l’utilisateur, pas entre plusieurs appareils. La simulation n’est pas concernée.</p>
+                      {feedback("maxViews")}
+                    </div>
+                  )}
                 </div>
                 {!launch && (
                   <nav>
@@ -937,7 +978,8 @@ export default function Studio({ showProfileCards = false }: { showProfileCards?
                 <p>
                   {d.title} · {score(d).scenes.length} scène(s) · {zone}
                 </p>
-                <button onClick={() => play(false)}>Lecture complète</button>
+                <button onClick={() => play(false)}>Rejouer la simulation</button>
+                <p>Relancez autant de fois que nécessaire. Aucun enregistrement ni diffusion publique. Pour vérifier une date de programmation, choisissez-la dans le simulateur.</p>
                 <nav>
                   <button onClick={() => save(false, false)}>
                     {d.published
@@ -957,9 +999,11 @@ export default function Studio({ showProfileCards = false }: { showProfileCards?
                 <p role="status">{notice}</p>
                 {d.id && (
                   <details>
-                    <summary>Historique · v{d.revision}</summary>
+                    <summary>Historique des versions · v{d.revision}</summary>
+                    <p>Les versions enregistrées sont conservées pour contrôle. Vous pouvez les masquer uniquement sur cet appareil, sans supprimer l'audit.</p>
+                    <button aria-pressed={showHiddenHistory} onClick={() => setShowHiddenHistory(v => !v)}>{showHiddenHistory ? "Masquer les versions retirées" : "Afficher les versions retirées"}</button>
                     {data.history
-                      .filter((x) => x.campaign_id === d.id)
+                      .filter((x) => x.campaign_id === d.id && (showHiddenHistory || !hiddenRevisions.includes(x.campaign_id + ":" + x.revision)))
                       .map((x) => (
                         <details key={x.revision}>
                           <summary>
@@ -967,6 +1011,7 @@ export default function Studio({ showProfileCards = false }: { showProfileCards?
                             {new Date(x.created_at).toLocaleString("fr")} ·{" "}
                             {x.snapshot.enabled ? "activée" : "inactive"}
                           </summary>
+                          <button onClick={() => hideEntry("revisions", x.campaign_id + ":" + x.revision, !hiddenRevisions.includes(x.campaign_id + ":" + x.revision))}>{hiddenRevisions.includes(x.campaign_id + ":" + x.revision) ? "Restaurer dans la liste" : "Retirer de l’affichage"}</button>
                           <pre>{JSON.stringify(x.snapshot, null, 2)}</pre>
                         </details>
                       ))}

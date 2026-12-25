@@ -41,7 +41,7 @@ export function parse(input: unknown): Draft {
   check(typeof data.kind === "string" && Object.hasOwn(sections, data.kind));
   const base = preset(data.kind);
   const d = Object.fromEntries(
-    Object.keys(base).map((k) => {
+    Object.keys(base).filter(k => k !== "maxViews").map((k) => {
       const key = k as keyof Draft;
       check(
         typeof data[key] === typeof base[key] &&
@@ -51,6 +51,10 @@ export function parse(input: unknown): Draft {
       return [key, data[key]];
     }),
   ) as Draft;
+  if (data.maxViews !== undefined) {
+    check(d.kind === "popup" && Number.isInteger(data.maxViews) && data.maxViews >= 0 && data.maxViews <= 1000 && d.frequency === 0, "maxViews · Nombre d’affichages invalide.");
+    d.maxViews = data.maxViews;
+  }
   if (data.studio !== undefined) {
     const e = scoreError(data.studio);
     check(!e, "studio • " + e);

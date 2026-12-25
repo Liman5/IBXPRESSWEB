@@ -110,6 +110,8 @@ export type Draft = {
   intensity: number;
   speed: number;
   frequency: number;
+  // Popup only: absent = legacy hourly cooldown; 0 = each opening; positive = total per account/device.
+  maxViews?: number;
   rotate: boolean;
   destination: "cart" | "product" | "home" | "search" | "categories";
   mode: keyof typeof modes;
@@ -245,7 +247,8 @@ export function preset(
     transition: "zoom",
     intensity: 6,
     speed: 1,
-    frequency: 24,
+    frequency: kind === "popup" ? 0 : 24,
+    ...(kind === "popup" ? { maxViews: 0 } : {}),
     rotate: true,
     destination: "cart",
     mode:
