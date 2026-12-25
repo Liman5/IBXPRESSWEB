@@ -1,5 +1,6 @@
 "use client";
 
+import {notifyAdminResult} from "./AdminSaveFeedback";
 /**
  * IBXpress – Administration : CANDIDATURES VENDEURS (approbation réelle).
  *
@@ -83,6 +84,7 @@ export default function AdminSellerApplicationsPanel() {
             ? `« ${application.shopName} » a été refusée : le vendeur est informé.`
             : `« ${application.shopName} » a été suspendue.`,
       );
+      notifyAdminResult("Décision enregistrée.");
       await load();
     },
     [load],

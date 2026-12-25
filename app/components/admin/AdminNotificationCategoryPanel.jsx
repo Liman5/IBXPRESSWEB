@@ -1,5 +1,6 @@
 "use client";
 
+import {notifyAdminResult} from "./AdminSaveFeedback";
 /**
  * IBXpress – Administration : notifications PAR CATÉGORIE × CANAL (E11).
  *
@@ -70,7 +71,7 @@ export default function AdminNotificationCategoryPanel() {
       return;
     }
 
-    setNotice(`« ${row.label} » : ${channel} ${next ? "activé" : "coupé"}.`);
+    setNotice(`« ${row.label} » : ${channel} ${next ? "activé" : "coupé"}.`);notifyAdminResult("Paramètre de notification enregistré.");
     await load();
   }
 

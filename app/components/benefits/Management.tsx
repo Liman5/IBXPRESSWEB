@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { MiniRow, defaults, Btn, card, row, heavy } from "./Benefits";
 import { Box, Field, Label, request } from "./marketKit";
 import { SellerBenefits } from "./SellerBenefits";
+import { notifyAdminResult } from "../admin/AdminSaveFeedback";
 export function Management({ assets, standalone = false }: any) {
   const cards = !!assets;
   const [data, set] = useState<any>(),
@@ -26,6 +27,7 @@ export function Management({ assets, standalone = false }: any) {
   }
   const view = cards ? "cards" : "settings";
   async function refresh() {
+    say("");
     try {
       const current = await request("benefits?view=" + view);
       set(current);
@@ -36,13 +38,13 @@ export function Management({ assets, standalone = false }: any) {
   useEffect(() => {
     if (standalone) void refresh();
   }, [standalone, view]);
-  async function save() {
+  async function save(testEnabled?:boolean) {
     if (
       busy ||
       !confirm(
         cards
           ? "Publier les mini-cartes selon leurs dates ?"
-          : "Enregistrer ces paramètres en simulation uniquement ?",
+          : testEnabled===true ? "Activer les récoltes de test sur votre compte uniquement ? Aucun argent réel." : testEnabled===false ? "Arrêter le mode test sur votre compte ?" : "Enregistrer les paramètres de test ?",
       )
     )
       return;
@@ -52,12 +54,13 @@ export function Management({ assets, standalone = false }: any) {
         op: view,
         version: data.version,
         value: cards ? data.cards : data.rules,
+        ...(testEnabled===undefined?{}:{testEnabled}),
         confirm: true,
       });
-      say("Enregistrement effectué.");
       await refresh();
+      const message=testEnabled===true?"Mode test activé sur votre compte. Ouvrez IBX Coins.":testEnabled===false?"Mode test arrêté.":"Enregistrement effectué.";say(message);notifyAdminResult(message);
     } catch (e: any) {
-      say(e.message);
+      say(e.message);notifyAdminResult(e.message,false);
     } finally {
       wait(false);
     }
@@ -212,98 +215,57 @@ export function Management({ assets, standalone = false }: any) {
             </>
           ) : (
             <>
-              <Label style={heavy}>IBX Coins · simulation</Label>
-              <Label>
-                Ces paramètres ne donnent lieu à aucune émission de pièces ni à
-                aucun débit.
-              </Label>
+              <h2 style={{fontSize:22,fontWeight:800}}>IBX Coins</h2>
+              <Box style={{...card,backgroundColor:data.testEnabled?"#e6f8e9":"#fff7db"}}>
+                <Label style={heavy}>{data.testEnabled ? "Mode test actif sur mon compte" : "Mode test arrêté"}</Label>
+                <Label>Les pièces de test sont fictives : elles ne débitent aucun budget et ne réduisent pas le montant des commandes réelles. Elles sont réservées à ce compte administrateur.</Label>
+                <Label>1. Réglez les récompenses. 2. Activez le mode test. 3. Ouvrez IBX Coins dans l’application avec le même compte.</Label>
+                <Btn onPress={()=>set({...data,rules:{unit:"1000",week:"10,20,30,40,50,60,70",maximum:"10000",expiry:"60",budget:"100000",limit:"1000",share:"50",priority:"coupon",missions:"Récolter mes pièces chaque jour",...Object.fromEntries(Object.entries(data.rules).filter(([,v])=>v!==""&&v!==undefined))}})}>Compléter avec des exemples de test</Btn>
+              </Box>
+              <Label style={heavy}>Récompense quotidienne (pièces)</Label>
+              <Box style={row}>{["Lundi","Mardi","Mercredi","Jeudi","Vendredi","Samedi","Dimanche"].map((day,i)=>{
+                const amounts=String(data.rules.week||"").split(",");
+                return <Box key={day} style={{flex:"1 1 110px",minWidth:95}}><Field numeric label={day} value={amounts[i]||""} onChange={(v:string)=>{
+                  const next=Array.from({length:7},(_,j)=>amounts[j]||"0");next[i]=v;change("week",next.join(","));
+                }}/></Box>
+              })}</Box>
+              <Field numeric label="Nombre maximum de pièces sur le compte" value={data.rules.maximum} onChange={(v:string)=>change("maximum",v)}/>
+              <Field numeric label="Nombre de jours avant expiration (1 à 365)" value={data.rules.expiry} onChange={(v:string)=>change("expiry",v)}/>
+              <Box style={row}>
+                <Btn disabled={busy} tone="#167046" onPress={()=>save(true)}>{data.testEnabled?"Mettre à jour le mode test":"Activer le mode test"}</Btn>
+                {data.testEnabled&&<Btn disabled={busy} tone="#8f3521" onPress={()=>save(false)}>Arrêter le mode test</Btn>}
+              </Box>
+              <details style={{...card}}><summary style={{fontWeight:800,cursor:"pointer"}}>Options avancées · valeur et financement (facultatif)</summary>
+              <Label>Ces paramètres servent uniquement à estimer les économies. Ils ne lancent aucune dépense.</Label>
               {[
-                ["unit", "Valeur de 1 000 pièces en FCFA"],
-                [
-                  "week",
-                  "Sept récompenses quotidiennes, séparées par des virgules",
-                ],
-                ["maximum", "Solde maximal"],
-                ["expiry", "Expiration en jours"],
-                ["budget", "Budget plateforme en FCFA"],
-                ["limit", "Plafond par achat en FCFA"],
-                ["share", "Part financée par la plateforme, de 0 à 100 %"],
-                ["missions", "Missions proposées, une par ligne"],
-              ].map(([k, t]) => (
-                <Field
-                  key={k}
-                  label={t}
-                  value={data.rules[k]}
-                  multi={k === "missions"}
-                  onChange={(v: string) => change(k, v)}
-                />
-              ))}
-              <label>
-                Priorité simulée sur le prix catalogue remisé
-                <select
-                  value={data.rules.priority || "coupon"}
-                  onChange={(e) => change("priority", e.target.value)}
-                >
-                  <option value="coupon">
-                    Coupon puis affiliation sur net
-                  </option>
-                  <option value="coins">Pièces puis affiliation sur net</option>
-                  <option value="best">
-                    Meilleur avantage unique puis affiliation
-                  </option>
-                </select>
-              </label>
-              <Label>
-                Part vendeur {100 - Number(data.rules.share || 0)} % · aucun
-                cumul pièces et coupon
-              </Label>
-              <Label style={heavy}>Tester le financement</Label>
-              <label>
-                Premier produit disponible de la participation
-                <select
-                  value={trial.deal}
-                  onChange={(e) => {
-                    show(null);
-                    inputs({ ...trial, deal: e.target.value });
-                  }}
-                >
-                  <option value="">Choisir une offre</option>
-                  {data.offers.map((x: any) => (
-                    <option key={x.id} value={x.id}>
-                      {x.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <Field
-                numeric
-                label="Solde fictif en pièces"
-                value={trial.balance}
-                onChange={(balance: string) => {
-                  show(null);
-                  inputs({ ...trial, balance });
-                }}
-              />
-              <Field
-                numeric
-                label="Remise coupon simulée en FCFA"
-                value={trial.coupon}
-                onChange={(coupon: string) => {
-                  show(null);
-                  inputs({ ...trial, coupon });
-                }}
-              />
-              <Btn disabled={!trial.deal} onPress={simulate}>
-                Comparer sans engager de budget
-              </Btn>
-              {sim && (
-                <Label>
-                  Simulation · {sim.name} · {sim.price} FCFA − {sim.discount}{" "}
-                  FCFA = {sim.final} FCFA · {sim.coins} pièces · vendeur{" "}
-                  {sim.sellerCost} FCFA · IBXpress {sim.platformCost} FCFA
-                </Label>
-              )}
-              <Label style={heavy}>Participations et contrôles</Label>
+                ["unit","Valeur de 1 000 pièces en FCFA"],
+                ["budget","Budget de test de la plateforme en FCFA"],
+                ["limit","Réduction maximale par achat en FCFA"],
+                ["share","Part payée par IBXpress en % (le reste par le vendeur)"],
+              ].map(([k,t])=><Field numeric key={k} label={t} value={data.rules[k]} onChange={(v:string)=>change(k,v)}/>)}
+              <Label style={heavy}>Lorsque les deux réductions sont disponibles</Label>
+              <select aria-label="Avantage à privilégier" value={data.rules.priority||"coupon"} onChange={e=>change("priority",e.target.value)}>
+                <option value="coupon">Privilégier le coupon</option>
+                <option value="coins">Privilégier les pièces</option>
+                <option value="best">Choisir la plus grande réduction</option>
+              </select>
+              <Label>Une seule réduction par achat. L'affiliation est calculée après réduction.</Label>
+              <Label style={heavy}>Suggestions de missions (information uniquement)</Label>
+              <Label>La récolte quotidienne est la seule mission qui attribue des pièces de test actuellement.</Label>
+              <Box style={row}>{["Récolter mes pièces chaque jour","Découvrir les offres participantes","Consulter mes avantages"].map(m=><Btn key={m} onPress={()=>{
+                const list=String(data.rules.missions||"").split("\n").filter(Boolean);
+                change("missions",list.includes(m)?list.filter(x=>x!==m).join("\n"):[...list,m].join("\n"));
+              }}>{String(data.rules.missions||"").split("\n").includes(m)?"✓ ":"＋ "}{m}</Btn>)}</Box>
+              <Field multi label="Autres suggestions (facultatif)" value={data.rules.missions} onChange={(v:string)=>change("missions",v)}/>
+              {data.offers.length>0&&<><Label style={heavy}>Comparer une offre réelle avec un budget fictif</Label>
+              <select aria-label="Offre à comparer" value={trial.deal} onChange={e=>{show(null);inputs({...trial,deal:e.target.value});}}><option value="">Choisir une offre participante</option>
+              {data.offers.map((x:any)=><option key={x.id} value={x.id}>{x.label}</option>)}</select>
+              <Field numeric label="Pièces fictives disponibles" value={trial.balance} onChange={(balance:string)=>{show(null);inputs({...trial,balance});}}/>
+              <Field numeric label="Réduction coupon de test en FCFA" value={trial.coupon} onChange={(coupon:string)=>{show(null);inputs({...trial,coupon});}}/>
+              <Btn disabled={!trial.deal} onPress={simulate}>Comparer les économies</Btn>
+              {sim&&<Label>{sim.name} : {sim.price} FCFA − {sim.discount} FCFA = {sim.final} FCFA (test uniquement)</Label>}</>}
+              </details>
+                            <details style={card}><summary style={{fontWeight:800,cursor:"pointer"}}>Participations et historique (facultatif)</summary>
               {data.anomalies?.map((x: any) => (
                 <Label key={x.subject}>
                   À examiner · {x.reason} · {x.subject}
@@ -319,15 +281,16 @@ export function Management({ assets, standalone = false }: any) {
                   {x.created_at.slice(0, 16)} · {x.action} · {x.actor}
                 </Label>
               ))}
+              </details>
             </>
           )}
-          <Btn disabled={busy} onPress={save}>
-            {cards ? "Valider les mini-cartes" : "Enregistrer la simulation"}
+          <Btn disabled={busy} onPress={()=>save()}>
+            {cards ? "Valider les mini-cartes" : "Enregistrer les paramètres"}
           </Btn>
           {!cards && !standalone && <SellerBenefits admin />}
         </Box>
       )}
-      {notice && <p role="status">{notice}</p>}
+      {notice && <><p role="status">{notice}</p>{!cards&&<Btn onPress={refresh}>Actualiser les paramètres</Btn>}</>}
     </>
   );
   const frameStyle = {background:"#fff9ee",color:"#302015",padding:15,borderRadius:16,margin:"12px 0"};

@@ -1,5 +1,6 @@
 "use client";
 
+import {notifyAdminResult} from "./AdminSaveFeedback";
 /**
  * IBXpress – Administration IBX AI : ÉTAT, COUPURE D'URGENCE ET CONSOMMATION.
  *
@@ -107,7 +108,7 @@ export default function AdminIbxAiStatusPanel() {
       if (!response.ok || !payload?.ok) {
         throw new Error(payload?.error || "Modification refusée.");
       }
-      setNotice(payload.data?.message ?? successMessage);
+      setNotice(payload.data?.message ?? successMessage);notifyAdminResult(payload.data?.message ?? successMessage);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Modification refusée.");

@@ -286,7 +286,7 @@ export function BenefitPage({ coins = false }: any) {
       reload,
     } = useRemote(
       "benefits?view=" +
-        (coins ? "coins" : "coupons") +
+        (coins ? "coins&test=1" : "coupons") +
         (scoped
           ? "&" +
             (scope.product ? "product=" : "shop=") +
@@ -364,14 +364,14 @@ export function BenefitPage({ coins = false }: any) {
             <Label style={{ ...heavy, fontSize: 27 }}>
               {coins
                 ? d
-                  ? d.balance.toLocaleString("fr-FR") + " pièces"
+                  ? d.balance.toLocaleString("fr-FR") + (d.testMode ? " pièces de test" : " pièces")
                   : "Mes pièces"
                 : "Centre de coupons"}
             </Label>
             <Label>
               {coins
                 ? d?.active
-                  ? "Votre rendez-vous quotidien"
+                  ? d.testMode ? "Mode test · aucun argent réel" : "Votre rendez-vous quotidien"
                   : "Récolte en attente d’ouverture"
                 : d
                   ? d.count +
@@ -417,7 +417,7 @@ export function BenefitPage({ coins = false }: any) {
               disabled={busy || !d?.canClaim}
               onPress={async () => {
                 animate(false);
-                if (await run({ op: "daily" })) {
+                if (await run({ op: d?.testMode ? "test_daily" : "daily" })) {
                   animate(true);
                   setTimeout(() => animate(false), 1200);
                 }
@@ -426,7 +426,7 @@ export function BenefitPage({ coins = false }: any) {
               {d?.claimed
                 ? "Récolté aujourd’hui"
                 : d?.canClaim
-                  ? "Récolter mes pièces"
+                  ? d?.testMode ? "Récolter mes pièces de test" : "Récolter mes pièces"
                   : "Récolte indisponible"}
             </Btn>
           </>
@@ -442,7 +442,7 @@ export function BenefitPage({ coins = false }: any) {
         <>
           {title("Missions & avantages")}
           <Box style={card}>
-            <Label style={heavy}>Récolte quotidienne</Label>
+            <Label style={heavy}>Récolte quotidienne</Label>{d?.testMode&&<Label>Solde fictif et historique de test. Les pièces ne sont pas utilisables dans les commandes réelles.</Label>}
             <Label>
               Une récolte par jour UTC. Les pièces ne sont ni transférables ni
               retirables.

@@ -6,6 +6,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
+import {notifyAdminResult} from "../admin/AdminSaveFeedback";
 
 import { deliveryApiFetch, formatApiDetails } from "../../lib/delivery/clientApi";
 import type { AdminCasesResponse } from "../../lib/delivery/apiTypes";
@@ -155,6 +156,7 @@ export default function AdminCasesPanel() {
         return false;
       }
       setInfo(payload.action === "create_return" ? "Retour enregistré." : "Décision enregistrée.");
+      notifyAdminResult(payload.action==="create_return"?"Retour enregistré.":"Décision enregistrée.");
       await load();
       return true;
     } finally {

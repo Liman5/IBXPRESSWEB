@@ -1,5 +1,6 @@
 "use client";
 
+import {notifyAdminResult} from "../admin/AdminSaveFeedback";
 /**
  * IBXpress – Administration : équipe d'administration (§30, §33).
  *
@@ -66,7 +67,7 @@ export default function AdminTeamPanel() {
         setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
         return;
       }
-      setInfo("Décision enregistrée et journalisée.");
+      setInfo("Décision enregistrée et journalisée.");notifyAdminResult("Décision enregistrée et journalisée.");
       setEmail("");
       await load();
     } finally {

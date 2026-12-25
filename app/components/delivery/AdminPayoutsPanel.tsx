@@ -1,5 +1,6 @@
 "use client";
 
+import {notifyAdminResult} from "../admin/AdminSaveFeedback";
 /**
  * IBXpress – Livraison : rémunérations vues par l'administration (§21, §30).
  *
@@ -74,7 +75,7 @@ export default function AdminPayoutsPanel() {
         setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
         return;
       }
-      setInfo(`Rémunération mise à jour : ${result.data.payout.status}.`);
+      setInfo(`Rémunération mise à jour : ${result.data.payout.status}.`);notifyAdminResult("Rémunération mise à jour.");
       await load();
     } finally {
       setBusyId("");

@@ -7,6 +7,7 @@ import {Settings as DeliverySettings} from "../components/delivery/DeliveryHub";
 import AdminDriversPanel from "../components/delivery/AdminDriversPanel";
 import AdminPayoutsPanel from "../components/delivery/AdminPayoutsPanel";
 import dynamic from "next/dynamic";
+import { Coins, Share2, Ticket } from "lucide-react";
 const AffiliateAdmin = dynamic(()=>import("../components/affiliate/Board"),{ssr:false});
 const BenefitsManagement=dynamic(()=>import("../components/benefits/Management").then(m=>m.Management),{ssr:false});
 const CouponAdmin = dynamic(()=>import("../components/benefits/SellerBenefits").then(m=>m.SellerBenefits),{ssr:false});
@@ -305,10 +306,10 @@ export default function AdminPage() {
                   <h2 className="text-2xl font-bold text-gray-900">IBX Coins, Affiliation et Coupons</h2>
                   <p className="mt-1 text-sm text-gray-600">Gérez séparément chaque programme et retrouvez ses paramètres directement.</p>
                   <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="Programmes commerciaux">
-                    {[["coins", "IBX Coins", "Récompenses et financement", "monetization_on"], ["affiliation", "Affiliation", "Adhésions et commissions", "share"], ["coupons", "Coupons", "Codes et promotions", "confirmation_number"]].map(([id,label,description,icon]) => (
+                    {[["coins", "IBX Coins", "Récompenses et financement", Coins], ["affiliation", "Affiliation", "Adhésions et commissions", Share2], ["coupons", "Coupons", "Codes et promotions", Ticket]].map(([id,label,description,Icon]) => (
                       <button type="button" key={id} aria-pressed={benefitTab===id} onClick={()=>setBenefitTab(id)}
                         className={"flex flex-col items-start gap-1 rounded-xl border p-4 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 "+(benefitTab===id?"border-orange-500 bg-orange-50 text-orange-900":"border-gray-200 bg-white text-gray-800 hover:border-orange-300")}>
-                        <span className="material-symbols-outlined text-2xl" aria-hidden="true">{icon}</span>
+                        <Icon size={24} strokeWidth={1.8} aria-hidden="true" />
                         <span className="font-bold">{label}</span>
                         <span className="text-xs">{description}</span>
                       </button>

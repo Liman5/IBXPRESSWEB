@@ -1,5 +1,6 @@
 "use client";
 import RuleEditor from "./RuleEditor";
+import {notifyAdminResult} from "../admin/AdminSaveFeedback";
 import { useRef, useEffect, useState, useCallback } from "react";
 import { deliveryApiFetch } from "../../lib/delivery/clientApi";
 import {
@@ -668,6 +669,7 @@ export function Settings() {
         onClick={async () => {
           const r = await sendNetwork({ action: "settings", limit, minutes, banner, slides });
           say(r.ok ? "Enregistré" : r.error);
+          if(r.ok)notifyAdminResult("Paramètres de livraison enregistrés.");
         }}
       >
         Enregistrer

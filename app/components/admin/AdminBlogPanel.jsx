@@ -1,5 +1,6 @@
 "use client";
 
+import {notifyAdminResult} from "./AdminSaveFeedback";
 /**
  * IBXpress – Administration : BLOG.
  *
@@ -177,7 +178,7 @@ export default function AdminBlogPanel() {
       return;
     }
 
-    setNotice(form.id ? "Article mis à jour." : "Article créé.");
+    setNotice(form.id ? "Article mis à jour." : "Article créé.");notifyAdminResult(form.id ? "Article mis à jour." : "Article créé.");
     setForm(null);
     await load();
   }
@@ -221,7 +222,7 @@ export default function AdminBlogPanel() {
       return;
     }
 
-    setNotice("Article supprimé.");
+    setNotice("Article supprimé.");notifyAdminResult("Article supprimé.");
     if (form?.id === post.id) setForm(null);
     await load();
   }

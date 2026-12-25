@@ -1,5 +1,6 @@
 "use client";
 
+import {useAdminNotice} from "./AdminSaveFeedback";
 /**
  * IBXpress – Administration : ÉTAT DE L'INDEX VECTORIEL (lot 7).
  *
@@ -26,7 +27,7 @@ function formatInt(value) {
 
 export default function AdminAiEmbeddingsCard() {
   const [status, setStatus] = useState(null);
-  const [notice, setNotice] = useState(null);
+  const [notice, setNotice] = useAdminNotice(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 

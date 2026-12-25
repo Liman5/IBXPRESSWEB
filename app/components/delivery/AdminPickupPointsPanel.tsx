@@ -1,5 +1,6 @@
 "use client";
 
+import {notifyAdminResult} from "../admin/AdminSaveFeedback";
 /**
  * IBXpress – Livraison : points relais (administration, §32).
  *
@@ -90,7 +91,7 @@ export default function AdminPickupPointsPanel() {
         setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
         return;
       }
-      setInfo("Point relais enregistré.");
+      setInfo("Point relais enregistré.");notifyAdminResult("Point relais enregistré.");
       setForm({ ...EMPTY });
       await load();
     } finally {

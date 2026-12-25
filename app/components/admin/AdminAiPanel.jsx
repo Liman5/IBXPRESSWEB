@@ -1,5 +1,6 @@
 "use client";
 
+import {useAdminNotice} from "./AdminSaveFeedback";
 /**
  * IBXpress – Administration : CENTRE DE CONTRÔLE IA (migration 77).
  *
@@ -55,7 +56,7 @@ export default function AdminAiPanel() {
   const [priceDrafts, setPriceDrafts] = useState({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState(null);
+  const [notice, setNotice] = useAdminNotice(null);
 
   const load = useCallback(async () => {
     setLoading(true);

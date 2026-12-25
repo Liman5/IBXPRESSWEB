@@ -20,6 +20,7 @@ import {
   saveOffer,
   estimate,
 } from "../../lib/benefits";
+import { claimDemo, cleanSettings, changeDemo, demoState, demoRules } from "../../lib/benefit-demo";
 import { renderNotification } from "../../lib/notifications/render";
 import { check, uuid } from "../../lib/appearance/validation";
 import { validateOrderItemsOnly } from "../../lib/orders/orderValidation";
@@ -27,6 +28,9 @@ import { publicUrlFor } from "../../lib/storage/service";
 import { STORAGE_BUCKETS } from "../../lib/storage/config";
 export const dynamic = "force-dynamic";
 type DB = ReturnType<typeof createServiceClient>;
+async function rawSettings(db: DB) {
+  return result(await db.from("ibx_benefit_settings").select("payload,version").eq("kind","settings").single());
+}
 async function config(db: DB, kind: string) {
   const s = result(
     await db
@@ -38,8 +42,18 @@ async function config(db: DB, kind: string) {
   return {
     version: s.version,
     cards: kind === "cards" ? s.payload || defaultTiles : undefined,
-    rules: kind === "settings" ? s.payload || {} : undefined,
+    rules: kind === "settings" ? cleanSettings(s.payload).rules : undefined,
   };
+}
+async function updateSandbox(db:DB,uid:string,mutate:(payload:any)=>{payload:any;value:any}){
+  for(let i=0;i<4;i++){
+    const current=await rawSettings(db);
+    const {payload,value}=mutate(current.payload||{});
+    const updated=await db.from("ibx_benefit_settings").update({payload,version:current.version+1,actor:uid,updated_at:new Date().toISOString()}).eq("kind","settings").eq("version",current.version).select("version").maybeSingle();
+    if(updated.error)throw updated.error;
+    if(updated.data)return value;
+  }
+  throw new HttpError(409,"Les paramètres viennent de changer. Réessayez.");
 }
 async function cards(db: DB) {
   const all = (await config(db, "cards")).cards;
@@ -237,9 +251,13 @@ export async function GET(req: Request) {
                 : "Suspendu",
         }),
       );
-      if (view === "settings")
+      if (view === "settings") {
+        const current=await rawSettings(db);
+        const demo=cleanSettings(current.payload).demo;
         return jsonOk({
-          ...(await config(db, "settings")),
+          version:current.version,
+          rules:cleanSettings(current.payload).rules,
+          testEnabled:demo?.enabled===true && demo.owner===uid,
           offers,
           anomalies: result(
             await db.from("ibx_benefit_alerts").select("*").limit(40),
@@ -252,6 +270,7 @@ export async function GET(req: Request) {
               .limit(25),
           ),
         });
+      }
       const promos = (await read("ibx_promo_overview"))
         .filter((x) => admin || x.issuer === "seller")
         .map((x) => ({
@@ -268,13 +287,24 @@ export async function GET(req: Request) {
                 )
               : null,
         }));
+      const archived=admin?new Set(cleanSettings((await rawSettings(db)).payload).archived):new Set<string>();
       return jsonOk({
-        promos,
+        promos:promos.filter(x=>!(archived.has(x.id)&&x.status==="Expiré")),
+        archivedPromos:promos.filter(x=>archived.has(x.id)&&x.status==="Expiré"),
         offers,
         products: seller ? await products(db, seller) : [],
       });
     }
-    if (view === "coins") return jsonOk(await coins(db, uid, true));
+    if (view === "coins") {
+      if(params.get("test")==="1"){
+        const {rules,demo}=cleanSettings((await rawSettings(db)).payload);
+        if(demo?.enabled&&demo.owner===uid){
+          await requireActivePermission(req,"platform.manage");
+          return jsonOk(demoState(rules,demo));
+        }
+      }
+      return jsonOk(await coins(db, uid, true));
+    }
     if (view === "profile") {
       const [c, b, m, total] = await Promise.all([
         cards(db),
@@ -358,6 +388,8 @@ export async function POST(req: Request) {
       [
         "simulate",
         "daily",
+        "test_daily",
+        "archive_coupon",
         "collect",
         "estimate",
         "offer",
@@ -369,7 +401,7 @@ export async function POST(req: Request) {
     );
     const limit = await db.rpc("consume_rate_limit", {
       p_key: "benefits:" + op + ":" + uid,
-      p_limit: op === "daily" ? 8 : 60,
+      p_limit: ["daily","test_daily"].includes(op) ? 8 : 60,
       p_window_seconds: 60,
     });
     if (limit.error || limit.data !== true)
@@ -391,6 +423,29 @@ export async function POST(req: Request) {
           .single(),
       );
       return jsonOk(simulateBenefits(b.rules, b, deal, product));
+    }
+    if(op==="test_daily"){
+      await requireActivePermission(req,"platform.manage");
+      return jsonOk(await updateSandbox(db,uid,payload=>{
+        const {rules,demo}=cleanSettings(payload);
+        check(demo?.enabled===true&&demo.owner===uid,"Mode test non activé pour ce compte.");
+        const {next,earned}=claimDemo(rules,demo!);
+        return {payload:{...payload,_coinDemo:next},value:{earned,testMode:true}};
+      }));
+    }
+    if(op==="archive_coupon"){
+      await requireActivePermission(req,"platform.manage");
+      check(b.confirm===true&&uuid(b.id)&&typeof b.restore==="boolean","Confirmation requise.");
+      if(!b.restore){
+        const coupon=result(await db.from("ibx_promo_overview").select("id,status").eq("id",b.id).single());
+        check(coupon.status==="Expiré","Seuls les coupons expirés peuvent être archivés.");
+      }
+      return jsonOk(await updateSandbox(db,uid,payload=>{
+        const archived=new Set(cleanSettings(payload).archived);
+        if(b.restore)archived.delete(b.id);else archived.add(b.id);
+        check(archived.size<=2000,"Limite d'archives atteinte.");
+        return {payload:{...payload,_archivedCoupons:[...archived]},value:{archived:!b.restore}};
+      }));
     }
     if (op === "daily")
       return jsonOk({
@@ -455,7 +510,15 @@ export async function POST(req: Request) {
       check(b.confirm === true, "Confirmation requise.");
       if (op === "manage")
         return jsonOk(await saveOffer(db, uid, b.offer?.seller_id, b, true));
-      const payload = op === "cards" ? tiles(b.value) : settings(b.value);
+      let payload:any = op === "cards" ? tiles(b.value) : settings(b.value);
+      if(op==="settings"){
+        const current=await rawSettings(db);
+        check(current.version===b.version,"Les paramètres ont changé. Actualisez avant d'enregistrer.");
+        const {demo,archived}=cleanSettings(current.payload);
+        const next=changeDemo(demo,b.testEnabled,uid,payload);
+        if(next?.enabled) demoRules(payload);
+        payload={...payload,...(next?{_coinDemo:next}:{}),_archivedCoupons:archived};
+      }
       if (op === "cards")
         for (const c of payload as any[]) {
           if (!c.image) continue;

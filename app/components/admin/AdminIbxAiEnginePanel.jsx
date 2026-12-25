@@ -1,5 +1,6 @@
 "use client";
 
+import {notifyAdminResult} from "./AdminSaveFeedback";
 /**
  * IBXpress – Administration IBX AI : CRÉDITS ET OUTILS.
  *
@@ -111,7 +112,7 @@ export default function AdminIbxAiEnginePanel() {
       });
       const payload = await response.json().catch(() => null);
       if (!response.ok || !payload?.ok) throw new Error(payload?.error || "Attribution refusée.");
-      setNotice(payload.data?.message ?? "Crédits attribués.");
+      setNotice(payload.data?.message ?? "Crédits attribués.");notifyAdminResult(payload.data?.message ?? "Crédits attribués.");
       setTarget(null);
       setMatches([]);
       setSearch("");
@@ -136,7 +137,7 @@ export default function AdminIbxAiEnginePanel() {
       });
       const payload = await response.json().catch(() => null);
       if (!response.ok || !payload?.ok) throw new Error(payload?.error || "Mise à jour refusée.");
-      setNotice(`${tool.label} mis à jour.`);
+      setNotice(`${tool.label} mis à jour.`);notifyAdminResult(`${tool.label} mis à jour.`);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Mise à jour refusée.");

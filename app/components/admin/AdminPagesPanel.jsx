@@ -1,5 +1,6 @@
 "use client";
 
+import {useAdminNotice} from "./AdminSaveFeedback";
 /**
  * IBXpress – Administration : ORGANISATION DES PAGES.
  *
@@ -1112,7 +1113,7 @@ export default function AdminPagesPanel() {
   /** Emplacements de la RÉGIE : sert à montrer où chacun atterrit sur la page. */
   const [regiePlacements, setRegiePlacements] = useState([]);
   const [state, setState] = useState({ loading: true, available: true, notice: null });
-  const [notice, setNotice] = useState(null);
+  const [notice, setNotice] = useAdminNotice(null);
   const [editingId, setEditingId] = useState(null);
   const [savingId, setSavingId] = useState(null);
   const [adding, setAdding] = useState(false);

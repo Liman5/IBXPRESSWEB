@@ -1,5 +1,6 @@
 "use client";
 
+import {notifyAdminResult} from "./AdminSaveFeedback";
 /**
  * IBXpress – Admin : CLUSTERS LIVE.
  *
@@ -62,6 +63,7 @@ export default function AdminLiveClustersPanel() {
       setError(result.reason || "Modification impossible.");
       return;
     }
+    notifyAdminResult("Cluster média mis à jour.");
     await refresh();
   };
 

@@ -1,5 +1,6 @@
 "use client";
 
+import {useAdminNotice} from "./AdminSaveFeedback";
 /**
  * IBXpress – Administration des bannières du marketplace et des campagnes
  * vendeurs (migration 42).
@@ -61,7 +62,7 @@ export default function AdminBannersPanel() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState(null);
+  const [notice, setNotice] = useAdminNotice(null);
 
   const load = useCallback(async () => {
     setLoading(true);

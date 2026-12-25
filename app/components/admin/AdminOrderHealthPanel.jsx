@@ -1,5 +1,6 @@
 "use client";
 
+import {notifyAdminResult} from "./AdminSaveFeedback";
 /**
  * IBXpress – Administration : COMMANDES À VÉRIFIER (E8).
  *
@@ -125,7 +126,7 @@ export default function AdminOrderHealthPanel() {
       return;
     }
 
-    setNotice(`Commande #${row.reference} supprimée (aucune ligne orpheline).`);
+    setNotice(`Commande #${row.reference} supprimée (aucune ligne orpheline).`);notifyAdminResult("Commande supprimée.");
     await load();
   }
 

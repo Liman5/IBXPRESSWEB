@@ -9,6 +9,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import {notifyAdminResult} from "./AdminSaveFeedback";
 
 import {
   loadAdminNotificationRules,
@@ -100,6 +101,7 @@ export default function AdminNotificationRulesPanel() {
       return;
     }
     setError("");
+    notifyAdminResult("Règle de notification enregistrée.");
     setRules((current) =>
       current.map((item) =>
         item.eventKey === rule.eventKey ? result.data.rule : item,

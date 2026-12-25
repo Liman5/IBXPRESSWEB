@@ -1,5 +1,6 @@
 "use client";
 
+import {notifyAdminResult} from "./AdminSaveFeedback";
 /**
  * IBXpress – STUDIO de la page INTERNATIONALE.
  *
@@ -240,7 +241,7 @@ export default function AdminInternationalPanel() {
     }
     apply(result.data?.theme);
     setError("");
-    flash(message);
+    flash(message);notifyAdminResult(message);
     return true;
   };
 

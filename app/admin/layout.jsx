@@ -2,6 +2,7 @@
 import {useEffect,useState} from "react"
 import {useAuth} from "../lib/AuthContext"
 import {getFreshAccessToken} from "../lib/auth/accessToken"
+import AdminSaveFeedback from "../components/admin/AdminSaveFeedback"
 export default function AdminLayout({children}){
  const {user,loading}=useAuth()||{}
  const uid=user?.uid||user?.id
@@ -24,6 +25,6 @@ export default function AdminLayout({children}){
    window.addEventListener("focus",verify)
    return()=>{live=false;window.removeEventListener("focus",verify)}
  },[uid,loading,retry])
- if(uid&&verified===uid&&!loading)return children
+ if(uid&&verified===uid&&!loading)return <>{children}<AdminSaveFeedback/></>
  return <main className="mx-auto max-w-lg p-6 text-sm" role="status">{loading||(uid&&verified===null)?"Vérification des droits…":<>Accès à l’administration indisponible. Vérifiez votre connexion et votre habilitation.<button className="block py-3 text-orange-800" onClick={()=>tick(n=>n+1)}>Réessayer</button><a href="/">Retour à l’accueil</a></>}</main>
 }

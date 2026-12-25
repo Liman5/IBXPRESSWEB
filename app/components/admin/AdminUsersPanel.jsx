@@ -1,5 +1,6 @@
 "use client";
 
+import {notifyAdminResult} from "./AdminSaveFeedback";
 /**
  * IBXpress – Administration : ANNUAIRE DES UTILISATEURS (données réelles).
  *
@@ -91,6 +92,7 @@ export default function AdminUsersPanel() {
         return;
       }
       setError("");
+      notifyAdminResult("Utilisateur mis à jour.");
       void load();
     },
     [load],

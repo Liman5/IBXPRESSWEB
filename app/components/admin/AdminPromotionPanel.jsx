@@ -1,4 +1,5 @@
 "use client";
+import {useAdminNotice} from "./AdminSaveFeedback";
 import AdsIncidents from "../banners/AdsIncidents";
 import AdminAdsTemplates from "../banners/AdminAdsTemplates";
 
@@ -95,7 +96,7 @@ const EMPTY_BANNER = {
 export default function AdminPromotionPanel() {
   const [tab, setTab] = useState("overview");
   const [loading, setLoading] = useState(true);
-  const [notice, setNotice] = useState(null);
+  const [notice, setNotice] = useAdminNotice(null);
   const [busy, setBusy] = useState(false);
 
   const [campaigns, setCampaigns] = useState([]);

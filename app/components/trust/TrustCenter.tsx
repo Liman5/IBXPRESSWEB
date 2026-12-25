@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect, type FormEvent } from "react";
 import Link from "next/link";
+import {notifyAdminResult,notifyAfterAdminNavigation} from "../admin/AdminSaveFeedback";
 import {
   ShieldCheck,
   LibraryBig,
@@ -249,9 +250,11 @@ export default function TrustCenter({ admin = false }: { admin?: boolean }) {
               };
       const response = await api<{ result: string }>("", payload);
       if (action === "create" || action === "edit") {
+        if(admin)notifyAfterAdminNavigation("Règlement enregistré.");
         window.location.assign(path + "?id=" + response.result);
         return;
       }
+      if(admin)notifyAdminResult("Règlement mis à jour.");
       setOrg(undefined);
       setConfirm(false);
       setNotice(
@@ -285,6 +288,7 @@ export default function TrustCenter({ admin = false }: { admin?: boolean }) {
     void run(async () => {
       const { created, existing } = await api<{ created: number; existing: number }>("", { action: "importDrafts" });
       setNotice(`${created} brouillon(s) importé(s), ${existing} règlement(s) existant(s) conservé(s). Aucun texte publié.`);
+      if(admin)notifyAdminResult("Importation des brouillons terminée. Aucun règlement publié.");
       setReload((x) => x + 1);
     });
   }

@@ -1,5 +1,6 @@
 "use client";
 
+import {notifyAdminResult} from "./AdminSaveFeedback";
 /**
  * IBXpress – Administration : commandes de la plateforme (§20, §30, §33).
  *
@@ -144,7 +145,7 @@ export default function AdminOrdersPanel() {
         return;
       }
 
-      setWriteOffNotice(payload.data.message);
+      setWriteOffNotice(payload.data.message);notifyAdminResult(payload.data.message);
       setWriteOffSelected([]);
       setWriteOffReason("");
       await Promise.all([load(), loadWriteOff()]);

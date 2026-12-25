@@ -1,5 +1,6 @@
 "use client";
 
+import {notifyAdminResult} from "./AdminSaveFeedback";
 /**
  * IBXpress – Administration IBX AI : plans et abonnements (phase 1).
  *
@@ -101,7 +102,7 @@ export default function AdminIbxAiPlansPanel() {
       if (!response.ok || !payload?.ok) {
         throw new Error(payload?.error || "Opération refusée.");
       }
-      setNotice(payload.data?.message || "Enregistré.");
+      setNotice(payload.data?.message || "Enregistré.");notifyAdminResult(payload.data?.message || "Enregistré.");
       await load();
       return true;
     } catch (err) {

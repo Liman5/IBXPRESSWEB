@@ -13,6 +13,7 @@ import {
   usePage,
 } from "./marketKit";
 import { Btn, card, row, heavy, fmt, Ticket } from "./Benefits";
+import { notifyAdminResult } from "../admin/AdminSaveFeedback";
 const empty = (product = "") => ({
   label: "",
   description: "",
@@ -44,7 +45,7 @@ export function SellerBenefits({ product = "", admin = false }: any) {
     [q, search] = useState(""),
     [fixed, fix] = useState(false),
     [preview, quote] = useState<any>(),
-    [issuer, brand] = useState("platform");
+    [issuer, brand] = useState("platform"), [showArchived,setArchived]=useState(false);
   const view = admin ? "manage" : "seller";
   usePage(() => {
     let live = true;
@@ -92,7 +93,7 @@ export function SellerBenefits({ product = "", admin = false }: any) {
     };
   }, [form, coins, open]);
   const goods: any[] = d?.products || [],
-    list: any[] = coins ? d?.offers || [] : d?.promos || [];
+    list: any[] = coins ? d?.offers || [] : admin&&showArchived ? d?.archivedPromos||[] : d?.promos || [];
   const ids: string[] = form.product_ids;
   const field = (
     key: string,
@@ -159,6 +160,7 @@ export function SellerBenefits({ product = "", admin = false }: any) {
         confirm: true,
       });
       refresh((i) => i + 1);
+      if(admin)notifyAdminResult(action==="pause"?"Coupon suspendu.":"Coupon enregistré.");
       edit(false);
       say(
         coins
@@ -170,6 +172,14 @@ export function SellerBenefits({ product = "", admin = false }: any) {
     } finally {
       wait(false);
     }
+  }
+  async function archiveCoupon(x:any,restore=false){
+    if(busy||!await ask(restore?"Restaurer ce coupon dans la liste ?":"Archiver ce coupon expiré ? Son historique est conservé."))return;
+    wait(true);say("");
+    try{
+      await request("benefits",{op:"archive_coupon",id:x.id,restore,confirm:true});
+      refresh(i=>i+1);const message=restore?"Coupon restauré.":"Coupon archivé.";say(message);notifyAdminResult(message);
+    }catch(e:any){say(e.message);notifyAdminResult(e.message,false);}finally{wait(false);}
   }
   const bound = Number(fixed ? form.fixed : form.cap) * Number(form.max_uses);
   return (
@@ -431,6 +441,7 @@ export function SellerBenefits({ product = "", admin = false }: any) {
       )}
       {!open && d && (
         <>
+          {admin&&!coins&&<Box style={row}><Btn tone={!showArchived?"#9d3707":"#514231"} onPress={()=>setArchived(false)}>Coupons ({d.promos?.length||0})</Btn><Btn tone={showArchived?"#9d3707":"#514231"} onPress={()=>setArchived(true)}>Archives ({d.archivedPromos?.length||0})</Btn></Box>}
           <Label style={heavy}>
             {list.length} offre(s) ·{" "}
             {
@@ -482,7 +493,8 @@ export function SellerBenefits({ product = "", admin = false }: any) {
                 </Label>
               )}
               <Box style={row}>
-                {!x.live_id && (!admin || x.issuer !== "seller") && (
+                {admin&&!coins&&x.status==="Expiré"&&<Btn tone="#665236" disabled={busy} onPress={()=>archiveCoupon(x,showArchived)}>{showArchived?"Restaurer":"Archiver"}</Btn>}
+                {!showArchived && !x.live_id && (!admin || x.issuer !== "seller") && (
                   <>
                     {!x.locked && <Btn onPress={() => start(x)}>Modifier</Btn>}
                     <Btn tone="#665236" onPress={() => start(x, true)}>
@@ -490,7 +502,7 @@ export function SellerBenefits({ product = "", admin = false }: any) {
                     </Btn>
                   </>
                 )}
-                {x.is_active && !x.live_id && (
+                {!showArchived && x.is_active && !x.live_id && (
                   <Btn
                     tone="#942510"
                     disabled={busy}

@@ -1,5 +1,6 @@
 "use client";
 
+import {notifyAdminResult} from "./AdminSaveFeedback";
 /**
  * IBXpress – Administration : panneau de gestion des lives.
  *
@@ -75,6 +76,7 @@ export default function AdminLivesPanel({ showDedicatedLink = true }) {
       setError(result.reason || "Coupure impossible.");
       return;
     }
+    notifyAdminResult("Live arrêté.");
     await refresh();
   };
 

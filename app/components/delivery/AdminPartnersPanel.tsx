@@ -1,5 +1,6 @@
 "use client";
 
+import {notifyAdminResult} from "../admin/AdminSaveFeedback";
 /**
  * IBXpress – Livraison : transporteurs et partenaires (administration, §31).
  *
@@ -51,7 +52,7 @@ export default function AdminPartnersPanel() {
         setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
         return;
       }
-      setInfo(isActive ? "Transporteur activé." : "Transporteur désactivé.");
+      setInfo(isActive ? "Transporteur activé." : "Transporteur désactivé.");notifyAdminResult(isActive?"Transporteur activé.":"Transporteur désactivé.");
       await load();
     } finally {
       setBusy("");

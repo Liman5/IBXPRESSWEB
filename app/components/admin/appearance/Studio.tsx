@@ -3,6 +3,7 @@ import { Agenda, guides } from "./Agenda";
 import Archive from "./Archive";
 import { Editor } from "./Editor";
 import { Brand } from "./Canvas";
+import {notifyAdminResult} from "../AdminSaveFeedback";
 import {
   assetPath,inWindow,layer,
   score,
@@ -299,7 +300,7 @@ export default function Studio({ showProfileCards = false }: { showProfileCards?
     try {
       await fn();
       await refresh();
-      say(message);
+      say(message);notifyAdminResult(message);
     } catch (e) {
       const text = (e as Error).message;
       say(text);

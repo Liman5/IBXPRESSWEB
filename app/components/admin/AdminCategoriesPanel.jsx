@@ -1,5 +1,6 @@
 "use client";
 
+import {notifyAdminResult} from "./AdminSaveFeedback";
 import { useCallback, useEffect, useState } from "react";
 
 import {
@@ -91,7 +92,7 @@ export default function AdminCategoriesPanel() {
       return false;
     }
     setError("");
-    flash(success);
+    flash(success);notifyAdminResult(success);
     await load();
     return true;
   };
@@ -169,7 +170,7 @@ export default function AdminCategoriesPanel() {
     setBusy(false);
     if (!result.ok) return setError(result.error || UPLOAD_ERROR);
     setDraft(null);
-    flash("Visuel mis à jour.");
+    flash("Visuel mis à jour.");notifyAdminResult("Visuel mis à jour.");
     await load();
   };
   const generate = async (items) => {
@@ -291,7 +292,7 @@ export default function AdminCategoriesPanel() {
       return;
     }
     setError("");
-    flash("Élément supprimé.");
+    flash("Élément supprimé.");notifyAdminResult("Élément supprimé.");
     await load();
   };
 

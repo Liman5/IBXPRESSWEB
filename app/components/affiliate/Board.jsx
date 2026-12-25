@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "../../lib/AuthContext";
 import { request, url } from "./Links";
+import {notifyAdminResult} from "../admin/AdminSaveFeedback";
 import s from "./board.module.css";
 const money = (n) => Number(n).toLocaleString("fr-FR") + " F CFA";
 const date = (v) => new Date(v).toLocaleDateString("fr-FR");
@@ -207,6 +208,7 @@ export default function Board({ admin = false }) {
     try {
       await request(action);
       say("Modification enregistrée.");
+      if(admin)notifyAdminResult("Modification enregistrée.");
       reload((x) => x + 1);
     } catch (e) {
       say(e.message);

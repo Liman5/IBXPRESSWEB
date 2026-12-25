@@ -1,5 +1,6 @@
 "use client";
 
+import {notifyAdminResult} from "../admin/AdminSaveFeedback";
 /**
  * IBXpress – Livraison : administration des livreurs (§8 étape 7, §30).
  *
@@ -154,6 +155,7 @@ export default function AdminDriversPanel() {
       return;
     }
 
+    notifyAdminResult("Décision concernant le livreur enregistrée.");
     // Les brouillons sont vidés après application : aucun risque de réappliquer
     // plus tard un niveau ou une vérification laissés à l'écran.
     setNoteDraft((current) => ({ ...current, [driverId]: "" }));
@@ -198,6 +200,7 @@ export default function AdminDriversPanel() {
       setError(`${result.error} ${formatApiDetails(result.details)}`.trim());
       return;
     }
+    notifyAdminResult("Document de livreur examiné.");
     await loadDetail(driverId);
   }
 

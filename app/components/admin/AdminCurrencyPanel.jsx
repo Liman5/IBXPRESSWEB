@@ -1,5 +1,6 @@
 "use client";
 
+import {useAdminNotice} from "./AdminSaveFeedback";
 /**
  * IBXpress – Administration : taux de change des devises (§30, migration 64).
  *
@@ -41,7 +42,7 @@ export default function AdminCurrencyPanel() {
   const [drafts, setDrafts] = useState({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState(null);
+  const [notice, setNotice] = useAdminNotice(null);
 
   const load = useCallback(async () => {
     setLoading(true);

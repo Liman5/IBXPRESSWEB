@@ -1,5 +1,6 @@
 "use client";
 
+import {useAdminNotice} from "./AdminSaveFeedback";
 /**
  * IBXpress – Administration : portefeuilles et registre.
  *
@@ -27,7 +28,7 @@ export default function AdminWalletPanel() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState(null);
+  const [notice, setNotice] = useAdminNotice(null);
   /**
    * RÉGLAGES DU PORTEFEUILLE (migration 69) : mode simulation + commission.
    * `settings` est la valeur enregistrée (source de vérité) ; `settingsForm` est
