@@ -75,7 +75,10 @@ try {
     if (u.pathname.startsWith("/api/")) {
       const body = r.request().postDataJSON();
       let data = { assets: [], campaigns, history: [] };
-      if (body?.preview || u.searchParams.has("q")) data = catalog;
+      if(u.searchParams.get("picker")==="1"){
+        const items=catalog.map(p=>({...p,category:"Electronics",seller_id:"shop",public_stock:2,discount:50,deadline:null,begins:null,sold:1}));
+        data={items,selected:items.filter(p=>(u.searchParams.get("ids")||"").split(",").includes(p.id)),productNames:Object.fromEntries(items.map(p=>[p.id,p.name])),sellerNames:{shop:"Boutique fictive"}};
+      } else if (body?.preview || u.searchParams.has("q")) data = catalog;
       else if (body) {
         data = {
           ...body.campaign,

@@ -31,6 +31,7 @@ import {
   uuid,
 } from "../../../lib/appearance/validation";
 import { read, selectOffers } from "../../../lib/appearance/service";
+import type { CatalogCandidate, PickerResult } from "../../../lib/appearance/picker";
 import { sections } from "../../../lib/appearance/model";
 import { compress } from "../../../lib/appearance/media";
 
@@ -90,6 +91,27 @@ export async function GET(req: Request) {
         "Proposition indisponible ou expirée.",
       );
       return jsonOk(decodeProposal(data.payload));
+    }
+    // Search the public catalogue and recover selected labels independently of the search.
+    // Extra details are admin-only, bounded and read-only.
+    if (params.get("picker") === "1") {
+      const selection=(key:string)=>{
+        const ids=(params.get(key)||"").split(",").filter(Boolean);
+        check(ids.length<=40&&ids.every(uuid)&&new Set(ids).size===ids.length,"Sélection invalide.");
+        return ids;
+      };
+      const ids=selection("ids"), sellers=selection("sellers");
+      const term=(params.get("q")||"").trim().replace(/[%_*]/g,"").slice(0,60);
+      const columns="id,name,image,price,category,seller_id,public_stock,discount,deadline,begins,sold";
+      const items=read(await db.from("ibx_offers").select(columns).ilike("name","%"+term+"%").order("name").limit(30)) as CatalogCandidate[];
+      const selected=ids.length ? read(await db.from("ibx_offers").select(columns).in("id",ids)) as CatalogCandidate[] : [];
+      const missing=ids.filter(id=>!selected.some(p=>p.id===id));
+      const inactive=missing.length ? read(await db.from("products").select("id,name").in("id",missing)) : [];
+      const productNames=Object.fromEntries([...items,...selected,...inactive].map(p=>[p.id,p.name]));
+      const shopIds=[...new Set([...sellers,...items.map(p=>p.seller_id),...selected.map(p=>p.seller_id)])];
+      const shops=shopIds.length ? read(await db.from("seller_profiles").select("id,shop_name").in("id",shopIds)) : [];
+      const sellerNames=Object.fromEntries(shops.map(p=>[p.id,p.shop_name||"Boutique sans nom"]));
+      return jsonOk({items,selected,productNames,sellerNames} satisfies PickerResult);
     }
     if (params.has("q")) {
       const term = (params.get("q") || "")

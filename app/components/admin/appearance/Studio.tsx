@@ -14,6 +14,7 @@ import {
   duration,
 } from "../../../lib/appearance/score";
 import { faults, type Fault } from "../../../lib/appearance/checks";
+import { filterSummary, incompatibilities, manualSelectionReset, type PickerResult } from "../../../lib/appearance/picker";
 import w from "./work.module.css";
 const steps = [
   "Informations générales",
@@ -50,6 +51,7 @@ const sectionOf = (field: string) =>
           : 4;
 import React, { useState, useCallback, useEffect } from "react";
 import { getAccessToken } from "../../../lib/delivery/clientApi";
+import { SHOP_CATEGORY_OPTIONS } from "../../../lib/products/categories";
 import {
   templates,
   sections,
@@ -239,8 +241,10 @@ export default function Studio({ showProfileCards = false }: { showProfileCards?
         .then((rows) => {
           if (live) {
             loadItems(rows);
-            if (!rows.length)
-              explain("Aucun produit disponible pour ces critères.");
+            if (!rows.length) {
+              const filters=filterSummary(d);
+              explain("Aucun produit disponible avec ces critères cumulés. "+(filters.length?"Filtres actifs : "+filters.join(" · ")+". ":"")+"Vérifiez les articles dans Produits et ciblage.");
+            }
           }
         })
         .catch((e) => {
@@ -890,7 +894,18 @@ export default function Studio({ showProfileCards = false }: { showProfileCards?
                       {field("max", "Maximum (0 = libre)", "number")}
                       {field("discount", "Remise min. (%)", "number")}
                     </div>
-                    {field("category", "Catégorie exacte")}
+                    <label data-field="category" data-error={!!err("category")}>
+                      Catégorie des articles
+                      <select value={d.category} onChange={e=>patch({category:e.target.value})}>
+                        <option value="">Toutes les catégories (aucun filtre)</option>
+                        {SHOP_CATEGORY_OPTIONS.map(c=><option key={c.value} value={c.value}>{c.label}</option>)}
+                        {d.category&&!SHOP_CATEGORY_OPTIONS.some(c=>c.value===d.category)&&
+                          <option value={d.category}>Filtre existant : {d.category} (à vérifier)</option>}
+                      </select>
+                      {d.category&&/^(tout|tous|toutes)(\s+(les\s+)?cat[eé]gories)?$/i.test(d.category.trim())&&
+                        <p style={{color:"#934312"}}>« {d.category.trim()} » est enregistré comme un nom de catégorie exact, pas comme toutes les catégories. Choisissez « Toutes les catégories » dans la liste pour enlever ce filtre.</p>}
+                      {feedback("category")}
+                    </label>
                     <div className={styles.row}>
                       {field(
                         "from",
@@ -985,81 +1000,76 @@ async function loadOffers(d: Edit) {
 }
 type Props = { d: Edit; patch: (p: Partial<Edit>) => void };
 function Picker({ d, patch }: Props) {
-  const [q, set] = useState(""),
-    [error, say] = useState("");
-  const [items, load] = useState<
-    (Offer & { category: string; seller_id: string })[]
-  >([]);
+  const [q, set] = useState(""), [error, say] = useState(""),[loading,wait]=useState(true);
+  const [catalog,load]=useState<PickerResult>({items:[],selected:[],productNames:{},sellerNames:{}});
+  const ids=d.ids.join(","), sellers=d.sellers.join(",");
   useEffect(() => {
-    let ok = true;
-    const t = setTimeout(() => {
-      request<typeof items>("?q=" + encodeURIComponent(q))
-        .then((v) => {
-          if (ok) {
-            load(v);
-            say("");
-          }
-        })
-        .catch((e) => {
-          if (ok) say(e.message);
-        });
-    }, 350);
-    return () => {
-      ok = false;
-      clearTimeout(t);
-    };
-  }, [q]);
-  return (
-    <details>
-      <summary>
-        Choisir des articles et vendeurs · {d.ids.length} articles,{" "}
-        {d.sellers.length} vendeurs
-      </summary>
-      <label>
-        Recherche par nom
-        <input value={q} onChange={(e) => set(e.target.value)} />
-      </label>
-      {error}
-      <div className={styles.scroll}>
-        {items.map((p) => (
-          <div key={p.id} className={styles.row}>
-            <img src={p.image} alt="" width={44} />
-            <button
-              aria-pressed={d.ids.includes(p.id)}
-              onClick={() => patch({ ids: list(d.ids, p.id), mode: "manual" })}
-            >
-              {p.name} · {p.price} F
-            </button>
-            {d.kind !== "festive" && (
-              <>
-                <button
-                  onClick={() =>
-                    patch({ sellers: list(d.sellers, p.seller_id) })
-                  }
-                  aria-pressed={d.sellers.includes(p.seller_id)}
-                >
-                  Ce vendeur
-                </button>
-                <button onClick={() => patch({ category: p.category })}>
-                  {p.category}
-                </button>
-              </>
-            )}
+    let ok=true;
+    wait(true);
+    const t=setTimeout(()=>{
+      request<PickerResult>("?"+new URLSearchParams({picker:"1",q,ids,sellers}).toString()).then(v=>{
+        if(ok){load(v);say("");wait(false);}
+      }).catch(e=>{if(ok){say(e.message);wait(false);}});
+    },350);
+    return()=>{ok=false;clearTimeout(t);};
+  },[q,ids,sellers]);
+  const filters=filterSummary(d);
+  const selected=new Map(catalog.selected.map(p=>[p.id,p]));
+  const reasons=(id:string)=>{
+    const p=selected.get(id);
+    if(!p)return loading?[]:["Article absent du catalogue public : vérifiez sa visibilité, son prix FCFA, son image et sa disponibilité."];
+    return incompatibilities(d,p,Date.now(),true);
+  };
+  const money=(n:number)=>Number(n).toLocaleString("fr-FR")+" FCFA";
+  return <details>
+    <summary>Choisir des articles et vendeurs · {d.ids.length} article(s), {d.sellers.length} vendeur(s)</summary>
+    {d.kind!=="festive"&&<>
+      <p>Le catalogue ci-dessous permet de choisir les références. Les filtres de catégorie, vendeur, prix, réduction, stock et période se cumulent avec la sélection manuelle.</p>
+      <p><b>Filtres facultatifs actifs :</b> {filters.length?filters.join(" · "):"Aucun. Le stock minimum reste de "+d.stock+"."}</p>
+      {d.ids.length>0&&filters.length>0&&<><button type="button" onClick={()=>patch(manualSelectionReset(d))}>Conserver les articles choisis, retirer les filtres facultatifs</button>
+        <p>Cette option conserve les références cochées, retire les filtres ci-dessus et garde le stock minimum à 1. Les vrais prix et la disponibilité restent contrôlés. Rien n'est publié automatiquement.</p></>}
+      {d.sellers.length>0&&<button type="button" onClick={()=>patch({sellers:[]})}>Toutes les boutiques</button>}
+      {d.category&&<button type="button" onClick={()=>patch({category:""})}>Toutes les catégories</button>}
+    </>}
+    <label>Recherche par nom<input value={q} onChange={e=>set(e.target.value)}/></label>
+    {error&&<p role="alert">{error}</p>}
+    {loading&&<p role="status">Actualisation du catalogue…</p>}
+    {!loading&&!error&&!catalog.items.length&&<p>Aucun article trouvé pour cette recherche.</p>}
+    <div className={styles.scroll}>
+      {catalog.items.map(p=>{
+        const conflicts=d.kind==="festive"?[]:incompatibilities(d,p,Date.now(),true);
+        const shop=catalog.sellerNames[p.seller_id]||"Boutique";
+        return <div key={p.id} style={{padding:"6px 0",borderBottom:"1px solid #e6e1df"}}>
+          <div className={styles.row}>
+            <img src={p.image||undefined} alt="" width={44}/>
+            <button type="button" aria-pressed={d.ids.includes(p.id)} disabled={!d.ids.includes(p.id)&&d.ids.length>=40} onClick={()=>patch({ids:list(d.ids,p.id),mode:"manual"})}>{p.name} · {money(p.price)}</button>
+            {d.kind!=="festive"&&<>
+              <button type="button" disabled={!d.sellers.includes(p.seller_id)&&d.sellers.length>=40} onClick={()=>patch({sellers:list(d.sellers,p.seller_id)})} aria-pressed={d.sellers.includes(p.seller_id)}>{shop}</button>
+              <button type="button" aria-pressed={d.category===p.category} onClick={()=>patch({category:d.category===p.category?"":p.category})}>{p.category}</button>
+            </>}
           </div>
-        ))}
-      </div>
-      {(["ids", "sellers"] as const).map((k) => (
-        <div key={k}>
-          {d[k].map((id) => (
-            <button key={id} onClick={() => patch({ [k]: list(d[k], id) })}>
-              {k === "ids" ? "Article" : "Vendeur"} {id.slice(0, 8)} ×
-            </button>
-          ))}
+          {d.kind!=="festive"&&<p style={{color:conflicts.length?"#934312":"#176e43",margin:"0 0 4px"}}>{conflicts.length?"Incompatible avec les filtres : "+conflicts.join(" · "):"Compatible après sélection · stock "+p.public_stock}</p>}
         </div>
-      ))}
-    </details>
-  );
+      })}
+    </div>
+    {!!d.ids.length&&<div>
+      <h4>Articles choisis {d.kind!=="festive"&&"· affichage selon les critères réels"}</h4>
+      {d.kind!=="festive"&&d.ids.length>d.limit&&<p>Seulement les {d.limit} premiers articles compatibles seront affichés (limite configurée).</p>}
+      {d.ids.map(id=>{
+        const conflicts=d.kind==="festive"?[]:reasons(id);
+        const name=catalog.productNames[id]||"Article "+id.slice(0,8);
+        return <div key={id} style={{margin:"5px 0"}}>
+          <button type="button" aria-label={"Retirer "+name} onClick={()=>patch({ids:list(d.ids,id)})}>{name} ×</button>
+          {conflicts.length>0&&<p style={{color:"#934312"}}>{conflicts.join(" · ")}</p>}
+        </div>;
+      })}
+    </div>}
+    {!!d.sellers.length&&<div><h4>Boutiques choisies</h4>
+      {d.sellers.map(id=><button type="button" key={id} onClick={()=>patch({sellers:list(d.sellers,id)})}>{catalog.sellerNames[id]||"Boutique "+id.slice(0,8)} ×</button>)}
+    </div>}
+  </details>;
 }
+
 function Media({
   expanded,
   d,
