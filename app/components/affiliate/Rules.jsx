@@ -150,6 +150,7 @@ export default function Rules({data,run}) {
     </section>
     <section>
       <h3>3. Commission et délai de validation</h3>
+      {Number(data.rate)===0&&<p role="status" className={s.notice}>La commission actuelle de la plateforme est de 0 %. Même si le programme est ouvert, aucune vente ne génère de commission d’affiliation tant que ce taux reste à zéro. La configuration de l’affiliation ne modifie pas le taux prélevé sur les ventes.</p>}
       <div className={s.grid}>
         <NumberField rule="share" label="Part de la commission versée à l’affilié (%)" note="Sur la commission partageable IBXpress, pas sur le prix de vente." max={100} decimal r={r} update={update}/>
         <NumberField rule="window_days" label="Validité du lien après le clic (jours)" note="Période pendant laquelle la vente peut être attribuée à l’affilié." min={1} max={90} r={r} update={update}/>
