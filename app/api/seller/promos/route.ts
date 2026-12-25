@@ -86,6 +86,8 @@ export async function POST(request: Request): Promise<Response> {
 
     const { supabase, sellerId } = await requireSeller(request);
     if (!sellerId) return jsonError(403, "Un compte vendeur est requis.");
+    if (validation.value.promo_type === "coupon")
+      return jsonError(409, "Créez les coupons dans Espace vendeur → Coupons et promotions.");
 
     const rawId = typeof payload.promoId === "string" ? payload.promoId : null;
     const promoId = rawId && UUID_RE.test(rawId) ? rawId : null;
@@ -94,7 +96,7 @@ export async function POST(request: Request): Promise<Response> {
       // La promotion doit appartenir au vendeur connecté.
       const { data: existing, error: readError } = await supabase
         .from("seller_promos")
-        .select("id, seller_id,phase,live_id")
+        .select("id, seller_id,phase,live_id,promo_type")
         .eq("id", promoId)
         .maybeSingle();
 
@@ -104,7 +106,7 @@ export async function POST(request: Request): Promise<Response> {
         return jsonError(404, "Promotion introuvable pour ce vendeur.");
       }
 
-      if (existing.phase !== "legacy" || existing.live_id)
+      if (existing.phase !== "legacy" || existing.live_id || existing.promo_type === "coupon")
         return jsonError(409, "Utilisez le gestionnaire de coupons.");
       const { error } = await supabase
         .from("seller_promos")

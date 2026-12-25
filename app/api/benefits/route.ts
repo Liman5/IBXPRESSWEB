@@ -212,13 +212,20 @@ export async function GET(req: Request) {
     const params = new URL(req.url).searchParams,
       view = params.get("view"),
       db = createServiceClient();
-    const admin = ["manage", "settings", "cards"].includes(view || "");
+    const admin = ["manage", "settings", "cards", "coupon_catalog"].includes(view || "");
     const uid = (
       await (admin
         ? requireActivePermission(req, "platform.manage")
         : requireUser(req))
     ).id;
     if (view === "cards") return jsonOk(await config(db, "cards"));
+    if (view === "coupon_catalog") {
+      const shop = params.get("shop");
+      check(uuid(shop), "Choisissez une boutique.");
+      const selected = result(await db.from("seller_profiles").select("id,application_status,is_banned").eq("id", shop).single());
+      check(selected.application_status === "approved" && selected.is_banned !== true, "Boutique indisponible.");
+      return jsonOk({products: await products(db, String(shop))});
+    }
     if (view === "seller" || view === "manage" || view === "settings") {
       const seller = admin ? null : await loadSellerIdForUser(db, uid);
       if (!admin && !seller)
@@ -271,10 +278,19 @@ export async function GET(req: Request) {
           ),
         });
       }
-      const promos = (await read("ibx_promo_overview"))
-        .filter((x) => admin || x.issuer === "seller")
+      const promoRows = (await read("ibx_promo_overview")).filter((x) => admin || x.issuer === "seller");
+      const productIds = [...new Set<string>(promoRows.flatMap(x=>x.product_ids))].slice(0,500);
+      const productRows: {id:string;name:string;seller_id:string}[] = [];
+      for (let offset=0; offset<productIds.length; offset+=80) {
+        productRows.push(...result(await db.from("products").select("id,name,seller_id")
+          .in("id",productIds.slice(offset,offset+80))));
+      }
+      const productById = new Map(productRows.map(p=>[p.id,p]));
+      const promos = promoRows
         .map((x) => ({
           ...scope(x),
+          product_names: x.product_ids.map((id:string)=>productById.get(id))
+            .filter((p:any)=>p&&p.seller_id===x.seller_id).slice(0,6).map((p:any)=>p.name),
           preview:
             !x.live_id &&
             x.visibility !== "private" &&
@@ -293,6 +309,9 @@ export async function GET(req: Request) {
         archivedPromos:promos.filter(x=>archived.has(x.id)&&x.status==="Expiré"),
         offers,
         products: seller ? await products(db, seller) : [],
+        shops: admin ? result(await db.from("seller_profiles").select("id,shop_name")
+          .eq("application_status","approved").or("is_banned.is.null,is_banned.eq.false")
+          .order("shop_name").limit(1000)) : [],
       });
     }
     if (view === "coins") {
@@ -352,12 +371,22 @@ export async function GET(req: Request) {
       100,
     );
     const ps = ids.length
-      ? result(await db.from("ibx_offers").select("id,name").in("id", ids))
+      ? result(await db.from("ibx_offers").select("id,name,price,seller_id,discount,public_stock").in("id", ids))
+      : [];
+    const shopIds = [...new Set<string>(t.filter(x=>!x.product_ids.length && x.available).map(x=>x.seller_id))].slice(0,100);
+    const shopProducts = shopIds.length
+      ? result(await db.from("ibx_offers").select("id,name,price,seller_id,discount,public_stock")
+          .in("seller_id",shopIds).gt("public_stock",0).order("sold",{ascending:false,nullsFirst:false}).limit(300))
       : [];
     return jsonOk({
       count,
       tickets: t.map((x) => ({
         ...x,
+        products: (x.product_ids.length ? ps : shopProducts)
+          .filter(p => x.available && p.seller_id === x.seller_id &&
+            Number(p.public_stock) > 0 && (x.stack || Number(p.discount || 0) === 0) &&
+            (!x.product_ids.length || x.product_ids.includes(p.id)))
+          .slice(0,3).map(p=>({id:p.id,name:p.name,price:p.price})),
         scope: x.product_ids.length
           ? ps
               .filter((p) => x.product_ids.includes(p.id))

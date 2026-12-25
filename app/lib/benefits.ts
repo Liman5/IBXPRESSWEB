@@ -131,6 +131,17 @@ export function offerTerms(x: any, goods: any[], coins: boolean) {
     "Sélection invalide.",
   );
   const ids = [...new Set<string>(x.product_ids)];
+  // Les anciens clients n'envoyaient pas scope_mode. Les nouveaux doivent
+  // pouvoir distinguer une liste vide d'un choix explicite de toute la boutique.
+  if (x.scope_mode !== undefined) {
+    check(
+      ["all", "category", "products"].includes(x.scope_mode) &&
+        (x.scope_mode === "all" ? !ids.length && !x.category
+          : x.scope_mode === "category" ? !ids.length && typeof x.category === "string" && !!x.category.trim()
+          : ids.length > 0 && !x.category),
+      "Choisissez les produits concernés, une catégorie ou toute la boutique.",
+    );
+  }
   const selected = goods.filter((p) =>
     ids.length ? ids.includes(p.id) : !x.category || x.category === p.category,
   );

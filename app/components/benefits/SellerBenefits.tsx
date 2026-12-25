@@ -31,6 +31,7 @@ const empty = (product = "") => ({
   targets: "",
   stack: false,
   category: "",
+  scope_mode: product ? "products" : "",
   product_ids: product ? [product] : [],
 });
 export function SellerBenefits({ product = "", admin = false }: any) {
@@ -47,6 +48,18 @@ export function SellerBenefits({ product = "", admin = false }: any) {
     [preview, quote] = useState<any>(),
     [issuer, brand] = useState("platform"), [showArchived,setArchived]=useState(false);
   const view = admin ? "manage" : "seller";
+  const [shopQuery, searchShop] = useState("");
+  const [adminGoods, setAdminGoods] = useState<{shop:string; products:any[]} | null>(null);
+  const [catalogError, setCatalogError] = useState("");
+  useEffect(() => {
+    let active = true;
+    setAdminGoods(null); setCatalogError("");
+    if (admin && open && form.seller_id)
+      request("benefits?view=coupon_catalog&shop="+encodeURIComponent(form.seller_id))
+        .then(value => { if(active) setAdminGoods({shop:form.seller_id,products:value.products||[]}); })
+        .catch(e=>{if(active)setCatalogError(e.message);});
+    return ()=>{active=false;};
+  },[admin,open,form.seller_id]);
   usePage(() => {
     let live = true;
     load(null);
@@ -92,9 +105,16 @@ export function SellerBenefits({ product = "", admin = false }: any) {
       clearTimeout(t);
     };
   }, [form, coins, open]);
-  const goods: any[] = d?.products || [],
+  const goods: any[] = admin ? (adminGoods?.shop === form.seller_id ? adminGoods?.products || [] : []) : d?.products || [],
     list: any[] = coins ? d?.offers || [] : admin&&showArchived ? d?.archivedPromos||[] : d?.promos || [];
   const ids: string[] = form.product_ids;
+  const validScope = (!admin || !!form.seller_id && adminGoods?.shop === form.seller_id) &&
+    (form.scope_mode === "all" ? goods.length > 0 :
+    form.scope_mode === "category" ? goods.some(p=>p.category===form.category) :
+    form.scope_mode === "products" ? ids.length > 0 && ids.length <= 100 && ids.every(id=>goods.some(p=>p.id===id)) : false);
+  const setScope = (scope_mode:string, category="", product_ids:string[]=[]) =>
+    set((previous:any)=>({...previous,scope_mode,category,product_ids}));
+  const filteredGoods = goods.filter(p=>String(p.name||"").toLocaleLowerCase().includes(q.trim().toLocaleLowerCase()));
   const field = (
     key: string,
     label: string,
@@ -115,6 +135,7 @@ export function SellerBenefits({ product = "", admin = false }: any) {
         ? {
             ...empty(),
             ...x,
+            scope_mode: x.product_ids?.length ? "products" : x.category ? "category" : "all",
             targets: (x.targets || []).join(", "),
             ...(copy ? { id: undefined, code: "", is_active: false } : {}),
           }
@@ -124,10 +145,14 @@ export function SellerBenefits({ product = "", admin = false }: any) {
     brand(x?.issuer === "event" ? "event" : "platform");
     edit(true);
     say("");
-    search("");
+    search(""); searchShop("");
   }
   async function commit(action: string, x = payload) {
     if (busy) return;
+    if(action!=="pause" && !validScope) {
+      say("Choisissez la boutique et les produits concernés, ou toute la boutique explicitement.");
+      return;
+    }
     if (
       action === "publish" &&
       coins &&
@@ -191,10 +216,10 @@ export function SellerBenefits({ product = "", admin = false }: any) {
           </Label>
           <Label>
             {admin
-              ? "Pilotage de la marketplace"
+              ? "Consultez les coupons des vendeurs. Les coupons IBXpress restent en brouillon tant que leur financement est inactif."
               : coins
                 ? "Participation volontaire · aucun débit"
-                : "Gérez les avantages de votre boutique"}
+                : "Créez les coupons de votre boutique. Les clients les découvrent dans le Centre de coupons."}
           </Label>
         </Box>
         <Art name={coins ? "pile" : "coupons"} size={68} active={false} />
@@ -218,7 +243,7 @@ export function SellerBenefits({ product = "", admin = false }: any) {
       )}
       {d && !open && (
         <Btn tone="#9d3707" onPress={() => start(null)}>
-          {coins ? "Préparer une offre" : "Créer un coupon"}
+          {coins ? "Préparer une offre" : admin ? "Préparer un coupon IBXpress" : "Créer un coupon pour ma boutique"}
         </Btn>
       )}
       {open && (
@@ -238,7 +263,19 @@ export function SellerBenefits({ product = "", admin = false }: any) {
                   </Btn>
                 ))}
               </Box>
-              {field("seller_id", "Identifiant boutique partenaire")}
+              <Label style={heavy}>Boutique partenaire {form.seller_id?"sélectionnée":"à sélectionner"}</Label>
+              <Field label="Rechercher une boutique" value={shopQuery} onChange={searchShop}/>
+              <Box style={{gap:6}}>
+                {(d?.shops||[]).filter((shop:any)=>String(shop.shop_name || "").toLocaleLowerCase().includes(shopQuery.trim().toLocaleLowerCase())).slice(0,30).map((shop:any)=>(
+                  <Btn key={shop.id} tone={shop.id===form.seller_id?"#a34408":"#594637"}
+                    disabled={!!form.id && form.seller_id!==shop.id}
+                    onPress={()=>{set((p:any)=>({...p,seller_id:shop.id,scope_mode:"",category:"",product_ids:[]}));search("");}}>
+                    {shop.id===form.seller_id?"✓ ":""}{shop.shop_name || "Boutique"}
+                  </Btn>
+                ))}
+              </Box>
+              {form.seller_id&&adminGoods?.shop!==form.seller_id&&<Label>{catalogError||"Chargement des produits de la boutique..."}</Label>}
+              {!d?.shops?.length&&<Label>Aucune boutique partenaire disponible.</Label>}
             </>
           )}
           {!coins && (
@@ -278,75 +315,47 @@ export function SellerBenefits({ product = "", admin = false }: any) {
           {field("max_uses", "Nombre maximal de ventes", true)}
           {!coins &&
             field("max_uses_per_buyer", "Utilisations par client", true)}
-          {field("start_on", "Début UTC · AAAA-MM-JJ")}
-          {field("end_date", "Fin incluse UTC · AAAA-MM-JJ")}
-          {!admin && (
-            <>
-              <Label style={{ fontWeight: "800" }}>
-                Produits ·{" "}
-                {ids.length
-                  ? ids.length + " sélectionné(s)"
-                  : form.category || "Toute la boutique"}
-              </Label>
-              <Rail>
-                <Btn
-                  onPress={() =>
-                    set({ ...form, category: "", product_ids: [] })
-                  }
-                >
-                  Toute la boutique
-                </Btn>
-                {[...new Set(goods.map((p) => p.category).filter(Boolean))].map(
-                  (c) => (
-                    <Btn
-                      key={c}
-                      tone={form.category === c ? "#9e3a06" : "#594637"}
-                      onPress={() =>
-                        set({ ...form, category: c, product_ids: [] })
-                      }
-                    >
-                      {c}
-                    </Btn>
-                  ),
-                )}
-              </Rail>
-              <Field
-                label="Rechercher dans mes produits"
-                value={q}
-                onChange={search}
-              />
-              <Rail>
-                {goods
-                  .filter((p) => p.name.toLowerCase().includes(q.toLowerCase()))
-                  .map((p) => (
-                    <Tap
-                      key={p.id}
-                      onPress={() =>
-                        set({
-                          ...form,
-                          category: "",
-                          product_ids: ids.includes(p.id)
-                            ? ids.filter((id) => id !== p.id)
-                            : [...ids, p.id],
-                        })
-                      }
-                      style={{
-                        width: 138,
-                        backgroundColor: ids.includes(p.id)
-                          ? "#ffdc85"
-                          : "#fff7ed",
-                        padding: 10,
-                        borderRadius: 12,
-                      }}
-                    >
-                      <Label lines={2}>{p.name}</Label>
-                      <Label style={{ fontWeight: "800" }}>
-                        {fmt(p.price)}
-                      </Label>
-                    </Tap>
+          {field("start_on", "Date de début (AAAA-MM-JJ, vide : immédiat)")}
+          {field("end_date", "Date de fin incluse (AAAA-MM-JJ, vide : sans fin)")}
+          {(!admin || form.seller_id) && (
+            <Box style={{...card,gap:10,backgroundColor:"#fffaf3"}}>
+              <Label style={heavy}>Sur quels produits ?</Label>
+              <Label>Choisissez précisément où cette offre s’applique.</Label>
+              <Box style={row}>
+                {[["all","Toute la boutique"],["category","Une catégorie"],["products","Produits choisis"]].map(([value,label])=>(
+                  <Btn key={value} tone={form.scope_mode===value?"#9e3a06":"#594637"} onPress={()=>setScope(value)}>{form.scope_mode===value?"✓ ":""}{label}</Btn>
+                ))}
+              </Box>
+              {form.scope_mode==="category"&&(
+                <Box style={{gap:6}}>
+                  <Label>Sélectionnez une catégorie de cette boutique.</Label>
+                  {[...new Set<string>(goods.map(p=>p.category).filter(Boolean))].map(c=>(
+                    <Btn key={c} tone={form.category===c?"#9e3a06":"#594637"} onPress={()=>setScope("category",c)}>{form.category===c?"✓ ":""}{c}</Btn>
                   ))}
-              </Rail>
-            </>
+                </Box>
+              )}
+              {form.scope_mode==="products"&&(
+                <Box style={{gap:8}}>
+                  <Field label="Rechercher par nom de produit" value={q} onChange={search}/>
+                  <Label style={heavy}>{ids.length} sélectionné(s) / 100 maximum</Label>
+                  <Box style={{gap:5}}>
+                    {filteredGoods.slice(0,40).map(p=>(
+                      <Tap key={p.id} title={(ids.includes(p.id)?"Retirer ":"Sélectionner ")+p.name} disabled={!ids.includes(p.id)&&ids.length>=100}
+                        onPress={()=>set((previous:any)=>({...previous,category:"",scope_mode:"products",product_ids:previous.product_ids.includes(p.id)?previous.product_ids.filter((id:string)=>id!==p.id):[...previous.product_ids,p.id]}))}
+                        style={{...row,justifyContent:"space-between",alignItems:"center",backgroundColor:ids.includes(p.id)?"#ffdf9e":"white",borderWidth:1,borderColor:ids.includes(p.id)?"#d87a0e":"#e6d4bd",borderRadius:10,padding:12}}>
+                        <Label lines={2} style={{flex:1,fontWeight:ids.includes(p.id)?"800":"500"}}>{ids.includes(p.id)?"✓ ":"□ "}{p.name}</Label>
+                        <Label>{fmt(p.price)}</Label>
+                      </Tap>
+                    ))}
+                  </Box>
+                  {filteredGoods.length>40&&<Label>Affinez la recherche pour retrouver d’autres produits.</Label>}
+                  {!filteredGoods.length&&<Label>Aucun produit correspondant.</Label>}
+                  {!!ids.length&&<Label>{goods.filter(p=>ids.includes(p.id)).map(p=>p.name).join(" · ")}</Label>}
+                </Box>
+              )}
+              {form.scope_mode==="all"&&<Label>Ce choix applique l’offre à tous les produits de cette boutique, selon les autres conditions.</Label>}
+              {!validScope&&<Label style={{color:"#9c3009"}}>Sélection requise : les produits ne seront pas choisis automatiquement.</Label>}
+            </Box>
           )}
           {!coins && (
             <>
@@ -357,10 +366,11 @@ export function SellerBenefits({ product = "", admin = false }: any) {
                     tone={form.visibility === v ? "#9e3a06" : "#594637"}
                     onPress={() => change("visibility", v)}
                   >
-                    {["Privé", "Public", "Ciblé"][i]}
+                    {["Code privé", "Visible dans Coupons", "Public ciblé"][i]}
                   </Btn>
                 ))}
               </Box>
+              <Label>{form.visibility==="public"?"Les clients pourront récolter ce coupon dans leur Centre de coupons lorsqu’il est publié.":form.visibility==="private"?"Le coupon est communiqué par son code, sans apparition dans le catalogue public.":"Réservé aux comptes explicitement autorisés."}</Label>
               {form.visibility === "targeted" &&
                 field(
                   "targets",
@@ -377,10 +387,8 @@ export function SellerBenefits({ product = "", admin = false }: any) {
                   discount: form.discount || "—",
                   fixed: fixed && form.fixed,
                   code: form.code || "Code automatique",
-                  shop: d?.shop || "Boutique",
-                  scope: ids.length
-                    ? ids.length + " produit(s)"
-                    : form.category,
+                  shop: admin ? (d?.shops||[]).find((s:any)=>s.id===form.seller_id)?.shop_name || "Boutique" : "Ma boutique",
+                  scope: form.scope_mode==="products" ? ids.length+" produit(s)" : form.scope_mode==="category" ? form.category || "Catégorie à choisir" : form.scope_mode==="all" ? "Toute la boutique" : "Produits à choisir",
                   status: "Aperçu",
                 }}
               />
@@ -391,7 +399,7 @@ export function SellerBenefits({ product = "", admin = false }: any) {
               </Label>
               {(fixed || !!Number(form.cap) || admin) && (
                 <Label>
-                  Financement à valider. Enregistrement en brouillon uniquement.
+                  Ce type exige un financement validé. Ce coupon restera en brouillon, invisible pour les clients.
                 </Label>
               )}
             </>
@@ -418,13 +426,13 @@ export function SellerBenefits({ product = "", admin = false }: any) {
             </Box>
           )}
           <Box style={row}>
-            <Btn disabled={busy} onPress={() => commit("draft")}>
-              Brouillon
+            <Btn disabled={busy || !validScope} onPress={() => commit("draft")}>
+              Enregistrer le brouillon
             </Btn>
             {((!fixed && !Number(form.cap) && !admin) || coins) && (
               <Btn
                 tone="#09623f"
-                disabled={busy || (coins && !preview?.rows)}
+                disabled={busy || !validScope || (coins && !preview?.rows)}
                 onPress={() => commit("publish")}
               >
                 {coins ? "Confirmer la participation" : "Publier"}
@@ -455,10 +463,13 @@ export function SellerBenefits({ product = "", admin = false }: any) {
               <Label style={heavy}>
                 {x.label} · {x.status}
               </Label>
+              {!coins&&<Label style={{fontWeight:"700"}}>{x.shop||"Boutique"} · {x.issuer==="seller"?"Coupon du vendeur":x.issuer==="event"?"Coupon événementiel":"Coupon IBXpress"}</Label>}
               <Label>
                 {x.code || ""} {x.fixed ? fmt(x.fixed) : x.discount + " %"} ·{" "}
                 {x.scope}
               </Label>
+              {!coins&&Array.isArray(x.product_names)&&x.product_names.length>0&&
+                <Label>Produits : {x.product_names.join(" · ")}{x.product_ids?.length>x.product_names.length?" · …":""}</Label>}
               <Label>
                 {coins
                   ? "Budget prévu " +

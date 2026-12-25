@@ -235,6 +235,18 @@ export function Ticket({ c, action, busy }: any) {
         {c.scope || "Toute la boutique"}
       </Label>
       {!!c.description && <Label>{c.description}</Label>}
+      {action && c.available && Array.isArray(c.products) && c.products.length>0 && (
+        <Box style={{gap:6,backgroundColor:"#fff5e4",borderRadius:12,padding:10}}>
+          <Label style={{fontWeight:"800"}}>Produits concernés</Label>
+          {c.products.map((p:any)=>(
+            <Tap key={p.id} title={"Voir "+p.name} onPress={()=>openPage("/product/"+p.id)} style={{...row,justifyContent:"space-between",paddingVertical:6}}>
+              <Label style={{flex:1,fontWeight:"600"}}>{p.name}</Label>
+              <Label style={{fontWeight:"800",color:"#a23903"}}>{fmt(p.price)} ›</Label>
+            </Tap>
+          ))}
+          <Label style={{fontSize:12}}>La réduction exacte est calculée dans le panier selon les conditions.</Label>
+        </Box>
+      )}
       <Label style={{ fontSize: 12 }}>
         {c.end_date ? "Jusqu’au " + c.end_date : "Sans date de fin"} ·{" "}
         {c.max_uses_per_buyer || 1} par compte ·{" "}
@@ -546,6 +558,10 @@ export function BenefitPage({ coins = false }: any) {
               }
             />
           ))}
+          <Box style={{...card,backgroundColor:"#fff9ef"}}>
+            <Label style={heavy}>Comment ça marche ?</Label>
+            <Label>Récoltez les coupons disponibles puis retrouvez-les dans Mes coupons. Choisissez un produit concerné, ajoutez-le au panier et utilisez le coupon. La création se fait uniquement dans l’espace vendeur.</Label>
+          </Box>
           {d && !tickets.length && (
             <Box style={card}>
               <Label>Aucun coupon dans cette rubrique.</Label>
