@@ -10,7 +10,7 @@ const bundle=await build({
  createRoot(document.getElementById("root")).render(<Board admin/>);
  `},
  bundle:true,jsx:"automatic",outdir:"dist/affiliate-picker",write:false,
- plugins:[{name:"mock",setup(b){b.onResolve({filter:/AuthContext|clientApi/},()=>({path:"session",namespace:"demo"}));b.onLoad({filter:/.*/,namespace:"demo"},()=>({contents:'const data={user:{id:"session"}};export const useAuth=()=>data;export const getAccessToken=async()=>"local"'}));}}]
+ plugins:[{name:"mock",setup(b){b.onResolve({filter:/AuthContext|clientApi/},()=>({path:"session",namespace:"demo"}));b.onLoad({filter:/.*/,namespace:"demo"},()=>({contents:'const data={user:{uid:"session"}};export const useAuth=()=>data;export const getAccessToken=async()=>"local"'}));}}]
 });
 const browser=await chromium.launch({executablePath:process.env.CHROME_PATH||"C:/Program Files/Google/Chrome/Application/chrome.exe",headless:true});
 try{

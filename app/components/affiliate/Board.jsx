@@ -174,7 +174,7 @@ export default function Board({ admin = false }) {
             : "Chargement…"}
         </p>
       )}
-      {!admin && user && <AffiliateTest identity={user.id} />}
+      {!admin && user && <AffiliateTest identity={user.uid||user.id} />}
       {data && !admin && !stats && (
         <section>
           <h2>{states[data.state] || "Rejoindre le programme"}</h2>
@@ -314,7 +314,7 @@ export default function Board({ admin = false }) {
               <details open><summary>Configuration du programme · version {data.rules.version}
                 </summary>
                 {data.canConfigure ? (
-                  <Rules data={data} run={run} identity={user?.id} />
+                  <Rules data={data} run={run} identity={user?.uid||user?.id} />
                 ) : (
                   <p>
                     La modification nécessite le droit de gérer la plateforme.
