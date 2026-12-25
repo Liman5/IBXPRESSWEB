@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import sharp from 'sharp'
 import {createClient} from '@supabase/supabase-js'
-import {assetPath,defaults,signature,fromZone,zoneInput,inWindow,overlaps,mediaIds,duration,pointInTime,layer,sounds} from '../../app/lib/appearance/score'
+import {assetPath,defaults,signature,fromZone,zoneInput,inWindow,overlaps,mediaIds,duration,pointInTime,layer,sounds,soundFile} from '../../app/lib/appearance/score'
 import {parse,pack,unpack} from '../../app/lib/appearance/validation'
 import {faults,scoreError} from '../../app/lib/appearance/checks'
 import {preset,templates,type Kind} from '../../app/lib/appearance/model'
@@ -54,10 +54,11 @@ test("horloge commerciale, changement d'heure et priorités",()=>{
  assert.equal(overlaps(b,{...b,priority:77}),false)
  assert.equal(overlaps(b,{...b,slot:"after"}),false)
 })
-test("les sept sons sont décodables en trames et les faux MP3 refusés",async()=>{
+test("les effets MP3 et WAV sont décodables et les faux MP3 refusés",async()=>{
  for(const k of Object.keys(sounds)){
- const file=new File([readFileSync("public/campaigns/studio/"+k+".mp3")],k+".mp3",{type:"audio/mpeg"})
- const checked=await audioUpload(file);assert.equal(checked.mime,"audio/mpeg");assert.ok(checked.data.length>200)}
+ const path=soundFile(k), format=path.endsWith(".wav")?"audio/wav":"audio/mpeg";
+ const file=new File([readFileSync("public"+path)],path.split("/").at(-1)!,{type:format})
+ const checked=await audioUpload(file);assert.equal(checked.mime,format);assert.ok(checked.data.length>200)}
  await assert.rejects(audioUpload(new File(["<script>".repeat(200)],"bot.mp3",{type:"audio/mpeg"})))
 })
 test("IBX AI · brouillons multi-dates autorisés, offres du catalogue uniquement, aucune écriture",async()=>{
@@ -94,3 +95,27 @@ test("Logo restaurable, texte échappé, fond et suppression propres à chaque c
   assert.deepEqual(parse({...d,studio}).studio?.layers,[])
  }
 })
+
+
+test("lecture popup : révélation progressive, sons distincts et conservation exacte du brouillon", async()=>{
+ const {playbackScore,score,soundFile}=await import("../../app/lib/appearance/score");
+ const d=preset("popup","gift");
+ const saved=score(d);
+ const runtime=playbackScore(d,5);
+ const products=runtime.scenes.filter(x=>x.role==="product");
+ assert.deepEqual(products.map(x=>x.rank),[0,1,2,3]);
+ assert.ok(products.every(x=>x.ms>=1800&&x.cue.src==="gift-product"));
+ assert.equal(runtime.scenes.find(x=>x.role==="gate")?.cue.src,"gift-open");
+ assert.equal(runtime.scenes.find(x=>x.role==="select")?.cue.src,"gift-all");
+ assert.deepEqual(score(d),saved);
+ for(const [template,sound] of [["wheel","wheel"],["scratch","scratch"],["carousel","carousel"]]){
+   const plan=playbackScore(preset("popup",template),2);
+   assert.equal(plan.scenes.find(x=>x.role==="gate")?.cue.src,sound);
+   assert.match(soundFile(sound),/\.wav$/);
+ }
+ const custom={...d,studio:{...saved,scenes:saved.scenes.map(f=>f.role==="product"?{...f,cue:{...f.cue,src:""}}:f)}};
+ assert.equal(playbackScore(custom,3).scenes.filter(x=>x.role==="product").length,1);
+ assert.equal(playbackScore(custom,3).scenes.find(x=>x.role==="product")?.cue.src,"");
+ const launch=preset("launch");
+ assert.deepEqual(playbackScore(launch,5),score(launch));
+});

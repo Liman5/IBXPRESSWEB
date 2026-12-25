@@ -6,7 +6,7 @@ import {
   logoContent,
   logoSvg,
   score,
-  sounds,
+  sounds, soundFile,
   layerNames,
   type Layer,
   type Scene,
@@ -44,7 +44,7 @@ export function useCue(
   ms = 0,
 ) {
   const src = Object.hasOwn(sounds, c.src)
-    ? "/campaigns/studio/" + c.src + ".mp3"
+    ? soundFile(c.src)
     : resolve(assets, c.src);
   useEffect(() => {
     if (!src || !on || ms >= c.delay + c.length) return;
@@ -85,6 +85,7 @@ type Props = {
   assets: Asset[];
   items: Offer[];
   frame: Scene;
+  playback?: ReturnType<typeof score>;
   percent: number;
   now: number;
   selected?: string;
@@ -100,6 +101,7 @@ export function Canvas({
   assets,
   items,
   frame: f,
+  playback,
   percent,
   now,
   selected,
@@ -110,7 +112,7 @@ export function Canvas({
 }: Props) {
   const ref = useRef<HTMLDivElement>(null),
     [guides, guide] = useState([false, false]);
-  const plan = score(d),
+  const plan = playback ?? score(d),
     edit = !!choose,
     launch = d.kind === "launch",
     festive = d.kind === "festive",
@@ -411,7 +413,7 @@ export function Canvas({
         >
           {p && (f.role === "product" || f.role === "deal") && (
             <>
-              {f.role==="product"&&items.filter(x=>x.id!==p.id).slice(0,2).map((p,i)=><img alt="" src={p.image} key={p.id} data-move={i===0?"turn":"bounce"} style={{position:"absolute",left:i===0?"3%":"67%",bottom:"34%",width:"30%",height:"46%",animationDelay:(120+150*i)+"ms"}}/>)}<img src={p.image} alt="" style={{position:"relative"}}/>
+              {f.role==="product"&&!f.id.startsWith("s3-p")&&items.filter(x=>x.id!==p.id).slice(0,2).map((p,i)=><img alt="" src={p.image} key={p.id} data-move={i===0?"turn":"bounce"} style={{position:"absolute",left:i===0?"3%":"67%",bottom:"34%",width:"30%",height:"46%",animationDelay:(120+150*i)+"ms"}}/>)}<img src={p.image} alt="" style={{position:"relative"}}/>
               <b>{p.name}</b>
               <strong>
                 {p.price.toLocaleString("fr")} F{" "}

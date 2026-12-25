@@ -84,7 +84,14 @@ export const sounds = {
   select: "Sélection",
   done: "Confirmation",
   velours: "Velours · instrumental",
+  "gift-open": "Ouverture du coffret",
+  "gift-product": "Apparition d’un article",
+  "gift-all": "Révélation de la sélection",
+  wheel: "Cliquetis de la roue",
+  scratch: "Frottement de grattage",
+  carousel: "Glissement du carrousel",
 };
+export const soundFile = (key: string) => "/campaigns/studio/" + key + (["gift-open","gift-product","gift-all","wheel","scratch","carousel"].includes(key) ? ".wav" : ".mp3");
 export const roles = {
   intro: "Introduction",
   gate: "Interaction",
@@ -372,6 +379,35 @@ export function defaults(d: Design): Score {
 }
 export function score(d: Design) {
   return d.studio ?? defaults(d);
+}
+// Runtime-only story adaptation. Never write the expanded sequence into a saved draft.
+export function playbackScore(d: Design, count: number): Score {
+  const base=score(d);
+  if(d.kind!=="popup") return base;
+  const gift=["gift","confetti"].includes(d.template);
+  const productScenes=base.scenes.filter(f=>f.role==="product");
+  const genericProduct=gift && productScenes.length===1 && productScenes[0].id==="s3" && productScenes[0].rank===0 && productScenes[0].cue.src==="product" && productScenes[0].cue.delay===0;
+  const replace=(f: Scene, sound: string, ms: number, length: number): Scene=>({...f,ms,cue:{...f.cue,src:sound,length:Math.min(length,ms)}});
+  const scenes=base.scenes.flatMap(f=>{
+    if(genericProduct && f===productScenes[0] && count>0)
+      return Array.from({length:Math.min(4,count)},(_,rank)=>({...replace(f,"gift-product",Math.max(1800,f.ms),720),id:"s3-p"+(rank+1),rank}));
+    if(f.id==="s1"&&f.role==="intro"&&f.ms===950&&f.cue.src==="intro") return [{...f,ms:1600}];
+    if(f.id==="s2"&&f.role==="gate"&&f.cue.src==="open"&&f.cue.delay===0){
+      if(gift) return [replace(f,"gift-open",Math.max(1500,f.ms),1050)];
+      if(d.template==="wheel") return [replace(f,"wheel",Math.min(4200,Math.max(2500,f.ms)),2500)];
+      if(d.template==="scratch") return [replace(f,"scratch",Math.max(1800,f.ms),1200)];
+      if(d.template==="carousel") return [replace(f,"carousel",Math.max(1800,f.ms),500)];
+    }
+    if(f.id==="s4"&&f.role==="deal"&&f.ms===1250&&f.cue.src==="deal")return [{...f,ms:1800}];
+    if(f.id==="s5"&&f.role==="select"&&f.cue.src==="select"){
+      if(gift)return [replace(f,"gift-all",Math.max(1500,f.ms),1150)];
+      if(f.ms===900)return [{...f,ms:1500}];
+    }
+    return [f];
+  });
+  const repeats=scenes.filter(f=>f.id.startsWith("s3-p"));
+  const layers=repeats.length ? base.layers.flatMap(l=>l.scene==="s3"?repeats.map(f=>({...l,id:l.id+"-p"+(f.rank+1),scene:f.id,...(l.kind==="product"&&l.rank===0?{rank:f.rank}:{})})): [l]) : base.layers;
+  return {...base,scenes,layers};
 }
 export function mediaIds(s?: Score) {
   return s

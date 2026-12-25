@@ -308,3 +308,20 @@
 }
 
 .canvas[data-kind="festive"][data-edit="false"] { height: 100%; }
+
+
+/* Festive strips: gentle pacing and a soft blend at each edge. */
+.canvas[data-kind="festive"][data-edit="false"] .photo {
+  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+  animation: festive-drift calc(6 * var(--speed)) ease-in-out infinite alternate;
+}
+@keyframes festive-drift {
+  from { background-position: 0 center; }
+  to { background-position: 24px center; }
+}
+.canvas[data-kind="festive"][data-paused="true"] .photo {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .canvas[data-kind="festive"][data-edit="false"] .photo { animation: none; }
+}

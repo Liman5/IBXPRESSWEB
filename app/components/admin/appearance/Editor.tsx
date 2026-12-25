@@ -20,7 +20,7 @@ import {
   layerNames,
   logoContent,
   officialLogo,
-  sounds,
+  sounds, soundFile,
   scene,
   score,
   roles,
@@ -110,7 +110,7 @@ function AudioSettings({
 }) {
   const put = (p: Partial<Cue>) => patch({ ...v, ...p });
   const url = Object.hasOwn(sounds, v.src)
-    ? "/campaigns/studio/" + v.src + ".mp3"
+    ? soundFile(v.src)
     : resolve(assets, v.src);
   return (
     <div className={s.group}>

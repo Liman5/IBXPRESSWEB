@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, type CSSProperties } from "react";
 import { Canvas, Brand, useCue, resolve } from "./Canvas";
 import {
-  score,
+  score, playbackScore, cue,
   sceneLogo,
   duration,
   inWindow,
@@ -43,9 +43,7 @@ export default function Preview({
   command,
   date,
 }: Props) {
-  const plan = score(d),
-    { scenes } = plan,
-    t = d.template;
+  const t = d.template;
   const launch = d.kind === "launch",
     popup = d.kind === "popup",
     festive = d.kind === "festive",
@@ -63,10 +61,11 @@ export default function Preview({
     [base, startAt] = useState(Date.now),
     [first, rotate] = useState(0),
     [marks, scratch] = useState<number[]>([]),
-    [busy, spin] = useState(false);
+    [busy, spin] = useState(false), [scratching, rub] = useState(false), [slideTick, slid] = useState(0);
   const [offers, show] = useState(false),
     [confirmed, confirm] = useState(false),
     [only, single] = useState(false);
+  const plan = only ? score(d) : playbackScore(d, items.length), {scenes} = plan;
   const f = scenes[index] ?? scenes[0],
     prior = scenes.slice(0, index).reduce((sum, x) => sum + x.ms, 0),
     time = prior + elapsed,
@@ -92,6 +91,8 @@ export default function Preview({
   function seek(k: number, autoplay: boolean, one = false) {
     if (timer.current) clearTimeout(timer.current);
     spin(false);
+    rub(false);
+    slid(0);
     scratch([]);
     select(Object.fromEntries(items.filter((p) => !p.choice).map((p) => [p.id, 1])));
     rotate(0);
@@ -110,7 +111,7 @@ export default function Preview({
   useEffect(() => {
     if (command.start && !command.only) setWhen("");
     seek(
-      Math.min(command.index, scenes.length - 1),
+      Math.min(command.index, (command.only ? score(d).scenes : scenes).length - 1),
       command.start,
       command.only,
     );
@@ -175,7 +176,8 @@ export default function Preview({
       return;
     const id = setInterval(() => {
       const r = rail.current;
-      if (r)
+      if (r && r.scrollWidth > r.clientWidth) {
+        slid(n=>n+1);
         r.scrollTo({
           left:
             r.scrollLeft + r.clientWidth >= r.scrollWidth - 3
@@ -183,12 +185,14 @@ export default function Preview({
               : r.scrollLeft + r.clientWidth * 0.86,
           behavior: "smooth",
         });
-    }, 2700);
+      }
+    }, 3200);
     return () => clearInterval(id);
   }, [t, playing, selecting]);
   const audible = sound && playing && !expired && !ended;
   useCue(plan.music, assets, audible, String(replay), time);
-  useCue(f.cue, assets, audible && (f.role!=="gate"||!gated||busy), replay + "-" + f.id, f.role==="gate"&&gated?0:elapsed);
+  useCue(f.cue, assets, audible && (f.role!=="gate"||!gated||(t==="scratch"&&f.cue.src==="scratch"?scratching:busy)), replay + "-" + f.id, f.role==="gate"&&gated?0:elapsed);
+  useCue(cue("carousel",500,32),assets,audible&&t==="carousel"&&selecting&&slideTick>0&&plan.scenes.some(x=>x.role==="gate"&&x.cue.src==="carousel"),replay+"-slide-"+slideTick);
   function next() {
     if (index + 1 >= scenes.length || scenes[index + 1].role === "done") {
       if (popup) show(true);
@@ -215,7 +219,7 @@ export default function Preview({
           run(false);
         }
       },
-      t === "wheel" ? 900 : 750,
+      f.role==="gate" ? Math.min(4200,Math.max(1100,f.ms)) : t==="wheel" ? 2500 : 1500,
     );
   }
   function finish() {
@@ -258,6 +262,7 @@ export default function Preview({
       {...{ d, assets, items, now }}
       key={replay}
       frame={f}
+      playback={plan}
       percent={Math.min(100, (elapsed / f.ms) * 100)}
       paused={!playing && elapsed > 0}
       action={
@@ -283,8 +288,8 @@ export default function Preview({
         } as CSSProperties
       }
     >
-      {popup&&gated&&f.role==="gate"&&!selecting?<div className={w.gate} data-busy={busy}><div style={{width:"38%",height:28,margin:"auto",opacity:(mark?.opacity ?? 0)/100}}>{mark && <Brand mark={mark} url={resolve(assets,mark.src)} />}</div>
-      {t==="wheel"?<div className={w.disc}>{ordered.slice(0,6).map((p,i)=><img key={p.id} alt={p.name} src={p.image} style={{transform:"rotate("+(i*60)+"deg) translateY(-72px) rotate("+(-i*60)+"deg)"}}/>)}</div>:t!=="scratch"&&<div className={w.box}><img alt="" src={"/campaigns/studio/"+t+"-box.webp"}/>{items[0]&&<img alt="" src={items[0].image}/>}<img alt="" src={"/campaigns/studio/"+t+"-lid.webp"}/></div>}</div>:<div className={popup && selecting && !confirmed ? w.compactArt : undefined} style={{transform:busy?"scale(1.05)":"none",transition:"transform .6s"}}>{canvas}</div>}
+      {popup&&gated&&f.role==="gate"&&!selecting?<div className={w.gate} data-busy={busy} style={{"--gate-time":Math.min(4200,Math.max(1100,f.ms))+"ms"} as CSSProperties}><div style={{width:"38%",height:28,margin:"auto",opacity:(mark?.opacity ?? 0)/100}}>{mark && <Brand mark={mark} url={resolve(assets,mark.src)} />}</div>
+      {t==="wheel"?<div className={w.disc}>{ordered.slice(0,6).map((p,i)=><img key={p.id} alt={p.name} src={p.image} style={{transform:"rotate("+(i*60)+"deg) translateY(-72px) rotate("+(-i*60)+"deg)"}}/>)}</div>:t!=="scratch"&&<div className={w.box}><img alt="" src={"/campaigns/studio/"+t+"-box.webp"}/>{!["gift","confetti"].includes(t)&&items[0]&&<img alt="" src={items[0].image}/>}<img alt="" src={"/campaigns/studio/"+t+"-lid.webp"}/></div>}</div>:<div className={popup && selecting && !confirmed ? w.compactArt : undefined} style={{transform:busy?"scale(1.05)":"none",transition:"transform .6s"}}>{canvas}</div>}
       <div className={w.tray}>
         {(widget || t === "flash") && (
           <b className={s.clock}>
@@ -380,8 +385,13 @@ export default function Preview({
                     : undefined,
                   touchAction: "none",
                 }}
+                onPointerDown={()=>rub(true)}
+                onPointerUp={()=>rub(false)}
+                onPointerCancel={()=>rub(false)}
+                onPointerLeave={()=>rub(false)}
                 onPointerMove={(e) => {
                   if (!e.buttons) return;
+                  rub(true);
                   const box = e.currentTarget.getBoundingClientRect(),
                     k =
                       Math.floor(((e.clientX - box.left) * 12) / box.width) +
