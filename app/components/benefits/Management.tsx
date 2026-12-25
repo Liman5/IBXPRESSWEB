@@ -65,6 +65,12 @@ export function Management({ assets, standalone = false }: any) {
       wait(false);
     }
   }
+  async function resetTest(){
+    if(busy||!confirm("Effacer uniquement votre solde et l'historique fictifs pour pouvoir refaire un test aujourd'hui ? Aucun mouvement réel ne sera touché."))return;
+    wait(true);
+    try{await request("benefits",{op:"test_reset",confirm:true});await refresh();say("Récolte de test réinitialisée.");notifyAdminResult("Récolte de test réinitialisée. Vous pouvez recommencer.");
+    }catch(e:any){say(e.message);notifyAdminResult(e.message,false);}finally{wait(false);}
+  }
   function change(k: string, v: any) {
     show(null);
     set({ ...data, rules: { ...data.rules, [k]: v } });
@@ -233,7 +239,7 @@ export function Management({ assets, standalone = false }: any) {
               <Field numeric label="Nombre de jours avant expiration (1 à 365)" value={data.rules.expiry} onChange={(v:string)=>change("expiry",v)}/>
               <Box style={row}>
                 <Btn disabled={busy} tone="#167046" onPress={()=>save(true)}>{data.testEnabled?"Mettre à jour le mode test":"Activer le mode test"}</Btn>
-                {data.testEnabled&&<Btn disabled={busy} tone="#8f3521" onPress={()=>save(false)}>Arrêter le mode test</Btn>}
+                {data.testEnabled&&<><Btn disabled={busy} tone="#665236" onPress={resetTest}>Refaire un test aujourd’hui</Btn><Btn disabled={busy} tone="#8f3521" onPress={()=>save(false)}>Arrêter le mode test</Btn></>}
               </Box>
               <details style={{...card}}><summary style={{fontWeight:800,cursor:"pointer"}}>Options avancées · valeur et financement (facultatif)</summary>
               <Label>Ces paramètres servent uniquement à estimer les économies. Ils ne lancent aucune dépense.</Label>

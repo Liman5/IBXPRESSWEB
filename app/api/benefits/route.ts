@@ -389,6 +389,7 @@ export async function POST(req: Request) {
         "simulate",
         "daily",
         "test_daily",
+        "test_reset",
         "archive_coupon",
         "collect",
         "estimate",
@@ -431,6 +432,15 @@ export async function POST(req: Request) {
         check(demo?.enabled===true&&demo.owner===uid,"Mode test non activé pour ce compte.");
         const {next,earned}=claimDemo(rules,demo!);
         return {payload:{...payload,_coinDemo:next},value:{earned,testMode:true}};
+      }));
+    }
+    if(op==="test_reset"){
+      await requireActivePermission(req,"platform.manage");
+      check(b.confirm===true,"Confirmation requise.");
+      return jsonOk(await updateSandbox(db,uid,payload=>{
+        const {demo}=cleanSettings(payload);
+        check(demo?.enabled===true&&demo.owner===uid,"Mode test non activé pour ce compte.");
+        return {payload:{...payload,_coinDemo:{...demo,claims:[]}},value:{reset:true,testMode:true}};
       }));
     }
     if(op==="archive_coupon"){
