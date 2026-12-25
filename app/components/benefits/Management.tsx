@@ -1,9 +1,9 @@
 "use client";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { MiniRow, defaults, Btn, card, row, heavy } from "./Benefits";
 import { Box, Field, Label, request } from "./marketKit";
 import { SellerBenefits } from "./SellerBenefits";
-export function Management({ assets }: any) {
+export function Management({ assets, standalone = false }: any) {
   const cards = !!assets;
   const [data, set] = useState<any>(),
     [notice, say] = useState(""),
@@ -33,6 +33,9 @@ export function Management({ assets }: any) {
       say(e.message);
     }
   }
+  useEffect(() => {
+    if (standalone) void refresh();
+  }, [standalone, view]);
   async function save() {
     if (
       busy ||
@@ -63,24 +66,8 @@ export function Management({ assets }: any) {
     show(null);
     set({ ...data, rules: { ...data.rules, [k]: v } });
   }
-  return (
-    <details
-      onToggle={(e) => {
-        if (e.currentTarget.open && !data) void refresh();
-      }}
-      style={{
-        background: "#fff9ee",
-        color: "#302015",
-        padding: 15,
-        borderRadius: 16,
-        margin: "12px 0",
-      }}
-    >
-      <summary style={{ fontWeight: 800, cursor: "pointer" }}>
-        {cards
-          ? "Mini-cartes du profil · Campaign Studio"
-          : "IBX Coins et centre de coupons"}
-      </summary>
+  const panel = (
+    <>
       {data && (
         <Box style={card}>
           {cards ? (
@@ -337,10 +324,26 @@ export function Management({ assets }: any) {
           <Btn disabled={busy} onPress={save}>
             {cards ? "Valider les mini-cartes" : "Enregistrer la simulation"}
           </Btn>
-          {!cards && <SellerBenefits admin />}
+          {!cards && !standalone && <SellerBenefits admin />}
         </Box>
       )}
       {notice && <p role="status">{notice}</p>}
+    </>
+  );
+  const frameStyle = {background:"#fff9ee",color:"#302015",padding:15,borderRadius:16,margin:"12px 0"};
+  const title = cards ? "Mini-cartes du profil · Campaign Studio" : "IBX Coins et centre de coupons";
+  if (standalone) {
+    return <section style={frameStyle} aria-label={title}>
+      {cards && <h2 style={{fontWeight:800,fontSize:19,marginBottom:12}}>{title}</h2>}
+      {!data && !notice && <p role="status">Chargement des paramètres…</p>}
+      {!data && notice && <Btn onPress={refresh}>Réessayer</Btn>}
+      {panel}
+    </section>;
+  }
+  return (
+    <details onToggle={e=>{if(e.currentTarget.open&&!data)void refresh();}} style={frameStyle}>
+      <summary style={{fontWeight:800,cursor:"pointer"}}>{title}</summary>
+      {panel}
     </details>
   );
 }

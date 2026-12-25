@@ -416,9 +416,7 @@ export default function Board({ admin = false }) {
             </>
           ) : (
             <>
-              <details>
-                <summary>
-                  Configuration du programme · version {data.rules.version}
+              <details open><summary>Configuration du programme · version {data.rules.version}
                 </summary>
                 {data.canConfigure ? (
                   <Rules data={data} run={run} />

@@ -9,6 +9,7 @@ import AdminPayoutsPanel from "../components/delivery/AdminPayoutsPanel";
 import dynamic from "next/dynamic";
 const AffiliateAdmin = dynamic(()=>import("../components/affiliate/Board"),{ssr:false});
 const BenefitsManagement=dynamic(()=>import("../components/benefits/Management").then(m=>m.Management),{ssr:false});
+const CouponAdmin = dynamic(()=>import("../components/benefits/SellerBenefits").then(m=>m.SellerBenefits),{ssr:false});
 const CampaignStudio = dynamic(()=>import("../components/admin/appearance/Studio"),{ssr:false});
 import AdminBannersPanel from "../components/admin/AdminBannersPanel";
 import AdminPromotionPanel from "../components/admin/AdminPromotionPanel";
@@ -59,7 +60,7 @@ const ADMIN_SECTIONS = [
   { id: "payouts", icon: "payments", label: "Rémunérations" },
   { id: "reglements", icon: "gavel", label: "Règlements et politiques", href: "/admin/trust" },
   { id: "cases", icon: "report", label: "Incidents & litiges" },
-  { id: "affiliation", icon: "share", label: "Avantages et affiliation" },
+  { id: "affiliation", icon: "share", label: "IBX Coins, Affiliation et Coupons" },
   { id: "appearance", icon: "auto_awesome", label: "Campagnes et apparence" },
   { id: "promotion", icon: "campaign", label: "Bannières & pub" },
   { id: "layout", icon: "view_quilt", label: "Organisation des pages" },
@@ -95,6 +96,8 @@ const NOTIFICATIONS_SECTION = {
 export default function AdminPage() {
   const { user } = useAuth() || {};
   const [section, setSection] = useState("overview");
+  const [benefitTab, setBenefitTab] = useState("coins");
+  const [showProfileCards, setShowProfileCards] = useState(false);
   useEffect(()=>{if(new URLSearchParams(window.location.search).has("campaign"))setSection("appearance")},[]);
   /**
    * Le drapeau vient du serveur (app/layout.jsx) : la section Lives n'est
@@ -176,7 +179,7 @@ export default function AdminPage() {
               ) : (
                 <button
                   key={s.id}
-                  onClick={() => setSection(s.id)}
+                  onClick={() => {setShowProfileCards(false);setSection(s.id);}}
                   className={`flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors shrink-0 ${
                     section === s.id ? "bg-red-500 text-white" : "text-gray-600 hover:bg-gray-50"
                   }`}
@@ -296,8 +299,31 @@ export default function AdminPage() {
             {section === "international" && <AdminInternationalPanel />}
 
             {/* BANNIÈRES & PUBLICITÉ DU MARKETPLACE – migration 42 */}
-            {section === "affiliation" && <><BenefitsManagement/><AffiliateAdmin admin /></>}
-            {section === "appearance" && <CampaignStudio />}
+            {section === "affiliation" && (
+              <section className="space-y-5">
+                <header className="rounded-2xl border border-orange-100 bg-white p-4 sm:p-6">
+                  <h2 className="text-2xl font-bold text-gray-900">IBX Coins, Affiliation et Coupons</h2>
+                  <p className="mt-1 text-sm text-gray-600">Gérez séparément chaque programme et retrouvez ses paramètres directement.</p>
+                  <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="Programmes commerciaux">
+                    {[["coins", "IBX Coins", "Récompenses et financement", "monetization_on"], ["affiliation", "Affiliation", "Adhésions et commissions", "share"], ["coupons", "Coupons", "Codes et promotions", "confirmation_number"]].map(([id,label,description,icon]) => (
+                      <button type="button" key={id} aria-pressed={benefitTab===id} onClick={()=>setBenefitTab(id)}
+                        className={"flex flex-col items-start gap-1 rounded-xl border p-4 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 "+(benefitTab===id?"border-orange-500 bg-orange-50 text-orange-900":"border-gray-200 bg-white text-gray-800 hover:border-orange-300")}>
+                        <span className="material-symbols-outlined text-2xl" aria-hidden="true">{icon}</span>
+                        <span className="font-bold">{label}</span>
+                        <span className="text-xs">{description}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <button type="button" className="mt-4 rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-800 hover:bg-gray-50" onClick={()=>{setShowProfileCards(true);setSection("appearance");}}>
+                    Personnaliser les trois boutons du profil →
+                  </button>
+                </header>
+                {benefitTab==="coins" && <BenefitsManagement standalone />}
+                {benefitTab==="affiliation" && <AffiliateAdmin admin />}
+                {benefitTab==="coupons" && <CouponAdmin admin />}
+              </section>
+            )}
+            {section === "appearance" && <CampaignStudio showProfileCards={showProfileCards} />}
             {section === "promotion" && (
           <div className="grid grid-cols-1 gap-8">
             {/* Régie complète : campagnes payées, emplacements, réglages, file

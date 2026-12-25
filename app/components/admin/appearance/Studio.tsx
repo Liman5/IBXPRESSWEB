@@ -108,7 +108,7 @@ function list<T extends string>(items: T[], v: T) {
   return items.includes(v) ? items.filter((x) => x !== v) : [...items, v];
 }
 
-export default function Studio() {
+export default function Studio({ showProfileCards = false }: { showProfileCards?: boolean } = {}) {
   const [kind, change] = useState<Kind>("launch");
   const [data, load] = useState<Snapshot>({
     campaigns: [],
@@ -488,7 +488,7 @@ export default function Studio() {
           </a>
         </div>
       </header>
-      {mode==="home"&&<Management assets={data.assets}/> }
+      {mode==="home"&&<Management assets={data.assets} standalone={showProfileCards}/> }
       <nav>
         {(Object.keys(sections) as Kind[]).map((k) => (
           <button
