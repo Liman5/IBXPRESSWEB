@@ -1,4 +1,5 @@
 import {opportunities} from "../../lib/benefits";
+import { SHOP_CATEGORY_OPTIONS } from "../../lib/products/categories";
 import { createHash } from "node:crypto";
 import {
   createServiceClient,
@@ -42,6 +43,38 @@ export async function GET(req: Request) {
     const rules = read(
       await db.from("ibx_aff_rules").select("*").single(),
     ) as AffiliateRules;
+    // Separate read-only picker: same permissions as changing the rules.
+    // Use product UUIDs and the exact stored category values, never display labels.
+    if (p.has("catalog")) {
+      check(admin, "Accès réservé à l’administration.");
+      await requireActivePermission(req, "platform.manage");
+      const search = (p.get("search") || "").trim().slice(0, 80);
+      const category = p.get("category") || "";
+      const page = Number(p.get("page") || 0);
+      check(Number.isInteger(page) && page >= 0 && page <= 10000 && category.length <= 100, "Recherche invalide.");
+      const limit = 30;
+      let query = db.from("products").select("id,name,category,price,is_active", { count: "exact" });
+      if (search) query = query.ilike("name", "%" + search.replace(/[%_]/g, "\\$&") + "%");
+      if (category) query = query.eq("category", category);
+      const result = await query.order("name").order("id").range(page * limit, (page + 1) * limit - 1);
+      const items = read(result) || [];
+      const ids = [...new Set([...rules.products, ...rules.excluded])];
+      const stored = [];
+      for (let i = 0; i < ids.length; i += 80) {
+        stored.push(...(read(await db.from("products").select("id,name,category,price,is_active").in("id", ids.slice(i, i+80))) || []));
+      }
+      const labels = new Map<string,string>(SHOP_CATEGORY_OPTIONS.map(c => [c.value, c.label]));
+      // Retain exact legacy categories from stored rules/catalogue; do not normalize
+      // them here, as eligibility compares product.category literally.
+      const observed = read(await db.from("products").select("category").limit(1000)) || [];
+      for (const value of [...rules.categories, ...observed.map(x => x.category), ...items.map(x => x.category)]) {
+        if (typeof value === "string" && value && !labels.has(value)) labels.set(value, value);
+      }
+      return jsonOk({
+        items, stored, total: result.count ?? items.length, page, limit,
+        categories: [...labels].map(([value,label]) => ({value,label})),
+      });
+    }
     const base = {
       enabled: rules.enabled,
       terms: rules.terms,
@@ -278,7 +311,7 @@ export async function POST(req: Request) {
                 ? typeof x === "string" && x.length <= 100
                 : uuid(x),
             ),
-          "Liste invalide.",
+          key === "categories" ? "Catégories invalides : choisissez au maximum 120 catégories." : key === "products" ? "Produits autorisés invalides : choisissez au maximum 120 produits dans le catalogue." : "Produits exclus invalides : choisissez au maximum 120 produits dans le catalogue.",
         );
       }
       for (const key of [

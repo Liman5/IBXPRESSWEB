@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "../../lib/AuthContext";
 import { request, url } from "./Links";
+import Rules from "./Rules";
 import {notifyAdminResult} from "../admin/AdminSaveFeedback";
 import s from "./board.module.css";
 const money = (n) => Number(n).toLocaleString("fr-FR") + " F CFA";
@@ -25,117 +26,6 @@ const states = {
   apply: "Candidature",
   self_blocked: "Auto-affiliation bloquée",
 };
-function Rules({ data, run }) {
-  const [r, set] = useState(data.rules);
-  const update = (k, v) => set((prev) => ({ ...prev, [k]: v }));
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (confirm("Enregistrer ces règles pour les prochaines ventes ?"))
-          run({ op: "rules", ...r, confirm: true });
-      }}
-    >
-      <h3>Règles de partage</h3>
-      <p>
-        Le taux du paiement est actuellement de {data.rate} %. Le plafond limite
-        uniquement la base partagée. La commission du vendeur reste inchangée.
-      </p>
-      <div className={s.grid}>
-        {[
-          ["rate_cap", "Taux total partageable (%)", 50],
-          ["share", "Part affiliée de la commission (%)", 100],
-          [
-            "ceiling",
-            "Maximum par ligne en F CFA (0 sans plafond)",
-            1000000000,
-          ],
-          ["window_days", "Attribution en jours", 90],
-          ["delay_days", "Délai après livraison en jours", 180],
-        ].map(([k, label, max]) => (
-          <label key={k}>
-            {label}
-            <input
-              type="number"
-              required
-              min={k === "window_days" ? 1 : 0}
-              max={max}
-              step={["share", "rate_cap"].includes(k) ? 0.01 : 1}
-              value={r[k]}
-              onChange={(e) => update(k, +e.target.value)}
-            />
-          </label>
-        ))}
-        <strong>
-          IBXpress conserve au moins {100 - r.share} % de la commission.
-        </strong>
-        {[
-          ["products", "Produits autorisés (identifiants)"],
-          ["categories", "Catégories éligibles"],
-          ["excluded", "Produits exclus (identifiants)"],
-        ].map(([k, label]) => (
-          <label key={k}>
-            {label}
-            <input
-              placeholder="Liste séparée par des virgules"
-              defaultValue={r[k].join(", ")}
-              onChange={(e) =>
-                update(
-                  k,
-                  e.target.value
-                    .split(",")
-                    .map((x) => x.trim())
-                    .filter(Boolean),
-                )
-              }
-            />
-          </label>
-        ))}
-        {["starts", "ends"].map((k) => (
-          <label key={k}>
-            {k === "starts" ? "Début" : "Fin"} (UTC)
-            <input
-              type="datetime-local"
-              value={r[k] ? new Date(r[k]).toISOString().slice(0, 16) : ""}
-              onChange={(e) =>
-                update(k, e.target.value ? e.target.value + "Z" : null)
-              }
-            />
-          </label>
-        ))}
-      </div>
-      <p>
-        Une liste vide laisse ce critère ouvert. Les exclusions ont priorité.
-        Modifier les conditions impose une nouvelle acceptation.
-      </p>
-      <label>
-        Conditions approuvées pour la participation
-        <textarea
-          rows={4}
-          maxLength={6000}
-          value={r.terms}
-          onChange={(e) => update("terms", e.target.value)}
-        />
-      </label>
-      <div className={s.bar}>
-        {[
-          ["auto_accept", "Admission automatique"],
-          ["enabled", "Ouvrir le programme"],
-        ].map(([k, name]) => (
-          <label key={k}>
-            <input
-              type="checkbox"
-              checked={r[k]}
-              onChange={() => update(k, !r[k])}
-            />{" "}
-            {name}
-          </label>
-        ))}
-        <button>Enregistrer les règles</button>
-      </div>
-    </form>
-  );
-}
 function CommissionChart({ stats }) {
   const parts = [
     ["Déjà versées", Number(stats.credited), "#17715b"],
@@ -212,6 +102,7 @@ export default function Board({ admin = false }) {
       reload((x) => x + 1);
     } catch (e) {
       say(e.message);
+      if(admin) notifyAdminResult(e.message, false);
     } finally {
       wait(false);
     }

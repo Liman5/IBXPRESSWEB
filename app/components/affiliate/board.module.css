@@ -194,3 +194,18 @@
     grid-column: 1/-1;
   }
 }
+
+.rules h3 { margin-top: 0; }
+.rules section { padding: 18px; margin: 12px 0; }
+.help { display:block;color:#64564e;font-weight:400;font-size:13px; }
+.categoryChecks { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:8px; }
+.categoryChecks label, .productChecks label { display:flex;align-items:center;gap:8px;padding:10px;border:1px solid #e5ddd7;border-radius:10px;cursor:pointer; }
+.categoryChecks input,.productChecks input { flex:none; accent-color:#17715b; width:18px;height:18px; }
+.categoryChecks label:has(input:checked),.productChecks label:has(input:checked) { background:#edf8f1;border-color:#7bb99a; }
+.productChecks { display:grid;gap:6px;max-height:360px;overflow-y:auto; }
+.productChecks small { display:block;color:#64564e;font-weight:400; }
+.chips { display:flex;flex-wrap:wrap;gap:5px; }
+.root .chip { background:#ecf7ef;color:#214532;border:1px solid #95bda4;padding:6px 10px; }
+.summary { background:#f0f6f2;color:#214532;border-radius:10px;padding:12px;margin:10px 0; }
+.rules button[aria-pressed="true"] { background:#136249;color:white; }
+.rules [role="alert"] { color:#a12525; }
