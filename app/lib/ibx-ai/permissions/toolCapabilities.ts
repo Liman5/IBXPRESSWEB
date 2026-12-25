@@ -10,6 +10,8 @@ import type { IbxAiCapability } from "./catalog";
 
 export const TOOL_CAPABILITY: Record<string, IbxAiCapability> = {
   /* Consultation marketplace */
+  "benefits.prepare":"search_products",
+  "campaigns.prepare":"search_products",
   "search.products": "search_products",
   "products.compare": "search_products",
   "products.get": "search_products",

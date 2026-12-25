@@ -7,6 +7,8 @@ import {Settings as DeliverySettings} from "../components/delivery/DeliveryHub";
 import AdminDriversPanel from "../components/delivery/AdminDriversPanel";
 import AdminPayoutsPanel from "../components/delivery/AdminPayoutsPanel";
 import dynamic from "next/dynamic";
+const AffiliateAdmin = dynamic(()=>import("../components/affiliate/Board"),{ssr:false});
+const BenefitsManagement=dynamic(()=>import("../components/benefits/Management").then(m=>m.Management),{ssr:false});
 const CampaignStudio = dynamic(()=>import("../components/admin/appearance/Studio"),{ssr:false});
 import AdminBannersPanel from "../components/admin/AdminBannersPanel";
 import AdminPromotionPanel from "../components/admin/AdminPromotionPanel";
@@ -57,6 +59,7 @@ const ADMIN_SECTIONS = [
   { id: "payouts", icon: "payments", label: "Rémunérations" },
   { id: "reglements", icon: "gavel", label: "Règlements et politiques", href: "/admin/trust" },
   { id: "cases", icon: "report", label: "Incidents & litiges" },
+  { id: "affiliation", icon: "share", label: "Avantages et affiliation" },
   { id: "appearance", icon: "auto_awesome", label: "Campagnes et apparence" },
   { id: "promotion", icon: "campaign", label: "Bannières & pub" },
   { id: "layout", icon: "view_quilt", label: "Organisation des pages" },
@@ -92,6 +95,7 @@ const NOTIFICATIONS_SECTION = {
 export default function AdminPage() {
   const { user } = useAuth() || {};
   const [section, setSection] = useState("overview");
+  useEffect(()=>{if(new URLSearchParams(window.location.search).has("campaign"))setSection("appearance")},[]);
   /**
    * Le drapeau vient du serveur (app/layout.jsx) : la section Lives n'est
    * proposée que si la fonctionnalité est réellement ouverte.
@@ -292,6 +296,7 @@ export default function AdminPage() {
             {section === "international" && <AdminInternationalPanel />}
 
             {/* BANNIÈRES & PUBLICITÉ DU MARKETPLACE – migration 42 */}
+            {section === "affiliation" && <><BenefitsManagement/><AffiliateAdmin admin /></>}
             {section === "appearance" && <CampaignStudio />}
             {section === "promotion" && (
           <div className="grid grid-cols-1 gap-8">
@@ -400,7 +405,7 @@ export default function AdminPage() {
               </div>
             )}
 
-            {!['overview', 'users', 'sellers', 'drivers', 'payouts', 'cases', 'partners', 'relay', 'team', 'promotion', 'appearance', 'orders', 'order-health', 'currency', 'wallet', 'ai', 'lives', 'live-clusters', 'notifications', 'layout', 'products', 'blog'].includes(section) && (
+            {!['overview', 'users', 'sellers', 'drivers', 'payouts', 'cases', 'partners', 'relay', 'team', 'promotion', 'appearance', 'affiliation', 'orders', 'order-health', 'currency', 'wallet', 'ai', 'lives', 'live-clusters', 'notifications', 'layout', 'products', 'blog'].includes(section) && (
               <div className="flex flex-col items-center justify-center py-24 gap-4 bg-white rounded-2xl border border-gray-100">
                 <span className="material-icons text-5xl text-gray-300" aria-hidden="true">
                   {ADMIN_SECTIONS.find((s) => s.id === section)?.icon || "settings"}

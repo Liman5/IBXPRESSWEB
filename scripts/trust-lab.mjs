@@ -221,6 +221,9 @@ export async function runLab() {
         rows.map((r) => r.proname).join(","),
       );
     }
+    if(!issues.length && process.argv.includes("--benefits")) await (await import("./verify-benefits.mjs")).verifyBenefits(db,connect);
+    if (!issues.length && process.argv.includes("--affiliation"))
+      await (await import("./verify-affiliation.mjs")).verifyAffiliation(db, connect);
     if (process.argv.includes("--scenarios"))
       await (await import("./trust-lab-cases.mjs")).scenarios(db, connect);
   } finally {

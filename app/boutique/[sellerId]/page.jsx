@@ -115,6 +115,7 @@ export default function ShopPage() {
               </p>
             )}
 
+            <a href={"/coupons?shop="+sellerId} className="block font-bold text-orange-800 rounded-xl p-3 bg-orange-50">Coupons de la boutique →</a>
             {shop.description ? (
               <p className="rounded-2xl border border-gray-100 bg-white p-5 text-sm text-gray-700">
                 {shop.description}

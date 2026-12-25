@@ -1,3 +1,4 @@
+import { scoreError, faults } from "./checks";
 import { finishes, motions } from "./art";
 import { HttpError } from "../http";
 import {
@@ -50,6 +51,11 @@ export function parse(input: unknown): Draft {
       return [key, data[key]];
     }),
   ) as Draft;
+  if (data.studio !== undefined) {
+    const e = scoreError(data.studio);
+    check(!e, "studio • " + e);
+    d.studio = data.studio;
+  }
   check(
     Object.hasOwn(templates[d.kind], d.template) &&
       Object.hasOwn(modes, d.mode),
@@ -106,7 +112,7 @@ export function parse(input: unknown): Draft {
   check(d.category.length <= 90);
   for (const [k, v, min, max] of [
     ["priorité", d.priority, 0, 9999],
-    ["durée", d.duration, 250, 6000],
+    ["durée", d.duration, 250, d.kind === "launch" ? 60000 : 6000],
     ["intensité", d.intensity, 0, 10],
     ["vitesse", d.speed, 0.5, 2],
     ["fréquence", d.frequency, 0, 8760],
@@ -128,6 +134,8 @@ export function parse(input: unknown): Draft {
     check(!d.published || d.ends, "Indiquez une fin avant publication.");
     check(d.mode !== "manual" || d.ids.length, "Sélectionnez des produits.");
   }
+  const issue = faults(d)[0];
+  if (issue) check(false, issue.field + " • " + issue.message);
   return d;
 }
 export function unpack(row: Record<string, any>): Campaign {

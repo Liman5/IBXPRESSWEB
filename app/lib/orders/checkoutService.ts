@@ -15,9 +15,7 @@
  * CE QUI EST CALCULÉ ICI, ET PAR QUI
  * * les prix des articles viennent de `public.create_order` (relecture base) ;
  * * la livraison vient des tarifs du vendeur (`applyDeliverySelections`) ;
- * * la remise du code promo est validée et calculée ici (un seul code pour le
- * panier), puis RÉPARTIE au prorata sur les commandes : le total du groupe
- * reste exactement la somme des commandes ;
+ * * le code unique passe dans create_order pour sa boutique uniquement.
  * * aucune valeur envoyée par le navigateur n'est reprise telle quelle.
  */
 
@@ -195,10 +193,11 @@ export async function createCheckout(
 
   // 3. Code promo : validé UNE fois pour tout le panier (jamais par commande).
   let promoCode: string | null = null;
+  let couponSeller:string|null=null;
   let discountAmount = 0;
 
   if (input.promoCode && input.promoCode.trim().length > 0) {
-    const coupon = await findPromoCouponByCode(supabase, input.promoCode);
+    const coupon = await findPromoCouponByCode(supabase, input.promoCode,input.userId);
     if (!coupon) {
       throw new HttpError(400, "Ce code promo n'existe pas ou n'est plus actif.");
     }
@@ -209,6 +208,7 @@ export async function createCheckout(
       throw new HttpError(400, evaluation.message);
     }
 
+    couponSeller=coupon.sellerId;
     promoCode = coupon.code;
     discountAmount = evaluation.discountAmount ?? 0;
   }
@@ -262,10 +262,12 @@ export async function createCheckout(
   const orders: CheckoutOrderView[] = [];
   /** Vendeur de chaque commande créée (même index que `orders`). */
   const sellerIdsByOrder: string[] = [];
-  const subtotals: number[] = [];
+
   let deliveryQuotePending = false;
 
-  for (const [sellerId, items] of itemsBySeller) {
+  // Évaluer le quota sous verrou avant de créer les autres commandes.
+  const groups=[...itemsBySeller].sort(([a],[b])=>Number(b===couponSeller)-Number(a===couponSeller));
+  for (const [sellerId, items] of groups) {
     /* VARIANTES : validées AVANT la création (appartenance, activité, stock). */
     const { resolveVariantLines } = await import("./variantCart");
     const variantLines = await resolveVariantLines(supabase, items);
@@ -275,8 +277,7 @@ export async function createCheckout(
       paymentMethod: input.paymentMethod,
       note: input.note,
       currency: input.currency,
-      // Aucun code promo ici : la remise est appliquée au groupe (voir plus bas).
-      promoCode: null,
+      promoCode: sellerId===couponSeller?promoCode:null,
     };
 
     const order = await createOrder(supabase, { userId: input.userId, value });
@@ -323,7 +324,7 @@ export async function createCheckout(
     }
 
     const total = round(order.totalAmount + knownTotal);
-    subtotals.push(total);
+    if(sellerId===couponSeller)discountAmount=order.discountAmount;
     orders.push({ ...order, totalAmount: total, delivery });
     sellerIdsByOrder.push(sellerId);
   }
@@ -347,15 +348,9 @@ export async function createCheckout(
     );
   }
 
-  // 6. Remise répartie au prorata : le total du groupe est EXACTEMENT la somme
-  // des commandes, et aucune commande ne devient négative.
-  const shares = distributeDiscount(subtotals, discountAmount);
-
-  for (let index = 0; index < orders.length; index += 1) {
-    const order = orders[index];
-    const share = shares[index] ?? 0;
-    const total = round(Math.max(0, order.totalAmount - share));
-    order.totalAmount = total;
+  // La remise figure déjà sur la commande concernée et son utilisation est tracée.
+  for (const order of orders) {
+    const total = order.totalAmount;
 
     const { error } = await supabase
       .from("orders")
@@ -414,7 +409,7 @@ export async function createCheckout(
    * PAIEMENT PAR LE SOLDE IBX (« Payer avec mon solde »).
    *
    * Le débit se fait ICI, après que les totaux définitifs (livraisons + remise
-   * répartie) sont arrêtés : c'est donc EXACTEMENT la somme affichée au client qui
+   * imputée) sont arrêtés : c'est donc EXACTEMENT la somme affichée au client qui
    * est débitée, commande par commande (un panier = une commande par vendeur).
    *
    * Si le solde ne couvre pas le total, `payOrdersWithWallet` ne débite RIEN et

@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { preset, templates } from "../app/lib/appearance/model.ts";
+import {defaults} from "../app/lib/appearance/score.ts";
 import { pack, unpack, parse } from "../app/lib/appearance/validation.ts";
 import { randomUUID } from "node:crypto";
 const { PGlite } = await import(
@@ -26,6 +27,8 @@ try {
   await migration("130_public_products");
   await migration("196_campaign_engine");
   await migration("196_campaign_engine");
+  await migration("197_campaign_studio");
+  await migration("197_campaign_studio");
   const actor = randomUUID(),
     seller = randomUUID(),
     id = randomUUID(),
@@ -89,7 +92,7 @@ try {
     for (const template of Object.keys(models)) {
       const d = parse({
         ...preset(kind, template),
-        image: asset,
+        studio:defaults({...preset(kind,template),art:asset}),
         enabled: true,
         published: true,
         ends: "2099-01-01T00:00:00.000Z",
@@ -133,7 +136,7 @@ try {
     await db.exec("reset role;set role " + role);
     for (const table of [
       "ibx_campaigns",
-      "ibx_assets",
+      "ibx_assets","ibx_composition_media",
       "ibx_campaign_log",
       "ibx_offers",
     ]) {
@@ -149,7 +152,7 @@ try {
     }
   }
   console.log(
-    "PostgreSQL local OK · 130 + 196 x2 · 30 modèles · 40 révisions · visibilité, 8 exclusions flash, stock, médias, FK, droits",
+    "PostgreSQL local OK · 130 + 196 x2 + 197 x2 · 30 modèles · 40 révisions · visibilité, 8 exclusions flash, stock, médias, FK, droits",
   );
 } finally {
   await db.close();

@@ -20,6 +20,7 @@ export interface SessionContext {
   /** Identifiant vendeur (`seller_profiles.id`) ou null si acheteur. */
   sellerId: string | null;
   isAdmin: boolean;
+  canManageCampaigns?:boolean;
   plan: IbxAiPlan | null;
   access: IbxAiAccessState;
   /** Autorisations accordées par l'utilisateur (vérifiées avant chaque outil). */

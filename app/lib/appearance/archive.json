@@ -1,0 +1,443 @@
+[
+  {
+    "id": "d09c2196951a81eaf50e",
+    "label": "beauty.png",
+    "folder": "launch/originals",
+    "key": "campaigns/launch/originals/beauty-d09c2196951a81eaf50e.png",
+    "bytes": 2140785,
+    "mime": "image/png",
+    "digest": "d09c2196951a81eaf50e08a4e876b24e806648629c10c43a08da686703509e46"
+  },
+  {
+    "id": "85cb8caab04fd13f73e9",
+    "label": "delivery.png",
+    "folder": "launch/originals",
+    "key": "campaigns/launch/originals/delivery-85cb8caab04fd13f73e9.png",
+    "bytes": 2174180,
+    "mime": "image/png",
+    "digest": "85cb8caab04fd13f73e9ed5a7bda0b8feab1c66b18ae92d8634baaa0fca58109"
+  },
+  {
+    "id": "5952ea6450c4e9d2f691",
+    "label": "event.png",
+    "folder": "launch/originals",
+    "key": "campaigns/launch/originals/event-5952ea6450c4e9d2f691.png",
+    "bytes": 2022142,
+    "mime": "image/png",
+    "digest": "5952ea6450c4e9d2f691908c7d226ecf108b6574e3f02bca8f773013ce67d3e9"
+  },
+  {
+    "id": "d4cb58943d1eec73d5f1",
+    "label": "fashion.png",
+    "folder": "launch/originals",
+    "key": "campaigns/launch/originals/fashion-d4cb58943d1eec73d5f1.png",
+    "bytes": 2164816,
+    "mime": "image/png",
+    "digest": "d4cb58943d1eec73d5f1ba6a9d5b0a13c734fde59ae74cf44b6f6779eec6e7ee"
+  },
+  {
+    "id": "cdf9e7b45bd1a218420b",
+    "label": "gold.png",
+    "folder": "launch/originals",
+    "key": "campaigns/launch/originals/gold-cdf9e7b45bd1a218420b.png",
+    "bytes": 2033259,
+    "mime": "image/png",
+    "digest": "cdf9e7b45bd1a218420bcdde6fd39e19582e782176225767e34ab7af80c2b0e6"
+  },
+  {
+    "id": "6c6445ef6bd08b7a6d83",
+    "label": "home.png",
+    "folder": "launch/originals",
+    "key": "campaigns/launch/originals/home-6c6445ef6bd08b7a6d83.png",
+    "bytes": 2667104,
+    "mime": "image/png",
+    "digest": "6c6445ef6bd08b7a6d831615a1abde5ddf86e8a633de7d09743c35112bc5416d"
+  },
+  {
+    "id": "2964e32c05db5f21b6c3",
+    "label": "mix.png",
+    "folder": "launch/originals",
+    "key": "campaigns/launch/originals/mix-2964e32c05db5f21b6c3.png",
+    "bytes": 2123885,
+    "mime": "image/png",
+    "digest": "2964e32c05db5f21b6c367bc2b2cc6d90773e6edc027952a4ea5d221723700da"
+  },
+  {
+    "id": "5e4abc916ccab1794b70",
+    "label": "orbit.png",
+    "folder": "launch/originals",
+    "key": "campaigns/launch/originals/orbit-5e4abc916ccab1794b70.png",
+    "bytes": 1995391,
+    "mime": "image/png",
+    "digest": "5e4abc916ccab1794b7036926975b171967c57a5b0885556323200537859c724"
+  },
+  {
+    "id": "c8e89735a806cca7a74c",
+    "label": "shopper.png",
+    "folder": "launch/originals",
+    "key": "campaigns/launch/originals/shopper-c8e89735a806cca7a74c.png",
+    "bytes": 2065322,
+    "mime": "image/png",
+    "digest": "c8e89735a806cca7a74ced14aa97c45c553e71383937206365c842fcbb98678c"
+  },
+  {
+    "id": "123ef190b0135e441dac",
+    "label": "tech.png",
+    "folder": "launch/originals",
+    "key": "campaigns/launch/originals/tech-123ef190b0135e441dac.png",
+    "bytes": 1932865,
+    "mime": "image/png",
+    "digest": "123ef190b0135e441dac198cd2a1a1d4203fb189db48c3ac0c420a40d0d639dd"
+  },
+  {
+    "id": "aa77c262ad13363e9e41",
+    "label": "beauty.webp",
+    "folder": "launch/posters",
+    "key": "campaigns/launch/posters/beauty-aa77c262ad13363e9e41.webp",
+    "bytes": 170410,
+    "mime": "image/webp",
+    "digest": "aa77c262ad13363e9e4178a4afb0160bd428a81b65b19ff6ad2b32c45516843f"
+  },
+  {
+    "id": "1708f381361e188c8cab",
+    "label": "delivery.webp",
+    "folder": "launch/posters",
+    "key": "campaigns/launch/posters/delivery-1708f381361e188c8cab.webp",
+    "bytes": 219290,
+    "mime": "image/webp",
+    "digest": "1708f381361e188c8cab969de9b0ce546761c877109398aec4d32ca37d3df293"
+  },
+  {
+    "id": "246f7923570ef2db9d4a",
+    "label": "event.webp",
+    "folder": "launch/posters",
+    "key": "campaigns/launch/posters/event-246f7923570ef2db9d4a.webp",
+    "bytes": 197442,
+    "mime": "image/webp",
+    "digest": "246f7923570ef2db9d4a414b7aba57653718954e09a384d05728b08895b5208a"
+  },
+  {
+    "id": "8a01532cb59ac64b9ea8",
+    "label": "fashion.webp",
+    "folder": "launch/posters",
+    "key": "campaigns/launch/posters/fashion-8a01532cb59ac64b9ea8.webp",
+    "bytes": 180718,
+    "mime": "image/webp",
+    "digest": "8a01532cb59ac64b9ea8a32eedfecf9e85772fbdedbc412bee2ffd33972f33ed"
+  },
+  {
+    "id": "b5f45d9008f74152b611",
+    "label": "gold.webp",
+    "folder": "launch/posters",
+    "key": "campaigns/launch/posters/gold-b5f45d9008f74152b611.webp",
+    "bytes": 206604,
+    "mime": "image/webp",
+    "digest": "b5f45d9008f74152b6116b7bc7af0f27e9c10948fbb438195a933e0b29771e9f"
+  },
+  {
+    "id": "492058551b7655c88e8b",
+    "label": "home.webp",
+    "folder": "launch/posters",
+    "key": "campaigns/launch/posters/home-492058551b7655c88e8b.webp",
+    "bytes": 323332,
+    "mime": "image/webp",
+    "digest": "492058551b7655c88e8beef7b8efbbd7fbe1c631c8babf5cb913cb8c406f9b9d"
+  },
+  {
+    "id": "e6e0c96dc08eceade195",
+    "label": "mix.webp",
+    "folder": "launch/posters",
+    "key": "campaigns/launch/posters/mix-e6e0c96dc08eceade195.webp",
+    "bytes": 243318,
+    "mime": "image/webp",
+    "digest": "e6e0c96dc08eceade195d33c3eb642396e2cccffecbd0d2367c657ecd06a3be4"
+  },
+  {
+    "id": "b6c4aea81062f29f7a18",
+    "label": "orbit.webp",
+    "folder": "launch/posters",
+    "key": "campaigns/launch/posters/orbit-b6c4aea81062f29f7a18.webp",
+    "bytes": 170078,
+    "mime": "image/webp",
+    "digest": "b6c4aea81062f29f7a1808680c0ff99c1d0fbb7204dc6c069ed8278e507c7289"
+  },
+  {
+    "id": "0cbe2f311b3b971044b5",
+    "label": "shopper.webp",
+    "folder": "launch/posters",
+    "key": "campaigns/launch/posters/shopper-0cbe2f311b3b971044b5.webp",
+    "bytes": 162310,
+    "mime": "image/webp",
+    "digest": "0cbe2f311b3b971044b5a831e90c8bd70da652f38e4f53fe8f43d1661a44db4b"
+  },
+  {
+    "id": "d674b2795fd4488d9bf3",
+    "label": "tech.webp",
+    "folder": "launch/posters",
+    "key": "campaigns/launch/posters/tech-d674b2795fd4488d9bf3.webp",
+    "bytes": 168004,
+    "mime": "image/webp",
+    "digest": "d674b2795fd4488d9bf3b9195430193d1f067362f76b78d583386cfafd7686e0"
+  },
+  {
+    "id": "0e1ecf12621e6803c1e8",
+    "label": "extra.png",
+    "folder": "studio/originals",
+    "key": "campaigns/studio/originals/extra-0e1ecf12621e6803c1e8.png",
+    "bytes": 2024585,
+    "mime": "image/png",
+    "digest": "0e1ecf12621e6803c1e846d777aaf12932b89a4bc04ff987ec3fab5256c3fa0a"
+  },
+  {
+    "id": "cc89e4afe98d0940f45e",
+    "label": "garlands.png",
+    "folder": "studio/originals",
+    "key": "campaigns/studio/originals/garlands-cc89e4afe98d0940f45e.png",
+    "bytes": 2511374,
+    "mime": "image/png",
+    "digest": "cc89e4afe98d0940f45ea145e9ac9eca1f57c4525b0eeb2f3b0ac4b30be6ecbf"
+  },
+  {
+    "id": "80de6aa1092f7548fcae",
+    "label": "lids.png",
+    "folder": "studio/originals",
+    "key": "campaigns/studio/originals/lids-80de6aa1092f7548fcae.png",
+    "bytes": 1818569,
+    "mime": "image/png",
+    "digest": "80de6aa1092f7548fcaee2e433a41182931dfb61994c0b21173004902d0d1699"
+  },
+  {
+    "id": "1cbe81b390e6204be912",
+    "label": "sets.png",
+    "folder": "studio/originals",
+    "key": "campaigns/studio/originals/sets-1cbe81b390e6204be912.png",
+    "bytes": 2181084,
+    "mime": "image/png",
+    "digest": "1cbe81b390e6204be9124f555c3afb62c9c2b4424d337981adf9cfa5ba76d1aa"
+  },
+  {
+    "id": "e41c6d388e9d1f146035",
+    "label": "stories.png",
+    "folder": "studio/originals",
+    "key": "campaigns/studio/originals/stories-e41c6d388e9d1f146035.png",
+    "bytes": 2410830,
+    "mime": "image/png",
+    "digest": "e41c6d388e9d1f1460358356d1299cd07d842b084291a0be3a5fab9d23f70469"
+  },
+  {
+    "id": "0f1f9fa782541d1ba4cf",
+    "label": "confetti-box.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/confetti-box-0f1f9fa782541d1ba4cf.webp",
+    "bytes": 39514,
+    "mime": "image/webp",
+    "digest": "0f1f9fa782541d1ba4cf4134394a0202c440197c76d6b15ff23c4c33c532db3d"
+  },
+  {
+    "id": "cb3c121d6650e786668b",
+    "label": "confetti-lid.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/confetti-lid-cb3c121d6650e786668b.webp",
+    "bytes": 51294,
+    "mime": "image/webp",
+    "digest": "cb3c121d6650e786668b5adb014953bfee428bfcbb68ff7f1e0aba12dd0f41c7"
+  },
+  {
+    "id": "c64c407971e2ffcbb1b2",
+    "label": "festive-christmas.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/festive-christmas-c64c407971e2ffcbb1b2.webp",
+    "bytes": 101806,
+    "mime": "image/webp",
+    "digest": "c64c407971e2ffcbb1b256aa4b9774eef9757dd0ff70ff8178964012fd1d216d"
+  },
+  {
+    "id": "5aed65f83022a6afec99",
+    "label": "festive-lantern.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/festive-lantern-5aed65f83022a6afec99.webp",
+    "bytes": 141704,
+    "mime": "image/webp",
+    "digest": "5aed65f83022a6afec997d7375c8d2713d5598e2c4083813e1cf11bfec980767"
+  },
+  {
+    "id": "4a622c6b2b0b43d7c629",
+    "label": "festive-newyear.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/festive-newyear-4a622c6b2b0b43d7c629.webp",
+    "bytes": 121380,
+    "mime": "image/webp",
+    "digest": "4a622c6b2b0b43d7c6290da8264a89b29a8bfdbcb966982cfa5feb9a8015c5b9"
+  },
+  {
+    "id": "78389800e0de295083eb",
+    "label": "festive-party.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/festive-party-78389800e0de295083eb.webp",
+    "bytes": 115482,
+    "mime": "image/webp",
+    "digest": "78389800e0de295083ebfece58cea3d654adaeb045ed71d795882b0141ea208f"
+  },
+  {
+    "id": "902af7d2dadeebd982be",
+    "label": "festive-snow.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/festive-snow-902af7d2dadeebd982be.webp",
+    "bytes": 130552,
+    "mime": "image/webp",
+    "digest": "902af7d2dadeebd982beaa7e4a0af1c400f06d2f9364ba29dc1e73750fc2b147"
+  },
+  {
+    "id": "00cafd15b091bce6a384",
+    "label": "gift-box.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/gift-box-00cafd15b091bce6a384.webp",
+    "bytes": 48508,
+    "mime": "image/webp",
+    "digest": "00cafd15b091bce6a384eda412175f34f075c1d56a705a6731a40f1ecc283b91"
+  },
+  {
+    "id": "157001cb854c31a912d8",
+    "label": "gift-lid.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/gift-lid-157001cb854c31a912d8.webp",
+    "bytes": 58546,
+    "mime": "image/webp",
+    "digest": "157001cb854c31a912d8f238e64d450e4e99b08ff42476d48cf7852a44d9568c"
+  },
+  {
+    "id": "dbd8a17cbd26734dd1c9",
+    "label": "popup-best.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/popup-best-dbd8a17cbd26734dd1c9.webp",
+    "bytes": 66716,
+    "mime": "image/webp",
+    "digest": "dbd8a17cbd26734dd1c9539b6bc2a5d4f0a113c23217363ada3ffedbcd013b31"
+  },
+  {
+    "id": "48704a4bca429996d978",
+    "label": "popup-bundle.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/popup-bundle-48704a4bca429996d978.webp",
+    "bytes": 36310,
+    "mime": "image/webp",
+    "digest": "48704a4bca429996d97805b4ea4b6c252933f8ee094c002ca8b93b2be5f66a2d"
+  },
+  {
+    "id": "661d9af2089983049925",
+    "label": "popup-carousel.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/popup-carousel-661d9af2089983049925.webp",
+    "bytes": 42534,
+    "mime": "image/webp",
+    "digest": "661d9af208998304992569a8e6e1693e70b30160e6c9c0bc44889254b97320c0"
+  },
+  {
+    "id": "704d76967a6ad891a4bc",
+    "label": "popup-confetti.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/popup-confetti-704d76967a6ad891a4bc.webp",
+    "bytes": 67258,
+    "mime": "image/webp",
+    "digest": "704d76967a6ad891a4bc56fd3636f422f6e696a17a3d561eb142e4708f12df76"
+  },
+  {
+    "id": "e2db6fc928cc5c0298c6",
+    "label": "popup-flash.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/popup-flash-e2db6fc928cc5c0298c6.webp",
+    "bytes": 38720,
+    "mime": "image/webp",
+    "digest": "e2db6fc928cc5c0298c61ce261cce2d7732afe08bb3d089825bfe721d9ebeffa"
+  },
+  {
+    "id": "539919e0b345dda1d7bb",
+    "label": "popup-gift.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/popup-gift-539919e0b345dda1d7bb.webp",
+    "bytes": 45320,
+    "mime": "image/webp",
+    "digest": "539919e0b345dda1d7bb3e16057147c82a7fe64134ba3b34a7bbf07567d63d6f"
+  },
+  {
+    "id": "584031ac34b2b2f21bd7",
+    "label": "popup-low.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/popup-low-584031ac34b2b2f21bd7.webp",
+    "bytes": 40802,
+    "mime": "image/webp",
+    "digest": "584031ac34b2b2f21bd7f727d3e93817c799553513a96adc0b1a18f6c5369f6a"
+  },
+  {
+    "id": "1542d45735c172bbdd9e",
+    "label": "popup-reveal.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/popup-reveal-1542d45735c172bbdd9e.webp",
+    "bytes": 61884,
+    "mime": "image/webp",
+    "digest": "1542d45735c172bbdd9e0f97412ac6e9680029a71347bb2c483f6ae9846bc26c"
+  },
+  {
+    "id": "a3e3fc67cb4b4f392ac3",
+    "label": "popup-scratch.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/popup-scratch-a3e3fc67cb4b4f392ac3.webp",
+    "bytes": 57852,
+    "mime": "image/webp",
+    "digest": "a3e3fc67cb4b4f392ac392dc8877947eca7c20ee272ab96603ace67a6854630b"
+  },
+  {
+    "id": "808418f34fc7fa6a9f78",
+    "label": "popup-wheel.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/popup-wheel-808418f34fc7fa6a9f78.webp",
+    "bytes": 61126,
+    "mime": "image/webp",
+    "digest": "808418f34fc7fa6a9f789324d5778ca4bc702556d3686f2d16664f0c6cf10b1c"
+  },
+  {
+    "id": "7e4fe5c378beeef3955f",
+    "label": "widget-black.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/widget-black-7e4fe5c378beeef3955f.webp",
+    "bytes": 48904,
+    "mime": "image/webp",
+    "digest": "7e4fe5c378beeef3955f04c16423735a4f3a05f5da75d38887b45e04b8440c95"
+  },
+  {
+    "id": "392b8dc70d0b7856d964",
+    "label": "widget-cyber.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/widget-cyber-392b8dc70d0b7856d964.webp",
+    "bytes": 44270,
+    "mime": "image/webp",
+    "digest": "392b8dc70d0b7856d9645f482a0112d03641273fb2b4cedd684d723899fdad02"
+  },
+  {
+    "id": "395f82439f291de18564",
+    "label": "widget-festival.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/widget-festival-395f82439f291de18564.webp",
+    "bytes": 48092,
+    "mime": "image/webp",
+    "digest": "395f82439f291de185642f60b5016fe0d18e7586fe8e3f80ce1e229951e99028"
+  },
+  {
+    "id": "c8d811824d05c77489b5",
+    "label": "widget-flash.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/widget-flash-c8d811824d05c77489b5.webp",
+    "bytes": 43350,
+    "mime": "image/webp",
+    "digest": "c8d811824d05c77489b5e62050c803778a295edb296dba0daf75edc9a5b925b0"
+  },
+  {
+    "id": "8b861aff1f41b4a30413",
+    "label": "widget-outlet.webp",
+    "folder": "studio/webp",
+    "key": "campaigns/studio/webp/widget-outlet-8b861aff1f41b4a30413.webp",
+    "bytes": 46050,
+    "mime": "image/webp",
+    "digest": "8b861aff1f41b4a30413a419c912f72f7ef90780223a498d44cf9abdbdb80e18"
+  }
+]

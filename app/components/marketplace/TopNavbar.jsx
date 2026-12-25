@@ -40,6 +40,7 @@ const PROFILE_LINKS = [
   { href: "/my-orders", icon: "receipt_long", label: "Mes commandes" },
   // Seul lien portant la pastille de messages non lus (voir plus bas).
   { href: "/messages", icon: "forum", label: "Messages", unread: true },
+  { href: "/affiliation", icon: "share", label: "Affiliation IBXpress" },
   { href: "/wallet", icon: "account_balance_wallet", label: "Mon portefeuille" },
   { href: "/addresses", icon: "location_on", label: "Mes adresses" },
   // Réservés aux comptes vendeurs : filtrés à l'affichage.

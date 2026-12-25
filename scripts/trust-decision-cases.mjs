@@ -318,6 +318,21 @@ export async function decisions(ctx) {
     1,
   );
 
+  if(process.argv.includes("--affiliate-returns")){
+    const result=await scalar("select to_jsonb(r) from ibx_aff_results r where item=(select original_item from trust_lines where item_id=$1)",[first]);
+    assert.equal(result.initial,180);
+    assert.equal(result.refunded,500);
+    assert.equal(result.reversed_fee,50);
+    assert.equal(result.amount,155);
+    if(process.argv.includes("--coin-returns")){
+      const target=result.item;
+      await scalar("update ibx_coin_authority set budget=0 returning budget");
+      const deal=await scalar("insert into ibx_coin_offers(seller_id,label,product_ids,discount,cap,budget,max_uses,start_on,end_date,phase,spent,used) select seller_id,'Essai',array[product_id],10,360,360,1,current_date,current_date+1,'published',180,1 from order_items where id=$1 returning id",[target]);
+      await scalar("insert into ibx_coin_holds(item,offer,buyer,coins,rebate,platform,quantity,parts,status) select i.id,$2,o.user_id,360,360,180,4,jsonb_build_array(jsonb_build_object('n',360,'expires',now()+interval '1 day')),'spent' from order_items i join orders o on o.id=i.order_id where i.id=$1 returning item",[target,deal]);
+      assert.equal(Number(await scalar("select ibx_coin_reconcile($1)",[target])),50);
+    }
+    console.log("OK remboursement partiel sur colis scindé, commission affiliée de 180 à 155 F");
+  }
   const measure = await review(reviewer, "propose", {
     outcome: "suspend",
     rule,
@@ -484,6 +499,17 @@ export async function decisions(ctx) {
     ),
     /DISPATCH_CONFLICT/,
   );
+  if(process.argv.includes("--affiliate-returns")){
+    const result=await scalar("select to_jsonb(r) from ibx_aff_results r where item=(select original_item from trust_lines where item_id=$1)",[second]);
+    assert.equal(result.refunded,1400);
+    assert.equal(result.reversed_fee,140);
+    assert.equal(result.amount,110);
+    if(process.argv.includes("--coin-returns")){
+      for(let n=0;n<2;n++)assert.equal(Number(await scalar("select ibx_coin_reconcile($1)",[result.item])),140);
+      console.log("OK restitution sur réservation fictive · 50 puis 140 pièces cumulées sans double retour")
+    }
+    console.log("OK seconde unité remboursée intégralement, 110 F de commission résiduelle");
+  }
   console.log(
     "OK remboursement intégral • 900 FCFA vers le seul portefeuille débité, double remboursement et transmission tardive refusés",
   );

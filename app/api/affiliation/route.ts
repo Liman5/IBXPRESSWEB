@@ -1,0 +1,369 @@
+import {opportunities} from "../../lib/benefits";
+import { createHash } from "node:crypto";
+import {
+  createServiceClient,
+  requireUser,
+  requireActivePermission,
+} from "../../lib/supabaseServer";
+import {
+  handleApiError,
+  HttpError,
+  jsonOk,
+  readJsonBody,
+} from "../../lib/http";
+import { check, uuid } from "../../lib/appearance/validation";
+import { clientIpFromRequest } from "../../lib/live/rateLimit";
+import { platformFeePercent } from "../../lib/wallet/orderWalletService";
+import { quote, type Listing, type AffiliateRules } from "../../lib/affiliate";
+export const dynamic = "force-dynamic";
+const problem = "Le programme est indisponible. Vérifiez la migration 198.";
+function read<T>(x: { data: T; error: unknown }): T {
+  if (x.error) throw new HttpError(503, problem);
+  return x.data;
+}
+export async function GET(req: Request) {
+  try {
+    const p = new URL(req.url).searchParams,
+      admin = p.has("admin"),
+      product = p.get("product");
+    const uid = (
+      await (admin
+        ? requireActivePermission(req, "partners.manage")
+        : requireUser(req))
+    ).id;
+    const db = createServiceClient();
+    const days = Number(p.get("days") || 30);
+    check(
+      [7, 30, 90, 365].includes(days) && (!product || uuid(product)),
+      "Période ou produit invalide.",
+    );
+    const since = new Date(Date.now() - days * 86400000).toISOString();
+    const rate = platformFeePercent();
+    const rules = read(
+      await db.from("ibx_aff_rules").select("*").single(),
+    ) as AffiliateRules;
+    const base = {
+      enabled: rules.enabled,
+      terms: rules.terms,
+      version: rules.version,
+      auto: rules.auto_accept,
+      days: rules.window_days,
+      delay: rules.delay_days,
+      rate,
+      share: rules.share,
+      cap: rules.rate_cap,
+    };
+    let state = "none";
+    if (!admin) {
+      const m = read(
+        await db
+          .from("ibx_aff_members")
+          .select("state,terms")
+          .eq("uid", uid)
+          .maybeSingle(),
+      );
+      state = m?.state ?? state;
+      if (m && ["active", "review"].includes(state) && m.terms !== rules.terms)
+        state = "renew";
+      if (state !== "active")
+        return jsonOk(product ? { eligible: false } : { ...base, state });
+    }
+    async function products(ids: string[]) {
+      if (!ids.length) return new Map<string, Listing>();
+      const offers = read(
+        await db
+          .from("ibx_offers")
+          .select("id,name,price,category,image,seller_id,public_stock")
+          .in("id", ids),
+      );
+      return new Map((offers || []).map((x) => [x.id, x as Listing]));
+    }
+    const shops = admin
+      ? []
+      : read(
+          await db.from("seller_profiles").select("id").eq("user_id", uid),
+        ) || [];
+    const getQuote = (offer?: Listing) =>
+      quote(
+        rules,
+        offer,
+        rate,
+        shops.some((s) => s.id === offer?.seller_id),
+      );
+    if (product)
+      return jsonOk(getQuote((await products([product])).get(product)));
+    const stats = read(
+      await db.rpc("ibx_aff_metrics", {
+        member: admin ? null : uid,
+        since_at: since,
+      }),
+    );
+    let history = db
+      .from("ibx_aff_results")
+      .select(
+        "item,order_id,affiliate,product,amount,initial,state,created_at,rate,fee,share,anomaly,settled_at",
+      )
+      .gte("created_at", since)
+      .order("created_at", { ascending: false })
+      .limit(250);
+    if (!admin) history = history.eq("affiliate", uid);
+    const sales = read(await history);
+    if (admin) {
+      const members =
+        read(
+          await db
+            .from("ibx_aff_members")
+            .select("uid,state,accepted_at,updated_at")
+            .order("updated_at", { ascending: false })
+            .limit(500),
+        ) || [];
+      const audit = read(
+        await db
+          .from("ibx_aff_audit")
+          .select("action,actor,subject,detail,created_at")
+          .order("created_at", { ascending: false })
+          .limit(80),
+      );
+      const ids = members.map((x) => x.uid);
+      const [canPay, canConfigure] = await Promise.all(
+        ["payouts.manage", "platform.manage"].map((p) =>
+          requireActivePermission(req, p).then(
+            () => true,
+            () => false,
+          ),
+        ),
+      );
+      const withdrawals =
+        canPay && ids.length
+          ? read(
+              await db
+                .from("wallet_withdrawals")
+                .select("requested_by,amount,currency,status,created_at")
+                .in("requested_by", ids.slice(0, 100))
+                .gte("created_at", since)
+                .order("created_at", { ascending: false })
+                .limit(80),
+            )
+          : [];
+      return jsonOk({
+        rules,
+        rate,
+        stats,
+        sales,
+        members,
+        audit,
+        withdrawals,
+        canPay,
+        canConfigure,
+      });
+    }
+    const links =
+      read(
+        await db
+          .from("ibx_aff_links")
+          .select("id,product,title,image")
+          .eq("affiliate", uid)
+          .eq("saved", true)
+          .order("created_at", { ascending: false })
+          .limit(500),
+      ) || [];
+    const offers = new Map<string, Listing>();
+    for (let i = 0; i < links.length; i += 80)
+      for (const [id, x] of await products(
+        links.slice(i, i + 80).map((l) => l.product),
+      ))
+        offers.set(id, x);
+    const library = links.map((l) => {
+      const x = offers.get(l.product);
+      return {
+        link: l.id,
+        product: l.product,
+        title: x?.name || l.title,
+        image: x?.image || l.image,
+        ...getQuote(x),
+      };
+    });
+    const wallet = read(
+      await db
+        .from("wallets")
+        .select("id,status")
+        .eq("owner_id", uid)
+        .eq("wallet_type", "customer")
+        .eq("currency", "XOF")
+        .maybeSingle(),
+    );
+    let available = 0,
+      withdrawals: unknown[] = [];
+    if (wallet) {
+      const overview = read(
+        await db.rpc("wallet_overview", {
+          p_owner_id: uid,
+          p_wallet_type: "customer",
+          p_currency: "XOF",
+        }),
+      );
+      available = Number(
+        (Array.isArray(overview) ? overview[0] : overview)?.available || 0,
+      );
+      withdrawals =
+        read(
+          await db
+            .from("wallet_withdrawals")
+            .select("amount,currency,status,created_at")
+            .eq("wallet_id", wallet.id)
+            .eq("requested_by", uid)
+            .gte("created_at", since)
+            .order("created_at", { ascending: false })
+            .limit(100),
+        ) || [];
+    }
+    return jsonOk({
+      ...base,
+      state,
+      stats,
+      sales,
+      library,
+      catalog:await opportunities(db,rules,shops.map(s=>s.id),rate),
+      withdrawals,
+      available,
+      walletStatus: wallet?.status,
+    });
+  } catch (e) {
+    return handleApiError(e);
+  }
+}
+export async function POST(req: Request) {
+  try {
+    check(
+      Number(req.headers.get("content-length")) <= 32000,
+      "Requête trop longue.",
+    );
+    const args = await readJsonBody(req);
+    const op = String(args.op);
+    delete args.op;
+    check(
+      [
+        "click",
+        "claim",
+        "apply",
+        "link",
+        "save",
+        "remove",
+        "rules",
+        "review",
+        "credit",
+      ].includes(op),
+      "Action inconnue.",
+    );
+    const db = createServiceClient();
+    const actor = op === "click" ? null : (await requireUser(req)).id;
+    if (["rules", "review", "credit"].includes(op)) {
+      await requireActivePermission(req, "partners.manage");
+      if (op !== "review")
+        await requireActivePermission(
+          req,
+          op === "rules" ? "platform.manage" : "payouts.manage",
+        );
+      check(args.confirm === true, "Confirmation requise.");
+      delete args.confirm;
+    }
+    if (op === "rules") {
+      for (const key of ["products", "excluded", "categories"]) {
+        const list = args[key];
+        check(
+          Array.isArray(list) &&
+            list.length <= 120 &&
+            list.every((x) =>
+              key === "categories"
+                ? typeof x === "string" && x.length <= 100
+                : uuid(x),
+            ),
+          "Liste invalide.",
+        );
+      }
+      for (const key of [
+        "version",
+        "window_days",
+        "delay_days",
+        "rate_cap",
+        "share",
+        "ceiling",
+      ])
+        check(Number.isFinite(args[key]), "Nombre invalide.");
+      check(
+        typeof args.terms === "string" &&
+          typeof args.enabled === "boolean" &&
+          typeof args.auto_accept === "boolean",
+        "Réglez les conditions du programme.",
+      );
+    }
+    if (["click", "claim", "link", "save", "remove"].includes(op))
+      check(uuid(args.product), "Produit invalide.");
+    if (op === "claim" || op === "click")
+      check(
+        uuid(args.link) &&
+          uuid(args.visitor) &&
+          (op !== "claim" || uuid(args.receipt)),
+        "Lien invalide.",
+      );
+    if (["click", "claim", "link", "save"].includes(op)) {
+      const key = createHash("sha256")
+        .update(actor || clientIpFromRequest(req))
+        .digest("hex");
+      const rate = await db.rpc("consume_rate_limit", {
+        p_key: "aff:" + op + ":" + key,
+        p_limit: 45,
+        p_window_seconds: 60,
+      });
+      if (rate.error || rate.data !== true)
+        throw new HttpError(429, "Veuillez réessayer dans une minute.");
+    }
+    if (op === "link" || op === "save") {
+      const rules = read(
+        await db.from("ibx_aff_rules").select("*").single(),
+      ) as AffiliateRules;
+      const item = read(
+        await db
+          .from("ibx_offers")
+          .select("*")
+          .eq("id", args.product)
+          .maybeSingle(),
+      );
+      check(
+        quote(rules, item as Listing, platformFeePercent()).eligible,
+        "Produit sans commission applicable.",
+      );
+    }
+    if (op === "credit")
+      check(
+        uuid(args.item) &&
+          Number.isSafeInteger(args.amount) &&
+          Number(args.amount) > 0,
+        "Validation invalide.",
+      );
+    const result =
+      op === "credit"
+        ? await db.rpc("ibx_aff_settle", {
+            actor,
+            target: args.item,
+            expected: args.amount,
+          })
+        : await db.rpc("ibx_aff_action", { actor, op, args });
+    if (result.error) {
+      const code = result.error.message;
+      if (/DENIED|CONFLICT|SELF/.test(code))
+        throw new HttpError(403, "Cette action n’est pas autorisée.");
+      throw new HttpError(
+        409,
+        /STALE|TERMS/.test(code)
+          ? "Les conditions ont changé. Actualisez la page."
+          : op === "credit"
+            ? "Versement bloqué. Vérifiez les droits, le montant et la livraison."
+            : "Action refusée. Vérifiez le statut, les règles et la disponibilité.",
+      );
+    }
+    return jsonOk(result.data);
+  } catch (e) {
+    return handleApiError(e);
+  }
+}

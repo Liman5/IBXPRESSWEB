@@ -1,4 +1,52 @@
 "use client";
+import { Agenda, guides } from "./Agenda";
+import Archive from "./Archive";
+import { Editor } from "./Editor";
+import { Brand } from "./Canvas";
+import {
+  assetPath,inWindow,layer,
+  score,
+  fromZone,
+  zoneInput,
+  defaults,
+  mediaIds,
+  duration,
+} from "../../../lib/appearance/score";
+import { faults, type Fault } from "../../../lib/appearance/checks";
+import w from "./work.module.css";
+const steps = [
+  "Informations générales",
+  "Design et apparence",
+  "Animations et audio",
+  "Produits et ciblage",
+  "Programmation",
+  "Simulation et publication",
+];
+const sectionOf = (field: string) =>
+  ["title", "subtitle", "template"].includes(field)
+    ? 0
+    : ["studio", "image", "art", "typeSize"].includes(field)
+      ? 1
+      : ["duration", "speed", "intensity","sceneName","sceneMs","sceneSound"].includes(field)
+        ? 2
+        : [
+              "ids",
+              "sellers",
+              "mode",
+              "discount",
+              "min",
+              "max",
+              "stock",
+              "category",
+              "limit",
+              "from",
+              "until",
+              "destination",
+              "action",
+              "slot",
+            ].includes(field)
+          ? 3
+          : 4;
 import React, { useState, useCallback, useEffect } from "react";
 import { getAccessToken } from "../../../lib/delivery/clientApi";
 import {
@@ -16,11 +64,13 @@ import {
   type Page,
 } from "../../../lib/appearance/model";
 import { finishes, motions } from "../../../lib/appearance/art";
+import {Management} from "../../benefits/Management";
 import Preview from "./Preview";
 import styles from "./studio.module.css";
 
 type Edit = Draft & Partial<Pick<Campaign, "id" | "revision">>;
 type Snapshot = {
+  archives?:{id:string;label:string;folder:string}[];
   campaigns: Campaign[];
   assets: Asset[];
   history: {
@@ -53,13 +103,7 @@ export async function request<T>(
     throw Error(payload.error || "Opération impossible.");
   return payload.data;
 }
-function local(v: string) {
-  if (!v) return "";
-  const date = new Date(v);
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
-    .toISOString()
-    .slice(0, 16);
-}
+
 function list<T extends string>(items: T[], v: T) {
   return items.includes(v) ? items.filter((x) => x !== v) : [...items, v];
 }
@@ -89,7 +133,164 @@ export default function Studio() {
   }, [refresh]);
   const d = states[kind];
   const put = (next: Edit) => set((old) => ({ ...old, [kind]: next }));
-  const patch = (changes: Partial<Edit>) => put({ ...d, ...changes });
+  const patch = (changes: Partial<Edit>) => {
+    if (
+      d.studio && !Object.hasOwn(changes,"studio") &&
+      changes.duration !== undefined &&
+      d.studio.scenes.length === 1
+    )
+      changes.studio = {
+        ...d.studio,
+        scenes: [{ ...d.studio.scenes[0], ms: changes.duration }],
+      };
+    if(changes.art!==undefined&&d.studio&&!Object.hasOwn(changes,"studio")&&kind!=="festive"){const layers=d.studio.layers.filter(l=>l.id!=="art");if(changes.art)layers.push(layer("image","art",{src:changes.art,x:66,y:12,w:26,h:19})); changes.studio={...d.studio,layers}}
+ if (changes.motion && d.studio&&!Object.hasOwn(changes,"studio"))
+      changes.studio = {
+        ...d.studio,
+        layers: d.studio.layers.map((l) =>
+          l.kind === "title"
+            ? {
+                ...l,
+                move:
+                  defaults({ ...d, ...changes }).layers.find(
+                    (x) => x.kind === "title",
+                  )?.move ?? "fade",
+              }
+            : l,
+        ),
+      };
+    put({ ...d, ...changes });
+    report(old=>old.filter(e=>!Object.hasOwn(changes,e.field)&&!(changes.studio&&e.field.startsWith("scene"))));
+  };
+  const [mode, tab] = useState<
+    "quick" | "editor" | "agenda" | "home" | "media"
+  >("home");
+  const [step, stepTo] = useState(0),
+    [issues, report] = useState<Fault[]>([]),
+    [index, go] = useState(0),
+    [when, simulate] = useState("");
+  const [command, send] = useState({
+    nonce: 0,
+    index: 0,
+    start: false,
+    only: false,
+  });
+  const [items, loadItems] = useState<Offer[]>([]),
+    [failure, explain] = useState("");
+  const zone = score(d).zone;
+  function play(only: boolean) {
+    send((prev) => ({
+      nonce: prev.nonce + 1,
+      index: only ? index : 0,
+      start: true,
+      only,
+    }));
+  }
+  function jump(field: string) {
+    const n = sectionOf(field);
+    if(field==="sceneName"||field==="sceneMs"||field==="sceneSound"){
+      tab("editor");stepTo(2)
+      go(Math.max(0,score(d).scenes.findIndex(f=>!f.name.trim()||f.ms<250||f.ms>60000||f.cue.src&&f.cue.delay>=f.ms)))
+    }else if (field === "studio") {
+      tab("editor");
+      stepTo(1);
+    } else if (field === "image" || field === "art") tab("media");
+    else {
+      tab("quick");
+      stepTo(n);
+    }
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const el =
+          document.querySelector<HTMLElement>('[data-field="' + field + '"]') ||
+          document.querySelector<HTMLElement>('[data-step="' + n + '"]');
+        el?.closest("details")?.setAttribute("open", "");el?.querySelector("details")?.setAttribute("open","");
+        el?.scrollIntoView({ behavior: "smooth", block: "center" });
+        el?.querySelector<HTMLElement>("input,select,button")?.focus({
+          preventScroll: true,
+        });
+      }),
+    );
+  }
+  const err = (field: string) => issues.find((e) => e.field === field)?.message;
+  const feedback = (field: string) =>
+    err(field) && <span className={w.invalid}>{err(field)}</span>;
+  function open(v: Edit) {
+    change(v.kind);
+    set((old) => ({ ...old, [v.kind]: v }));
+    report([]);
+    go(0);
+    tab("quick");
+    say("");
+    send((c) => ({ ...c, nonce: c.nonce + 1, index: 0, start: false }));
+  }
+  const needs =
+    d.kind === "widget" ||
+    d.kind === "popup" ||
+    !!d.studio?.layers.some((l) => l.kind === "product");
+  useEffect(() => {
+    let live = true;
+    loadItems([]);
+    explain("");
+    if (!needs) return;
+    const id = setTimeout(() => {
+      loadOffers(d)
+        .then((rows) => {
+          if (live) {
+            loadItems(rows);
+            if (!rows.length)
+              explain("Aucun produit disponible pour ces critères.");
+          }
+        })
+        .catch((e) => {
+          if (live) explain(e.message);
+        });
+    }, 350);
+    return () => {
+      live = false;
+      clearTimeout(id);
+    };
+  }, [
+    needs,
+    d.kind,
+    d.template,
+    d.mode,
+    d.category,
+    d.sellers,
+    d.ids,
+    d.discount,
+    d.min,
+    d.max,
+    d.limit,
+    d.stock,
+    d.from,
+    d.until,
+  ]);
+  const advanced = mode === "editor",
+    quick = mode === "quick",
+    gallery = mode === "media";
+  const show = (i: number) => quick || (advanced && step === i);
+  const [seeded, mark] = useState(false);
+  useEffect(() => {
+    if(seeded)return;
+    const params=new URLSearchParams(location.search);
+    const id=params.get("campaign"),proposal=params.get("proposal");
+    const display=(row:Edit)=>{
+      open(row);
+      tab("editor");
+      stepTo(params.get("view")==="edit"?1:5);
+      if(params.get("view")==="play")play(false);
+    };
+    if(proposal){
+      mark(true);
+      void request<Edit>("?proposal="+encodeURIComponent(proposal)).then(display).catch(e=>say(e.message));
+    }else if(data.campaigns.length){
+      mark(true);
+      const row=data.campaigns.find(x=>x.id===id);
+      if(row)display(row);
+    }
+  }, [data, seeded]);
+
   const campaigns = data.campaigns.filter((c) => c.kind === kind);
   async function run(fn: () => Promise<void>, message: string) {
     if (busy) return;
@@ -100,15 +301,54 @@ export default function Studio() {
       await refresh();
       say(message);
     } catch (e) {
-      say((e as Error).message);
+      const text = (e as Error).message;
+      say(text);
+      const [key, msg] = text.split(" • ");
+      if (msg && /^[a-zA-Z]+$/.test(key)) {
+        report([{ field: key, message: msg }]);
+        jump(key);
+      }
     } finally {
       setBusy(false);
     }
   }
   function save(published: boolean, enabled: boolean) {
+    const candidate = { ...d, studio: score(d), published, enabled };
+    const errors = faults(candidate, data.campaigns, enabled);
+    if (published && !enabled && offers && !d.ends)
+      errors.push({ field: "ends", message: "Indiquez une date de fin." });
+    if (enabled && needs && !items.length)
+      errors.push({
+        field: "ids",
+        message: failure || "Attendez le catalogue ou modifiez vos critères.",
+      });
+    for(const error of errors){if(error.field==="studio"&&error.message.startsWith("Scène ")){const f=candidate.studio.scenes[Number(error.message.split(" ")[1])-1];error.field=!f?.name.trim()?"sceneName":f.ms<250||f.ms>60000?"sceneMs":"sceneSound"}}
+    report(errors);
+    if (errors.length) {
+      jump(errors[0].field);
+      return;
+    }
+    if (
+      enabled &&
+      !confirm(
+        "Confirmer la diffusion de « " +
+          d.title +
+          " » " +
+          (d.starts
+            ? "à partir du " + zoneInput(d.starts, zone)
+            : "dès maintenant") +
+          " ?",
+      )
+    )
+      return;
+    const needsConfirmation = published || !!data.campaigns.find(c => c.id === d.id)?.published;
+    if (!enabled && needsConfirmation && !confirm(
+      (published ? "Publier en pause" : "Repasser en brouillon") + " et arrêter toute diffusion de « " + d.title + " » ?"
+    )) return;
     void run(async () => {
       const next = await request<Campaign>("", {
-        campaign: { ...d, published, enabled },
+        campaign: candidate,
+        confirm: needsConfirmation,
         id: d.id,
         revision: d.revision,
       });
@@ -125,6 +365,7 @@ export default function Studio() {
     void run(async () => {
       const rows = await request<Pick<Campaign, "id" | "revision">[]>("", {
         pauseAll: kind,
+        confirm: true,
       });
       const current = rows.find((r) => r.id === d.id);
       if (current && current.revision === (d.revision ?? 0) + 1)
@@ -141,12 +382,16 @@ export default function Studio() {
     type = "text",
     settings: React.InputHTMLAttributes<HTMLInputElement> = {},
   ) => (
-    <label>
+    <label data-field={k} data-error={!!err(k)}>
       {label}
       <input
         {...settings}
         type={type}
-        value={type === "datetime-local" ? local(String(d[k])) : String(d[k])}
+        value={
+          type === "datetime-local"
+            ? zoneInput(String(d[k]), zone)
+            : String(d[k])
+        }
         onChange={(e) => {
           const v = e.target.value;
           patch({
@@ -154,11 +399,12 @@ export default function Studio() {
               type === "number"
                 ? Number(v)
                 : type === "datetime-local" && v
-                  ? new Date(v).toISOString()
+                  ? fromZone(v, zone)
                   : v,
           });
         }}
       />
+      {feedback(k)}
     </label>
   );
   const combo = (
@@ -166,7 +412,7 @@ export default function Studio() {
     label: string,
     options: Record<string, string>,
   ) => (
-    <label>
+    <label data-field={k} data-error={!!err(k)}>
       {label}
       <select
         value={String(d[k])}
@@ -178,13 +424,15 @@ export default function Studio() {
           </option>
         ))}
       </select>
+      {feedback(k)}
     </label>
   );
   const chooseTemplate = (t: string) => {
-    const next = preset(kind, t);
+    const next = preset(kind, t);go(0);
     patch({
+      studio: undefined,
       template: t,
-      title: next.title,
+      title: next.title,subtitle:next.subtitle,
       finish: next.finish,
       motion: next.motion,
       color: next.color,
@@ -195,9 +443,52 @@ export default function Studio() {
   return (
     <section className={styles.studio}>
       <header>
-        <small>IBXpress / Studio mobile</small>
+        <div style={{ width: 136, height: 39 }}>
+          <Brand />
+        </div>
         <h2>Campagnes et apparence</h2>
+        <p>
+          Préparez vos temps forts, composez vos visuels et vérifiez leur
+          diffusion.
+        </p>
+        <div className={w.tools}>
+          <button aria-pressed={mode === "home"} onClick={() => tab("home")}>
+            Vue d’ensemble ·{" "}
+            {
+              data.campaigns.filter(
+                (c) =>
+                  c.enabled&&inWindow(c,Date.now()),
+              ).length
+            }{" "}
+            en diffusion
+          </button>
+          <button
+            aria-pressed={mode === "agenda"}
+            onClick={() => tab("agenda")}
+          >
+            Calendrier
+          </button>
+          <button aria-pressed={gallery} onClick={() => tab("media")}>
+            Médiathèque
+          </button>
+          <button aria-pressed={quick} onClick={() => tab("quick")}>
+            Mode rapide
+          </button>
+          <button
+            aria-pressed={advanced}
+            onClick={() => {
+              tab("editor");
+              stepTo(1);
+            }}
+          >
+            Studio graphique
+          </button>
+          <a href="/ai" target="_blank" rel="noreferrer">
+            Assistant IBX AI ↗
+          </a>
+        </div>
       </header>
+      {mode==="home"&&<Management assets={data.assets}/> }
       <nav>
         {(Object.keys(sections) as Kind[]).map((k) => (
           <button
@@ -206,6 +497,9 @@ export default function Studio() {
             aria-pressed={k === kind}
             onClick={() => {
               change(k);
+              go(0);
+              tab("quick");
+              report([]);
               say("");
             }}
           >
@@ -216,284 +510,469 @@ export default function Studio() {
       <div role="status" aria-live="polite">
         {notice}
       </div>
-      <div className={styles.layout}>
-        <fieldset disabled={busy}>
-          <article>
-            <div className={styles.row}>
-              <h3>{sections[kind]}</h3>
-              {campaigns.some((c) => c.enabled) && (
-                <button onClick={pauseAll}>
-                  Tout désactiver dans cette rubrique
-                </button>
-              )}
+      {(mode === "agenda" || mode === "home") && (
+        <Agenda
+          rows={data.campaigns}
+          open={open}
+          when={when}
+          simulate={simulate}
+          zone={zone}
+          calendar={mode === "agenda"}
+          start={(k) => open(preset(k))}
+        />
+      )}
+      {issues.length > 0 && (
+        <article className={w.problems} role="alert">
+          <h3>Avant de continuer</h3>
+          {issues.map((e, i) => (
+            <div key={i}>
+              {steps[sectionOf(e.field)]} · {e.message}{" "}
+              <button onClick={() => jump(e.field)}>Corriger</button>
             </div>
-            <div className={styles.row}>
-              <label>
-                Campagne
-                <select
-                  value={d.id || ""}
-                  onChange={(e) =>
-                    put(
-                      campaigns.find((c) => c.id === e.target.value) ||
-                        preset(kind),
-                    )
-                  }
-                >
-                  <option value="">Nouvelle campagne</option>
-                  {campaigns.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.priority} · {c.title} ·{" "}
-                      {c.enabled
-                        ? "activée"
-                        : c.published
-                          ? "en pause"
-                          : "brouillon"}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                onClick={() => {
-                  say("");
-                  put(preset(kind));
-                }}
-              >
-                Nouvelle
-              </button>
-              <button
-                onClick={() =>
-                  put({
-                    ...d,
-                    id: undefined,
-                    revision: undefined,
-                    published: false,
-                    enabled: false,
-                    title: d.title.slice(0, 53) + " · copie",
-                  })
-                }
-              >
-                Dupliquer
-              </button>
-            </div>
-            <div className={styles.templates}>
-              {Object.entries(templates[kind]).map(([key, label]) => (
-                <button
-                  key={key}
-                  aria-pressed={key === d.template}
-                  onClick={() => chooseTemplate(key)}
-                >
-                  {launch && (
-                    <img
-                      loading="lazy"
-                      src={"/campaigns/" + key + ".webp"}
-                      alt=""
-                    />
-                  )}
-                  {label}
-                </button>
-              ))}
-            </div>
-            {field("title", festive ? "Nom interne" : "Titre", "text", {
-              maxLength: 65,
-            })}
-            {!festive && (
+          ))}
+        </article>
+      )}
+      {advanced && (
+        <div className={w.steps}>
+          {steps.map((name, n) => (
+            <button
+              key={name}
+              aria-pressed={step === n}
+              onClick={() => stepTo(n)}
+            >
+              {n + 1} · {name}
+            </button>
+          ))}
+        </div>
+      )}
+      {(advanced || quick || gallery) && (
+        <div className={styles.layout}>
+          <fieldset disabled={busy}>
+            {advanced && (step === 1 || step === 2) && (
               <>
-                {field("subtitle", "Sous-titre", "text", { maxLength: 150 })}
-                <div className={styles.row}>
-                  {combo("finish", "Style typographique", finishes)}
-                  {combo("motion", "Animation du titre", motions)}
-                  {field("typeSize", "Taille (%)", "number", {
-                    min: 65,
-                    max: 115,
-                  })}
-                </div>
+                <Editor
+                  key={kind + d.template + (d.id || "")}
+                  {...{
+                    d,
+                    patch,
+                    assets: data.assets,
+                    items,
+                    index,
+                    go,
+                    play,
+                    animation: step === 2,issues,
+                  }}
+                />
+                {feedback("studio")}
               </>
             )}
-            <div className={styles.row}>
-              {field("color", "Fond", "color")}
-              {field("accent", "Accent", "color")}
-              {field("intensity", "Intensité (0–10)", "number", {
-                min: 0,
-                max: 10,
-              })}
-              {field("speed", "Vitesse", "number", {
-                min: 0.5,
-                max: 2,
-                step: 0.1,
-              })}
-            </div>
-            {!festive && (
-              <div className={styles.row}>
-                {combo("transition", "Transition", {
-                  zoom: "Zoom",
-                  slide: "Glissement",
-                  fade: "Fondu",
-                  none: "Aucune",
-                })}
-                {field(
-                  "duration",
-                  launch ? "Affichage (ms)" : "Animation (ms)",
-                  "number",
-                  { min: 250, max: 6000, step: 50 },
-                )}
-              </div>
-            )}
-            {launch && (
-              <label>
-                <input
-                  type="checkbox"
-                  checked={d.rotate}
-                  onChange={() => patch({ rotate: !d.rotate })}
-                />{" "}
-                Rotation à chaque démarrage, par priorité
-              </label>
-            )}
-            {offers && (
-              <div className={styles.row}>
-                {field("action", "Libellé du bouton", "text", {
-                  maxLength: 36,
-                })}
-                {combo("destination", "Destination de la sélection", {
-                  cart: "Panier",
-                  product: "Fiche du premier produit",
-                  home: "Accueil",
-                  categories: "Catégories",
-                  search: "Recherche",
-                })}
-              </div>
-            )}
-            <Media key={kind} {...{ d, data, patch, run }} />
-          </article>
-          <article>
-            <h3>Diffusion</h3>
-            <div className={styles.row}>
-              {field("starts", "Début local", "datetime-local")}
-              {field(
-                "ends",
-                offers ? "Fin obligatoire à la publication" : "Fin locale",
-                "datetime-local",
-              )}
-            </div>
-            <div className={styles.row}>
-              {field(
-                "priority",
-                "Priorité (la plus élevée d’abord)",
-                "number",
-                { min: 0, max: 9999 },
-              )}
-              {kind === "popup" &&
-                field("frequency", "Délai entre deux vues (h)", "number", {
-                  min: 0,
-                  max: 8760,
-                })}
-            </div>
-            {!launch && (
-              <nav>
-                {(Object.keys(pages) as Page[]).map((p) => (
+            {show(0) && (
+              <article data-step="0">
+                <div className={styles.row}>
+                  <h3>{sections[kind]}</h3>
+                  <p>{guides[kind]}</p>
+                  {campaigns.some((c) => c.enabled) && (
+                    <button onClick={pauseAll}>
+                      Tout désactiver dans cette rubrique
+                    </button>
+                  )}
+                </div>
+                <div className={styles.row}>
+                  <label>
+                    Campagne
+                    <select
+                      value={d.id || ""}
+                      onChange={(e) =>
+                        put(
+                          campaigns.find((c) => c.id === e.target.value) ||
+                            preset(kind),
+                        )
+                      }
+                    >
+                      <option value="">Nouvelle campagne</option>
+                      {campaigns.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.priority} · {c.title} ·{" "}
+                          {c.enabled
+                            ? "activée"
+                            : c.published
+                              ? "en pause"
+                              : "brouillon"}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   <button
-                    key={p}
-                    aria-pressed={d.pages.includes(p)}
                     onClick={() => {
-                      const targets = list(d.pages, p);
-                      if (!targets.length) return;
-                      const opts = positions(kind, targets);
-                      patch({
-                        pages: targets,
-                        slot: opts.some(([s]) => s === d.slot)
-                          ? d.slot
-                          : opts[0][0],
-                      });
+                      say("");
+                      put(preset(kind));
                     }}
                   >
-                    {pages[p]}
+                    Nouvelle
                   </button>
-                ))}
-              </nav>
-            )}
-            {(widget || festive) &&
-              combo(
-                "slot",
-                "Position sur les pages choisies",
-                Object.fromEntries(positions(kind, d.pages)),
-              )}
-          </article>
-          {(offers || (festive && d.slot === "card")) && (
-            <article>
-              <h3>Produits du catalogue</h3>
-              {offers && (
-                <>
-                  <div className={styles.row}>
-                    {combo("mode", "Sélection", modes)}
-                    {field("limit", "Articles (1–12)", "number", {
-                      min: 1,
-                      max: 12,
+                  <button
+                    onClick={() =>
+                      put({
+                        ...d,
+                        id: undefined,
+                        revision: undefined,
+                        published: false,
+                        enabled: false,
+                        title: d.title.slice(0, 53) + " · copie",
+                      })
+                    }
+                  >
+                    Dupliquer
+                  </button>
+                </div>
+                <div className={styles.templates}>
+                  {Object.entries(templates[kind]).map(([key, label]) => (
+                    <button
+                      key={key}
+                      aria-pressed={key === d.template}
+                      onClick={() => chooseTemplate(key)}
+                    >
+                      {<img loading="lazy" src={assetPath(kind, key)} alt="" />}
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {field("title", festive ? "Nom interne" : "Titre", "text", {
+                  maxLength: 65,
+                })}
+                {!festive && (
+                  <>
+                    {field("subtitle", "Sous-titre", "text", {
+                      maxLength: 150,
                     })}
-                    {field("stock", "Stock minimum", "number", { min: 1 })}
-                  </div>
+                    <div className={styles.row}>
+                      {combo("finish", "Style typographique", finishes)}
+                      {combo("motion", "Animation du titre", motions)}
+                      {field("typeSize", "Taille (%)", "number", {
+                        min: 65,
+                        max: 115,
+                      })}
+                    </div>
+                  </>
+                )}
+              </article>
+            )}
+            {(show(1) || show(2) || gallery) && (
+              <article data-step="1">
+                <div className={styles.row}>
+                  {field("color", "Fond", "color")}
+                  {field("accent", "Accent", "color")}
+                  {field("intensity", "Intensité (0–10)", "number", {
+                    min: 0,
+                    max: 10,
+                  })}
+                  {field("speed", "Vitesse", "number", {
+                    min: 0.5,
+                    max: 2,
+                    step: 0.1,
+                  })}
+                </div>
+                {!festive && (
                   <div className={styles.row}>
-                    {field("min", "Minimum FCFA", "number")}
-                    {field("max", "Maximum (0 = libre)", "number")}
-                    {field("discount", "Remise min. (%)", "number")}
-                  </div>
-                  {field("category", "Catégorie exacte")}
-                  <div className={styles.row}>
-                    {field("from", "Promotion valide après", "datetime-local")}
+                    {combo("transition", "Transition", {
+                      zoom: "Zoom",
+                      slide: "Glissement",
+                      fade: "Fondu",
+                      none: "Aucune",
+                    })}
                     {field(
-                      "until",
-                      "Début de promotion avant",
-                      "datetime-local",
+                      "duration",
+                      launch ? "Affichage (ms)" : "Animation (ms)",
+                      "number",
+                      {
+                        min: 250,
+                        max: launch ? 60000 : 6000,
+                        step: 50,
+                        disabled: launch && score(d).scenes.length > 1,
+                      },
                     )}
                   </div>
-                  <p>
-                    Le filtre de période utilise les dates des ventes flash.
-                    Seuls les prix réellement applicables du catalogue sont
-                    affichés.
-                  </p>
-                </>
-              )}
-              <Picker {...{ d, patch }} />
-            </article>
-          )}
-          <article>
-            <h3>Enregistrement</h3>
-            <nav>
-              <button onClick={() => save(false, false)}>
-                {d.published
-                  ? "Dépublier en brouillon"
-                  : "Enregistrer le brouillon"}
-              </button>
-              <button onClick={() => save(true, false)}>
-                {d.enabled ? "Désactiver" : "Publier en pause"}
-              </button>
-              <button
-                className={styles.primary}
-                onClick={() => save(true, true)}
-              >
-                {d.enabled ? "Enregistrer en ligne" : "Publier et activer"}
-              </button>
-            </nav>
-            <p role="status">{notice}</p>
-            {d.id && (
-              <details>
-                <summary>Historique · v{d.revision}</summary>
-                {data.history
-                  .filter((x) => x.campaign_id === d.id)
-                  .map((x) => (
-                    <details key={x.revision}>
-                      <summary>
-                        v{x.revision} ·{" "}
-                        {new Date(x.created_at).toLocaleString("fr")} ·{" "}
-                        {x.snapshot.enabled ? "activée" : "inactive"}
-                      </summary>
-                      <pre>{JSON.stringify(x.snapshot, null, 2)}</pre>
-                    </details>
-                  ))}
-              </details>
+                )}
+                {launch && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={d.rotate}
+                      onChange={() => patch({ rotate: !d.rotate })}
+                    />{" "}
+                    Rotation à chaque démarrage, par priorité
+                  </label>
+                )}
+                {offers && (
+                  <div className={styles.row}>
+                    {field("action", "Libellé du bouton", "text", {
+                      maxLength: 36,
+                    })}
+                    {combo("destination", "Destination de la sélection", {
+                      cart: "Panier",
+                      product: "Fiche du premier produit",
+                      home: "Accueil",
+                      categories: "Catégories",
+                      search: "Recherche",
+                    })}
+                  </div>
+                )}
+                <p>
+                  {launch
+                    ? "10 000 ms correspondent à 10 secondes. Pour plusieurs scènes, la durée totale est calculée dans Animations et audio."
+                    : "La durée d’animation règle les transitions de la carte. Chaque scène possède son propre minutage."}
+                </p>
+                <div data-field="image" data-error={!!err("image")}>
+                  <Media
+                    key={kind + mode}
+                    {...{ d, data, patch, run }}
+                    expanded={gallery}
+                  />
+                  {feedback("image")}
+                </div>
+              </article>
             )}
-          </article>
-        </fieldset>
-        <Preview key={kind} {...{ d, data, patch }} getOffers={loadOffers} />
-      </div>
+            {(show(4) || (advanced && step === 3)) && (
+              <article data-step="4">
+                <h3>Programmation</h3>
+                <div className={styles.row}>
+                  <label>
+                    Fuseau horaire
+                    <select
+                      value={zone}
+                      onChange={(e) =>
+                        patch({ studio: { ...score(d), zone: e.target.value } })
+                      }
+                    >
+                      {[
+                        ...new Set([
+                          zone,
+                          "Africa/Abidjan",
+                          "Africa/Dakar",
+                          "Africa/Conakry",
+                          "Africa/Douala",
+                          "Africa/Lagos",
+                          "Europe/Paris",
+                          "UTC",
+                          ...Intl.supportedValuesOf("timeZone"),
+                        ]),
+                      ].map((z) => (
+                        <option key={z}>{z}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Répétition
+                    <select
+                      value={score(d).repeat}
+                      onChange={(e) =>
+                        patch({
+                          studio: {
+                            ...score(d),
+                            repeat: e.target.value as
+                              "daily" | "weekly" | "once",
+                          },
+                        })
+                      }
+                    >
+                      <option value="once">En continu</option>
+                      <option value="daily">Chaque jour</option>
+                      <option value="weekly">Chaque semaine</option>
+                    </select>
+                  </label>
+                  {score(d).repeat !== "once" && (
+                    <label>
+                      Durée par passage (minutes)
+                      <input
+                        type="number"
+                        min={1}
+                        value={score(d).window}
+                        onChange={(e) =>
+                          patch({
+                            studio: { ...score(d), window: +e.target.value },
+                          })
+                        }
+                      />
+                    </label>
+                  )}
+                </div>
+                <p>
+                  Les dates encadrent la diffusion. La fréquence limite les
+                  ouvertures par appareil. La fin de diffusion borne également
+                  le décompte commercial.
+                </p>
+
+                <div className={styles.row}>
+                  {field("starts", "Début de campagne", "datetime-local")}
+                  {field(
+                    "ends",
+                    offers
+                      ? "Fin obligatoire à la publication"
+                      : "Fin de campagne",
+                    "datetime-local",
+                  )}
+                </div>
+                <div className={styles.row}>
+                  {field(
+                    "priority",
+                    "Priorité (la plus élevée d’abord)",
+                    "number",
+                    { min: 0, max: 9999 },
+                  )}
+                  {kind === "popup" &&
+                    field("frequency", "Délai entre deux vues (h)", "number", {
+                      min: 0,
+                      max: 8760,
+                    })}
+                </div>
+                {!launch && (
+                  <nav>
+                    {(Object.keys(pages) as Page[]).map((p) => (
+                      <button
+                        key={p}
+                        aria-pressed={d.pages.includes(p)}
+                        onClick={() => {
+                          const targets = list(d.pages, p);
+                          if (!targets.length) return;
+                          const opts = positions(kind, targets);
+                          patch({
+                            pages: targets,...(d.studio?{studio:{...d.studio,zones:d.studio.zones.filter(z=>opts.some(([k])=>k===z))}}:{}),
+                            slot: opts.some(([s]) => s === d.slot)
+                              ? d.slot
+                              : opts[0][0],
+                          });
+                        }}
+                      >
+                        {pages[p]}
+                      </button>
+                    ))}
+                  </nav>
+                )}
+                {(widget || festive) &&
+                  combo(
+                    "slot",
+                    "Position sur les pages choisies",
+                    Object.fromEntries(positions(kind, d.pages)),
+                  )}
+              </article>
+            )}
+            {show(3) && (needs || festive || launch) && (
+              <article>
+                <h3>Produits du catalogue</h3>
+                <p>
+                  La sélection automatique est recalculée à la consultation.
+                  Pour figer les références tout en actualisant leurs prix,
+                  utilisez la sélection manuelle. IBX AI peut préparer une
+                  sélection depuis le chat.
+                </p>
+                {items.length > 0 && (
+                  <button
+                    onClick={() =>
+                      patch({ mode: "manual", ids: items.map((x) => x.id) })
+                    }
+                  >
+                    Figer les {items.length} articles
+                  </button>
+                )}
+                {!festive && (
+                  <>
+                    <div className={styles.row}>
+                      {combo("mode", "Sélection", modes)}
+                      {field("limit", "Articles (1–12)", "number", {
+                        min: 1,
+                        max: 12,
+                      })}
+                      {field("stock", "Stock minimum", "number", { min: 1 })}
+                    </div>
+                    <div className={styles.row}>
+                      {field("min", "Minimum FCFA", "number")}
+                      {field("max", "Maximum (0 = libre)", "number")}
+                      {field("discount", "Remise min. (%)", "number")}
+                    </div>
+                    {field("category", "Catégorie exacte")}
+                    <div className={styles.row}>
+                      {field(
+                        "from",
+                        "Promotion valide après",
+                        "datetime-local",
+                      )}
+                      {field(
+                        "until",
+                        "Début de promotion avant",
+                        "datetime-local",
+                      )}
+                    </div>
+                    <p>
+                      Le filtre de période utilise les dates des ventes flash.
+                      Seuls les prix réellement applicables du catalogue sont
+                      affichés.
+                    </p>
+                  </>
+                )}
+                <div data-field="ids" data-error={!!err("ids")}>
+                  <Picker {...{ d, patch }} />
+                  {feedback("ids")}
+                </div>
+              </article>
+            )}
+            {show(5) && (
+              <article data-step="5">
+                <h3>Simulation et publication</h3>
+                <p>
+                  {d.title} · {score(d).scenes.length} scène(s) · {zone}
+                </p>
+                <button onClick={() => play(false)}>Lecture complète</button>
+                <nav>
+                  <button onClick={() => save(false, false)}>
+                    {d.published
+                      ? "Dépublier en brouillon"
+                      : "Enregistrer le brouillon"}
+                  </button>
+                  <button onClick={() => save(true, false)}>
+                    {d.enabled ? "Désactiver" : "Publier en pause"}
+                  </button>
+                  <button
+                    className={styles.primary}
+                    onClick={() => save(true, true)}
+                  >
+                    {d.enabled ? "Enregistrer en ligne" : "Publier et activer"}
+                  </button>
+                </nav>
+                <p role="status">{notice}</p>
+                {d.id && (
+                  <details>
+                    <summary>Historique · v{d.revision}</summary>
+                    {data.history
+                      .filter((x) => x.campaign_id === d.id)
+                      .map((x) => (
+                        <details key={x.revision}>
+                          <summary>
+                            v{x.revision} ·{" "}
+                            {new Date(x.created_at).toLocaleString("fr")} ·{" "}
+                            {x.snapshot.enabled ? "activée" : "inactive"}
+                          </summary>
+                          <pre>{JSON.stringify(x.snapshot, null, 2)}</pre>
+                        </details>
+                      ))}
+                  </details>
+                )}
+              </article>
+            )}
+          </fieldset>
+          <Preview
+            key={kind + d.template + (d.id || "")}
+            {...{
+              d,
+              assets: data.assets,
+              items,
+              error: failure,
+              patch,
+              command,
+              date: when,
+            }}
+          />
+        </div>
+      )}
     </section>
   );
 }
@@ -581,12 +1060,14 @@ function Picker({ d, patch }: Props) {
   );
 }
 function Media({
+  expanded,
   d,
   patch,
   data,
   run,
 }: Props & {
   data: Snapshot;
+  expanded: boolean;
   run: (fn: () => Promise<void>, message: string) => void;
 }) {
   const [target, select] = useState<"image" | "art">("image"),
@@ -594,10 +1075,19 @@ function Media({
     [q, search] = useState("");
   const selected = data.assets.find((a) => a.id === d[target]);
   const usage = (id: string) =>
-    data.campaigns.filter((x) => x.art === id || x.image === id);
+    data.campaigns.filter(
+      (x) => x.art === id || x.image === id || mediaIds(x.studio).includes(id),
+    );
   return (
-    <details>
+    <details open={expanded || undefined}>
       <summary>Bibliothèque Cloudflare R2</summary>
+      <Archive files={data.archives||[]} copy={source=>run(async()=>{
+        const form=new FormData();
+        form.set("archive",source.id);form.set("confirm","copy");form.set("kind",d.kind);
+        if(selected)form.set("previous",selected.id);
+        const result=await request<{id:string}>("",form);
+        patch({[target]:result.id,...(target==="image"?{poster:d.kind==="launch"&&source.folder==="launch/posters"}:{})});
+      },"Copie créée. L’original reste privé.")}/>
       <nav>
         {(["image", "art"] as const).map((k) => (
           <button key={k} aria-pressed={target === k} onClick={() => select(k)}>
@@ -638,17 +1128,22 @@ function Media({
         Ajouter ou remplacer ici · 4 Mo maximum
         <input
           type="file"
-          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+          accept="image/png,image/jpeg,image/webp,image/svg+xml,audio/mpeg,audio/wav,.mp3,.wav"
           onChange={(e) => {
             const file = e.target.files?.[0];
             e.target.value = "";
             if (!file) return;
             const form = new FormData();
             form.set("file", file);
-            form.set("kind", type || d.kind);
+            if(selected&&!file.type.startsWith("audio/"))form.set("previous",selected.id);
+            const audio = file.type.startsWith("audio/");
+            form.set(
+              "kind",
+              audio ? "audio" : type === "audio" ? d.kind : type || d.kind,
+            );
             run(async () => {
               const a = await request<{ id: string }>("", form);
-              patch({ [target]: a.id });
+              if (!audio) patch({ [target]: a.id });
             }, "Ressource importée. Enregistrez votre campagne.");
           }}
         />
@@ -662,13 +1157,15 @@ function Media({
           Classement
           <select value={type} onChange={(e) => filter(e.target.value)}>
             <option value="">Tous les types</option>
-            {Object.entries({ ...sections, shared: "Partagées" }).map(
-              ([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ),
-            )}
+            {Object.entries({
+              ...sections,
+              shared: "Partagées",
+              audio: "Sons MP3 et WAV",
+            }).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
           </select>
         </label>
       </div>
@@ -681,13 +1178,31 @@ function Media({
           )
           .map((a) => (
             <div className={styles.row} key={a.id}>
-              <button
-                aria-pressed={d[target] === a.id}
-                onClick={() => patch({ [target]: a.id })}
-              >
-                <img alt="" loading="lazy" src={a.url} width={72} />
-                {a.name} · {a.width}×{a.height} · {Math.ceil(a.bytes / 1024)} Ko
-              </button>
+              {a.kind === "audio" ? (
+                <div>
+                  <audio
+                    controls
+                    preload="none"
+                    style={{ maxWidth: "100%" }}
+                    src={a.url}
+                  />
+                  <p>
+                    {a.name} · {Math.ceil(a.bytes / 1024)} Ko
+                  </p>
+                </div>
+              ) : (
+                <button
+                  aria-pressed={d[target] === a.id}
+                  onClick={() => patch({ [target]: a.id })}
+                >
+                  <img alt="" loading="lazy" src={a.url} width={72} />
+                  {a.name} · {a.width}×{a.height} · {Math.ceil(a.bytes / 1024)}{" "}
+                  Ko
+                </button>
+              )}
+              {a.archive_id && <small>Copie de l’archive</small>}
+              {a.previous_id && <button onClick={()=>patch({[target]:a.previous_id!})}>Reprendre la version précédente</button>}
+              {data.assets.some(x=>x.previous_id===a.id)&&<span>Version conservée</span>}
               {usage(a.id).length ? (
                 <p>
                   Utilisée par{" "}
@@ -697,13 +1212,18 @@ function Media({
                 </p>
               ) : (
                 <button
-                  disabled={d.image === a.id || d.art === a.id}
+                  disabled={
+                    data.assets.some(x=>x.previous_id===a.id) ||
+                    d.image === a.id ||
+                    d.art === a.id ||
+                    mediaIds(d.studio).includes(a.id)
+                  }
                   onClick={() => {
                     if (
                       confirm("Supprimer définitivement " + a.name + " de R2 ?")
                     )
                       run(async () => {
-                        await request("?id=" + a.id, undefined, "DELETE");
+                        await request("?confirm=delete&id=" + a.id, undefined, "DELETE");
                       }, "Ressource supprimée.");
                   }}
                 >

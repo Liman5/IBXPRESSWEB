@@ -154,6 +154,7 @@ export async function listMessages(
   supabase: SupabaseClient,
   conversationId: string,
   limit = 50,
+  includeCampaigns = false,
 ): Promise<StoredMessage[]> {
   const { data, error } = await supabase
     .from("ibx_ai_messages")
@@ -168,6 +169,7 @@ export async function listMessages(
   }
 
   return ((data ?? []) as Array<Record<string, unknown>>)
+    .filter(row=>includeCampaigns||row.tool!=="campaigns.prepare")
     .reverse()
     .map((row) => ({
       id: String(row.id),

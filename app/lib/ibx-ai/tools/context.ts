@@ -460,6 +460,7 @@ const recentActions: IbxTool = {
     let request = ctx.supabase
       .from("ibx_ai_actions")
       .select("id, tool, status, payload, result, created_at, executed_at")
+      .neq("tool","campaigns.saveDraft")
       .eq("user_id", ctx.userId)
       .order("created_at", { ascending: false })
       .limit(limit);

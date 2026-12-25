@@ -690,3 +690,31 @@
     transition: none !important;
   }
 }
+
+.studio [data-error="true"],
+.studio [data-error="true"] input,
+.studio [data-error="true"] details {
+  border: 1px solid #ca162d;
+  border-radius: 9px;
+  padding: 7px;
+}
+.studio > header p {
+  color: #fbdfd3;
+  margin: 0 0 16px;
+}
+.templates img {
+  width: 100%;
+  object-fit: cover;
+  object-position: center 35%;
+  border-radius: 9px;
+}
+.aside {
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+}
+@media (max-width: 740px) {
+  .aside {
+    max-height: none;
+    overflow: visible;
+  }
+}

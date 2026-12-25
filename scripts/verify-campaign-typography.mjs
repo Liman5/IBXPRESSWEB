@@ -101,6 +101,7 @@ try {
   const button = (name) =>
     page.getByRole("button", { name, exact: true }).first();
   const phone = page.locator("[data-dark]");
+  await button("Mode rapide").click();
   await phone.waitFor();
   await page.addStyleTag({
     content:
@@ -110,11 +111,11 @@ try {
   const options=await chooser.locator("option").evaluateAll(items=>items.map(item=>item.value));
   assert.deepEqual(options,Object.keys(finishes));
   const renders=[];
-  const img=phone.locator('img[src^="data:image/svg+xml"]').first();
+  const img=phone.locator('[data-layer="title"] img').first();
   for(const [finish,label] of Object.entries(finishes)){
     await chooser.selectOption(finish);
-    const expected="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(lettering({title:"Le style en tête",finish,typeSize:100}).xml);
-    await page.waitForFunction(v=>Array.from(document.querySelectorAll("img")).some(i=>i.getAttribute("src")===v),expected);
+    const expected="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(lettering({title:await page.locator("[data-field=title] input").inputValue(),finish,typeSize:Number(await page.locator("[data-field=typeSize] input").inputValue())}).xml);
+    assert.equal((await img.getAttribute("src"))===expected,true,"Typographie incorrecte "+finish);
     await img.evaluate(i=>i.decode());
     const picture=await phone.screenshot({animations:"disabled",scale:"css"});
     const tile=await sharp(picture).resize(216,480).png().toBuffer();

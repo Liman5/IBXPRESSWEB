@@ -1,0 +1,196 @@
+.root {
+  margin: auto;
+  max-width: 1150px;
+  padding: 20px 14px 88px;
+  color: #251f1a;
+  background: #faf8f6;
+  font: 14px/1.55 system-ui;
+  overflow-wrap: anywhere;
+  min-height: 80vh;
+}
+.root header {
+  background:
+    radial-gradient(ellipse at top right, #127052, transparent 58%), #062f28;
+  border-radius: 24px;
+  color: white;
+  padding: 26px;
+  margin-bottom: 14px;
+}
+.root header a {
+  text-decoration: none;
+  background: white;
+  color: black;
+  font-weight: 900;
+  font-size: 20px;
+  border-radius: 9px;
+  padding: 2px 8px;
+}
+.root header b {
+  color: #f97316;
+}
+.root h1 {
+  font-size: clamp(24px, 4vw, 40px);
+  font-weight: 850;
+  letter-spacing: -0.04em;
+  margin-top: 20px;
+}
+.root h2,
+.root h3 {
+  font-size: 21px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  margin: 20px 0 9px;
+}
+.root p {
+  margin: 9px 0;
+}
+.root a {
+  font-weight: 700;
+  color: #a03900;
+}
+.root section,
+.root details {
+  background: white;
+  border-radius: 16px;
+  border: 1px solid #e8ded5;
+  padding: 16px;
+  margin: 8px 0;
+}
+.root summary {
+  font-weight: 700;
+  cursor: pointer;
+}
+.root fieldset {
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.root button,
+.root input:not([type="checkbox"]),
+.root select,
+.root textarea {
+  padding: 10px;
+  border: 1px solid #dfd6cd;
+  border-radius: 10px;
+  color: #201a15;
+  background: white;
+  max-width: 100%;
+  margin: 5px 2px;
+}
+.root button {
+  background: #26211d;
+  color: #fff;
+  cursor: pointer;
+  font-weight: 600;
+}
+.root button:first-of-type {
+  background: #ffd470;
+  color: #241406;
+  border-color: transparent;
+}
+.root button:disabled {
+  opacity: 0.5;
+}
+.root label {
+  display: block;
+  font-weight: 550;
+}
+.root label input:not([type="checkbox"]),
+.root textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+}
+.grid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+}
+.grid section {
+  margin: 0;
+}
+.root strong {
+  display: block;
+  font-size: 18px;
+  letter-spacing: -0.03em;
+  margin: 5px 0;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.root img {
+  width: 100%;
+  height: 150px;
+  object-fit: contain;
+  margin-bottom: 10px;
+}
+.notice {
+  position: sticky;
+  top: 12px;
+  background: #fff1dd;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid #ffd295;
+  z-index: 3;
+}
+
+.root .chart {
+  padding: 20px;
+}
+.chart b {
+  font-size: 17px;
+}
+.chart small {
+  margin-left: auto;
+  color: #725f51;
+}
+.track {
+  display: flex;
+  background: #efece7;
+  height: 14px;
+  margin: 16px 0;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.track span + span {
+  box-shadow: inset 2px 0 white;
+}
+.legend {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+  font-size: 13px;
+}
+.legend i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+.legend strong {
+  margin: 0 0 0 15px;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 720px) {
+  .legend,
+  .root fieldset > .grid:first-child {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .root .chart {
+    padding: 12px;
+  }
+  .chart small {
+    margin-left: 0;
+  }
+  .legend strong {
+    font-size: 16px;
+    margin: 0;
+  }
+  .root fieldset > .grid:first-child section:last-child {
+    grid-column: 1/-1;
+  }
+}

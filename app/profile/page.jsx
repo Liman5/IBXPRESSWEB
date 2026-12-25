@@ -1,4 +1,5 @@
 ﻿"use client";
+import {ProfileBenefits} from "../components/benefits/Benefits"
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {deliveryApiFetch} from "../lib/delivery/clientApi";
@@ -486,6 +487,7 @@ export default function ProfilePage() {
               </div>
             </section>
 
+            <ProfileBenefits/>
             {/* ── FAVORIS ── */}
             <div className="rounded-2xl border border-gray-100 bg-white p-4">
               <div className="mb-3 flex items-center justify-between gap-2">

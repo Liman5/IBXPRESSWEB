@@ -11,6 +11,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { createServiceClient, requireUser, type AuthenticatedUser } from "../../supabaseServer";
+import { canPrepare } from "../tools/campaigns";
 import { loadToolPricing, type ToolPricing } from "../tools/pricing";
 import type { SessionContext } from "../tools/types";
 import { ensureMonthlyGrant } from "../credits/creditsService";
@@ -70,7 +71,7 @@ export async function loadIbxAiSession(request: Request): Promise<IbxAiSession> 
   const user = await requireUser(request);
   const supabase = createServiceClient();
 
-  const [access, sellerProfile, pricing, plans, profileRole, permissions] = await Promise.all([
+  const [access, sellerProfile, pricing, plans, profileRole, permissions, canManageCampaigns] = await Promise.all([
     resolveUserAccess(supabase, user.id).catch((error: unknown) => {
       /* Migration 118 absente : on renvoie un accès fermé plutôt qu'une 500. */
       console.warn("[ibx-ai] abonnement illisible :", error instanceof Error ? error.message : error);
@@ -94,6 +95,7 @@ export async function loadIbxAiSession(request: Request): Promise<IbxAiSession> 
       grants: { ...DEFAULT_CAPABILITIES },
       updatedAt: null,
     })),
+    canPrepare(supabase,user.id).catch(()=>false),
   ]);
 
   /**
@@ -129,7 +131,7 @@ export async function loadIbxAiSession(request: Request): Promise<IbxAiSession> 
      * L'assistant n'accorde AUCUN privilège d'administration : un admin qui
      * utilise IBX AI agit sur son propre compte, comme tout le monde.
      */
-    isAdmin: false,
+    isAdmin: false,canManageCampaigns,
     plan: access.plan,
     access,
     permissions,

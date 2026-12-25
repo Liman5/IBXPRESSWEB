@@ -1,5 +1,6 @@
 "use client";
 import { useEffect } from "react";
+import { Attribution } from "./components/affiliate/Links";
 import { AuthProvider } from "./lib/AuthContext";
 import { CartProvider } from "./lib/CartContext";
 import { loadCurrencyRates } from "./lib/currency";
@@ -21,6 +22,7 @@ export default function Providers({ children, liveEnabled = false }) {
 
   return (
     <AuthProvider>
+        <Attribution/>
       <CartProvider>
         {/*
           Devise d'AFFICHAGE : montée ici pour que TOUS les prix du site (cartes

@@ -1,447 +1,568 @@
-import { useState, useEffect, useRef, type CSSProperties } from "react";
+import React, { useState, useRef, useEffect, type CSSProperties } from "react";
+import { Canvas, Brand, useCue, resolve } from "./Canvas";
+import {
+  score,
+  sceneLogo,
+  duration,
+  inWindow,
+  zoneInput,
+  fromZone,
+} from "../../../lib/appearance/score";
 import {
   remaining,
   totals,
   positions,
   type Draft,
-  type Asset,
   type Offer,
+  type Asset,
 } from "../../../lib/appearance/model";
-import { lettering } from "../../../lib/appearance/art";
 import s from "./studio.module.css";
-
-function Countdown({ end }: { end: string }) {
-  const [now, set] = useState(Date.now);
-  useEffect(() => {
-    const id = setInterval(() => set(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-  return (
-    <b className={s.clock}>{end ? remaining(end, now) : "Fin à définir"}</b>
-  );
-}
-function Heading({ d }: { d: Draft }) {
-  const text = lettering(d);
-  return (
-    <div className={s.title} data-motion={d.motion}>
-      <img
-        alt={d.title}
-        src={"data:image/svg+xml;charset=utf-8," + encodeURIComponent(text.xml)}
-      />
-    </div>
-  );
-}
-function Brand() {
-  return (
-    <div className={s.brand}>
-      IB<span>X</span>press
-    </div>
-  );
-}
+import w from "./work.module.css";
 const money = (n: number) => n.toLocaleString("fr-FR") + " F";
-function Confetti({ d }: { d: Draft }) {
-  return (
-    <div className={s.stream} data-kind={d.template}>
-      {Array.from({ length: d.intensity + 4 }, (_, i) => (
-        <i
-          key={i}
-          style={{
-            left: ((i * 71) % 97) + "%",
-            animationDelay: -i * 0.36 + "s",
-            color: i % 2 ? d.accent : d.color,
-            top:
-              d.template === "snow" || d.template === "newyear"
-                ? ((i * 31) % 80) + "%"
-                : 0,
-          }}
-        >
-          {d.template === "lantern" ? (
-            <svg width="17" height="33" viewBox="0 0 18 32">
-              <path
-                d="M9 0V8M9 30V26 M2 13L9 6L16 13V24L9 28L2 24Z"
-                fill={d.color}
-                stroke={d.accent}
-                strokeWidth="1.5"
-              />
-              <path d="M5 13H13V23H5Z" fill={d.accent} />
-              <circle cx="9" cy="18" r="2" fill="#fffae7" />
-            </svg>
-          ) : (
-            (
-              {
-                snow: "❄",
-
-                christmas: "●",
-                party: i % 2 ? "〰" : "◉",
-                newyear: "✦",
-              } as Record<string, string>
-            )[d.template] || "◆"
-          )}
-        </i>
-      ))}
-    </div>
-  );
-}
+export type Playback = {
+  nonce: number;
+  index: number;
+  only: boolean;
+  start: boolean;
+};
 type Props = {
   d: Draft;
-  data: { assets: Asset[] };
+  assets: Asset[];
+  items: Offer[];
   patch: (p: Partial<Draft>) => void;
-  getOffers: (d: Draft) => Promise<Offer[]>;
+  error: string;
+  command: Playback;
+  date: string;
 };
-export default function Preview({ d, data, patch, getOffers }: Props) {
-  const [replay, play] = useState(0);
-  const [items, load] = useState<Offer[]>([]);
-  const [error, say] = useState("");
-  const [picked, select] = useState<string[]>([]);
-  const [expanded, expand] = useState(false),
-    [spun, spin] = useState(false);
-  const [scratches, scratch] = useState<number[]>([]);
-  const [dark, toggle] = useState(false);
-  const [message, notify] = useState("");
-  const t = d.template;
+export default function Preview({
+  d,
+  assets,
+  items,
+  patch,
+  error,
+  command,
+  date,
+}: Props) {
+  const plan = score(d),
+    { scenes } = plan,
+    t = d.template;
   const launch = d.kind === "launch",
     popup = d.kind === "popup",
-    widget = d.kind === "widget",
-    festive = d.kind === "festive";
-  const gate = ["wheel", "gift", "scratch", "confetti"].includes(t) && popup;
-  const image =
-    data.assets.find((a) => a.id === d.image)?.url ||
-    (launch ? "/campaigns/" + t + ".webp" : "");
-  const art = data.assets.find((a) => a.id === d.art)?.url;
-  const active = items.filter((p) => picked.includes(p.id));
-  const stats = totals(active);
+    festive = d.kind === "festive",
+    widget = d.kind === "widget";
+  const [index, go] = useState(0),
+    [playing, run] = useState(false),
+    [dark, toggle] = useState(false),
+    [sound, mute] = useState(false),
+    [ended, end] = useState(false),
+    [elapsed, tick] = useState(0),
+    [replay, count] = useState(0);
+  const [chosen, select] = useState<Record<string, number>>({}),
+    [note, say] = useState(""),
+    [when, setWhen] = useState(date),
+    [base, startAt] = useState(Date.now),
+    [first, rotate] = useState(0),
+    [marks, scratch] = useState<number[]>([]),
+    [busy, spin] = useState(false);
+  const [offers, show] = useState(false),
+    [confirmed, confirm] = useState(false),
+    [only, single] = useState(false);
+  const f = scenes[index] ?? scenes[0],
+    prior = scenes.slice(0, index).reduce((sum, x) => sum + x.ms, 0),
+    time = prior + elapsed,
+    now = (when ? Date.parse(when) : base) + time;
+  const active = items.flatMap(
+      (p) => Array(chosen[p.id] ?? 0).fill(p) as Offer[],
+    ),
+    sums = totals(active);
+  const ordered = [...items.slice(first), ...items.slice(0, first)];
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rail = useRef<HTMLDivElement>(null);
-  const [index, setIndex] = useState(0);
-  useEffect(() => {
-    expand(false);
+  const gated = popup && ["wheel", "gift", "scratch", "confetti"].includes(t);
+  const selecting =
+    (popup &&
+      (offers ||
+        f.role === "select" ||
+        (!playing && !gated && index === 0 && !only))) ||
+    widget;
+  const wait = popup && (f.trigger === "tap" || f.role === "select") && !only;
+  const expired =
+    (!!when && !inWindow(d, now)) ||
+    ((playing||!!when)&&!!d.ends && Date.parse(d.ends) <= now) ||
+    items.some((p) => !!p.expires && p.expires <= now);
+  function seek(k: number, autoplay: boolean, one = false) {
+    if (timer.current) clearTimeout(timer.current);
     spin(false);
     scratch([]);
-    notify("");
-    setIndex(0);
-  }, [t, replay]);
+    show(false);
+    confirm(false);
+    say("");
+    end(false);
+    go(k);
+    tick(0);
+    count((x) => x + 1);
+    run(autoplay);
+    single(one);
+    startAt(Date.now());
+  }
   useEffect(() => {
-    if (!popup && !widget) return;
-    let ok = true;
-    load([]);
-    say("Lecture du catalogue…");
-    const timer = setTimeout(
-      () =>
-        getOffers(d)
-          .then((rows) => {
-            if (ok) {
-              load(rows);
-              select(rows.filter((p) => !p.choice).map((p) => p.id));
-              say(rows.length ? "" : "Aucun produit éligible actuellement.");
-            }
-          })
-          .catch((e) => {
-            if (ok) say(e.message);
-          }),
-      450,
+    seek(
+      Math.min(command.index, scenes.length - 1),
+      command.start,
+      command.only,
     );
-    return () => {
-      ok = false;
-      clearTimeout(timer);
-    };
-  }, [
-    getOffers,
-    popup,
-    widget,
-    d.mode,
-    d.category,
-    d.sellers,
-    d.ids,
-    d.discount,
-    d.min,
-    d.max,
-    d.limit,
-    d.stock,
-    d.from,
-    d.until,
-    t,
-  ]);
+  }, [command, t]);
   useEffect(() => {
-    if (!spun) return;
-    const timer = setTimeout(() => expand(true), d.duration / d.speed);
-    return () => clearTimeout(timer);
-  }, [spun, d.duration, d.speed]);
+    setWhen(date);
+  }, [date]);
+  useEffect(() => {
+    select(
+      Object.fromEntries(items.filter((p) => !p.choice).map((p) => [p.id, 1])),
+    );
+    rotate(0);
+  }, [items]);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
+  useEffect(() => {
+    const stop = () => {
+      if (document.hidden) run(false);
+    };
+    document.addEventListener("visibilitychange", stop);
+    return () => document.removeEventListener("visibilitychange", stop);
+  }, []);
+  useEffect(() => {
+    if (!playing || expired || confirmed || offers) return;
+    const from = performance.now() - elapsed;
+    const id = setInterval(() => {
+      const ms = performance.now() - from;
+      tick(Math.min(f.ms, ms));
+      if (ms >= f.ms && !wait) {
+        clearInterval(id);
+        if (only) {
+          run(false);
+        } else if (
+          index + 1 < scenes.length &&
+          scenes[index + 1].role !== "done"
+        )
+          seekNext();
+        else {
+          run(false);
+          if (launch) end(true);
+          else if (popup) show(true);
+        }
+      }
+    }, 60);
+    function seekNext() {
+      go(index + 1);
+      tick(0);
+    }
+    return () => clearInterval(id);
+  }, [playing, index, expired, confirmed, offers, f.ms, replay, wait, only]);
   useEffect(() => {
     if (
+      !playing ||
       t !== "carousel" ||
-      items.length < 2 ||
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      !selecting ||
+      matchMedia("(prefers-reduced-motion: reduce)").matches
     )
       return;
-    const timer = setInterval(() => {
-      const row = rail.current;
-      if (row)
-        row.scrollTo({
+    const id = setInterval(() => {
+      const r = rail.current;
+      if (r)
+        r.scrollTo({
           left:
-            row.scrollLeft + row.clientWidth >= row.scrollWidth - 5
+            r.scrollLeft + r.clientWidth >= r.scrollWidth - 3
               ? 0
-              : row.scrollLeft + row.clientWidth * 0.84,
+              : r.scrollLeft + r.clientWidth * 0.86,
           behavior: "smooth",
         });
-    }, 3100 / d.speed);
-    return () => clearInterval(timer);
-  }, [items, t, d.speed]);
-  function reveal() {
-    if (t === "wheel")
-      setIndex(Math.floor(Math.random() * Math.min(6, items.length)));
-    spin(true);
+    }, 2700);
+    return () => clearInterval(id);
+  }, [t, playing, selecting]);
+  const audible = sound && playing && !expired && !ended;
+  useCue(plan.music, assets, audible, String(replay), time);
+  useCue(f.cue, assets, audible && (f.role!=="gate"||!gated||busy), replay + "-" + f.id, f.role==="gate"&&gated?0:elapsed);
+  function next() {
+    if (index + 1 >= scenes.length || scenes[index + 1].role === "done") {
+      if (popup) show(true);
+      else end(true);
+      run(false);
+    } else {
+      go(index + 1);
+      tick(0);
+      run(true);
+      single(false);
+    }
   }
-  const order = [...items.slice(index), ...items.slice(0, index)];
-  const src = {
-    backgroundColor: d.color,
-    "--base": d.color,
-    "--accent": d.accent,
-    "--speed": 1 / d.speed + "s",
-    "--duration": d.duration / d.speed + "ms",
-  } as CSSProperties;
-  const launchContent = (
-    <div
-      className={s.cover}
-      style={src}
-      data-transition={d.transition}
-      data-scene={t}
-    >
-      <img className={s.blur} src={image} alt="" />
-      <img className={s.photo} data-poster={d.poster} src={image} alt="" />
-      {!d.poster && (
-        <div className={s.copy}>
-          {art && <img src={art} alt="" className={s.art} />}
-          <Brand />
-          <Heading d={d} />
-          <p>{d.subtitle}</p>
-        </div>
-      )}
-    </div>
+  function reveal() {
+    if (busy) return;
+    spin(true);
+    if (t === "wheel" && items.length)
+      rotate(Math.floor(Math.random() * items.length));
+    timer.current = setTimeout(
+      () => {
+        spin(false);
+        if (f.role === "gate" && playing) next();
+        else {
+          show(true);
+          run(false);
+        }
+      },
+      t === "wheel" ? 900 : 750,
+    );
+  }
+  function finish() {
+    if (!active.length) {
+      say("Sélectionnez au moins un article.");
+      return;
+    }
+    if (d.destination !== "cart") {
+      say(
+        "Destination simulée · " +
+          (
+            {
+              home: "Accueil",
+              categories: "Catégories",
+              search: "Recherche",
+              product: "Fiche produit",
+            } as const
+          )[d.destination],
+      );
+      return;
+    }
+    const done = scenes.findIndex((x) => x.role === "done");
+    if (done >= 0) {
+      go(done);
+      tick(0);
+    }
+    confirm(true);
+    run(true);
+    say(
+      "Simulation · " +
+        active.length +
+        " article(s) · " +
+        money(sums.price) +
+        " · économie " +
+        money(sums.saved),
+    );
+  }
+  const canvas = (
+    <Canvas
+      {...{ d, assets, items, now }}
+      key={replay}
+      frame={f}
+      percent={Math.min(100, (elapsed / f.ms) * 100)}
+      paused={!playing && elapsed > 0}
+      action={
+        popup || widget
+          ? () => show(true)
+          : () => {
+              end(true);
+              run(false);
+            }
+      }
+    />
   );
-  const products = (
-    <div
-      ref={rail}
-      className={s.rail}
-      data-horizontal={(widget && !expanded) || t === "carousel"}
-    >
-      {order.map((p, i) => (
-        <button
-          key={p.id}
-          style={{
-            animationDelay:
-              (t === "reveal" ? (i * d.duration) / items.length : i * 55) +
-              "ms",
-          }}
-          onClick={() =>
-            p.choice
-              ? notify("La fiche proposera les options de " + p.name)
-              : select(
-                  picked.includes(p.id)
-                    ? picked.filter((x) => x !== p.id)
-                    : [...picked, p.id],
-                )
-          }
-          aria-pressed={picked.includes(p.id)}
-        >
-          <img src={p.image} alt="" />
-          <span>
-            {t === "best" ? "#" + (i + 1) + " " : ""}
-            {p.name}
-            <strong>{money(p.price)}</strong>
-            {p.original > p.price && (
-              <>
-                <del>{money(p.original)}</del> −{totals([p]).percent}%
-              </>
-            )}
-            {p.choice && " · Options"}
-          </span>
-        </button>
-      ))}
-    </div>
-  );
-  const card = (
+  const mark = d.poster ? undefined : sceneLogo(plan, f, Math.min(100, elapsed / f.ms * 100));
+  const deck = (
     <div
       className={s.card}
-      style={{
-        ...src,
-        backgroundImage:
-          image && !d.poster
-            ? 'linear-gradient(#0004,#0009),url("' + image + '")'
-            : undefined,
-      }}
       data-scene={t}
+      style={
+        {
+          background: d.color,
+          "--accent": d.accent,
+          padding: 0,
+        } as CSSProperties
+      }
     >
-      <Brand />
-      {art && <img src={art} alt="" className={s.art} />}
-      {d.poster && image && <img className={s.poster} src={image} alt="" />}
-      <Heading d={d} />
-      <p>{d.subtitle}</p>
-      {(t === "flash" || widget) && <Countdown end={d.ends} />}
-      {((t === "confetti" && expanded) || t === "festival") && (
-        <Confetti d={d} />
-      )}
-      {gate && !expanded ? (
-        <div className={s.discover} data-active={spun}>
-          {t === "wheel" ? (
+      {popup&&gated&&f.role==="gate"&&!selecting?<div className={w.gate} data-busy={busy}><div style={{width:"38%",height:28,margin:"auto",opacity:(mark?.opacity ?? 0)/100}}>{mark && <Brand mark={mark} url={resolve(assets,mark.src)} />}</div>
+      {t==="wheel"?<div className={w.disc}>{ordered.slice(0,6).map((p,i)=><img key={p.id} alt={p.name} src={p.image} style={{transform:"rotate("+(i*60)+"deg) translateY(-72px) rotate("+(-i*60)+"deg)"}}/>)}</div>:t!=="scratch"&&<div className={w.box}><img alt="" src={"/campaigns/studio/"+t+"-box.webp"}/>{items[0]&&<img alt="" src={items[0].image}/>}<img alt="" src={"/campaigns/studio/"+t+"-lid.webp"}/></div>}</div>:<div className={popup && selecting && !confirmed ? w.compactArt : undefined} style={{transform:busy?"scale(1.05)":"none",transition:"transform .6s"}}>{canvas}</div>}
+      <div className={w.tray}>
+        {(widget || t === "flash") && (
+          <b className={s.clock}>
+            {d.ends ? remaining(d.ends, now) : "Fin à définir"}
+          </b>
+        )}
+        {confirmed ? (
+          <>
+            <p>{note}</p>
+            <button onClick={() => seek(0, false)}>Retour à l’aperçu</button>
+          </>
+        ) : selecting ? (
+          <>
             <div
-              className={s.wheel}
-              style={{
-                transform:
-                  "rotate(" +
-                  (spun
-                    ? 1080 -
-                      (index * 360) / Math.max(1, Math.min(6, items.length))
-                    : 0) +
-                  "deg)",
-              }}
+              ref={rail}
+              className={s.rail}
+              data-horizontal={widget || t === "carousel"}
             >
-              {items.slice(0, 6).map((p, i) => (
-                <img
+              {ordered.map((p, i) => (
+                <button
                   key={p.id}
-                  src={p.image}
-                  alt=""
-                  style={{
-                    transform:
-                      "rotate(" +
-                      (i * 360) / Math.min(6, items.length) +
-                      "deg) translateY(-56px)",
-                  }}
-                />
+                  aria-pressed={!!chosen[p.id]}
+                  onClick={() =>
+                    p.choice
+                      ? say("Options à choisir sur la fiche · " + p.name)
+                      : select({ ...chosen, [p.id]: chosen[p.id] ? 0 : 1 })
+                  }
+                >
+                  <img src={p.image} alt="" />
+                  <span>
+                    {t === "best" ? "#" + (i + 1) + " " : ""}
+                    {p.name}
+                    <strong>{money(p.price)}</strong>
+                    {p.original > p.price && (
+                      <>
+                        <del>{money(p.original)}</del> −{totals([p]).percent}%
+                      </>
+                    )}
+                    {p.choice && " · Options"}
+                  </span>
+                </button>
               ))}
             </div>
-          ) : t === "scratch" ? (
-            <div
-              className={s.scratch}
-              style={{
-                backgroundImage: items[0]
-                  ? 'url("' + items[0].image + '")'
-                  : undefined,
-              }}
-              onPointerMove={(e) => {
-                if (!e.buttons) return;
-                const box = e.currentTarget.getBoundingClientRect(),
-                  k =
-                    Math.floor((e.clientX - box.left) / 18) +
-                    Math.floor((e.clientY - box.top) / 18) * 12;
-                if (!scratches.includes(k)) scratch([...scratches, k]);
-                if (scratches.length > 23) expand(true);
+            {(popup || offers) && (
+              <>
+                {items
+                  .filter((p) => chosen[p.id])
+                  .map((p) => (
+                    <div className={w.qty} key={p.id}>
+                      <span>{p.name}</span>
+                      <button
+                        onClick={() =>
+                          select({ ...chosen, [p.id]: chosen[p.id] - 1 })
+                        }
+                      >
+                        −
+                      </button>
+                      {chosen[p.id]}
+                      <button
+                        onClick={() =>
+                          select({
+                            ...chosen,
+                            [p.id]: Math.min(99, chosen[p.id] + 1),
+                          })
+                        }
+                      >
+                        +
+                      </button>
+                    </div>
+                  ))}
+                <p>
+                  {money(sums.price)} · Économie {money(sums.saved)} (
+                  {sums.percent} %)
+                </p>
+              </>
+            )}
+            <button
+              className={s.action}
+              onClick={() => (widget && !offers ? show(true) : finish())}
+            >
+              {widget && offers ? "Ajouter au panier" : d.action} →
+            </button>
+            <p>{note}</p>
+          </>
+        ) : (
+          <>
+            {f.role === "gate" && t === "scratch" && (
+              <div
+                className={s.scratch}
+                style={{
+                  backgroundImage: items[0]
+                    ? "url(" + JSON.stringify(items[0].image) + ")"
+                    : undefined,
+                  touchAction: "none",
+                }}
+                onPointerMove={(e) => {
+                  if (!e.buttons) return;
+                  const box = e.currentTarget.getBoundingClientRect(),
+                    k =
+                      Math.floor(((e.clientX - box.left) * 12) / box.width) +
+                      12 * Math.floor(((e.clientY - box.top) * 7) / box.height);
+                  if (!marks.includes(k)) scratch([...marks, k]);
+                  if (marks.length >= 23) reveal();
+                }}
+              >
+                {Array.from({ length: 84 }, (_, i) => (
+                  <i key={i} style={{ opacity: marks.includes(i) ? 0 : 1 }} />
+                ))}
+              </div>
+            )}
+            <button
+              className={s.action}
+              disabled={busy}
+              onClick={f.role === "gate" || (!playing && gated) ? reveal : next}
+            >
+              {f.role === "gate"
+                ? f.text || "Continuer"
+                : !playing && gated
+                  ? scenes.find((x) => x.role === "gate")?.text || "Continuer"
+                  : "Continuer"}
+            </button>
+            <button
+              onClick={() => {
+                show(true);
+                run(false);
               }}
             >
-              {Array.from({ length: 84 }, (_, i) => (
-                <i key={i} style={{ opacity: scratches.includes(i) ? 0 : 1 }} />
-              ))}
-            </div>
-          ) : (
-            <div className={s.gift}>
-              <i>⋈</i>
-            </div>
-          )}
-          <button onClick={reveal} disabled={spun}>
-            {t === "wheel"
-              ? "Faire tourner"
-              : t === "scratch"
-                ? "Révéler sans gratter"
-                : "Ouvrir le coffret"}
-          </button>
-        </div>
-      ) : (
-        <>
-          {t === "bundle" && <strong>Économie de {money(stats.saved)}</strong>}
-          {t === "low" && items.length > 0 && (
-            <b>Dès {money(Math.min(...items.map((p) => p.price)))}</b>
-          )}
-          {products}
-          {(popup || expanded) && (
-            <p>
-              {money(stats.price)} · Économie {money(stats.saved)} (
-              {stats.percent} %)
-            </p>
-          )}
-          <button
-            className={s.action}
-            onClick={() =>
-              widget && !expanded
-                ? expand(true)
-                : notify(
-                    "Aperçu · " +
-                      {
-                        cart: "Panier",
-                        product: "Fiche produit",
-                        home: "Accueil",
-                        search: "Recherche",
-                        categories: "Catégories",
-                      }[d.destination] +
-                      " · " +
-                      active.length +
-                      " article(s)",
-                  )
-            }
+              Aller aux articles
+            </button>
+          </>
+        )}
+        {error && <p>{error}</p>}
+      </div>
+    </div>
+  );
+  const left = Math.max(0, d.duration - time),
+    sec = Math.ceil(left / 1000),
+    fraction = left / d.duration;
+  const sample=(key:string)=>key==="search"?<div className={w.query}>Rechercher dans IBXpress</div>:["before","after","header"].includes(key)?<div className={w.categories}>Mode　 Maison　 Beauté　 Tech</div>:key==="banner"?<img className={w.hero} alt="" src="/campaigns/studio/widget-black.webp"/>:["middle","card","between","promo","commercial"].includes(key)?<div className={w.catalog}>{items.slice(0,2).map(p=><div key={p.id}><img src={p.image} alt=""/>{p.name}<b>{money(p.price)}</b></div>)}</div>:null
+  const frame = (
+    <div className={s.page}>
+      <div style={{ width: "42%", margin: "auto" }}>
+        <Brand />
+      </div>
+      {positions(d.kind, d.pages).map(([key, name]) => {
+        const on = d.slot === key || (festive && plan.zones.includes(key));
+        return (
+          <div
+            key={key}
+            className={s.slot}
+            data-selected={on}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              patch({ slot: key });
+            }}
           >
-            {widget && expanded ? "Ajouter au panier" : d.action} →
-          </button>
-        </>
-      )}
-      {error && <p>{error}</p>}
-      {message && <p>{message}</p>}
+            {sample(key)}<button onClick={() => patch({ slot: key })}>{name}</button>
+            {on && (
+              <div
+                draggable
+                onDragStart={(e) => e.dataTransfer.setData("text/plain", key)}
+              >
+                {widget?deck:<div style={{height:Math.min(["status","search","header","top","left","right","bottom"].includes(key)?16:52,plan.thickness)}}>{canvas}</div>}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
   return (
     <aside className={s.aside}>
       <div className={s.row}>
-        <strong>Aperçu mobile</strong>
-        <button onClick={() => play(replay + 1)}>Rejouer</button>
+        <strong>Simulation</strong>
+        <button onClick={() => seek(0, true)}>Rejouer</button>
         <button onClick={() => toggle(!dark)}>
           {dark ? "Clair" : "Sombre"}
         </button>
       </div>
-      <div className={s.phone} key={replay} data-dark={dark} style={src}>
-        {launch ? (
-          launchContent
-        ) : popup ? (
-          <div className={s.middle}>{card}</div>
-        ) : (
-          <div className={s.page}>
+      <div className={s.phone} data-dark={dark}>
+        {ended || expired ? (
+          <div className={w.end}>
             <Brand />
-            {positions(d.kind, d.pages).map(([slot, name]) => (
-              <div
-                key={slot}
-                className={s.slot}
-                data-selected={d.slot === slot}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  patch({ slot });
-                }}
-              >
-                <button onClick={() => patch({ slot })}>{name}</button>
-                {d.slot === slot && (
-                  <div
-                    draggable
-                    onDragStart={(e) =>
-                      e.dataTransfer.setData("text/plain", slot)
-                    }
-                  >
-                    {widget ? (
-                      card
-                    ) : (
-                      <div className={s.decoration}>
-                        {image && <img alt="" src={image} />}
-                        <Confetti d={d} />
-                        {art && <img alt="" src={art} />}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            ))}
+            <b>{expired ? "Hors période ou offre expirée" : "Accueil"}</b>
           </div>
+        ) : launch ? (
+          <>
+            {canvas}
+            <button
+              data-skip
+              style={{
+                position: "absolute",
+                [plan.corner.startsWith("t") ? "top" : "bottom"]: "6%",
+                [plan.corner.endsWith("r") ? "right" : "left"]: "5%",
+                borderRadius: 99,
+                background:
+                  plan.clock === "ring"
+                    ? "conic-gradient(#fa741b " +
+                      fraction * 100 +
+                      "%,#17131a99 0)"
+                    : "#000a",
+                color: "white",
+                border: 0,
+              }}
+              onClick={() => {
+                end(true);
+                run(false);
+              }}
+            >
+              Passer {plan.clock === "skip" ? "· " : ""}
+              {sec} s
+              {plan.clock === "bar" && (
+                <i
+                  style={{
+                    display: "block",
+                    background: "#ff7519",
+                    height: 4,
+                    width: fraction * 100 + "%",
+                  }}
+                />
+              )}
+            </button>
+          </>
+        ) : popup ? (
+          <div className={s.middle}>{deck}</div>
+        ) : (
+          frame
         )}
       </div>
+      <div className={w.controls}>
+        <button
+          aria-label="Scène précédente"
+          disabled={!index}
+          onClick={() => seek(index - 1, false, true)}
+        >
+          ‹
+        </button>
+        <button
+          onClick={() =>
+            playing
+              ? run(false)
+              : ended || elapsed >= f.ms
+                ? seek(0, true)
+                : run(true)
+          }
+        >
+          {playing ? "Pause" : "Lecture"}
+        </button>
+        <button
+          aria-label="Scène suivante"
+          disabled={index >= scenes.length - 1}
+          onClick={() => seek(index + 1, false, true)}
+        >
+          ›
+        </button>
+        <button aria-pressed={sound} onClick={() => mute(!sound)}>
+          {sound ? "Couper le son" : "Activer le son"}
+        </button>
+      </div>
+      <progress
+        max={duration(plan)}
+        value={time}
+        style={{ width: "100%", accentColor: "#f97316" }}
+      />
       <p>
-        {widget || festive
-          ? "Déplacez le bloc ou touchez une zone. Les priorités départagent les campagnes sur une même zone."
-          : launch
-            ? "Référence 1080 × 2400 · " + d.duration / 1000 + " s"
-            : "Les actions de l’aperçu ne modifient pas le panier."}
+        {index + 1}/{scenes.length} · {f.name} · {(time / 1000).toFixed(1)} s
+      </p>
+      <label>
+        Simuler au ({plan.zone})
+        <input
+          type="datetime-local"
+          value={zoneInput(when, plan.zone)}
+          onChange={(e) => setWhen(fromZone(e.target.value, plan.zone))}
+        />
+      </label>
+      {when && (
+        <button onClick={() => setWhen("")}>Revenir à maintenant</button>
+      )}
+      <p>
+        Simulation locale · aucun achat. Prix et stocks actuels du catalogue.
       </p>
     </aside>
   );

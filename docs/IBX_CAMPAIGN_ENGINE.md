@@ -1,4 +1,6 @@
- # IBXpress · IBX Campaign Engine
+# IBXpress · IBX Campaign Engine
+
+> **Mise à jour du 25 décembre 2026** — [Studio, démonstration et vérifications](IBX_CAMPAIGN_STUDIO.md). Les chiffres d’archive ci-dessous concernent la version du 22 décembre. Les liens vers les aperçus locaux montrent les compositions actuelles.
 
 Livraison locale du 22 décembre 2026 · Next.js et Expo · 30 modèles intégrés.
 

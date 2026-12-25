@@ -52,6 +52,10 @@ export const pages = {
   categories: "Catégories",
 };
 export const effects = {
+  top: "Haut de l’écran",
+  left: "Bord gauche",
+  right: "Bord droit",
+  bottom: "Bas de l’écran",
   status: "Bord de la barre d’état",
   header: "En-tête",
   search: "Barre de recherche",
@@ -79,9 +83,11 @@ export const modes = {
   ending: "Fin prochaine",
   manual: "Sélection manuelle",
   stock: "En stock",
+  related: "Articles complémentaires",
 };
 export type Page = keyof typeof pages;
 export type Draft = {
+  studio?: import("./score").Score;
   finish: Finish;
   motion: Motion;
   typeSize: number;
@@ -147,9 +153,10 @@ export type PublicCampaign = Omit<
   | "limit"
 > & { products: Offer[] };
 export type Asset = {
+  previous_id?:string|null; archive_id?:string|null;created_at?:string;
   id: string;
   name: string;
-  kind: Kind | "shared";
+  kind: Kind | "shared" | "audio";
   url: string;
   width: number;
   height: number;
@@ -163,7 +170,16 @@ export function positions(kind: Kind, targets: Page[]) {
         p === "home" ||
         (kind === "widget"
           ? ["search", "bottom"]
-          : ["status", "header", "search", ...(p === "search" ? ["card"] : [])]
+          : [
+              "top",
+              "left",
+              "right",
+              "bottom",
+              "status",
+              "header",
+              "search",
+              ...(p === "search" ? ["card"] : []),
+            ]
         ).includes(key),
     ),
   );
@@ -190,13 +206,31 @@ export function preset(
   return {
     finish:
       design?.[3] ??
-      (template === "cyber" ? "neon" : template === "black" ? "gold" : "candy"),
+      (
+        {
+          cyber: "neon",
+          flash: "impact",
+          festival: "digital",
+          outlet: "gold",
+          black: "gold",
+          gift: "gold",
+          wheel: "pearl",
+          scratch: "chrome",
+          low: "impact",
+          confetti: "digital",
+          best: "gold",
+          bundle: "pearl",
+          reveal: "editorial",
+          carousel: "chrome",
+        } as Record<string, Finish>
+      )[template] ??
+      "candy",
     motion: design?.[4] ?? "lift",
     typeSize: 100,
     kind,
     template,
-    title: design?.[0] ?? (templates[kind] as Record<string, string>)[template],
-    subtitle: "",
+    title: design?.[0] ?? (kind==="widget"?({festival:"Festival",outlet:"Déstockage",black:"Black Friday",cyber:"Cyber Monday",flash:"Vente flash"} as Record<string,string>)[template]:undefined)??(templates[kind] as Record<string, string>)[template],
+    subtitle: kind==="widget"?(template==="festival"?"DES BONNES AFFAIRES":template==="black"?"ÉDITION PREMIUM":template==="outlet"?"SÉLECTION EXCEPTIONNELLE":""):"",
     action: kind === "widget" ? "Voir les offres" : "Ajouter au panier",
     color: design?.[1] ?? color,
     accent: design?.[2] ?? accent,
@@ -207,7 +241,7 @@ export function preset(
     priority: 10,
     pages: ["home"],
     slot: kind === "widget" ? "banner" : "header",
-    duration: kind === "launch" ? 2000 : 900,
+    duration: kind === "launch" ? 5000 : 900,
     transition: "zoom",
     intensity: 6,
     speed: 1,
@@ -252,12 +286,7 @@ export function totals(products: Offer[]) {
       : 0,
   };
 }
-export function live(c: Pick<Draft, "starts" | "ends">, now: number) {
-  return (
-    (!c.starts || Date.parse(c.starts) <= now) &&
-    (!c.ends || Date.parse(c.ends) > now)
-  );
-}
+export { inWindow as live } from "./score";
 export function remaining(end: string, now: number) {
   const seconds = Math.max(0, Math.ceil((Date.parse(end) - now) / 1000));
   return [

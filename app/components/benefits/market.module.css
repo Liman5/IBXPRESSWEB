@@ -1,0 +1,154 @@
+.page > a { color:#a9470b;text-decoration:none; }
+.page {
+  margin: auto;
+  max-width: 980px;
+  padding: 18px 12px 95px;
+  font-family: system-ui;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.rail {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  overflow: auto;
+  scrollbar-width: none;
+  padding: 2px 0;
+}
+.rail > * {
+  flex-shrink: 0;
+}
+.field {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 650;
+  color: #523716;
+}
+.field input,
+.field textarea {
+  padding: 11px;
+  border: 1px solid #dfd6cb;
+  border-radius: 12px;
+  background: white;
+  font-weight: 500;
+  width: 100%;
+  min-width: 0;
+}
+.art {
+  pointer-events: none;
+  position: relative;
+  flex-shrink: 0;
+}
+.art img {
+  height: 100%;
+  width: 100%;
+  object-fit: contain;
+}
+.art i {
+  position: absolute;
+  top: 18%;
+  left: 4%;
+  background: white;
+  clip-path: polygon(
+    50% 0,
+    60% 40%,
+    100% 50%,
+    60% 60%,
+    50% 100%,
+    40% 60%,
+    0 50%,
+    40% 40%
+  );
+  width: 24%;
+  height: 24%;
+}
+.art i + i {
+  left: 78%;
+  top: 54%;
+  animation-delay: -0.8s;
+}
+.art .orb,
+.art .fly {
+  position: absolute;
+  height: 32%;
+  width: 32%;
+  right: -9%;
+  top: 8%;
+}
+.art .fly {
+  top: 64%;
+  left: 18%;
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .art[data-move="float"] > img:first-child {
+    animation: drift 3s infinite ease-in-out;
+  }
+  .art[data-move="spin"] > img:first-child {
+    animation: turn 4s infinite ease-in-out;
+  }
+  .art[data-move="reveal"] > img:first-child {
+    animation: tilt 3.6s infinite ease-in-out;
+  }
+  .art:not([data-move="still"]) .orb {
+    animation: drift 2.1s infinite ease-in-out;
+  }
+  .art:not([data-move="still"]) i {
+    animation: shine 2s infinite ease-in-out;
+  }
+  .art .fly {
+    animation: fly 0.72s ease-out both;
+  }
+}
+@keyframes drift {
+  50% {
+    transform: translateY(-6%) rotate(3deg);
+  }
+}
+@keyframes turn {
+  0%,
+  55% {
+    transform: perspective(300px) rotateY(0deg);
+  }
+  100% {
+    transform: perspective(300px) rotateY(360deg);
+  }
+}
+@keyframes tilt {
+  45% {
+    transform: rotate(-9deg) translateY(-4%) scale(1.06);
+  }
+}
+@keyframes shine {
+  0%,
+  100% {
+    opacity: 0.16;
+    transform: scale(0.6);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+}
+@keyframes fly {
+  0% {
+    opacity: 0;
+  }
+  20%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-128px, -64px) scale(0.45);
+    opacity: 0;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .page {
+    background: #181611;
+    color: white;
+  }
+}

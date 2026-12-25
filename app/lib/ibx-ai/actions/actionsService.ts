@@ -22,6 +22,7 @@ import { assertCapability } from "../permissions/permissionsService";
 import { capabilityForTool } from "../permissions/toolCapabilities";
 import { hashPayload } from "../hashing";
 import type { SessionContext } from "../tools/types";
+import {draftTool,guardCampaign,decodeProposal} from "../tools/campaignApproval";
 import { executeApprovedAction, WRITE_TOOLS } from "../tools/writes";
 
 export { hashPayload };
@@ -103,6 +104,7 @@ export async function prepareAction(
     });
   }
 
+  if(input.tool===draftTool){ await guardCampaign(ctx); decodeProposal(input.payload); }
   const payloadHash = hashPayload(input.payload);
 
   const { data, error } = await ctx.supabase
@@ -139,6 +141,7 @@ export async function listActions(
     .from("ibx_ai_actions")
     .select("*")
     .eq("user_id", ctx.userId)
+    .neq("tool",draftTool)
     .order("created_at", { ascending: false })
     .limit(20);
 
@@ -173,7 +176,8 @@ export async function rejectAction(
   actionId: string,
   reason: string | null,
 ): Promise<void> {
-  await getOwnedAction(ctx, actionId);
+  const current=await getOwnedAction(ctx, actionId);
+  if(current.tool===draftTool) await guardCampaign(ctx);
 
   const { error } = await ctx.supabase
     .from("ibx_ai_actions")
@@ -253,7 +257,12 @@ export async function approveAndExecute(
    */
   const isUpdate = action.tool === "products.publish" && Boolean(action.payload?.productId);
   const capability = isUpdate ? "update_product" : capabilityForTool(action.tool);
-  if (capability) {
+  if(action.tool===draftTool){
+    await guardCampaign(ctx);
+    if(!expectedHash||hashPayload(action.payload)!==action.payloadHash||newImages.length||edit!==undefined)
+      throw new HttpError(409,"La proposition a changé. Préparez une nouvelle version.");
+    decodeProposal(action.payload);
+  } else if (capability) {
     assertCapability(ctx.permissions, capability, "write");
   } else {
     assertCapability(ctx.permissions, "publish_product", "write");

@@ -10,6 +10,10 @@ import assert from "node:assert/strict";
 import { templates } from "../app/lib/appearance/model.ts";
 const root = process.env.IBX_MOBILE || "C:/IBXpressMobile";
 const adapters = {
+  "../../api/config": "export const getApiBaseUrl=()=>location.origin",
+  "expo-audio":
+    "export const createAudioPlayer=()=>({play(){},pause(){},remove(){}}),setAudioModeAsync=async()=>{}",
+
   "expo-image": "export {Image} from 'react-native'",
   "expo-linear-gradient": "export {View as LinearGradient} from 'react-native'",
   "react-native-safe-area-context":
@@ -19,7 +23,7 @@ const adapters = {
   "react-native-gesture-handler":
     "export {View as GestureHandlerRootView,View as GestureDetector} from 'react-native';export const Gesture={Pan(){return {runOnJS(){return this},onUpdate(){return this}}}}",
   "react-native-reanimated":
-    "import {View} from 'react-native';export default {View};export const useSharedValue=v=>({value:v}),useAnimatedStyle=()=>({}),withTiming=v=>v,withRepeat=v=>v,withDelay=(d,v)=>v,cancelAnimation=()=>{},interpolate=()=>0,Easing={out:()=>{},linear:null,cubic:null},FadeIn={},SlideInDown={},ZoomIn={},FadeInUp={},FadeInLeft={}",
+    "import {View} from 'react-native';export default {View};export const useSharedValue=v=>({value:v,get:()=>v,set:()=>{}}),useAnimatedStyle=()=>({}),withTiming=v=>v,withRepeat=v=>v,withDelay=(d,v)=>v,cancelAnimation=()=>{},interpolate=()=>0,Easing={out:()=>{},linear:null,cubic:null},FadeIn={},SlideInDown={},ZoomIn={},FadeInUp={},FadeInLeft={}",
   "react-native-svg":
     "export const Path='path',Rect='rect',Circle='circle',Ellipse='ellipse';export default 'svg';export const SvgXml=({xml})=><img style={{width:'100%'}} src={'data:image/svg+xml;utf8,'+encodeURIComponent(xml)}/>",
   "../currency/DisplayCurrencyProvider":
@@ -40,10 +44,31 @@ import {createRoot} from "react-dom/client"
 import Popup from "./src/features/campaigns/popup"
 import {preset} from "./src/features/campaigns/model"
 const target=createRoot(document.body.appendChild(document.createElement("div")))
-window.demo=t=>{
+import {defaults,layer} from "./src/features/campaigns/score"
+import {Film} from "./src/features/campaigns/film"
+window.renderFrame=(kind,template,variant)=>{
+ const c={...preset(kind,template),products:[]}
+ c.studio=defaults(c)
+ if(kind==="festive")c.studio.layers.push(layer("logo","logo",{}))
+ const l=c.studio.layers.find(x=>x.kind==="logo")
+ l.logo={...l.logo,mode:variant,gradient:true}
+ l.text="IBX"+template
+ if(variant==="image")l.src="/campaigns/mark-"+template+".webp"
+ target.render(<div key={kind+template+variant} data-proof={kind+template+variant} style={{width:320,height:kind==="festive"?64:kind==="widget"?160:700,position:"relative"}}>
+ <Film c={c} frame={c.studio.scenes[0]} level="eco" decor={kind==="festive"}/></div>)
+}
+window.demo=(t,mode)=>{
  window.navigationLog=[];window.lines=[];window.added=[];window.fail=false
  const c={...preset("popup",t),id:"c",revision:1,ends:new Date(Date.now()+90000).toISOString(),products:[1,2].map((i)=>({id:"p"+i,name:"Produit "+i,price:i*1000,original:i*2000,image:"/campaigns/tech.webp"}))}
- target.render(<Popup key={t} c={c} page="home" offset={0} level="eco" close={()=>window.closedPopup=true}/>)
+ if(mode){
+   c.studio=defaults(c)
+   const l=c.studio.layers.find(l=>l.kind==="logo")
+   l.logo={...l.logo,mode:mode==="image"?"image":"text",alpha:0}
+   l.text="IBXatelier"
+   if(mode==="image")l.src="/campaigns/mark.webp"
+   if(mode==="removed")c.studio.layers=c.studio.layers.filter(x=>x!==l)
+ }
+ target.render(<Popup key={t+mode} c={c} page="home" offset={0} level="eco" close={()=>window.closedPopup=true}/>)
 }`,
   },
   define: { "process.env.NODE_ENV": '"production"', __DEV__: "false" },
@@ -104,6 +129,7 @@ try {
         )
         .first()
         .click();
+    await page.getByText("Aller aux articles").first().click();
     await page.getByText("Produit 1", { exact: false }).first().waitFor();
     await page.getByText("Produit 2", { exact: false }).first().click();
     await page.getByText(/Ajouter au panier · 1/).waitFor();
@@ -115,11 +141,59 @@ try {
       await page.evaluate(() => (window.fail = false));
     }
     await page.getByText(/Ajouter au panier · 1/).click();
+    await page.getByText("Accéder au panier").click();
     await page.waitForFunction(() => window.navigationLog[0] === "/cart");
     assert.deepEqual(await page.evaluate(() => window.added), [
-      { id: "p1", price: 1000, original: 2000, quantity: 3 },
+      { id: "p1", price: 1000, original: 2000, quantity: 3, qty: 1 },
     ]);
     console.log("OK", k);
+  }
+  for (const mode of ["text", "image", "removed"]) {
+    await page.evaluate((m) => window.demo("bundle", m), mode);
+    await page.getByText("Aller aux articles").first().click();
+    await page.getByText("Produit 1", { exact: false }).first().waitFor();
+    const label = page.locator('[aria-label="IBXatelier"]');
+    assert.equal(await page.locator('[aria-label="IBXpress"]').count(), 0);
+    assert.equal(await label.count(), mode === "removed" ? 0 : 1);
+    if (mode === "text") {
+      const markup = decodeURIComponent(
+        await label.locator("img").first().getAttribute("src"),
+      );
+      assert.match(markup, /atelier/);
+      assert.doesNotMatch(markup, /<rect/);
+    }
+    if (mode === "image")
+      await label
+        .locator('img[src*="mark.webp"]')
+        .first()
+        .waitFor({ state: "attached" });
+    console.log("OK logo", mode);
+  }
+  for (const [kind, list] of Object.entries(templates)) {
+    for (const key of Object.keys(list)) {
+      for (const mode of ["text", "image"]) {
+        await page.evaluate(
+          ([k, t, m]) => window.renderFrame(k, t, m),
+          [kind, key, mode],
+        );
+        const frame = page.locator('[data-proof="' + kind + key + mode + '"]');
+        await frame.waitFor();
+        if (mode === "text") {
+          const mark = frame.locator('[aria-label="IBX' + key + '"] img');
+          const svg = decodeURIComponent(await mark.getAttribute("src"));
+          assert.ok(
+            svg.includes("<linearGradient") &&
+              svg.includes(">" + key + "</tspan>"),
+          );
+        } else {
+          await frame
+            .locator('img[src*="mark-' + key + '.webp"]')
+            .first()
+            .waitFor({ state: "attached" });
+        }
+      }
+    }
+    console.log("OK Film", kind, Object.keys(list).length, "texte + image");
   }
 } finally {
   await browser.close();

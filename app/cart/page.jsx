@@ -1,4 +1,5 @@
 "use client";
+import {Suggestions} from "../components/benefits/Benefits"
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import MainLayout from "../components/layout/MainLayout";
@@ -475,8 +476,9 @@ export default function CartPage() {
    * les mêmes règles que la commande (actif, non expiré, montant minimum,
    * produits concernés).
    */
-  async function applyCoupon() {
-    const code = coupon.trim();
+  useEffect(()=>{const saved=sessionStorage.getItem("ibx-selected-promo");if(saved){setCoupon(saved);sessionStorage.removeItem("ibx-selected-promo")}},[]);
+  async function applyCoupon(explicit) {
+    const code = (typeof explicit==="string"?explicit:coupon).trim();
     setCouponNotice("");
     setAppliedPromo(null);
 
@@ -655,7 +657,7 @@ export default function CartPage() {
   const subtotalBase = items.reduce((s, i) => s + itemPrice(i) * i.qty, 0);
   // Pourcentage RÉEL du code validé (le montant définitif reste recalculé par
   // le serveur au moment de la commande : aucun total n'est envoyé).
-  const discount = appliedPromo ? (subtotalBase * appliedPromo.discountPercent) / 100 : 0;
+  const discount = appliedPromo?.discountAmount ?? 0;
   const totalBase = subtotalBase - discount;
   const total = convertPrice(totalBase, BASE_CURRENCY, currency);
 
@@ -1444,6 +1446,7 @@ export default function CartPage() {
               <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 sticky top-20">
                 <h2 className="font-bold text-gray-900 text-lg mb-6">Résumé</h2>
 
+                <Suggestions items={items.filter(isOrderable).map(x=>({productId:itemKey(x),quantity:x.qty||1}))} choose={code=>{setCoupon(code);void applyCoupon(code)}}/>
                 {/* Coupon */}
                 <div className="flex gap-2 mb-2">
                   <input

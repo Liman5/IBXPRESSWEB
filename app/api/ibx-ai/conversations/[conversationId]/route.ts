@@ -31,7 +31,7 @@ export async function GET(request: Request, context: RouteParams): Promise<Respo
 
     const conversation = await getOwnedConversation(session.supabase, session.userId, conversationId);
     const [messages, actions] = await Promise.all([
-      listMessages(session.supabase, conversationId, 60),
+      listMessages(session.supabase, conversationId, 60, !!session.canManageCampaigns),
       listActions(session, conversationId),
     ]);
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
+import { AffiliateTools } from "../../../components/affiliate/Links";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import StarRating from "../../../components/marketplace/StarRating";
@@ -532,6 +533,8 @@ export default function ProductDetailPage() {
               </span>
             </button>
           </div>
+          <a href={"/coupons?product="+product.id} className="font-semibold text-orange-700">Voir les coupons pour ce produit →</a>
+          <AffiliateTools product={product.id} />
 
           {/* Note et ventes */}
           <div className="flex items-center gap-3 flex-wrap">

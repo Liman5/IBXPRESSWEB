@@ -1,0 +1,310 @@
+.canvas {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 9/20;
+  isolation: isolate;
+  overflow: hidden;
+  container-type: inline-size;
+  user-select: none;
+  color: white;
+  text-align: center;
+}
+.canvas[data-kind="popup"] {
+  aspect-ratio: 1;
+}
+.canvas[data-kind="widget"] {
+  aspect-ratio: 3.35;
+}
+.canvas[data-kind="festive"] {
+  aspect-ratio: 5;
+}
+.photo,
+.blur,
+.tint,
+.twinkle,
+.guides {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.blur {
+  filter: blur(17px);
+  object-fit: cover;
+  transform: scale(1.25);
+}
+.object {
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  box-sizing: border-box;
+}
+.paint {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  display: grid;
+  place-items: center;
+  line-height: 1.12;
+  overflow: hidden;
+  pointer-events: none;
+  font-weight: 800;
+  white-space: pre-wrap;
+  font-size: 4cqw;
+  text-shadow: 0 1px 5px #0005;
+}
+.paint img {
+  object-fit: contain;
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+}
+.paint b {
+  font-variant-numeric: tabular-nums;
+  background: #000a;
+  color: white;
+  padding: 1cqw 2cqw;
+  border-radius: 1.4cqw;
+}
+.object[data-selected="true"] {
+  outline: 1.6px dashed #05d6ff;
+  outline-offset: 1px;
+}
+.object > i,
+.object > b {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  background: #08abd8;
+  color: white;
+  border: 1px solid white;
+  border-radius: 50%;
+  width: 15px;
+  height: 15px;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+.object > b {
+  right: 0;
+  top: -12px;
+  bottom: auto;
+  width: 22px;
+  height: 22px;
+  cursor: grab;
+}
+.guides {
+  inset: 5% 4%;
+  width: 92%;
+  height: 90%;
+  border: 1px dashed;
+  z-index: 10;
+}
+.guides i,
+.guides b {
+  position: absolute;
+  top: -6%;
+  height: 112%;
+  left: 50%;
+  border-left: 1px solid #00e5ff;
+}
+.guides b {
+  top: 50%;
+  left: -5%;
+  width: 110%;
+  height: 1px;
+  border: 0;
+  border-top: 1px solid #00e5ff;
+}
+.feature {
+  position: absolute;
+  inset: 47% 5% 5%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 1cqw;
+  color: white;
+  font-size: 4cqw;
+  font-weight: 700;
+  text-shadow: 0 2px 6px #000;
+}
+.feature span,
+.feature b,
+.feature strong {
+  background: #120d18dd;
+  padding: 1cqw 3cqw;
+  border-radius: 30px;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.feature strong {
+  color: var(--tint);
+  background: #131019;
+  font-size: 5.4cqw;
+}
+.feature del {
+  color: white;
+  font-size: 3.4cqw;
+}
+.feature img {
+  height: 60%;
+  max-width: 64%;
+  object-fit: contain;
+  border-radius: 3cqw;
+  filter: drop-shadow(0 8px 10px #0008);
+}
+.twinkle i {
+  position: absolute;
+  background: radial-gradient(closest-side, #fff, #fff6 42%, transparent);
+  width: 4cqw;
+  aspect-ratio: 1;
+  animation: shine calc(2.2 * var(--speed)) ease-in-out infinite;
+}
+.canvas [data-move] {
+  animation-duration: calc(0.68 * var(--speed));
+  animation-fill-mode: both;
+  animation-timing-function: cubic-bezier(0.18, 0.82, 0.22, 1);
+}
+.canvas [data-move="fade"] {
+  animation-name: reveal;
+}
+.canvas [data-move="zoom"] {
+  animation-name: zoom;
+}
+.canvas [data-move="turn"] {
+  animation-name: turn;
+}
+.canvas [data-move="slide"] {
+  animation-name: slide;
+}
+.canvas [data-move="reveal"] {
+  animation-name: rise;
+}
+.canvas [data-move="float"] {
+  animation: float calc(3.2 * var(--speed)) ease-in-out infinite;
+}
+.canvas [data-move="open"] {
+  animation-name: open;
+}
+.canvas [data-move="glow"] {
+  animation: glow calc(2.4 * var(--speed)) ease-in-out infinite;
+}
+.canvas [data-move="bounce"] {
+  animation-name: bounce;
+}
+.canvas [data-move="cinema"] {
+  animation-name: cinema;
+}
+.canvas [data-move="type"] {
+  animation-name: type;
+  animation-timing-function: steps(16);
+}
+.canvas [data-move="number"] {
+  animation-name: number;
+}
+.canvas[data-paused="true"] * {
+  animation-play-state: paused;
+}
+@keyframes reveal {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes zoom {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+}
+@keyframes turn {
+  from {
+    opacity: 0.1;
+    transform: rotate(-35deg) scale(0.65);
+  }
+}
+@keyframes slide {
+  from {
+    opacity: 0;
+    transform: translateX(-22%);
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(29%);
+  }
+}
+@keyframes float {
+  50% {
+    transform: translateY(-5%) rotate(-3deg);
+  }
+}
+@keyframes open {
+  from {
+    opacity: 0.1;
+    transform: perspective(500px) rotateX(-70deg) translateY(20%);
+  }
+}
+@keyframes glow {
+  50% {
+    filter: brightness(1.35) drop-shadow(0 0 5px var(--tint));
+  }
+}
+@keyframes bounce {
+  0% {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+  65% {
+    transform: scale(1.09);
+  }
+}
+@keyframes cinema {
+  from {
+    opacity: 0.1;
+    transform: scale(1.25);
+    filter: blur(4px);
+  }
+}
+@keyframes type {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+@keyframes number {
+  from {
+    transform: translateY(20%) scale(0.85);
+    opacity: 0.1;
+  }
+  70% {
+    transform: scale(1.08);
+  }
+}
+@keyframes shine {
+  50% {
+    transform: scale(0.1);
+    opacity: 0.05;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .canvas * {
+    animation: none !important;
+  }
+}
+
+.flare {
+  width: 100%;
+  left: 0;
+  bottom: 0;
+  position: absolute;
+  pointer-events: none;
+}
+
+.canvas[data-kind="festive"][data-edit="false"] { height: 100%; }

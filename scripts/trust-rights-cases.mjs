@@ -28,9 +28,21 @@ export async function rights(ctx) {
     "insert into trust_release_rules(protection_min,seller_min,driver_min,approved_by,reviewed_by,enabled) values(300,1440,300,$1,$2,true)",
     [staff, reviewer],
   );
+  let promoted;
+  if(process.argv.includes("--affiliate-returns")){
+    const partner=await user();
+    await db.query("update ibx_aff_rules set enabled=true,auto_accept=true,terms='Conditions du laboratoire local'");
+    promoted=await scalar("insert into products(seller_id,name,price,category,image_url,stock,is_active,currency) values($1,'Test',1000,'Autres','https://example.invalid/p.webp',10,true,'XOF') returning id",[shop]);
+    const run=(actor,op,args)=>scalar("select ibx_aff_action($1,$2,$3)",[actor,op,args]);
+    await run(partner,"apply",{version:1,accepted:true});
+    const {link}=await run(partner,"link",{product:promoted});
+    const info={link,product:promoted,visitor:randomUUID()};
+    const {receipt}=await run(null,"click",info);
+    await run(buyer,"claim",{...info,receipt});
+  }
   const o = await order(4900);
   const add = async (seller, qty) => {
-    const product = await scalar(
+    const product = promoted&&seller===shop ? promoted : await scalar(
       "insert into products(seller_id,name,price,category) values($1,'Test',1000,'Autres') returning id",
       [seller],
     );
@@ -82,6 +94,7 @@ export async function rights(ctx) {
   await assert.rejects(pack(owner, m2, i1, 2), /INVALID_QUANTITY/);
   await pack(owner, m2, i1, 1);
   const payment = await race(buy, buy, 2);
+  if(promoted)assert.equal(await scalar("select amount::int from ibx_aff_results where item=$1",[i1]),180);
   await assert.rejects(
     scalar("select trust_purchase($1,$2,4900,15)", [buyer, o]),
     /PURCHASE_CONFLICT/,
@@ -145,6 +158,7 @@ export async function rights(ctx) {
   const d = await race(claim(m1, first, key), claim(m1, first, key), 2);
   await assert.rejects(ctx.reserve("frozen-only", 500)(db));
   assert(d.frozen);
+  if(promoted)assert.equal(await scalar("select state from ibx_aff_results where item=$1",[i1]),"review");
   assert.equal(
     await scalar("select trust_priority from delivery_disputes where id=$1", [
       d.dispute,

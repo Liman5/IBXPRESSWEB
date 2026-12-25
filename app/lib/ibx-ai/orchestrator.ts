@@ -47,6 +47,7 @@ import { callText, callVision, textStreamingConfigured } from "./routing";
 import { prepareAction } from "./actions/actionsService";
 import { requireSellerContext, quoteUntrusted } from "./tools/guards";
 import { assertCapability } from "./permissions/permissionsService";
+import {campaignPrompt} from "./tools/campaigns";
 import { availableTools, describeToolsForPrompt, findTool, runTool } from "./tools/registry";
 import { validateProductInput } from "../products/productValidation";
 
@@ -1101,7 +1102,7 @@ export async function runTurn(
   if (message.length < 1) throw new HttpError(400, "Message vide.");
 
   const tools = availableTools(ctx, ctx.pricing, ctx.planOrder);
-  const contextBlock = buildPromptContext(input.summary, input.history);
+  const contextBlock = buildPromptContext(input.summary, input.history.filter(x=>x.tool!=="campaigns.prepare"));
   const baseCost = ctx.pricing.get("answer")?.credits ?? 1;
   const roleBlock = roleContextBlock(ctx)+"\n"+languageInstruction(input.language)+(input.writingStyle==="concise"?" Privilégie une réponse courte.":input.writingStyle==="detailed"?" Structure les explications avec quelques détails utiles.":"");
 
@@ -1210,7 +1211,7 @@ export async function runTurn(
   ): Record<string, unknown> | null =>
     visionNote ? { ...(payload ?? {}), vision: { description: visionNote } } : payload;
 
-  const classifySystem = buildClassificationPrompt(describeToolsForPrompt(tools), roleBlock)+(ctx.sellerId?"\nPour préparer une campagne IBXpress Ads, retourne ads.prepare avec product_id ou product_name si connu et budget numérique en FCFA seulement si fourni.":"");
+  const classifySystem = buildClassificationPrompt(describeToolsForPrompt(tools), roleBlock)+(tools.some(t=>t.name==="campaigns.prepare")?campaignPrompt():"")+(ctx.sellerId?"\nPour préparer une campagne IBXpress Ads, retourne ads.prepare avec product_id ou product_name si connu et budget numérique en FCFA seulement si fourni.":"");
   const classifyUser =
     `${contextBlock ? `${contextBlock}\n\n` : ""}Nouveau message de l'utilisateur :\n${quoteUntrusted("message utilisateur", message)}${localImagesBlock}${memoryBlock}${conversationsBlock}${briefingBlock}${documentBlock}${visionBlock}`;
   const classification = await callText("classify", classifySystem, classifyUser,{signal:input.signal});
@@ -1419,6 +1420,16 @@ export async function runTurn(
      * DONNÉES ENVOYÉES IMMÉDIATEMENT : les cartes produits / boutiques
      * s'affichent pendant que le texte se construit — plus de long silence.
      */
+    if(tool.name==="campaigns.prepare" && Array.isArray(outcome.result.payload?.campaignProposals)){
+      const cards=[];
+      for(const draft of outcome.result.payload.campaignProposals.slice(0,8)){
+        const action=await prepareAction(ctx,{tool:"campaigns.saveDraft",conversationId:input.conversationId,
+          payload:{draft:JSON.stringify(draft)},targetType:"campaign",targetId:null,
+          summary:"Créer une copie en brouillon",creditEstimate:0});
+        cards.push({actionId:action.id,hash:action.payloadHash,title:draft.title,scenes:draft.studio?.scenes.length,starts:draft.starts});
+      }
+      outcome.result.payload={cards};
+    }
     const payload = outcome.result.payload
       ? { ...outcome.result.payload, tool: tool.name }
       : { kind: "data", tool: tool.name };
@@ -1429,7 +1440,7 @@ export async function runTurn(
      * Si oui, on relance le choix d'outil avec le résultat RÉEL qui vient d'être lu.
      * Les crédits de la lecture sont validés ; le brouillon suivant a les siens.
      */
-    if (chainHops < MAX_CHAIN_HOPS && wantsChainedAction(message) && outcome.result.text) {
+    if (tool.name!=="campaigns.prepare"&&chainHops < MAX_CHAIN_HOPS && wantsChainedAction(message) && outcome.result.text) {
       chainNotes += chainFollowUpBlock(tool.name, outcome.result.text);
       const followUp = await callText("classify", classifySystem, `${classifyUser}${chainNotes}`);
       const next = followUp.ok ? parseClassification(followUp.text) : null;
@@ -1457,7 +1468,7 @@ export async function runTurn(
 
     emit?.({ type: "status", step: "writing" });
     let streamed=false;
-    const formulation = await callText(
+    const formulation = tool.name==="campaigns.prepare"?{...classification,ok:true,text:outcome.result.text}:await callText(
       "quick",
       buildAnswerPrompt(outcome.result.text, roleBlock, message),
       message,

@@ -280,7 +280,7 @@ export async function fetchCatalogFromDatabase() {
       // Bandeaux : lecture publique (ils sont destinés aux acheteurs).
       supabase.from("product_badges").select("*").in("seller_id", sellerIds),
       // Promotions actives : elles alimentent les bandeaux automatiques.
-      supabase.from("seller_promos").select("*").in("seller_id", sellerIds),
+      supabase.from("seller_promos").select("*").neq("promo_type","coupon").in("seller_id", sellerIds),
       // VITRINE du vendeur (logo, bannière, slogan, thème… définis dans
       // « Ma boutique »). Sans elle, le profil affiché était vide/incomplet.
       supabase.from("seller_shop_settings").select("*").in("seller_id", sellerIds),

@@ -34,10 +34,13 @@ export const PROMO_REJECTION_LABELS: Record<PromoRejectionReason, string> = {
   code_missing: "Saisissez un code promo.",
   code_invalid: "Ce code promo n'existe pas ou n'est plus actif.",
   code_expired: "Ce code promo a expiré.",
-  min_order_not_reached: "Le montant minimum de cette promotion n'est pas atteint.",
+  min_order_not_reached:
+    "Le montant minimum de cette promotion n'est pas atteint.",
 };
 
 export interface PromoCoupon {
+  stack?: boolean;
+  wholeAmount?: boolean;
   id: string;
   sellerId: string;
   code: string;
@@ -67,7 +70,9 @@ function asNumber(value: unknown, fallback = 0): number {
 }
 
 function asText(value: unknown): string | null {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+  return typeof value === "string" && value.trim().length > 0
+    ? value.trim()
+    : null;
 }
 
 /** Normalise un code saisi : majuscules, sans espaces superflus. */
@@ -83,7 +88,9 @@ export function isValidPromoCodeFormat(code: string): boolean {
 }
 
 /** Ligne `seller_promos` → coupon exploitable (`null` si ce n'est pas un coupon). */
-export function mapPromoCouponRow(row: Record<string, unknown>): PromoCoupon | null {
+export function mapPromoCouponRow(
+  row: Record<string, unknown>,
+): PromoCoupon | null {
   if (String(row.promo_type ?? "") !== "coupon") return null;
 
   const code = normalizePromoCode(row.code);
@@ -151,7 +158,16 @@ export function evaluatePromoCoupon(params: {
   }
 
   // Arrondi monétaire identique à celui de la fonction SQL.
-  return { ok: true, discountAmount: Math.round((eligible * promo.discountPercent) / 100 * 100) / 100 };
+  const discountAmount =
+    Math.round(((eligible * promo.discountPercent) / 100) * 100) / 100;
+  if (promo.wholeAmount && !Number.isSafeInteger(discountAmount))
+    return {
+      ok: false,
+      reason: PROMO_REJECTION_REASONS.CODE_INVALID,
+      message:
+        "Ce code donnerait une remise avec une fraction de FCFA. Modifiez les quantités ou choisissez un autre code.",
+    };
+  return { ok: true, discountAmount };
 }
 
 /**
@@ -162,6 +178,7 @@ export function evaluatePromoCoupon(params: {
 export async function findPromoCouponByCode(
   supabase: ServiceClient,
   rawCode: unknown,
+  actor?: string,
 ): Promise<PromoCoupon | null> {
   const code = normalizePromoCode(rawCode);
   if (!code || !isValidPromoCodeFormat(code)) return null;
@@ -171,12 +188,49 @@ export async function findPromoCouponByCode(
     .select("*")
     .eq("is_active", true)
     .eq("promo_type", "coupon")
-    .ilike("code", code)
+    .ilike("code", code.replaceAll("_", "\\_"))
     .order("updated_at", { ascending: false })
     .limit(1);
 
   if (error || !data || data.length === 0) return null;
-  return mapPromoCouponRow(data[0] as Record<string, unknown>);
+  const row = data[0] as Record<string, any>;
+  if (
+    String(row.code).toUpperCase() !== code ||
+    (row.start_on && row.start_on > new Date().toISOString().slice(0, 10)) ||
+    (row.expires_at && Date.parse(row.expires_at) <= Date.now()) ||
+    (row.visibility === "targeted" && (!actor || !row.targets?.includes(actor)))
+  )
+    return null;
+  if (row.phase === "published") {
+    const shop = await supabase
+      .from("seller_profiles")
+      .select("id")
+      .eq("id", row.seller_id)
+      .eq("application_status", "approved")
+      .eq("is_banned", false)
+      .maybeSingle();
+    if (shop.error || !shop.data) return null;
+  }
+  if (row.phase && (row.max_uses != null || actor)) {
+    const count = async (buyer?: string) => {
+      let q = supabase
+        .from("live_coupon_redemptions")
+        .select("id", { count: "exact", head: true })
+        .eq("promo_id", row.id);
+      if (buyer) q = q.eq("buyer_id", buyer);
+      const r = await q;
+      return r.error || r.count == null ? Infinity : r.count;
+    };
+    if (
+      (row.max_uses != null && (await count()) >= row.max_uses) ||
+      (actor && (await count(actor)) >= (row.max_uses_per_buyer ?? 1))
+    )
+      return null;
+  }
+  const mapped = mapPromoCouponRow(row);
+  if (mapped && row.stack === false) mapped.stack = false;
+  if (mapped && row.phase === "published") mapped.wholeAmount = true;
+  return mapped;
 }
 
 /**
@@ -189,17 +243,20 @@ export async function computeEligibleSubtotal(
   promo: PromoCoupon,
   items: PromoCouponLine[],
 ): Promise<number> {
-  const productIds = [...new Set(items.map((item) => String(item.productId)).filter(Boolean))];
+  const productIds = [
+    ...new Set(items.map((item) => String(item.productId)).filter(Boolean)),
+  ];
   if (productIds.length === 0) return 0;
 
   const { data, error } = await supabase
     .from("products")
-    .select("id, seller_id, price, is_active")
+    .select("id, seller_id, price, old_price, is_active")
     .in("id", productIds);
 
   if (error || !data) return 0;
 
-  const targeted = promo.productIds.length > 0 ? new Set(promo.productIds) : null;
+  const targeted =
+    promo.productIds.length > 0 ? new Set(promo.productIds) : null;
   let subtotal = 0;
 
   for (const item of items) {
@@ -211,6 +268,8 @@ export async function computeEligibleSubtotal(
     if (row.is_active === false) continue;
     if (targeted && !targeted.has(String(row.id))) continue;
 
+    if (promo.stack === false && Number(row.old_price) > Number(row.price))
+      return 0;
     const quantity = Number(item.quantity);
     const price = Number(row.price);
     if (!Number.isFinite(quantity) || !Number.isFinite(price)) continue;

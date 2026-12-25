@@ -10,6 +10,8 @@ import { HttpError } from "../../http";
 import { assertCapability } from "../permissions/permissionsService";
 import { capabilityForTool } from "../permissions/toolCapabilities";
 import type { IbxAiPlan } from "../subscriptions/types";
+import {benefitsTool} from "./benefits";
+import {campaignsTool} from "./campaigns";
 import { BUYER_TOOLS } from "./buyer";
 import { CONTEXT_TOOLS } from "./context";
 import { MARKETPLACE_TOOLS } from "./marketplace";
@@ -22,7 +24,7 @@ import { WRITE_TOOLS } from "./writes";
 const WRITE_TOOL_NAMES = new Set(WRITE_TOOLS);
 
 export const ALL_TOOLS: readonly IbxTool[] = [
-  ...MARKETPLACE_TOOLS,
+  benefitsTool,campaignsTool,...MARKETPLACE_TOOLS,
   ...BUYER_TOOLS,
   ...SELLER_TOOLS,
   ...CONTEXT_TOOLS,
@@ -41,6 +43,7 @@ export function availableTools(
   planOrder: Map<string, number>,
 ): IbxTool[] {
   return ALL_TOOLS.filter((tool) => {
+    if(tool.name===campaignsTool.name&&!ctx.canManageCampaigns)return false;
     const price = pricing.get(tool.name);
     if (!price || !price.isEnabled) return false;
     if (tool.requiredRole === "seller" && !ctx.sellerId) return false;
@@ -96,6 +99,8 @@ export async function runTool(
   if (!tool) throw new HttpError(400, `Outil IBX AI inconnu : ${requested}.`, { code: "unknown_tool" });
 
   const price = pricing.get(tool.name);
+  if(tool.name===benefitsTool.name&&!price)throw new HttpError(403,"Outil indisponible.");
+  if(tool.name===campaignsTool.name&&(!price||!ctx.canManageCampaigns))throw new HttpError(403,"Accès aux campagnes indisponible.");
   if (price && !price.isEnabled) {
     throw new HttpError(403, "Cet outil IBX AI est désactivé par l'administration.", {
       code: "tool_disabled",

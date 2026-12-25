@@ -1,0 +1,1 @@
+import {BenefitPage} from "../components/benefits/Benefits";export default function Screen(){return <BenefitPage coins={true}/>}

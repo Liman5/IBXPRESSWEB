@@ -1,4 +1,5 @@
 "use client";
+import {SellerBenefits} from "../components/benefits/SellerBenefits"
 import { useState, useEffect, useRef, useMemo } from "react";
 import Link from "next/link";
 import { useAuth } from "../lib/AuthContext";
@@ -85,7 +86,7 @@ function findActivePromo(promos, productId) {
 const NAV = [
   { id: "vitrine",    icon: "storefront",      label: "Vitrine"     },
   { id: "produits",   icon: "inventory_2",     label: "Produits"    },
-  { id: "promotions", icon: "local_offer",     label: "Promotions"  },
+  { id: "promotions", icon: "local_offer",     label: "Coupons et promotions"  },
   { id: "bandeaux",   icon: "auto_awesome",    label: "Bandeaux"    },
   { id: "apercu",     icon: "preview",         label: "Aperçu"      },
 ];
@@ -153,6 +154,7 @@ export default function MyShopPage() {
    */
   const { money } = useDisplayCurrency();
   const [tab, setTab]           = useState("vitrine");
+  useEffect(()=>{if(location.hash==="#promotions")setTab("promotions")},[])
 
   /* ── persistent state ── */
   const [settings,  setSettings]  = useState({ shopName: "Ma Boutique", shopDescription: "", shopLogo: "", contactPhone: "", contactEmail: "" });
@@ -249,7 +251,7 @@ export default function MyShopPage() {
     if (cleaned.length !== (Array.isArray(stored) ? stored.length : 0)) {
       localStorage.setItem(PRODUCTS_KEY, JSON.stringify(cleaned));
     }
-    setPromos(load(PROMOS_KEY, []));
+    setPromos(load(PROMOS_KEY, []).filter(p=>p.type!=="coupon"));
     /* auto-computed stats */
     setAutoMemberSince(loadedSettings.registrationDate || "");
     const followsMap = load("ibx_follows", {});
@@ -357,7 +359,7 @@ export default function MyShopPage() {
       }
 
       setPromoNotice("");
-      setPromos((promosResult.data?.promos ?? []).map(payloadToPromo));
+      setPromos((promosResult.data?.promos ?? []).map(payloadToPromo).filter(p=>p.type!=="coupon"));
     };
 
     void sync();
@@ -643,7 +645,7 @@ export default function MyShopPage() {
                 <div className="flex gap-2">
                   {[
                     { v: "flash",   label: "Vente Flash",    icon: "bolt"          },
-                    { v: "coupon",  label: "Code Promo",     icon: "confirmation_number" },
+
                     { v: "bundle",  label: "Pack / Bundle",  icon: "redeem"        },
                   ].map((t) => (
                     <button key={t.v} onClick={() => setPromoForm({ ...promoForm, type: t.v })}
@@ -1396,6 +1398,7 @@ export default function MyShopPage() {
             {/* ════ PROMOTIONS ════ */}
             {tab === "promotions" && (
               <div className="flex flex-col gap-6">
+                <SellerBenefits product={typeof window!=="undefined"?new URLSearchParams(location.search).get("coins")||"":""}/>
                 {/* Erreur de synchronisation : affichée clairement au lieu de
                     rester invisible (base non migrée, profil vendeur manquant…). */}
                 {promoNotice && (
@@ -1408,7 +1411,6 @@ export default function MyShopPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   {[
                     { icon: "bolt",               label: "Ventes flash",   count: promos.filter((p) => p.type === "flash"  && p.active).length, color: "text-amber-500",  bg: "bg-amber-50"  },
-                    { icon: "confirmation_number", label: "Codes promo",    count: promos.filter((p) => p.type === "coupon" && p.active).length, color: "text-blue-500",   bg: "bg-blue-50"   },
                     { icon: "redeem",              label: "Packs / bundles",count: promos.filter((p) => p.type === "bundle" && p.active).length, color: "text-purple-500", bg: "bg-purple-50" },
                   ].map((s) => (
                     <div key={s.label} className="bg-white rounded-2xl border border-gray-100 p-5 flex items-center gap-4">

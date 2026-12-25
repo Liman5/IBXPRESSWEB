@@ -1082,6 +1082,7 @@ export default function SellerDashboardPage() {
             )}
             <div className="flex gap-3 px-6 pb-6">
               <button onClick={() => setShowModal(false)} className="flex-1 py-2.5 border border-gray-200 text-gray-600 font-semibold rounded-xl hover:bg-gray-50 transition-colors text-sm">Annuler</button>
+              {editTarget?.id&&<Link href={"/my-shop?coins="+editTarget.id+"#promotions"} className="font-bold text-amber-800">Configurer IBX Coins</Link>}
               <button onClick={() => void saveProduct()} disabled={saving || !form.title.trim() || !form.price}
                 className="flex-1 py-2.5 bg-orange-500 text-white font-bold rounded-xl hover:bg-orange-600 transition-colors text-sm disabled:opacity-50 disabled:cursor-not-allowed">
                 {saving ? "Enregistrement…" : editTarget ? "Enregistrer" : "Publier le produit"}
@@ -1128,6 +1129,7 @@ export default function SellerDashboardPage() {
               <span className="material-icons text-base" aria-hidden="true">account_balance_wallet</span>
               Mon portefeuille
             </Link>
+            <Link href="/my-shop#promotions" className="px-3 py-2 text-sm font-bold bg-white text-orange-800 rounded-xl">Coupons et promotions</Link>
             <Link href="/my-shop"
               className="flex items-center gap-2 px-5 py-2.5 bg-white border border-gray-200 text-gray-700 font-semibold rounded-xl hover:bg-gray-50 transition-colors text-sm">
               <span className="material-icons text-base" aria-hidden="true">storefront</span>
@@ -1286,6 +1288,7 @@ export default function SellerDashboardPage() {
                           {p.status === "active" ? "Actif" : "Rupture"}
                         </span>
                         <div className="flex gap-1 shrink-0">
+                          <Link href={"/my-shop?coins="+p.id+"#promotions"} className="p-2 font-bold text-xs rounded-xl bg-amber-100 text-amber-900">IBX Coins</Link>
                           <button onClick={() => openEdit(p)} className="p-2 hover:bg-blue-50 rounded-xl transition-colors" title="Modifier">
                             <span className="material-icons text-blue-500 text-base" aria-hidden="true">edit</span>
                           </button>

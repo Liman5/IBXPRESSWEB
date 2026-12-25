@@ -51,6 +51,7 @@ const MAIN_ITEMS = [
 
 const ACCOUNT_ITEMS = [
   { href: "/profile", icon: "person", label: "Mon profil" },
+  { href: "/affiliation", icon: "share", label: "Affiliation IBXpress" },
   { href: "/wallet", icon: "account_balance_wallet", label: "Mon portefeuille" },
   { href: "/addresses", icon: "location_on", label: "Mes adresses" },
   { href: "/deliveries", icon: "local_shipping", label: "Mes livraisons" },

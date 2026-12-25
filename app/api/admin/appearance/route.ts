@@ -1,3 +1,14 @@
+import { archived, readArchive } from "../../../lib/appearance/archive";
+import sharp from "sharp";
+import { hashPayload } from "../../../lib/ibx-ai/hashing";
+import {
+  draftTool,
+  decodeProposal,
+} from "../../../lib/ibx-ai/tools/campaignApproval";
+import { audioUpload } from "../../../lib/appearance/audio";
+import { mediaIds } from "../../../lib/appearance/score";
+import { faults } from "../../../lib/appearance/checks";
+import { headObject } from "../../../lib/storage/r2Client";
 import { randomUUID } from "node:crypto";
 import {
   createServiceClient,
@@ -31,8 +42,55 @@ async function access(req: Request) {
 }
 export async function GET(req: Request) {
   try {
-    const { db } = await access(req);
+    const { db, actor } = await access(req);
     const params = new URL(req.url).searchParams;
+    if (params.has("archive")) {
+      const source = await readArchive(params.get("archive") || "");
+      const image = await sharp(Buffer.from(await source.arrayBuffer()), {
+        limitInputPixels: 16000000,
+      })
+        .resize({ width: 540, height: 650, fit: "inside" })
+        .webp()
+        .toBuffer();
+      return new Response(new Uint8Array(image), {
+        headers: {
+          "Content-Type": "image/webp",
+          "Cache-Control": "private, no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    }
+    if (params.has("proposal")) {
+      const id = params.get("proposal");
+      check(uuid(id));
+      const { data } = await db
+        .from("ibx_ai_actions")
+        .select("payload,payload_hash,status,expires_at,result")
+        .eq("user_id", actor)
+        .eq("id", id)
+        .eq("tool", draftTool)
+        .maybeSingle();
+      if (data?.status === "executed" && uuid(data.result?.campaignId)) {
+        return jsonOk(
+          unpack(
+            read(
+              await db
+                .from("ibx_campaigns")
+                .select("*")
+                .eq("id", data.result.campaignId)
+                .single(),
+            ),
+          ),
+        );
+      }
+      check(
+        data?.status === "prepared" &&
+          Date.parse(data.expires_at) > Date.now() &&
+          hashPayload(data.payload) === data.payload_hash,
+        "Proposition indisponible ou expirée.",
+      );
+      return jsonOk(decodeProposal(data.payload));
+    }
     if (params.has("q")) {
       const term = (params.get("q") || "")
         .trim()
@@ -56,7 +114,9 @@ export async function GET(req: Request) {
         .order("id"),
       db
         .from("ibx_assets")
-        .select("id,name,url,kind,bytes,width,height")
+        .select(
+          "id,name,url,kind,bytes,width,height,previous_id,archive_id,created_at",
+        )
         .order("created_at", { ascending: false }),
       db
         .from("ibx_campaign_log")
@@ -67,6 +127,7 @@ export async function GET(req: Request) {
     return jsonOk({
       campaigns: read(cs).map(unpack),
       assets: read(assets),
+      archives: archived,
       history: read(history),
     });
   } catch (e) {
@@ -79,20 +140,36 @@ export async function POST(req: Request) {
     if (req.headers.get("content-type")?.startsWith("multipart/form-data")) {
       check(Number(req.headers.get("content-length")) <= 4200000);
       const form = await req.formData();
-      const file = form.get("file"),
+      const archive_id = form.get("archive"),
+        previous_id = form.get("previous");
+      check(!previous_id || uuid(previous_id), "Version précédente invalide.");
+      check(
+        !archive_id ||
+          (form.get("confirm") === "copy" && form.get("kind") !== "audio"),
+        "Confirmez la copie.",
+      );
+      const file = archive_id
+          ? await readArchive(String(archive_id))
+          : form.get("file"),
         kind = form.get("kind");
       check(
         file instanceof File &&
           typeof kind === "string" &&
-          ["launch", "popup", "festive", "widget", "shared"].includes(kind),
+          ["launch", "popup", "festive", "widget", "shared", "audio"].includes(
+            kind,
+          ),
       );
-      const { data, width, height } = await compress(file);
+      const { data, width, height, mime, ext } =
+        kind === "audio"
+          ? await audioUpload(file)
+          : { ...(await compress(file)), mime: "image/webp", ext: "webp" };
       const object_key =
         "campaigns/" +
         (kind === "popup" ? "popups" : kind === "widget" ? "widgets" : kind) +
         "/" +
         randomUUID() +
-        ".webp";
+        "." +
+        ext;
       const url = publicUrlFor(bucket, object_key);
       if (!url?.startsWith("https://"))
         throw new HttpError(503, "Domaine public HTTPS de R2 manquant.");
@@ -100,7 +177,7 @@ export async function POST(req: Request) {
         bucket,
         objectKey: object_key,
         body: data,
-        mimeType: "image/webp",
+        mimeType: mime,
         exclusive: true,
       });
       const result = await db
@@ -109,6 +186,8 @@ export async function POST(req: Request) {
           kind,
           actor,
           name: file.name.slice(0, 120),
+          previous_id,
+          archive_id,
           object_key,
           url,
           width,
@@ -125,6 +204,7 @@ export async function POST(req: Request) {
     }
     const body = await readJsonBody(req);
     if (body.pauseAll !== undefined) {
+      check(body.confirm === true, "Confirmez la mise en pause.");
       check(
         typeof body.pauseAll === "string" &&
           Object.hasOwn(sections, body.pauseAll),
@@ -141,6 +221,97 @@ export async function POST(req: Request) {
     }
     const d = parse(body.campaign);
     if (body.preview) return jsonOk(await selectOffers(db, d));
+    check(!d.published || body.confirm === true, "Confirmez la publication.");
+    const refs = [
+      ...new Set([d.image, d.art, ...mediaIds(d.studio)].filter(Boolean)),
+    ];
+    if (refs.length) {
+      const tracks = [
+        d.studio?.music.src,
+        ...(d.studio?.scenes.map((f) => f.cue.src) ?? []),
+      ];
+      const photos = [
+        d.image,
+        d.art,
+        ...(d.studio?.layers.map((l) => l.src) ?? []),
+        ...(d.studio?.scenes.map((f) => f.image) ?? []),
+      ];
+      const rows = read(
+        await db
+          .from("ibx_assets")
+          .select("id,kind,object_key,bytes,url")
+          .in("id", refs),
+      );
+      check(
+        rows.length === refs.length &&
+          rows.every((r) =>
+            r.kind === "audio"
+              ? !photos.includes(r.id)
+              : !tracks.includes(r.id),
+          ),
+        "image • Ressource absente ou type incompatible. Vérifiez la bibliothèque.",
+      );
+      if (d.enabled)
+        for (const r of rows) {
+          const publicUrl = publicUrlFor(bucket, r.object_key);
+          check(
+            publicUrl?.startsWith("https://") && publicUrl === r.url,
+            "image • Domaine de diffusion invalide.",
+          );
+          const response = await fetch(r.url, {
+            method: "HEAD",
+            redirect: "error",
+            cache: "no-store",
+            signal: AbortSignal.timeout(5000),
+          }).catch(() => null);
+          check(
+            response?.ok &&
+              response.headers
+                .get("content-type")
+                ?.startsWith(r.kind === "audio" ? "audio/" : "image/"),
+            "image • Le média est inaccessible aux clients.",
+          );
+          const meta = await headObject({
+            bucket,
+            objectKey: r.object_key,
+          }).catch(() => null);
+          check(
+            meta?.sizeBytes === r.bytes,
+            "image • Ressource R2 inaccessible. Remplacez le fichier.",
+          );
+        }
+    }
+    if (d.enabled) {
+      const others = read(
+        await db
+          .from("ibx_campaigns")
+          .select("*")
+          .eq("kind", d.kind)
+          .eq("enabled", true),
+      ).map(unpack);
+      const err = faults({ ...d, id: body.id as string }, others, true)[0];
+      if (err) check(false, err.field + " • " + err.message);
+      if (
+        d.kind === "popup" ||
+        d.kind === "widget" ||
+        d.studio?.layers.some((l) => l.kind === "product")
+      ) {
+        const rows = await selectOffers(db, d);
+        check(
+          rows.length > 0 &&
+            (d.mode !== "manual" ||
+              d.ids
+                .slice(0, d.limit)
+                .every((id) => rows.some((p) => p.id === id))),
+          "ids • Articles indisponibles. Revoyez la sélection et les critères.",
+        );
+        check(
+          !d.starts ||
+            rows.every((p) => !p.expires || p.expires > Date.parse(d.starts)),
+          "starts • Promotion expirée avant le lancement.",
+        );
+      }
+    }
     const fields = pack(d, actor);
     const table = db.from("ibx_campaigns");
     if (body.id != null)
@@ -152,6 +323,7 @@ export async function POST(req: Request) {
             .eq("id", body.id)
             .eq("kind", d.kind)
             .eq("revision", body.revision)
+            .in("published", body.confirm === true ? [true, false] : [false])
         : table.insert(fields)
     )
       .select("*")
@@ -169,13 +341,15 @@ export async function POST(req: Request) {
 export async function DELETE(req: Request) {
   try {
     const { db } = await access(req);
-    const id = new URL(req.url).searchParams.get("id");
+    const params = new URL(req.url).searchParams;
+    check(params.get("confirm") === "delete", "Confirmez la suppression.");
+    const id = params.get("id");
     check(uuid(id));
     const row = read(
       await db.from("ibx_assets").delete().eq("id", id).select("*").single(),
     );
     if (
-      !/^campaigns\/(launch|popups|festive|widgets|shared)\/[a-f0-9-]+\.webp$/.test(
+      !/^campaigns\/(launch|popups|festive|widgets|shared|audio)\/[a-f0-9-]+\.(webp|wav|mp3)$/.test(
         row.object_key,
       ) ||
       !(await deleteObjectFile({ bucket, objectKey: row.object_key }))

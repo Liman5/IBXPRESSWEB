@@ -12,7 +12,7 @@
  */
 
 import { handleApiError, jsonError, jsonOk, readJsonBody } from "../../../lib/http";
-import { createServiceClient } from "../../../lib/supabaseServer";
+import { createServiceClient,getRequestUser } from "../../../lib/supabaseServer";
 import { validateOrderItemsOnly } from "../../../lib/orders/orderValidation";
 import {
   PROMO_REJECTION_LABELS,
@@ -49,7 +49,7 @@ export async function POST(request: Request): Promise<Response> {
     }
 
     const supabase = createServiceClient();
-    const promo = await findPromoCouponByCode(supabase, code);
+    const promo = await findPromoCouponByCode(supabase,code,(await getRequestUser(request))?.id);
     const eligibleSubtotal = promo
       ? await computeEligibleSubtotal(supabase, promo, validation.value)
       : 0;

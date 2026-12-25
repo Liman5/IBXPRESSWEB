@@ -1,0 +1,199 @@
+import { randomUUID } from "node:crypto";
+import assert from "node:assert/strict";
+export async function verifyAffiliation(db, connect) {
+  const q = async (sql, values = [], c = db) =>
+    Object.values((await c.query(sql, values)).rows[0])[0];
+  const user = () =>
+    q("insert into auth.users(email) values($1) returning id", [
+      randomUUID() + "@example.invalid",
+    ]);
+  const [buyer, seller, staff, affiliate, other] = [
+    await user(),
+    await user(),
+    await user(),
+    await user(),
+    await user(),
+  ];
+  const call = (uid, op, data = {}) =>
+    q("select ibx_aff_action($1,$2,$3)", [uid, op, data]);
+  const shop = await q(
+    "insert into seller_profiles(user_id,shop_name,application_status) values($1,'Atelier','approved') returning id",
+    [seller],
+  );
+  const product = await q(
+    "insert into products(seller_id,name,price,category,stock,is_active,image_url,currency) values($1,'Casque',20000,'Audio',20,true,'https://example.invalid/img.webp','XOF') returning id",
+    [shop],
+  );
+  await db.query(
+    "insert into admins(user_id,level,is_active,email) values($1,'owner',true,'staff@example.invalid')",
+    [staff],
+  );
+  const rules = await q("select to_jsonb(r) from ibx_aff_rules r");
+  Object.assign(rules, {
+    terms: "Conditions de test sans portée réelle",
+    enabled: true,
+    delay_days: 0,
+  });
+  await assert.rejects(call(seller, "rules", rules));
+  await call(staff, "rules", rules);
+  await assert.rejects(
+    call(affiliate, "apply", { accepted: false, version: 2 }),
+  );
+  await call(affiliate, "apply", { accepted: true, version: 2 });
+  await assert.rejects(call(affiliate, "link", { product }));
+  const review = (state) =>
+    call(staff, "review", {
+      uid: affiliate,
+      state,
+      reason: "Vérification locale",
+    });
+  await review("active");
+  const { link } = await call(affiliate, "save", { product });
+  assert.equal((await call(affiliate, "link", { product })).link, link);
+  await call(affiliate, "remove", { product });
+  assert.equal(await q("select saved from ibx_aff_links"), false);
+  const params = { link, product, visitor: randomUUID() };
+  const { receipt } = await call(null, "click", params);
+  assert.equal((await call(null, "click", params)).receipt, receipt);
+  await assert.rejects(
+    call(buyer, "claim", { ...params, receipt: randomUUID() }),
+  );
+  await call(affiliate, "claim", { ...params, receipt });
+  assert.equal(await q("select buyer from ibx_aff_clicks"), null);
+  await call(buyer, "claim", { ...params, receipt });
+  await assert.rejects(call(other, "claim", { ...params, receipt }));
+  await review("suspended");
+  await assert.rejects(call(affiliate, "save", { product }));
+  await review("active");
+  assert.equal(
+    await q(
+      "select has_table_privilege('authenticated','ibx_aff_results','SELECT')",
+    ),
+    false,
+  );
+  assert.equal(
+    await q(
+      "select has_function_privilege('authenticated','ibx_aff_action(uuid,text,jsonb)','EXECUTE')",
+    ),
+    false,
+  );
+  console.log(
+    "OK droits, affiliation, liens, rejeu, usurpation, auto-affiliation, suspension",
+  );
+  await db.query(
+    "insert into trust_release_rules(protection_min,seller_min,driver_min,approved_by,reviewed_by,enabled) values(300,1440,300,$1,$2,true)",
+    [staff, other],
+  );
+  const account = (uid) =>
+    q(
+      "select wallet_account((wallet_for_user($1,'customer','XOF')).id,'available','XOF')",
+      [uid],
+    );
+  const ext = await q(
+    "select wallet_account((wallet_for_user(null,'platform','XOF')).id,'external','XOF')",
+  );
+  const balance = async (uid) =>
+    q("select wallet_account_balance($1)::int", [await account(uid)]);
+  await q(
+    "select (ledger_post('aff-test','deposit',150000,'XOF','Test isolé',$1)).id",
+    [
+      JSON.stringify([
+        { account_id: ext, direction: "debit", amount: 150000 },
+        {
+          account_id: await account(buyer),
+          direction: "credit",
+          amount: 150000,
+        },
+      ]),
+    ],
+  );
+  async function buy(rate) {
+    const o = await q(
+      "insert into orders(user_id,total_amount,currency,payment_method) values($1,20100,'XOF','wallet') returning id",
+      [buyer],
+    );
+    const item = await q(
+      "insert into order_items(order_id,seller_id,product_id,product_name,quantity,unit_price,total_price,currency) values($1,$2,$3,'Casque',1,20000,20000,'XOF') returning id",
+      [o, shop, product],
+    );
+    const delivery = await q(
+      "insert into delivery_orders(order_id,seller_id,buyer_id,mode,status,pickup_address,pickup_city,dropoff_address,dropoff_city,product_amount,delivery_fee,platform_fee,seller_amount,driver_amount,parcel_weight_kg,parcel_volume_litres) values($1,$2,$3,'ibxpress_driver','waiting_for_driver','Point A','Lomé','Point B','Lomé',20000,100,10,20000,90,2,8) returning id",
+      [o, shop, buyer],
+    );
+    await q("select trust_purchase($1,$2,20100,$3)", [buyer, o, rate]);
+    return { o, item, delivery };
+  }
+  const { item, delivery } = await buy(10);
+  const result = () =>
+    q("select to_jsonb(r) from ibx_aff_results r where item=$1", [item]);
+  assert.equal((await result()).amount, 1000);
+  assert.equal((await result()).state, "pending");
+  const settle = (c, actor = staff, n = 1000) =>
+    q("select ibx_aff_settle($1,$2,$3)", [actor, item, n], c);
+  await assert.rejects(settle(db), /NOT_READY/);
+  await buy(0);
+  assert.equal(await q("select count(*)::int from ibx_aff_sales"), 1);
+  const cancelled = await buy(6);
+  assert.equal(
+    await q("select amount::int from ibx_aff_results where item=$1", [
+      cancelled.item,
+    ]),
+    600,
+  );
+  await db.query("update orders set status='cancelled' where id=$1", [
+    cancelled.o,
+  ]);
+  assert.equal(
+    await q("select state from ibx_aff_results where item=$1", [
+      cancelled.item,
+    ]),
+    "cancelled",
+  );
+  await call(staff, "rules", { ...rules, version: 2, share: 25 });
+  assert.equal((await result()).amount, 1000);
+  await db.query(
+    "update delivery_orders set status='delivered',delivered_at=now() where id=$1",
+    [delivery],
+  );
+  await db.query(
+    "update trust_lines set protected_until=now()-interval '1 minute',due_at=now()-interval '1 minute' where mission=$1",
+    [delivery],
+  );
+  await q(
+    "select trust_move_line(item_id,null,null) from trust_lines where mission=$1",
+    [delivery],
+  );
+  assert.equal((await result()).state, "approved");
+  await assert.rejects(settle(db, seller));
+  await assert.rejects(settle(db, staff, 999));
+  const [a, b] = await Promise.all([connect(), connect()]);
+  try {
+    const ids = await Promise.all([settle(a), settle(b)]);
+    assert.equal(ids[0], ids[1]);
+    assert.equal(await balance(affiliate), 1000);
+    assert.equal(
+      await q(
+        "select count(*)::int from ledger_transactions where idempotency_key like 'IBX-AFF-%'",
+      ),
+      1,
+    );
+    assert.equal((await result()).state, "credited");
+    assert.equal(
+      await q(
+        "select count(*)::int from (select transaction_id from ledger_entries group by 1 having sum(case when direction='credit' then amount else -amount end)<>0) q",
+      ),
+      0,
+    );
+  } finally {
+    await a.end();
+    await b.end();
+  }
+  assert.equal(
+    (await q("select ibx_aff_metrics($1,now()-interval '1 day')", [affiliate]))
+      .credited,
+    1000,
+  );
+  console.log(
+    "OK 0/6/10 %, net, annulation, non-rétroactivité, double validation concurrente, grand livre équilibré",
+  );
+}

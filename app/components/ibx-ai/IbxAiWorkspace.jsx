@@ -1636,6 +1636,7 @@ export default function IbxAiWorkspace() {
                       </p>
                     ) : null}
 
+                    {message.role==="assistant"&&message.payload?.tool==="campaigns.prepare"&&<CampaignDrafts payload={message.payload}/>}
                     {message.role === "assistant" ? (
                   <DataCard
                     payload={message.payload}
@@ -2167,3 +2168,34 @@ export default function IbxAiWorkspace() {
   );
 }
 
+
+function CampaignDrafts({payload}){
+ const [status,set]=useState({})
+ async function decide(d,action){
+  const id=d.actionId
+  set(x=>({...x,[id]:{busy:true}}))
+  try{
+   const r=await fetch("/api/ibx-ai/actions",{method:"POST",headers:await authHeaders(true),body:JSON.stringify({action,actionId:id,hash:d.hash})})
+   const res=await r.json()
+   if(!r.ok||!res.ok)throw Error(res.error||"Vérifiez la proposition.")
+   set(x=>({...x,[id]:{id:res.data.result?.campaignId,rejected:action==="reject"}}))
+  }catch(e){set(x=>({...x,[id]:{error:e.message}}))}
+ }
+ return <div className="mt-2 grid gap-2">
+ {(payload.events||[]).slice(0,20).map((x,i)=><a key={i} href={"/admin?campaign="+encodeURIComponent(x.id)} className="font-bold text-orange-700">{x.title} · Simuler</a>)}
+ {(payload.cards||[]).map(d=>{
+ const row=status[d.actionId]||{}
+ const href="/admin?campaign="+encodeURIComponent(row.id||"proposal")+(row.id?"":"&proposal="+encodeURIComponent(d.actionId));
+ return <div key={d.actionId} className="rounded-xl bg-orange-50 p-3 text-sm text-gray-900">
+ <b>{d.title}</b> · {d.scenes} scènes
+ {row.rejected?<p>Proposition refusée</p>:<div className="mt-2 flex flex-wrap gap-3 font-semibold text-orange-800">
+ <a href={href+"&view=play"}>Simuler</a>
+ <a href={href+"&view=edit"}>Modifier</a>
+ <a href={href}>Ouvrir dans Campaign Studio</a>
+ {!row.id&&!row.confirm&&<button disabled={row.busy} onClick={()=>set(x=>({...x,[d.actionId]:{confirm:true}}))}>Enregistrer comme brouillon</button>}
+ {row.confirm&&<button disabled={row.busy} onClick={()=>decide(d,"approve")}>Confirmer la création du brouillon</button>}
+ {!row.id&&<button disabled={row.busy} onClick={()=>decide(d,"reject")}>Refuser</button>}
+ {row.id&&<span>Brouillon enregistré</span>}
+ </div>}
+ {row.error}</div>})}</div>
+}

@@ -10,6 +10,7 @@
  * Aucune action financière (remboursement, paiement, transfert) n'existe ici.
  */
 
+import {draftTool,saveProposal} from "./campaignApproval";
 import { createInvoice } from "../../chat/invoiceService";
 import { HttpError } from "../../http";
 import { validateProductInput } from "../../products/productValidation";
@@ -469,6 +470,7 @@ export async function executeApprovedAction(
   tool: string,
   payload: Record<string, unknown>,
 ): Promise<ExecutionResult> {
+  if (tool === draftTool) return saveProposal(ctx,payload);
   if (tool === "products.publish") return publishProduct(ctx, payload);
   if (tool === "products.variants") return applyVariantsAction(ctx, payload);
   if (tool === "chat.send") return sendChatMessage(ctx, payload);
@@ -483,6 +485,7 @@ export async function executeApprovedAction(
 
 /** Outils d'écriture autorisés (liste blanche explicite). */
 export const WRITE_TOOLS: readonly string[] = [
+  draftTool,
   "products.publish",
   "products.variants",
   "chat.send",
