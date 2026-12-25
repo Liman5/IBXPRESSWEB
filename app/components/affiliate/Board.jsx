@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useAuth } from "../../lib/AuthContext";
 import { request, url } from "./Links";
 import Rules from "./Rules";
+import AffiliateTest from "./AffiliateTest";
 import {notifyAdminResult} from "../admin/AdminSaveFeedback";
 import s from "./board.module.css";
 const money = (n) => Number(n).toLocaleString("fr-FR") + " F CFA";
@@ -173,6 +174,7 @@ export default function Board({ admin = false }) {
             : "Chargement…"}
         </p>
       )}
+      {!admin && user && <AffiliateTest identity={user.id} />}
       {data && !admin && !stats && (
         <section>
           <h2>{states[data.state] || "Rejoindre le programme"}</h2>
@@ -312,7 +314,7 @@ export default function Board({ admin = false }) {
               <details open><summary>Configuration du programme · version {data.rules.version}
                 </summary>
                 {data.canConfigure ? (
-                  <Rules data={data} run={run} />
+                  <Rules data={data} run={run} identity={user?.id} />
                 ) : (
                   <p>
                     La modification nécessite le droit de gérer la plateforme.

@@ -329,6 +329,8 @@ export async function POST(req: Request) {
           typeof args.auto_accept === "boolean",
         "Réglez les conditions du programme.",
       );
+      check(!args.enabled || platformFeePercent()>0 && Number(args.rate_cap)>0 && Number(args.share)>0,
+        "La commission réelle est à zéro. Utilisez le mode test privé pour tester le programme sans argent réel.");
     }
     if (["click", "claim", "link", "save", "remove"].includes(op))
       check(uuid(args.product), "Produit invalide.");
@@ -384,6 +386,10 @@ export async function POST(req: Request) {
         : await db.rpc("ibx_aff_action", { actor, op, args });
     if (result.error) {
       const code = result.error.message;
+      if(op==="rules"){
+        console.warn("[affiliation] refus des règles",result.error.code);
+        if(result.error.code==="23514")throw new HttpError(400,"Vérifiez les taux, délais, dates et conditions (20 caractères minimum si le programme est ouvert).");
+      }
       if (/DENIED|CONFLICT|SELF/.test(code))
         throw new HttpError(403, "Cette action n’est pas autorisée.");
       throw new HttpError(

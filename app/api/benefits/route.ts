@@ -553,10 +553,10 @@ export async function POST(req: Request) {
       if(op==="settings"){
         const current=await rawSettings(db);
         check(current.version===b.version,"Les paramètres ont changé. Actualisez avant d'enregistrer.");
-        const {demo,archived}=cleanSettings(current.payload);
+        const {demo,archived,affiliateDemo}=cleanSettings(current.payload);
         const next=changeDemo(demo,b.testEnabled,uid,payload);
         if(next?.enabled) demoRules(payload);
-        payload={...payload,...(next?{_coinDemo:next}:{}),_archivedCoupons:archived};
+        payload={...payload,...(next?{_coinDemo:next}:{}),_archivedCoupons:archived,...(affiliateDemo?{_affiliateDemo:affiliateDemo}:{})};
       }
       if (op === "cards")
         for (const c of payload as any[]) {

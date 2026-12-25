@@ -27,8 +27,8 @@ export function claimDemo(r:any,demo:CoinDemo,now=new Date()){
   return {next,earned:state.earned};
 }
 export function cleanSettings(payload:any){
-  const { _coinDemo, _archivedCoupons, ...rules }=payload||{};
-  return {rules,demo:_coinDemo as CoinDemo|undefined,archived:Array.isArray(_archivedCoupons)?_archivedCoupons as string[]:[]};
+  const { _coinDemo, _archivedCoupons, _affiliateDemo, ...rules }=payload||{};
+  return {rules,demo:_coinDemo as CoinDemo|undefined,affiliateDemo:_affiliateDemo,archived:Array.isArray(_archivedCoupons)?_archivedCoupons as string[]:[]};
 }
 export function changeDemo(existing:CoinDemo|undefined,enable:unknown,uid:string,rules:any){
   if(enable===undefined)return existing;

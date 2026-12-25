@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { request } from "./Links";
+import AffiliateTest from "./AffiliateTest";
 import s from "./board.module.css";
 
 const money = n => Number(n || 0).toLocaleString("fr-FR") + " FCFA";
@@ -22,7 +23,7 @@ function NumberField({rule, label, note, max, min=0, decimal=false, r, update}) 
   </label>;
 }
 
-export default function Rules({data,run}) {
+export default function Rules({data,run,identity}) {
   const [r,set]=useState(()=>({
     ...data.rules, categories:data.rules.categories || [], products:data.rules.products || [], excluded:data.rules.excluded || []
   }));
@@ -74,6 +75,7 @@ export default function Rules({data,run}) {
     const next={...r,categories:categoryMode==="selected"?r.categories:[],products:productMode==="selected"?r.products:[]};
     if(confirm("Enregistrer ces règles pour les prochaines ventes ? "+(next.enabled?"Le programme sera ouvert.":"Le programme restera fermé.")))run({op:"rules",...next,confirm:true});
   }}>
+    <AffiliateTest admin identity={identity} filters={{categories:categoryMode==="selected"?r.categories:[],products:productMode==="selected"?r.products:[],excluded:r.excluded,window_days:r.window_days||7,delay_days:r.delay_days===""?7:r.delay_days,ceiling:r.ceiling||0,invalidSelection:(categoryMode==="selected"&&!r.categories.length)||(productMode==="selected"&&!r.products.length)}}/>
     <section>
       <h3>1. Participation</h3>
       <div className={s.bar}>

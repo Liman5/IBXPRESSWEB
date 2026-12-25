@@ -18,6 +18,15 @@ export async function request(data) {
   if (!r.ok || !res.ok) throw Error(res.error || "Action indisponible.");
   return res.data;
 }
+export async function requestTest(data) {
+  const token=await getAccessToken();
+  const r=await fetch("/api/affiliation/test",{method:data?"POST":"GET",cache:"no-store",
+    headers:{"Content-Type":"application/json",...(token?{Authorization:"Bearer "+token}:{})},
+    body:data?JSON.stringify({...data,confirm:true}):undefined});
+  const result=await r.json();
+  if(!r.ok||!result.ok)throw Error(result.error||"Simulation indisponible.");
+  return result.data;
+}
 export function url(product, link) {
   return (
     location.origin +

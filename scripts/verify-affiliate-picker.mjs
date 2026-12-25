@@ -22,6 +22,7 @@ try{
  const data={rules,rate:10,canConfigure:true,canPay:false,stats:{hits:0,visitors:0,orders:0,validated:0,conversion:0,pending:0,approved:0,credited:0,cancelled:0,top:[]},members:[],audit:[],sales:[],withdrawals:[]};
  await page.route("**/*",async route=>{
   const u=new URL(route.request().url());
+  if(u.pathname==="/api/affiliation/test")return route.fulfill({json:{ok:true,data:{active:false}}});
   if(u.pathname==="/api/affiliation"){
     const body=route.request().postDataJSON();
     if(body){recorded=body;return route.fulfill({json:{ok:true,data:{}}});}
