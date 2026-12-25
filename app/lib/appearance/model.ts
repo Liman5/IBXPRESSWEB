@@ -129,6 +129,7 @@ export type Draft = {
   art: string;
   poster: boolean;
 };
+export const productLimit = (kind: Kind) => kind === "popup" ? 24 : 12;
 export type Campaign = Draft & { id: string; revision: number };
 export type Offer = {
   id: string;
@@ -265,7 +266,7 @@ export function preset(
     category: "",
     sellers: [],
     ids: [],
-    limit: 6,
+    limit: kind === "popup" ? 12 : 6,
     stock: 1,
     from: "",
     until: "",

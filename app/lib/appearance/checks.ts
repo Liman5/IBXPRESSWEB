@@ -9,7 +9,7 @@ import {
   type Score,
   type Cue,
 } from "./score";
-import { positions, type Draft, type Campaign } from "./model";
+import { productLimit, positions, type Draft, type Campaign } from "./model";
 export type Fault = { field: string; message: string };
 const uuid = (v: string) =>
   typeof v === "string" &&
@@ -91,7 +91,7 @@ export function scoreError(s: Score, urls = false) {
       !range(f.ms, 250, 60000) ||
       !Number.isInteger(f.ms) ||
       !Number.isInteger(f.rank) ||
-      !range(f.rank, 0, 11) ||
+      !range(f.rank, 0, 23) ||
       !media(f.image) ||
       (f.color !== "" && !color(f.color)) ||
       !["fade", "zoom", "slide", "none"].includes(f.transition) ||
@@ -142,7 +142,7 @@ export function scoreError(s: Score, urls = false) {
       !range(l.h, 2, 100) ||
       !range(l.angle, -180, 180) ||
       !Number.isInteger(l.rank) ||
-      !range(l.rank, 0, 11) ||
+      !range(l.rank, 0, 23) ||
       !range(l.opacity, 0, 100) ||
       !range(l.size, 30, 150) ||
       !range(l.start, 0, 99) ||
@@ -216,7 +216,7 @@ export function faults(
   for (const [key, a, b] of [
     ["discount", 0, 100],
     ["stock", 1, 999999],
-    ["limit", 1, 12],
+    ["limit", 1, productLimit(d.kind)],
     ["min", 0, 1e10],
     ["max", 0, 1e10],
     ["priority", 0, 9999],

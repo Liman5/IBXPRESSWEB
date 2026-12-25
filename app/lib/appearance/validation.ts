@@ -7,7 +7,7 @@ import {
   modes,
   pages,
   positions,
-  preset,
+  preset, productLimit,
   type Draft,
   type Kind,
   type Campaign,
@@ -120,7 +120,7 @@ export function parse(input: unknown): Draft {
     ["intensité", d.intensity, 0, 10],
     ["vitesse", d.speed, 0.5, 2],
     ["fréquence", d.frequency, 0, 8760],
-    ["nombre", d.limit, 1, 12],
+    ["nombre", d.limit, 1, productLimit(d.kind)],
     ["stock", d.stock, 1, 999999],
     ["réduction", d.discount, 0, 100],
     ["minimum", d.min, 0, 1e10],
@@ -188,8 +188,8 @@ export function pack(d: Draft, actor: string) {
   };
 }
 export type StockOffer = Offer & { stock: number };
-export function verifyLines(lines: unknown, offers: StockOffer[]) {
-  check(Array.isArray(lines) && lines.length && lines.length <= 12);
+export function verifyLines(lines: unknown, offers: StockOffer[], kind: Kind = "widget") {
+  check(Array.isArray(lines) && lines.length && lines.length <= productLimit(kind));
   const seen = new Set<string>();
   return lines.map((line) => {
     check(

@@ -56,7 +56,7 @@ import {
   templates,
   sections,
   positions,
-  preset,
+  preset, productLimit,
   modes,
   pages,
   type Kind,
@@ -1068,6 +1068,7 @@ function Picker({ d, patch }: Props) {
   const money=(n:number)=>Number(n).toLocaleString("fr-FR")+" FCFA";
   return <details>
     <summary>Choisir des articles et vendeurs · {d.ids.length} article(s), {d.sellers.length} vendeur(s)</summary>
+    {d.kind==="popup"&&<p>Sélection multiple : choisissez jusqu’à {productLimit(d.kind)} articles. La limite affichée augmente automatiquement lors de nouveaux choix.</p>}
     {d.kind!=="festive"&&<>
       <p>Le catalogue ci-dessous permet de choisir les références. Les filtres de catégorie, vendeur, prix, réduction, stock et période se cumulent avec la sélection manuelle.</p>
       <p><b>Filtres facultatifs actifs :</b> {filters.length?filters.join(" · "):"Aucun. Le stock minimum reste de "+d.stock+"."}</p>
@@ -1087,7 +1088,7 @@ function Picker({ d, patch }: Props) {
         return <div key={p.id} style={{padding:"6px 0",borderBottom:"1px solid #e6e1df"}}>
           <div className={styles.row}>
             <img src={p.image||undefined} alt="" width={44}/>
-            <button type="button" aria-pressed={d.ids.includes(p.id)} disabled={!d.ids.includes(p.id)&&d.ids.length>=40} onClick={()=>patch({ids:list(d.ids,p.id),mode:"manual"})}>{p.name} · {money(p.price)}</button>
+            <button type="button" aria-pressed={d.ids.includes(p.id)} disabled={!d.ids.includes(p.id)&&d.ids.length>=(d.kind==="popup"?productLimit(d.kind):40)} onClick={()=>{const ids=list(d.ids,p.id);patch({ids,mode:"manual",...(d.kind==="popup"&&ids.length>d.limit&&ids.length<=productLimit(d.kind)?{limit:ids.length}:{})})}}>{p.name} · {money(p.price)}</button>
             {d.kind!=="festive"&&<>
               <button type="button" disabled={!d.sellers.includes(p.seller_id)&&d.sellers.length>=40} onClick={()=>patch({sellers:list(d.sellers,p.seller_id)})} aria-pressed={d.sellers.includes(p.seller_id)}>{shop}</button>
               <button type="button" aria-pressed={d.category===p.category} onClick={()=>patch({category:d.category===p.category?"":p.category})}>{p.category}</button>

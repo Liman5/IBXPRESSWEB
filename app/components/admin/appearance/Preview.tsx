@@ -64,7 +64,7 @@ export default function Preview({
     [busy, spin] = useState(false), [scratching, rub] = useState(false), [slideTick, slid] = useState(0);
   const [offers, show] = useState(false),
     [confirmed, confirm] = useState(false),
-    [only, single] = useState(false);
+    [only, single] = useState(false), [detail, inspect] = useState<Offer|null>(null);
   const plan = only ? score(d) : playbackScore(d, items.length), {scenes} = plan;
   const f = scenes[index] ?? scenes[0],
     prior = scenes.slice(0, index).reduce((sum, x) => sum + x.ms, 0),
@@ -77,6 +77,7 @@ export default function Preview({
   const ordered = [...items.slice(first), ...items.slice(0, first)];
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rail = useRef<HTMLDivElement>(null);
+  const popupScroller=useRef<HTMLDivElement>(null);
   const gated = popup && ["wheel", "gift", "scratch", "confetti"].includes(t);
   const selecting =
     (popup &&
@@ -84,6 +85,7 @@ export default function Preview({
         f.role === "select" ||
         (!playing && !gated && index === 0 && !only))) ||
     widget;
+  useEffect(()=>{if(popupScroller.current)popupScroller.current.scrollTop=0;},[selecting,detail]);
   const wait = popup && (f.trigger === "tap" || f.role === "select") && !only;
   const expired =
     (!!when && !inWindow(d, now)) ||
@@ -91,6 +93,7 @@ export default function Preview({
   function seek(k: number, autoplay: boolean, one = false) {
     if (timer.current) clearTimeout(timer.current);
     spin(false);
+    inspect(null);
     rub(false);
     slid(0);
     scratch([]);
@@ -139,7 +142,7 @@ export default function Preview({
     return () => document.removeEventListener("visibilitychange", stop);
   }, []);
   useEffect(() => {
-    if (!playing || expired || confirmed || offers) return;
+    if (!playing || expired || confirmed || offers || detail) return;
     const from = performance.now() - elapsed;
     const id = setInterval(() => {
       const ms = performance.now() - from;
@@ -165,12 +168,12 @@ export default function Preview({
       tick(0);
     }
     return () => clearInterval(id);
-  }, [playing, index, expired, confirmed, offers, f.ms, replay, wait, only]);
+  }, [playing, index, expired, confirmed, offers, f.ms, replay, wait, only, detail]);
   useEffect(() => {
     if (
       !playing ||
       t !== "carousel" ||
-      !selecting ||
+      !selecting || detail ||
       matchMedia("(prefers-reduced-motion: reduce)").matches
     )
       return;
@@ -188,8 +191,8 @@ export default function Preview({
       }
     }, 3200);
     return () => clearInterval(id);
-  }, [t, playing, selecting]);
-  const audible = sound && playing && !expired && !ended;
+  }, [t, playing, selecting, detail]);
+  const audible = sound && playing && !detail && !expired && !ended;
   useCue(plan.music, assets, audible, String(replay), time);
   useCue(f.cue, assets, audible && (f.role!=="gate"||!gated||(t==="scratch"&&f.cue.src==="scratch"?scratching:busy)), replay + "-" + f.id, f.role==="gate"&&gated?0:elapsed);
   useCue(cue("carousel",500,32),assets,audible&&t==="carousel"&&selecting&&slideTick>0&&plan.scenes.some(x=>x.role==="gate"&&x.cue.src==="carousel"),replay+"-slide-"+slideTick);
@@ -288,7 +291,14 @@ export default function Preview({
         } as CSSProperties
       }
     >
-      {popup&&gated&&f.role==="gate"&&!selecting?<div className={w.gate} data-busy={busy} style={{"--gate-time":Math.min(4200,Math.max(1100,f.ms))+"ms"} as CSSProperties}><div style={{width:"38%",height:28,margin:"auto",opacity:(mark?.opacity ?? 0)/100}}>{mark && <Brand mark={mark} url={resolve(assets,mark.src)} />}</div>
+      {popup && <button className={s.closePopup} aria-label="Fermer le pop-up" onClick={()=>{if(timer.current)clearTimeout(timer.current);end(true);run(false);spin(false);rub(false);inspect(null);}}>×</button>}
+      {detail ? <div className={s.productDetail}>
+        <button onClick={()=>inspect(null)}>← Revenir à la sélection</button>
+        <img src={detail.image} alt="" />
+        <h3>{detail.name}</h3>
+        <strong>{money(detail.price)}</strong>
+        <p>{detail.choice?"Article à variantes : choix et ajout uniquement depuis la vraie fiche.":"Fiche simulée. Votre sélection reste mémorisée."}</p>
+      </div> : <>{popup&&gated&&f.role==="gate"&&!selecting?<div className={w.gate} data-busy={busy} style={{"--gate-time":Math.min(4200,Math.max(1100,f.ms))+"ms"} as CSSProperties}><div style={{width:"38%",height:28,margin:"auto",opacity:(mark?.opacity ?? 0)/100}}>{mark && <Brand mark={mark} url={resolve(assets,mark.src)} />}</div>
       {t==="wheel"?<div className={w.disc}>{ordered.slice(0,6).map((p,i)=><img key={p.id} alt={p.name} src={p.image} style={{transform:"rotate("+(i*60)+"deg) translateY(-72px) rotate("+(-i*60)+"deg)"}}/>)}</div>:t!=="scratch"&&<div className={w.box}><img alt="" src={"/campaigns/studio/"+t+"-box.webp"}/>{!["gift","confetti"].includes(t)&&items[0]&&<img alt="" src={items[0].image}/>}<img alt="" src={"/campaigns/studio/"+t+"-lid.webp"}/></div>}</div>:<div className={popup && selecting && !confirmed ? w.compactArt : undefined} style={{transform:busy?"scale(1.05)":"none",transition:"transform .6s"}}>{canvas}</div>}
       <div className={w.tray}>
         {(widget || t === "flash") && (
@@ -303,18 +313,22 @@ export default function Preview({
           </>
         ) : selecting ? (
           <>
+            {popup && <div className={s.selectSummary}>
+              <b>{items.filter(p=>!!chosen[p.id]).length} article(s) sélectionné(s)</b>
+              <button onClick={()=>select(Object.fromEntries(items.filter(p=>!p.choice).map(p=>[p.id,chosen[p.id]||1])))}>Tout sélectionner</button>
+              <button onClick={()=>select({})}>Tout désélectionner</button>
+            </div>}
             <div
               ref={rail}
               className={s.rail}
               data-horizontal={widget || t === "carousel"}
             >
               {ordered.map((p, i) => (
-                <button
-                  key={p.id}
+                <div className={s.railEntry} key={p.id}><button
                   aria-pressed={!!chosen[p.id]}
                   onClick={() =>
                     p.choice
-                      ? say("Options à choisir sur la fiche · " + p.name)
+                      ? inspect(p)
                       : select({ ...chosen, [p.id]: chosen[p.id] ? 0 : 1 })
                   }
                 >
@@ -330,11 +344,12 @@ export default function Preview({
                     )}
                     {p.choice && " · Options"}
                   </span>
-                </button>
+                </button>{popup&&<button className={s.viewProduct} onClick={()=>inspect(p)}>Voir la fiche · {p.name}</button>}</div>
               ))}
             </div>
             {(popup || offers) && (
               <>
+                <details className={s.selectedQuantities}><summary>Quantités des articles sélectionnés</summary>
                 {items
                   .filter((p) => chosen[p.id])
                   .map((p) => (
@@ -360,6 +375,7 @@ export default function Preview({
                       </button>
                     </div>
                   ))}
+                </details>
                 <p>
                   {money(sums.price)} · Économie {money(sums.saved)} (
                   {sums.percent} %)
@@ -427,7 +443,7 @@ export default function Preview({
           </>
         )}
         {error && <p>{error}</p>}
-      </div>
+      </div></>}
     </div>
   );
   const left = Math.max(0, d.duration - time),
@@ -520,7 +536,7 @@ export default function Preview({
             </button>
           </>
         ) : popup ? (
-          <div className={s.middle}>{deck}</div>
+          <div className={s.middle} ref={popupScroller}>{deck}</div>
         ) : (
           frame
         )}

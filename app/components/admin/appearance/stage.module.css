@@ -325,3 +325,20 @@
 @media (prefers-reduced-motion: reduce) {
   .canvas[data-kind="festive"][data-edit="false"] .photo { animation: none; }
 }
+
+
+/* The reveal card gets a larger product image instead of a tiny floating icon. */
+.canvas[data-kind="popup"] .feature[data-role="product"],
+.canvas[data-kind="popup"] .feature[data-role="deal"] {
+  inset: 30% 5% 4%;
+  gap: 1.3cqw;
+}
+.canvas[data-kind="popup"] .feature[data-role="product"] img,
+.canvas[data-kind="popup"] .feature[data-role="deal"] img {
+  height: 72%;
+  max-width: 86%;
+  padding: 1.5cqw;
+  box-sizing: border-box;
+  background: #ffffffed;
+  border-radius: 4cqw;
+}

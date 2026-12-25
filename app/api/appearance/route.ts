@@ -46,7 +46,7 @@ export async function POST(req: Request) {
     if (error || !data)
       throw new HttpError(409, "Cette campagne a changé ou pris fin.");
     const c = unpack(data);
-    const lines = verifyLines(body.lines, await selectOffers(db, c));
+    const lines = verifyLines(body.lines, await selectOffers(db, c), c.kind);
     if (!live(c, Date.now())) throw new HttpError(409, "Campagne terminée.");
     return jsonOk({ lines });
   } catch (e) {

@@ -292,7 +292,7 @@ export function Editor({
   }
   const options = { "": "Par défaut", ...list(assets) };
   const ranks = Object.fromEntries(
-    Array.from({ length: 12 }, (_, k) => [
+    Array.from({ length: d.kind==="popup"?24:12 }, (_, k) => [
       k,
       k + 1 + " · " + (items[k]?.name ?? "Article de la sélection"),
     ]),

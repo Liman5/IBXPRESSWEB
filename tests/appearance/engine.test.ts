@@ -144,6 +144,22 @@ test("économie pondérée et validation sans remise implicite", () => {
   assert.throws(() => verifyLines([line], [{ ...p, expires: 1 }]));
   assert.throws(() => verifyLines([line], [{ ...p, choice: true }]));
 });
+test("pop-up : plafond 24 articles, contrôle strict du panier et anciennes limites conservées", ()=>{
+  const fresh=preset("popup");
+  assert.equal(fresh.limit,12);
+  assert.equal(parse({...fresh,limit:24}).limit,24);
+  assert.equal(parse({...fresh,limit:6}).limit,6);
+  assert.throws(()=>parse({...fresh,limit:25}));
+  assert.throws(()=>parse({...preset("widget"),limit:24}));
+  const offers=Array.from({length:24},()=>({...p,id:randomUUID()}));
+  const lines=offers.map(x=>({id:x.id,quantity:1,price:x.price,original:x.original}));
+  assert.equal(verifyLines(lines,offers,"popup").length,24);
+  assert.throws(()=>verifyLines(lines,offers,"widget"));
+  assert.throws(()=>verifyLines([...lines,{...lines[0],id:randomUUID()}],offers,"popup"));
+  assert.throws(()=>verifyLines(lines.map((x,i)=>i?x:{...x,price:1}),offers,"popup"));
+  assert.throws(()=>verifyLines(lines.map((x,i)=>i?x:{...x,quantity:1000}),offers,"popup"));
+  assert.throws(()=>verifyLines(lines,offers.map((x,i)=>i?x:{...x,choice:true}),"popup"));
+});
 test("médias raster et SVG sans contenu actif", async () => {
   for (const type of ["png", "webp", "jpeg"] as const) {
     const bytes = await sharp({
