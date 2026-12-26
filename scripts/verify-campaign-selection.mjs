@@ -46,8 +46,8 @@ try{
  const expired={...legacy,frequency:24,title:"Coffret ancien",id,revision:2,published:true,enabled:true,starts:"2020-01-01T00:00:00Z",ends:"2020-01-02T00:00:00Z",ids:[product],mode:"manual"};
  const active={...expired,id:randomUUID(),title:"Coffret futur",starts:"2090-01-01T00:00:00Z",ends:"2090-01-02T00:00:00Z"};
  const history=[{campaign_id:id,revision:1,created_at:"2020-01-01T00:00:00Z",actor:"local",snapshot:{config:expired,enabled:false,published:false}}];
- const goods=[{id:product,name:"Produit test",image:"/campaigns/studio/gift-box.webp",price:2000,original:3000,choice:false,expires:null,category:"Electronics",seller_id:randomUUID(),public_stock:5,discount:0,sold:0,begins:null,deadline:null}];
- goods.push(...Array.from({length:23},(_,i)=>({...goods[0],id:randomUUID(),name:"Produit "+(i+2),choice:i===22})));
+ const goods=[{id:product,name:"Produit test",image:"/campaigns/qa-portrait.svg",price:2000,original:3000,choice:false,expires:null,category:"Electronics",seller_id:randomUUID(),public_stock:5,discount:0,sold:0,begins:null,deadline:null}];
+ goods.push(...Array.from({length:23},(_,i)=>({...goods[0],id:randomUUID(),name:"Produit "+(i+2),choice:i===22,image:i===0?"/campaigns/qa-landscape.svg":"/campaigns/qa-portrait.svg"})));
  expired.limit=24;expired.ids=goods.map(x=>x.id);
  let writes=0;
  await page.route("**/*",async r=>{
@@ -58,6 +58,10 @@ try{
    if(body){writes++;return r.fulfill({status:409,json:{ok:false,error:"Mutation interdite"}});}
    if(u.searchParams.get("picker")==="1")return r.fulfill({json:{ok:true,data:{items:goods,selected:goods,productNames:{[product]:"Produit test"},sellerNames:{}}}});
    return r.fulfill({json:{ok:true,data:{assets:[],campaigns:[expired,active],history}}});
+  }
+  if(u.pathname==="/campaigns/qa-portrait.svg"||u.pathname==="/campaigns/qa-landscape.svg"){
+    const portrait=u.pathname.includes("portrait"), width=portrait?300:600, height=portrait?600:300;
+    return r.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="'+width+'" height="'+height+'"><rect width="100%" height="100%" fill="#1599d4"/></svg>'});
   }
   if(u.pathname.startsWith("/campaigns/")){
     try{return r.fulfill({contentType:u.pathname.endsWith(".mp3")?"audio/mpeg":u.pathname.endsWith(".wav")?"audio/wav":"image/webp",body:readFileSync("public"+u.pathname)});}catch{return r.fulfill({status:404,body:"absent"});}
@@ -76,9 +80,19 @@ try{
  await phone.getByText("Ouvrir le coffret",{exact:true}).click();
  const feature=phone.locator('[data-role=product]');
  await feature.getByText("Produit test",{exact:true}).waitFor();
- const image=await feature.locator("img").first().boundingBox();
- const reveal=await feature.boundingBox();
- assert.ok(image.height/reveal.height>=.55);
+ const checkFraming=async()=>{
+   const img=feature.locator("img").first();
+   await img.evaluate(el=>el.decode());
+   const dimensions=await img.evaluate(el=>{const st=getComputedStyle(el);return {natural:el.naturalWidth/el.naturalHeight,rendered:el.offsetWidth/el.offsetHeight,background:st.backgroundColor,padding:st.padding,fit:st.objectFit};});
+   assert.ok(Math.abs(dimensions.natural-dimensions.rendered)<.04, JSON.stringify(dimensions));
+   assert.equal(dimensions.background,"rgba(0, 0, 0, 0)");
+   assert.equal(dimensions.padding,"0px");
+   assert.equal(dimensions.fit,"contain");
+   assert.equal(await feature.locator("img").count(),1);
+ };
+ await checkFraming();
+ await feature.getByText("Produit 2",{exact:true}).waitFor();
+ await checkFraming();
  // Explicit skip to selection avoids waiting through all reveal animations.
  await phone.getByRole("button",{name:"Aller aux articles",exact:true}).click();
  await phone.getByText("23 article(s) sélectionné(s)",{exact:true}).waitFor();

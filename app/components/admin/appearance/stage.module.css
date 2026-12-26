@@ -335,10 +335,16 @@
 }
 .canvas[data-kind="popup"] .feature[data-role="product"] img,
 .canvas[data-kind="popup"] .feature[data-role="deal"] img {
-  height: 72%;
-  max-width: 86%;
-  padding: 1.5cqw;
-  box-sizing: border-box;
-  background: #ffffffed;
-  border-radius: 4cqw;
+  /* Size the image itself to its intrinsic ratio, not a padded landscape card.
+     The complete source photo remains visible with clean, rounded edges. */
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 94%;
+  max-height: 72%;
+  flex: none;
+  padding: 0;
+  background: transparent;
+  object-fit: contain;
+  border-radius: 3cqw;
 }

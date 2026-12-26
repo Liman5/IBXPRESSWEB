@@ -413,7 +413,7 @@ export function Canvas({
         >
           {p && (f.role === "product" || f.role === "deal") && (
             <>
-              {f.role==="product"&&!f.id.startsWith("s3-p")&&items.filter(x=>x.id!==p.id).slice(0,2).map((p,i)=><img alt="" src={p.image} key={p.id} data-move={i===0?"turn":"bounce"} style={{position:"absolute",left:i===0?"3%":"67%",bottom:"34%",width:"30%",height:"46%",animationDelay:(120+150*i)+"ms"}}/>)}<img src={p.image} alt="" style={{position:"relative"}}/>
+              <img src={p.image} alt={p.name} style={{position:"relative"}}/>
               <b>{p.name}</b>
               <strong>
                 {p.price.toLocaleString("fr")} F{" "}
