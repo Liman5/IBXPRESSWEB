@@ -77,7 +77,20 @@ try{
  await page.waitForTimeout(1000);
  await btn("Rejouer la simulation").click();
  const phone=page.locator("[data-dark]");
+ const backdrop=phone.locator("[data-gift-backdrop]");
+ await backdrop.waitFor({state:"visible"});
+ assert.equal(await backdrop.evaluate(el=>getComputedStyle(el).pointerEvents),"none");
+ const giftLid=phone.locator("[data-gift-lid]"),giftBase=phone.locator("[data-gift-base]");
+ await giftLid.evaluate(el=>el.decode());
+ await giftBase.evaluate(el=>el.decode());
+ assert.equal(await giftLid.getAttribute("src"),"/campaigns/studio/gift-lid.webp");
+ assert.equal(await giftBase.getAttribute("src"),"/campaigns/studio/gift-box.webp");
+ const lidClosed=await giftLid.boundingBox();
  await phone.getByText("Ouvrir le coffret",{exact:true}).click();
+ await page.waitForTimeout(1000);
+ const lidMoving=await giftLid.boundingBox();
+ assert.ok(lidMoving.y<lidClosed.y-5,JSON.stringify({lidClosed,lidMoving}));
+ assert.equal(await giftLid.evaluate(el=>getComputedStyle(el).opacity),"1");
  const feature=phone.locator('[data-role=product]');
  await feature.getByText("Produit test",{exact:true}).waitFor();
  const checkFraming=async()=>{

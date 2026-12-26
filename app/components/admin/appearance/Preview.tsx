@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, type CSSProperties } from "react";
-import { Canvas, Brand, useCue, resolve } from "./Canvas";
+import { Canvas, Brand, useCue, resolve, vector } from "./Canvas";
+import { lettering } from "../../../lib/appearance/art";
 import {
   score, playbackScore, cue,
   sceneLogo,
@@ -19,6 +20,26 @@ import {
 import s from "./studio.module.css";
 import w from "./work.module.css";
 const money = (n: number) => n.toLocaleString("fr-FR") + " F";
+const giftColors = ["#ffdb80", "#ff8cec", "#9ae8ff", "#ffb15a", "#fff1bd"];
+
+/** Decorative layer: does not capture a click, change a campaign or replace its artwork. */
+function GiftBackdrop({moving}: {moving:boolean}) {
+  return <div className={w.giftBackdrop} data-gift-backdrop data-moving={moving} aria-hidden="true">
+    <div className={w.giftRays} />
+    <div className={w.giftGlow} />
+    <div className={w.giftHalo} />
+    <div className={w.giftHaloInner} />
+    <div className={w.giftParticles}>
+      {Array.from({length:26},(_,i)=><i key={i} style={{
+        left:((i*37.337+4)%100)+"%", top:((i*19.769+24)%64+14)+"%",
+        width:(1.5+(i%5)*.5)+"px", height:(1.5+(i%5)*.5)+"px",
+        color:giftColors[i%giftColors.length],
+        animationDelay:-(i*.41)+"s",
+      }}/>)}
+    </div>
+    <div className={w.giftFloor} />
+  </div>;
+}
 export type Playback = {
   nonce: number;
   index: number;
@@ -54,7 +75,8 @@ export default function Preview({
     [sound, mute] = useState(false),
     [ended, end] = useState(false),
     [elapsed, tick] = useState(0),
-    [replay, count] = useState(0);
+    [replay, count] = useState(0),
+    [pageVisible,setPageVisible] = useState(true);
   const [chosen, select] = useState<Record<string, number>>({}),
     [note, say] = useState(""),
     [when, setWhen] = useState(date),
@@ -79,6 +101,7 @@ export default function Preview({
   const rail = useRef<HTMLDivElement>(null);
   const popupScroller=useRef<HTMLDivElement>(null);
   const gated = popup && ["wheel", "gift", "scratch", "confetti"].includes(t);
+  const gateTime = t === "gift" ? Math.round(Math.min(3000,Math.max(1800,f.ms/d.speed))) : Math.min(4200,Math.max(1100,f.ms));
   const selecting =
     (popup &&
       (offers ||
@@ -136,6 +159,7 @@ export default function Preview({
   );
   useEffect(() => {
     const stop = () => {
+      setPageVisible(!document.hidden);
       if (document.hidden) run(false);
     };
     document.addEventListener("visibilitychange", stop);
@@ -222,7 +246,7 @@ export default function Preview({
           run(false);
         }
       },
-      f.role==="gate" ? Math.min(4200,Math.max(1100,f.ms)) : t==="wheel" ? 2500 : 1500,
+      t==="gift" && matchMedia("(prefers-reduced-motion: reduce)").matches ? 80 : f.role==="gate" ? gateTime : t==="wheel" ? 2500 : 1500,
     );
   }
   function finish() {
@@ -279,10 +303,13 @@ export default function Preview({
     />
   );
   const mark = d.poster ? undefined : sceneLogo(plan, f, Math.min(100, elapsed / f.ms * 100));
+  const giftGate = popup && t === "gift" && f.role === "gate" && !selecting && !detail && !d.poster;
+  const giftTitle = giftGate ? plan.layers.find(l=>l.kind === "title" && !l.hidden && (!l.scene || l.scene === f.id)) : undefined;
   const deck = (
     <div
       className={s.card}
       data-scene={t}
+      data-gift-gate={giftGate}
       style={
         {
           background: d.color,
@@ -291,6 +318,7 @@ export default function Preview({
         } as CSSProperties
       }
     >
+      {giftGate && <GiftBackdrop moving={pageVisible && (playing || busy)} />}
       {popup && <button className={s.closePopup} aria-label="Fermer le pop-up" onClick={()=>{if(timer.current)clearTimeout(timer.current);end(true);run(false);spin(false);rub(false);inspect(null);}}>×</button>}
       {detail ? <div className={s.productDetail}>
         <button onClick={()=>inspect(null)}>← Revenir à la sélection</button>
@@ -298,8 +326,15 @@ export default function Preview({
         <h3>{detail.name}</h3>
         <strong>{money(detail.price)}</strong>
         <p>{detail.choice?"Article à variantes : choix et ajout uniquement depuis la vraie fiche.":"Fiche simulée. Votre sélection reste mémorisée."}</p>
-      </div> : <>{popup&&gated&&f.role==="gate"&&!selecting?<div className={w.gate} data-busy={busy} style={{"--gate-time":Math.min(4200,Math.max(1100,f.ms))+"ms"} as CSSProperties}><div style={{width:"38%",height:28,margin:"auto",opacity:(mark?.opacity ?? 0)/100}}>{mark && <Brand mark={mark} url={resolve(assets,mark.src)} />}</div>
-      {t==="wheel"?<div className={w.disc}>{ordered.slice(0,6).map((p,i)=><img key={p.id} alt={p.name} src={p.image} style={{transform:"rotate("+(i*60)+"deg) translateY(-72px) rotate("+(-i*60)+"deg)"}}/>)}</div>:t!=="scratch"&&<div className={w.box}><img alt="" src={"/campaigns/studio/"+t+"-box.webp"}/>{!["gift","confetti"].includes(t)&&items[0]&&<img alt="" src={items[0].image}/>}<img alt="" src={"/campaigns/studio/"+t+"-lid.webp"}/></div>}</div>:<div className={popup && selecting && !confirmed ? w.compactArt : undefined} style={{transform:busy?"scale(1.05)":"none",transition:"transform .6s"}}>{canvas}</div>}
+      </div> : <>{popup&&gated&&f.role==="gate"&&!selecting?<div className={w.gate} data-busy={busy} data-gift-gate={giftGate} style={{"--gate-time":gateTime+"ms"} as CSSProperties}><div style={{width:"38%",height:28,margin:"auto",opacity:(mark?.opacity ?? 0)/100}}>{mark && <Brand mark={mark} url={resolve(assets,mark.src)} />}</div>
+      {giftGate ? <>
+        {giftTitle && <img className={w.giftTitle} alt={d.title} style={{opacity:giftTitle.opacity/100}} src={vector(lettering({title:d.title,finish:d.finish,typeSize:d.typeSize,style:giftTitle.style}).xml)} />}
+        <div className={w.openingGift} data-gift-opening={busy} data-moving={pageVisible && busy}>
+          <div className={w.interiorLight} aria-hidden="true" />
+          <img className={w.giftBase} data-gift-base alt="" src="/campaigns/studio/gift-box.webp" />
+          <img className={w.giftLid} data-gift-lid alt="" src="/campaigns/studio/gift-lid.webp" />
+        </div>
+      </> : t==="wheel"?<div className={w.disc}>{ordered.slice(0,6).map((p,i)=><img key={p.id} alt={p.name} src={p.image} style={{transform:"rotate("+(i*60)+"deg) translateY(-72px) rotate("+(-i*60)+"deg)"}}/>)}</div>:t!=="scratch"&&<div className={w.box}><img alt="" src={"/campaigns/studio/"+t+"-box.webp"}/>{!["gift","confetti"].includes(t)&&items[0]&&<img alt="" src={items[0].image}/>}<img alt="" src={"/campaigns/studio/"+t+"-lid.webp"}/></div>}</div>:<div className={popup && selecting && !confirmed ? w.compactArt : undefined} style={{transform:busy?"scale(1.05)":"none",transition:"transform .6s"}}>{canvas}</div>}
       <div className={w.tray}>
         {(widget || t === "flash") && (
           <b className={s.clock}>

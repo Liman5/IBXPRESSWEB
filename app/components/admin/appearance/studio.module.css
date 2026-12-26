@@ -733,3 +733,6 @@
 
 .selectedQuantities { max-height:130px; overflow:auto; }
 .selectedQuantities summary { cursor:pointer; font-size:12px; font-weight:700; }
+
+/* The approved gift backdrop lives behind the existing content. */
+.card[data-gift-gate="true"] { isolation: isolate; }

@@ -300,3 +300,69 @@
   border-radius: 10px; background: repeating-conic-gradient(#393636 0 25%,#302d2d 0 50%) 0 0 / 16px 16px; }
 .logoPanel input[type="color"] { width:100%; padding: 4px; }
 .logoPanel button { flex:1; font-size:12px; }
+
+/* Gift: independent stage lights behind the authentic transparent artwork. */
+.giftBackdrop {
+  position:absolute; inset:0; z-index:-1; overflow:hidden; pointer-events:none;
+  background:
+    radial-gradient(ellipse at 50% 43%,#70371b55,transparent 42%),
+    radial-gradient(ellipse at 3% 45%,#b31f912f,transparent 55%),
+    radial-gradient(ellipse at 95% 48%,#1383da35,transparent 48%),
+    linear-gradient(#160f1b,#080912 65%,#160e20);
+}
+.giftRays {
+  position:absolute; top:47%; left:50%; width:170%; aspect-ratio:1;
+  translate:-50% -50%;
+  background:conic-gradient(from -15deg,transparent 0deg,#f4ba6778 22deg,transparent 37deg,transparent 65deg,#e743b66f 82deg,transparent 100deg,transparent 131deg,#44bdf772 144deg,transparent 162deg,transparent 198deg,#bd6cf362 212deg,transparent 236deg,transparent 263deg,#ffc16575 275deg,transparent 299deg,transparent 331deg,#b660da62 343deg,transparent 360deg);
+  mask-image:radial-gradient(circle,transparent 10%,#000 24%,#000c 58%,transparent 76%);
+  filter:blur(4px);
+  animation:gift-ray-turn 18s linear infinite;
+}
+.giftGlow {
+  position:absolute; width:82%; aspect-ratio:1; top:46%; left:50%; translate:-50% -50%;
+  background:radial-gradient(ellipse,#ffda894c,#ec8e3d32 22%,#ff7c0013 42%,transparent 68%);
+  filter:blur(5px); animation:gift-glow-breathe 4s ease-in-out infinite;
+}
+.giftHalo,.giftHaloInner {
+  position:absolute; width:72%; aspect-ratio:1; top:46%; left:50%; translate:-50% -50%;
+  border-radius:50%; border:1px solid #ffd58c95; box-shadow:0 0 14px #fbc77277,inset 0 0 9px #fbc77244;
+  transform:scaleY(.9);
+  mask-image:conic-gradient(from -30deg,#000 0deg,transparent 55deg,#000 101deg,#000 190deg,transparent 236deg,#000 292deg,#000 360deg);
+}
+.giftHaloInner {width:59%;border-color:#d66df56b;box-shadow:0 0 10px #b551ec66;transform:scaleY(.96)}
+.giftParticles {position:absolute;inset:0;mask-image:radial-gradient(ellipse at 50% 45%,#000 8%,#000 55%,transparent 77%);}
+.giftParticles i {position:absolute;border-radius:50%;background:currentColor;box-shadow:0 0 6px currentColor;opacity:.78;animation:gift-particle-glow 4.4s ease-in-out infinite}
+.giftFloor {position:absolute;width:67%;height:8%;left:50%;top:74%;translate:-50% -50%;background:radial-gradient(ellipse,#e7a54e60,#a757231c 50%,transparent 72%);filter:blur(4px)}
+.gate[data-gift-gate="true"] { position:relative; background:transparent; padding:10px 0 0; }
+.giftTitle { display:block;width:65%;height:auto;max-height:56px;object-fit:contain;margin:2px auto 0;position:relative; }
+.openingGift {width:min(68%,208px);aspect-ratio:.78;position:relative;margin:0 auto;}
+.openingGift img {position:absolute;width:100%;height:auto;left:0;display:block;object-fit:contain;}
+.giftBase {bottom:0;z-index:2;transform-origin:50% 92%;}
+.giftLid {bottom:32%;z-index:3;transform-origin:50% 80%;}
+.interiorLight {position:absolute;z-index:1;left:9%;right:9%;bottom:36%;height:33%;opacity:0;background:radial-gradient(ellipse,#fff6bd 0%,#ffc35a99 33%,#ff9c2a33 57%,transparent 76%);filter:blur(4px);}
+.openingGift[data-gift-opening="true"] .giftLid {
+  animation:gift-open-lid var(--gate-time,1500ms) cubic-bezier(.22,.72,.25,1) both;
+}
+.openingGift[data-gift-opening="true"] .giftBase {
+  animation:gift-open-base var(--gate-time,1500ms) ease-out both;
+}
+.openingGift[data-gift-opening="true"] .interiorLight {
+  animation:gift-open-light var(--gate-time,1500ms) ease-in-out both;
+}
+.giftBackdrop[data-moving="false"] *, .openingGift[data-moving="false"] * {animation-play-state:paused!important;}
+@keyframes gift-ray-turn {to{rotate:360deg}}
+@keyframes gift-glow-breathe {0%,100%{opacity:.7;scale:.95}50%{opacity:1;scale:1.04}}
+@keyframes gift-particle-glow {0%,100%{opacity:.35;scale:.75}50%{opacity:.9;scale:1.12}}
+@keyframes gift-open-lid {
+  0%{transform:translate(0,0) rotate(0)}
+  12%{transform:translateY(2%) rotate(0)}
+  72%{transform:translate(-3%,-38%) rotate(-8deg)}
+  100%{transform:translate(-3%,-34%) rotate(-7deg)}
+}
+@keyframes gift-open-base {0%,100%{transform:scaleY(1)}12%{transform:scaleY(.98)}45%{transform:scaleY(1)}}
+@keyframes gift-open-light {0%,10%{opacity:0;transform:scale(.7)}58%{opacity:.92;transform:scale(1.05)}100%{opacity:.6;transform:scale(1)}}
+@media(prefers-reduced-motion:reduce) {
+  .giftBackdrop *, .openingGift * {animation:none!important;}
+  .openingGift[data-gift-opening="true"] .giftLid {transform:translate(-3%,-34%) rotate(-7deg);}
+  .openingGift[data-gift-opening="true"] .interiorLight {opacity:.6;}
+}
