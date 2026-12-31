@@ -1,4 +1,5 @@
 ﻿"use client";
+import {Preferences} from "../components/benefits/Smart"
 import {ProfileBenefits} from "../components/benefits/Benefits"
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -15,6 +16,7 @@ import { CURRENCY_OPTIONS } from "../lib/currency";
 import { useDisplayCurrency } from "../lib/useDisplayCurrency";
 import { useMarketplaceCatalog } from "../lib/products/useMarketplaceCatalog";
 import { useAllFavoriteProducts, toggleFavorite } from "../lib/products/favorites";
+import {arrange,useSmart} from "../components/benefits/Smart";
 import { buildRecommendations } from "../lib/products/recommendations";
 import { useCardLanguage, setCardLanguage } from "../lib/products/cardLanguage";
 import {Rail} from "../components/marketplace/Campaigns";
@@ -109,7 +111,8 @@ export default function ProfilePage() {
    * Recommandations calculées LOCALEMENT à partir de ce que la personne connaît
    * déjà (favoris + consultations) : aucune donnée envoyée, aucune invention.
    */
-  const recommendations = buildRecommendations({
+  const smartOrder=useSmart(catalog.products);
+  const recommendations = smartOrder.length ? arrange(catalog.products.filter(p=>smartOrder.includes(p.id)),smartOrder).slice(0,8) : buildRecommendations({
     products: catalog.products,
     recentIds,
     favoriteIds: favorites.ids,
@@ -487,7 +490,7 @@ export default function ProfilePage() {
               </div>
             </section>
 
-            <ProfileBenefits/>
+            <ProfileBenefits/><Preferences/>
             {/* ── FAVORIS ── */}
             <div className="rounded-2xl border border-gray-100 bg-white p-4">
               <div className="mb-3 flex items-center justify-between gap-2">

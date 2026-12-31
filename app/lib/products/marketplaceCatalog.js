@@ -233,18 +233,20 @@ export function applyShopSettings(seller, shop) {
  * Lit le catalogue RÉEL. Les produits inactifs ne sont pas exposés : c'est le
  * statut `is_active` qui décide de la publication dans le marketplace.
  */
-export async function fetchCatalogFromDatabase() {
+export async function fetchCatalogFromDatabase(onlyIds) {
   if (!supabase) {
     return { products: [], sellers: [], source: CATALOG_SOURCES.DEMO, error: "configuration" };
   }
 
   try {
-    const productsRes = await supabase
+    let sourceQuery = supabase
       .from("products")
       .select("*")
       .eq("is_active", true)
       .order("created_at", { ascending: false });
 
+    if(Array.isArray(onlyIds))sourceQuery=sourceQuery.in("id",onlyIds.slice(0,24));
+    const productsRes=await sourceQuery;
     if (productsRes.error) {
       return {
         products: [],

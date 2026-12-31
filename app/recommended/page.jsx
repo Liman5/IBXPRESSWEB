@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import ProductCard from "../components/marketplace/ProductCard";
 import MainLayout from "../components/layout/MainLayout";
 import { useMarketplaceCatalog } from "../lib/products/useMarketplaceCatalog";
+import {arrange,useSmart} from "../components/benefits/Smart";
 import { buildRecommendations } from "../lib/products/recommendations";
 import { useAllFavoriteProducts } from "../lib/products/favorites";
 
@@ -18,7 +19,8 @@ export default function RecommendedPage() {
       setRecentIds([]);
     }
   }, []);
-  const products = buildRecommendations({
+  const smartOrder=useSmart(catalog.products);
+  const products = smartOrder.length ? arrange(catalog.products.filter(p=>smartOrder.includes(p.id)),smartOrder).slice(0,20) : buildRecommendations({
     products: catalog.products.filter(product => !product.isDemo),
     favoriteIds: favorites.ids,
     recentIds,

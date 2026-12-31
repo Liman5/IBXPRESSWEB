@@ -47,6 +47,7 @@ export function toggleFavorite(productId) {
     return exists;
   }
   window.dispatchEvent(new Event(FAVORITES_EVENT));
+  if(!exists)void import("../../components/benefits/Smart").then(m=>m.signal("favorite",id,"favorite")).catch(()=>{});
   return !exists;
 }
 

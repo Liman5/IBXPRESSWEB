@@ -138,12 +138,24 @@ export function CommercialLine({ items, compact = true, animate = true }) {
   );
 }
 
+import {signal} from "../benefits/Smart"
 export default function ProductCard({
+  placement="home",
   product,
   onAddToCart,
   compact = false,
   minimal = false,
 }) {
+  const node=useRef(null)
+  useEffect(()=>{
+    if(!node.current||typeof IntersectionObserver==="undefined")return
+    let t
+    const obs=new IntersectionObserver(([e])=>{
+      clearTimeout(t)
+      if(e.intersectionRatio>=.5)t=setTimeout(()=>{if(!document.hidden)signal(product.isSponsored?"ad":"impression",product.id,placement)},750)
+    },{threshold:.5})
+    obs.observe(node.current);return()=>{clearTimeout(t);obs.disconnect()}
+  },[product.id,placement,product.isSponsored])
   const router = useRouter();
   const [failed, setFailed] = useState(null);
   const [added, setAdded] = useState(false);
@@ -185,12 +197,12 @@ export default function ProductCard({
   const choiceLabel = fr ? "Choisir" : "Choose";
   function add() {
     if (choose || !onAddToCart || product.isDemo) return router.push(url);
-    onAddToCart(product);
+    onAddToCart(product);signal("cart",product.id,placement);
     setAdded(true);
   }
   const variants = card.values.filter(Boolean).join(" / ");
   return (
-    <article className={styles.card} data-compact={compact} data-mini={minimal}>
+    <article ref={node} onClickCapture={e=>{if(e.target.closest("a"))signal("click",product.id,placement)}} className={styles.card} data-compact={compact} data-mini={minimal}>
       <div className={styles.media}>
         <Link href={url} aria-label={name}>
           {image && image !== failed ? (

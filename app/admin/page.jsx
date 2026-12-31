@@ -8,6 +8,7 @@ import AdminDriversPanel from "../components/delivery/AdminDriversPanel";
 import AdminPayoutsPanel from "../components/delivery/AdminPayoutsPanel";
 import dynamic from "next/dynamic";
 import { Coins, Share2, Ticket } from "lucide-react";
+const SmartCenter=dynamic(()=>import("../components/SmartCenter"),{ssr:false});
 const AffiliateAdmin = dynamic(()=>import("../components/affiliate/Board"),{ssr:false});
 const BenefitsManagement=dynamic(()=>import("../components/benefits/Management").then(m=>m.Management),{ssr:false});
 const CouponAdmin = dynamic(()=>import("../components/benefits/SellerBenefits").then(m=>m.SellerBenefits),{ssr:false});
@@ -61,6 +62,7 @@ const ADMIN_SECTIONS = [
   { id: "payouts", icon: "payments", label: "Rémunérations" },
   { id: "reglements", icon: "gavel", label: "Règlements et politiques", href: "/admin/trust" },
   { id: "cases", icon: "report", label: "Incidents & litiges" },
+  { id:"smart",icon:"insights",label:"IBX Intelligence commerciale" },
   { id: "affiliation", icon: "share", label: "IBX Coins, Affiliation et Coupons" },
   { id: "appearance", icon: "auto_awesome", label: "Campagnes et apparence" },
   { id: "promotion", icon: "campaign", label: "Bannières & pub" },
@@ -300,6 +302,7 @@ export default function AdminPage() {
             {section === "international" && <AdminInternationalPanel />}
 
             {/* BANNIÈRES & PUBLICITÉ DU MARKETPLACE – migration 42 */}
+            {section==="smart" && <SmartCenter/>}
             {section === "affiliation" && (
               <section className="space-y-5">
                 <header className="rounded-2xl border border-orange-100 bg-white p-4 sm:p-6">
@@ -432,7 +435,7 @@ export default function AdminPage() {
               </div>
             )}
 
-            {!['overview', 'users', 'sellers', 'drivers', 'payouts', 'cases', 'partners', 'relay', 'team', 'promotion', 'appearance', 'affiliation', 'orders', 'order-health', 'currency', 'wallet', 'ai', 'lives', 'live-clusters', 'notifications', 'layout', 'products', 'blog'].includes(section) && (
+            {!['smart','overview', 'users', 'sellers', 'drivers', 'payouts', 'cases', 'partners', 'relay', 'team', 'promotion', 'appearance', 'affiliation', 'orders', 'order-health', 'currency', 'wallet', 'ai', 'lives', 'live-clusters', 'notifications', 'layout', 'products', 'blog'].includes(section) && (
               <div className="flex flex-col items-center justify-center py-24 gap-4 bg-white rounded-2xl border border-gray-100">
                 <span className="material-icons text-5xl text-gray-300" aria-hidden="true">
                   {ADMIN_SECTIONS.find((s) => s.id === section)?.icon || "settings"}

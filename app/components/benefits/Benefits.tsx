@@ -1,4 +1,5 @@
 "use client";
+import {signal} from "./Smart";
 import React, { useState } from "react";
 import {
   useDark,
@@ -489,7 +490,7 @@ export function BenefitPage({ coins = false }: any) {
               <Tap
                 key={p.id}
                 style={{ ...card, width: "48%", padding: 10 }}
-                onPress={() => openPage("/product/" + p.id)}
+                onPress={() => {signal("coins",p.id,"coins");openPage("/product/" + p.id)}}
               >
                 <Art src={p.image} size={109} />
                 <Label lines={2} style={{ fontWeight: "800" }}>
@@ -551,10 +552,9 @@ export function BenefitPage({ coins = false }: any) {
               key={c.id}
               c={c}
               busy={busy}
-              action={() =>
-                c.saved || c.visibility === "private"
+              action={() => {if(c.product_ids?.[0])signal("coupon",c.product_ids[0],"coupon");return c.saved || c.visibility === "private"
                   ? redeem(c.code)
-                  : run({ op: "collect", id: c.id })
+                  : run({ op: "collect", id: c.id })}
               }
             />
           ))}

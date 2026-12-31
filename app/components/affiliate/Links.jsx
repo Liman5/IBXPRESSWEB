@@ -110,7 +110,7 @@ export function AffiliateTools({ product }) {
   async function doIt(op) {
     try {
       const { link } = await request({ op:op==="share"?"link":op, product });
-      if(op==="share"&&navigator.share){await navigator.share({url:url(product,link)});return}
+      if(op==="share"&&navigator.share){await navigator.share({url:url(product,link)});void import("../benefits/Smart").then(m=>m.signal("share",product,"affiliate")).catch(()=>{});return}
       if (op !== "save") {
         const href = url(product, link);
         try {

@@ -1,0 +1,229 @@
+.center {
+  font:
+    14px/1.5 system-ui,
+    sans-serif;
+  min-width: 0;
+  color: #192c37;
+  background: #f4f6f8;
+  border-radius: 22px;
+  padding: 16px;
+  container-type: inline-size;
+}
+.center header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  align-items: center;
+  justify-content: space-between;
+  background:
+    radial-gradient(ellipse at top right, #214e53, transparent 64%), #101e2c;
+  color: white;
+  padding: 26px;
+  border-radius: 18px;
+  border-bottom: 4px solid #ff7519;
+}
+.center h2 {
+  font-size: clamp(21px, 3.4cqw, 34px);
+  font-weight: 850;
+  letter-spacing: -0.04em;
+  margin: 6px 0;
+}
+.center header small {
+  color: #ffae66;
+  letter-spacing: 0.14em;
+  font-weight: 800;
+}
+.line,
+.center nav {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.center nav {
+  margin: 16px 0;
+}
+.center button,
+.center select,
+.center input {
+  border-radius: 10px;
+  background: white;
+  color: #253541;
+  border: 1px solid #dce4eb;
+  padding: 9px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  max-width: 100%;
+}
+.center button {
+  cursor: pointer;
+}
+.center button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.center button:hover {
+  border-color: #ee8136;
+}
+.center button[aria-pressed="true"],
+.center .dark {
+  color: white;
+  background: #143d42;
+  border-color: #143d42;
+}
+.center .danger {
+  color: #ac2715;
+  background: #fff0e8;
+}
+.center section,
+.tiles button {
+  background: white;
+  border-radius: 16px;
+  border: 1px solid #e1e6eb;
+  padding: 18px;
+  margin: 12px 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.center h3 {
+  font-size: 17px;
+  font-weight: 800;
+  margin-right: auto;
+}
+.center h4 {
+  font-weight: 700;
+  color: #24625a;
+  margin: 16px 0 6px;
+}
+.center p {
+  margin: 8px 0;
+  opacity: 0.82;
+}
+.tiles,
+.fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.tiles button {
+  text-align: left;
+  margin: 0;
+}
+.tiles strong {
+  display: block;
+  font-size: 26px;
+  margin: 3px 0;
+}
+.center small {
+  font-size: 11px;
+  opacity: 0.81;
+}
+.bars {
+  display: flex;
+  gap: 4px;
+  align-items: end;
+  margin: 18px 0 0;
+  background: repeating-linear-gradient(
+    0deg,
+    #eff3f4,
+    #eff3f4 1px,
+    transparent 1px,
+    transparent 31px
+  );
+}
+.bars button {
+  flex: 1;
+  min-width: 1px;
+  background: transparent;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+}
+.bars i {
+  display: block;
+  background: linear-gradient(#28a492, #135b60);
+  border-radius: 6px 6px 0 0;
+}
+.bars button:hover i {
+  background: #f97316;
+}
+.table {
+  overflow: auto;
+  margin: 14px 0;
+}
+.table table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+}
+.table td,
+.table th {
+  padding: 11px;
+  text-align: right;
+  white-space: nowrap;
+  border-bottom: 1px solid #edf1f2;
+}
+.table th {
+  background: #f4f7f9;
+}
+.table :is(td, th):first-child {
+  text-align: left;
+  font-weight: 700;
+  position: sticky;
+  left: 0;
+  background: #fff9f3;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 0;
+  border-bottom: 1px solid #eee;
+  flex-wrap: wrap;
+}
+.item img {
+  width: 58px;
+  height: 58px;
+  object-fit: contain;
+  border-radius: 9px;
+}
+.item p {
+  font-size: 12px;
+  margin: 0;
+}
+.item :last-child {
+  margin-left: auto;
+}
+.fields input,
+.full input {
+  display: block;
+  width: 100%;
+}
+.center label {
+  display: inline-block;
+  font-size: 12px;
+  margin: 7px 4px;
+}
+.full {
+  grid-column: 1/-1;
+  width: 98%;
+}
+@container (max-width:760px) {
+  .tiles,
+  .fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .center section,
+  .tiles button {
+    padding: 11px;
+  }
+  .center header {
+    padding: 16px;
+  }
+  .bars small {
+    display: none;
+  }
+}

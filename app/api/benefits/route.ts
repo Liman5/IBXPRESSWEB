@@ -1,3 +1,4 @@
+import {personalize} from "../../lib/smart/service";
 import {
   createServiceClient,
   requireActivePermission,
@@ -204,7 +205,7 @@ async function coins(db: DB, uid: string, full: boolean) {
     expiry: active ? r.expiry : null,
     history,
     balance,
-    goods,
+    goods:await personalize(db,uid,goods,x=>x.id),
   };
 }
 export async function GET(req: Request) {
@@ -380,7 +381,7 @@ export async function GET(req: Request) {
       : [];
     return jsonOk({
       count,
-      tickets: t.map((x) => ({
+      tickets: (await personalize(db,uid,t,x=>x.product_ids?.[0])).map((x) => ({
         ...x,
         products: (x.product_ids.length ? ps : shopProducts)
           .filter(p => x.available && p.seller_id === x.seller_id &&

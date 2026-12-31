@@ -79,7 +79,8 @@ async function run(request: Request): Promise<Response> {
     const notices = process.env.TRUST_NOTIFICATIONS === "enabled" && !dryRun && automationEnabled
       ? await supabase.rpc("trust_tick").then(({data,error})=>error?{error:"Notifications à reprendre."}:{count:data})
       : {disabled:true};
-    return jsonOk({ storage, delivery, protection, driverProtection,notices, dryRun, automationEnabled });
+    const smart = dryRun?{disabled:true}:await supabase.rpc("smart_maintain").then(({error})=>({available:!error}),()=>({available:false}));
+    return jsonOk({ storage, delivery, protection, driverProtection,notices, smart, dryRun, automationEnabled });
   } catch (error) {
     return handleApiError(error);
   }

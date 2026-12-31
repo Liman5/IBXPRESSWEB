@@ -466,6 +466,7 @@ export default function CartPage() {
   }
 
   function removeItem(lineKey) {
+    const removed=items.find(i=>matchesLine(i,lineKey));if(removed)void import("../components/benefits/Smart").then(m=>m.signal("remove",itemKey(removed),"cart")).catch(()=>{});
     setAppliedPromo(null);
     setCouponNotice("");
     save(items.filter((i) => !matchesLine(i, lineKey)));

@@ -1,3 +1,4 @@
+import {personalize} from "../../lib/smart/service";
 import {opportunities} from "../../lib/benefits";
 import { SHOP_CATEGORY_OPTIONS } from "../../lib/products/categories";
 import { createHash } from "node:crypto";
@@ -256,7 +257,7 @@ export async function GET(req: Request) {
       stats,
       sales,
       library,
-      catalog:await opportunities(db,rules,shops.map(s=>s.id),rate),
+      catalog:await personalize(db,uid,await opportunities(db,rules,shops.map(s=>s.id),rate),x=>x.product),
       withdrawals,
       available,
       walletStatus: wallet?.status,

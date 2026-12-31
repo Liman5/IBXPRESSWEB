@@ -1,4 +1,5 @@
 ﻿"use client";
+import SmartCenter from "../components/SmartCenter";
 import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useCallback } from "react";
@@ -1129,6 +1130,7 @@ export default function SellerDashboardPage() {
               <span className="material-icons text-base" aria-hidden="true">account_balance_wallet</span>
               Mon portefeuille
             </Link>
+            <details className="w-full min-w-0"><summary className="cursor-pointer font-bold text-orange-800">Visibilité de mes produits</summary><SmartCenter seller/></details>
             <Link href="/my-shop#promotions" className="px-3 py-2 text-sm font-bold bg-white text-orange-800 rounded-xl">Coupons et promotions</Link>
             <Link href="/my-shop"
               className="flex items-center gap-2 px-5 py-2.5 bg-white border border-gray-200 text-gray-700 font-semibold rounded-xl hover:bg-gray-50 transition-colors text-sm">

@@ -222,6 +222,7 @@ export async function runLab() {
       );
     }
     if(!issues.length && process.argv.includes("--benefits")) await (await import("./verify-benefits.mjs")).verifyBenefits(db,connect);
+    if(!issues.length && process.argv.includes("--smart")) await (await import("./verify-smart.mjs")).verifySmart(db);
     if (!issues.length && process.argv.includes("--affiliation"))
       await (await import("./verify-affiliation.mjs")).verifyAffiliation(db, connect);
     if (process.argv.includes("--scenarios"))

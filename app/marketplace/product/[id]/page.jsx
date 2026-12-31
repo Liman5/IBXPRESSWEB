@@ -203,6 +203,7 @@ export default function ProductDetailPage() {
     });
   }, [id, product]);
 
+  useEffect(()=>{if(!product?.id)return;const t=setTimeout(()=>{if(!document.hidden)void import("../../../components/benefits/Smart").then(m=>m.signal("view",product.id,"detail")).catch(()=>{})},4000);return()=>clearTimeout(t)},[product?.id]);
   // Track this product in recently viewed
   useEffect(() => {
     if (!product) return;

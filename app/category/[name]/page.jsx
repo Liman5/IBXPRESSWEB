@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import MainLayout from "../../components/layout/MainLayout";
 import CategoryBar from "../../components/marketplace/CategoryBar";
+import {relevance} from "../../lib/smart/engine";
+import {useQueryEvent} from "../../components/benefits/Smart";
 import ProductCard from "../../components/marketplace/ProductCard";
 import SkeletonCard from "../../components/marketplace/SkeletonCard";
 import HomeSections from "../../components/marketplace/HomeSections";
@@ -118,7 +120,7 @@ function CategoryContent() {
       mockProducts
         .filter((p) => {
           const matchCat = catCible ? normalizeShopCategory(p.category) === catCible : !department || p.category === department.id || p.category === department.name;
-          const matchQ = !q || p.name?.toLowerCase().includes(q.toLowerCase());
+          const matchQ = !q || relevance(p,q)>0;
           const matchRating = !minRating || (p.rating || 0) >= minRating;
           // Le prix ne filtre QUE si l'acheteur a bougé le curseur.
           const matchPrice = !priceTouched || p.price <= priceMax;
@@ -135,6 +137,7 @@ function CategoryContent() {
     [mockProducts, department, catCible, q, minRating, priceTouched, priceMax, maxDelivery, sort],
   );
 
+  useQueryEvent(q,filtered.length,catalog.loading);
   const handleAddToCart = (product) => {
     try {
       const cart = JSON.parse(localStorage.getItem("ibx_cart") || "[]");

@@ -5,6 +5,9 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { SORT_OPTIONS, CATEGORIES } from "../lib/mockMarketplace";
 import { normalizeShopCategory } from "../lib/products/categories";
+import {fetchCatalogFromDatabase} from "../lib/products/marketplaceCatalog"
+import {arrange,useSmart,useQueryEvent,useDiscovery} from "../components/benefits/Smart"
+import {relevance} from "../lib/smart/engine"
 import { useMarketplaceCatalog } from "../lib/products/useMarketplaceCatalog";
 import ProductCard from "../components/marketplace/ProductCard";
 import SkeletonCard from "../components/marketplace/SkeletonCard";
@@ -42,12 +45,14 @@ function DashboardContent() {
    * base est vide ou injoignable, `isDemo` passe à true et l'interface le dit.
    */
   const catalog = useMarketplaceCatalog();
-  const mockProducts = catalog.products;
+  const order=useSmart(catalog.products,true);
+  const discovery=useDiscovery(catalog.products,order,async ids=>(await fetchCatalogFromDatabase(ids)).products);
+  const mockProducts=discovery.merged;
   const mockSellers = catalog.sellers;
 
   const [loading, setLoading] = useState(true);
   const [filters, setFilters] = useState(DEFAULT_FILTERS);
-  const [sort, setSort] = useState("popular");
+  const [sort, setSort] = useState("smart");
   const [cart, setCart] = useState([]);
   const [addedId, setAddedId] = useState(null);
   const [filterOpen, setFilterOpen] = useState(false);
@@ -98,17 +103,22 @@ function DashboardContent() {
     // valeur enregistrée sous une autre forme (ancienne catégorie, accents,
     // majuscules) ne rend jamais un produit invisible.
     const catChoisie = filters.category === "All" ? null : normalizeShopCategory(filters.category);
-    let list = mockProducts.filter((p) => {
+    const source = sort === "smart" && !query && !catChoisie && !filters.priceTouched && !filters.minRating ? discovery.visible : mockProducts;
+    let list = source.filter((p) => {
       if (catChoisie && normalizeShopCategory(p.category) !== catChoisie) return false;
       if (filters.priceTouched && (p.price < filters.minPrice || p.price > filters.maxPrice)) {
         return false;
       }
       if (filters.minRating > 0 && p.rating < filters.minRating) return false;
-      if (query && !p.name.toLowerCase().includes(query.toLowerCase())) return false;
+      if (query && !relevance(p,query)) return false;
       return true;
     });
 
     switch (sort) {
+      case "smart":
+        list=order.length?arrange(list,order):[...list].sort((a,b)=>b.sold-a.sold);
+        if(query)list.sort((a,b)=>relevance(b,query)-relevance(a,query))
+        break;
       case "price-asc":   list = [...list].sort((a, b) => a.price - b.price); break;
       case "price-desc":  list = [...list].sort((a, b) => b.price - a.price); break;
       case "rating":      list = [...list].sort((a, b) => b.rating - a.rating); break;
@@ -116,7 +126,8 @@ function DashboardContent() {
       default:            list = [...list].sort((a, b) => b.sold - a.sold);
     }
     return list;
-  }, [filters, sort, query, mockProducts]);
+  }, [filters, sort, query, mockProducts,order,discovery.visible]);
+  useQueryEvent(query,filtered.length,loading);
 
   // Trending = top 6 par ventes
   const trending = useMemo(
@@ -128,8 +139,8 @@ function DashboardContent() {
 
   // Recommended = les mieux notés
   const recommended = useMemo(
-    () => [...mockProducts].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0)).slice(0, 6),
-    [mockProducts]
+    () => order.length ? arrange(mockProducts.filter(p=>order.includes(p.id)),order).slice(0,6) : [...mockProducts].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0)).slice(0, 6),
+    [mockProducts,order]
   );
 
   // Recently viewed (from localStorage)
@@ -336,7 +347,7 @@ function DashboardContent() {
                 onChange={(e) => setSort(e.target.value)}
                 className="text-sm border border-gray-200 rounded-xl px-3 py-2 bg-white shadow-sm focus:outline-none focus:ring-2 focus:ring-orange-400 font-medium"
               >
-                {SORT_OPTIONS.map((o) => (
+                <option value="smart">Pour vous</option>{SORT_OPTIONS.map((o) => (
                   <option key={o.value} value={o.value}>{o.label}</option>
                 ))}
               </select>
@@ -367,8 +378,9 @@ function DashboardContent() {
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
                 {filtered.map((p) => (
-                  <ProductCard key={p.id} product={trendingIds.has(p.id) ? { ...p, trending: true } : p} onAddToCart={handleAddToCart} />
+                  <ProductCard key={p.id} placement={query?"search":sort==="smart"&&order.includes(p.id)?"recommend":"home"} product={trendingIds.has(p.id) ? { ...p, trending: true } : p} onAddToCart={handleAddToCart} />
                 ))}
+                {sort==="smart"&&discovery.hasMore&&!query&&<button disabled={discovery.pending} className="col-span-full py-3 rounded-xl text-orange-800 bg-orange-50" onClick={discovery.next}>Découvrir plus de produits</button>}
               </div>
             )}
           </div>
@@ -384,7 +396,7 @@ function DashboardContent() {
         <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-6 gap-3">
           {loading
             ? Array.from({ length: 6 }).map((_, i) => <SkeletonCard key={i} />)
-            : recommended.map((p) => <ProductCard key={p.id} product={p} onAddToCart={handleAddToCart} />)}
+            : recommended.map((p) => <ProductCard placement="recommend" key={p.id} product={p} onAddToCart={handleAddToCart} />)}
         </div>
       </section>
 
