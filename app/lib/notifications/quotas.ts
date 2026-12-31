@@ -79,6 +79,7 @@ function minutesSince(iso: string | null | undefined, now: Date): number | null 
  * @param level niveau de règle : `critical` court-circuite toute limite
  */
 export function evaluateQuota(input: {
+  smartLimit?:{daily?:number;gap?:number};
   category: NotificationCategory;
   level: NotificationRuleLevel;
   state: QuotaState;
@@ -88,7 +89,9 @@ export function evaluateQuota(input: {
     return { allowed: true, defer: false };
   }
 
-  const policy = QUOTA_POLICY[input.category] ?? { perHour: null, perDay: null, minGapMinutes: 0 };
+  const policy = input.category==="recommendations"&&input.smartLimit?.daily!==undefined?
+    {perHour:1,perDay:Math.max(0,Math.min(input.smartLimit.daily,3)),minGapMinutes:Math.max(120,input.smartLimit.gap??600)}:
+    QUOTA_POLICY[input.category] ?? { perHour: null, perDay: null, minGapMinutes: 0 };
   const now = input.now ?? new Date();
 
   if (policy.perHour !== null && input.state.countLastHour >= policy.perHour) {

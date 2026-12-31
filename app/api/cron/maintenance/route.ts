@@ -15,6 +15,7 @@
  * `?dryRun=1` permet de vérifier le résultat sans rien modifier.
  */
 
+import {processPreview} from "../../../lib/smart/notices";
 import { handleApiError, jsonError, jsonOk } from "../../../lib/http";
 import { createServiceClient } from "../../../lib/supabaseServer";
 import { runStorageMaintenance } from "../../../lib/storage/maintenance";
@@ -80,7 +81,8 @@ async function run(request: Request): Promise<Response> {
       ? await supabase.rpc("trust_tick").then(({data,error})=>error?{error:"Notifications à reprendre."}:{count:data})
       : {disabled:true};
     const smart = dryRun?{disabled:true}:await supabase.rpc("smart_maintain").then(({error})=>({available:!error}),()=>({available:false}));
-    return jsonOk({ storage, delivery, protection, driverProtection,notices, smart, dryRun, automationEnabled });
+    const preview=!dryRun&&automationEnabled?await processPreview(supabase).catch(()=>({error:true})):{disabled:true};
+    return jsonOk({ storage, delivery, protection, driverProtection,notices, smart,preview, dryRun, automationEnabled });
   } catch (error) {
     return handleApiError(error);
   }

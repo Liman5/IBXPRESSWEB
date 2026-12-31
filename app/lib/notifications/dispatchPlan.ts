@@ -43,6 +43,7 @@ export interface RecipientInput {
 
 
 export interface PlanInput {
+  smartLimit?:{daily?:number;gap?:number};
   eventKey: string;
   recipients: readonly RecipientInput[];
   params?: Record<string, unknown>;
@@ -198,6 +199,7 @@ export function planNotifications(input: PlanInput): PlanResult {
     const channels = quiet.channels;
 
     const quota = evaluateQuota({
+      smartLimit:input.smartLimit,
       category: rule.category,
       level: rule.level,
       state: recipient.quota ?? { countLastHour: 0, countLastDay: 0 },

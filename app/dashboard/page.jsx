@@ -6,7 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { SORT_OPTIONS, CATEGORIES } from "../lib/mockMarketplace";
 import { normalizeShopCategory } from "../lib/products/categories";
 import {fetchCatalogFromDatabase} from "../lib/products/marketplaceCatalog"
-import {arrange,useSmart,useQueryEvent,useDiscovery} from "../components/benefits/Smart"
+import {useServerSearch,arrange,useSmart,useQueryEvent,useDiscovery} from "../components/benefits/Smart"
 import {relevance} from "../lib/smart/engine"
 import { useMarketplaceCatalog } from "../lib/products/useMarketplaceCatalog";
 import ProductCard from "../components/marketplace/ProductCard";
@@ -47,7 +47,8 @@ function DashboardContent() {
   const catalog = useMarketplaceCatalog();
   const order=useSmart(catalog.products,true);
   const discovery=useDiscovery(catalog.products,order,async ids=>(await fetchCatalogFromDatabase(ids)).products);
-  const mockProducts=discovery.merged;
+  const remote=useServerSearch(query,discovery.merged,async ids=>(await fetchCatalogFromDatabase(ids)).products);
+  const mockProducts=remote.rows;
   const mockSellers = catalog.sellers;
 
   const [loading, setLoading] = useState(true);
@@ -110,7 +111,7 @@ function DashboardContent() {
         return false;
       }
       if (filters.minRating > 0 && p.rating < filters.minRating) return false;
-      if (query && !relevance(p,query)) return false;
+      if (query && !remote.matches.has(p.id) && !relevance(p,query)) return false;
       return true;
     });
 
@@ -126,8 +127,8 @@ function DashboardContent() {
       default:            list = [...list].sort((a, b) => b.sold - a.sold);
     }
     return list;
-  }, [filters, sort, query, mockProducts,order,discovery.visible]);
-  useQueryEvent(query,filtered.length,loading);
+  }, [filters, sort, query, mockProducts,order,discovery.visible,remote.matches]);
+  useQueryEvent(query,filtered.length,loading||remote.pending);
 
   // Trending = top 6 par ventes
   const trending = useMemo(
@@ -380,7 +381,7 @@ function DashboardContent() {
                 {filtered.map((p) => (
                   <ProductCard key={p.id} placement={query?"search":sort==="smart"&&order.includes(p.id)?"recommend":"home"} product={trendingIds.has(p.id) ? { ...p, trending: true } : p} onAddToCart={handleAddToCart} />
                 ))}
-                {sort==="smart"&&discovery.hasMore&&!query&&<button disabled={discovery.pending} className="col-span-full py-3 rounded-xl text-orange-800 bg-orange-50" onClick={discovery.next}>Découvrir plus de produits</button>}
+                {remote.more&&<button className="col-span-full py-3 rounded-xl text-orange-800 bg-orange-50" disabled={remote.pending} onClick={remote.next}>Plus de résultats</button>}{sort==="smart"&&discovery.hasMore&&!query&&<button disabled={discovery.pending} className="col-span-full py-3 rounded-xl text-orange-800 bg-orange-50" onClick={discovery.next}>Découvrir plus de produits</button>}
               </div>
             )}
           </div>

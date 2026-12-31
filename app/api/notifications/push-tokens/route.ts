@@ -47,6 +47,8 @@ export async function POST(request: Request): Promise<Response> {
 
     if (error) return jsonError(500, `Jeton non enregistré : ${error.message}`);
 
+    // Un appareil peut avoir changé de compte depuis sa dernière inscription.
+    await supabase.from("push_tokens").update({is_active:false}).eq("token",token).neq("user_id",user.id).eq("is_active",true);
     return jsonOk({ registered: true }, 201);
   } catch (error) {
     return handleApiError(error);

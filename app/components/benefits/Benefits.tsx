@@ -223,7 +223,7 @@ export function Ticket({ c, action, busy }: any) {
     >
       <Box style={{ ...row, justifyContent: "space-between" }}>
         <Label style={{ ...heavy, fontSize: 25, color: tint }}>
-          −{c.fixed ? fmt(c.fixed) : c.discount + " %"}
+          −{c.fixed ? fmt(c.fixed) : c.discount + " %"}{!c.fixed&&c.cap?" · max "+fmt(c.cap):""}
         </Label>
         <Label style={{ color: tint, fontWeight: "800" }}>{c.status}</Label>
       </Box>
@@ -413,11 +413,11 @@ export function BenefitPage({ coins = false }: any) {
                     paddingVertical: 10,
                     borderRadius: 10,
                     gap: 5,
-                    backgroundColor: d?.day === i ? "#ffeedf" : "#fff9e6",
+                    backgroundColor: i < d?.streak ? "#daffe5" : d?.day === i ? "#ffeedf" : "#f3f4f6",
                   }}
                 >
                   <Label style={{ fontSize: 11 }}>
-                    {["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"][i]}
+                    {i < d?.streak ? "✓ " : ""}J{i+1}
                   </Label>
                   <Label lines={1} style={{ fontSize: 11, fontWeight: "900" }}>
                     {d?.week?.[i] != null ? "+" + d.week[i] : "—"}
@@ -425,6 +425,7 @@ export function BenefitPage({ coins = false }: any) {
                 </Box>
               ))}
             </Box>
+            {d?.active && <Label style={{fontWeight:"700"}}>Série · {d.streak ?? 0}/7 {d.claimed ? " · Prochaine collecte le "+d.nextDate : d.canClaim ? " · Jour "+(d.day+1)+" · +"+d.available+" pièces" : ""} {d.zone}</Label>}
             <Btn
               tone="#a23903"
               disabled={busy || !d?.canClaim}
@@ -487,9 +488,7 @@ export function BenefitPage({ coins = false }: any) {
           )}
           <Box style={row}>
             {goods.slice(0, more).map((p: any) => (
-              <Tap
-                key={p.id}
-                style={{ ...card, width: "48%", padding: 10 }}
+              <Box key={p.id} style={{ ...card, width: "48%", padding: 10 }}><Tap
                 onPress={() => {signal("coins",p.id,"coins");openPage("/product/" + p.id)}}
               >
                 <Art src={p.image} size={109} />
@@ -504,7 +503,11 @@ export function BenefitPage({ coins = false }: any) {
                 <Label style={{ fontSize: 12 }}>
                   Estimation avec {p.spent} pièces
                 </Label>
-              </Tap>
+                </Tap>{p.exchange && <Btn disabled={busy} tone="#126747" onPress={async()=>{
+                  const x=await run({op:"voucher",id:p.id,expected:p.price-p.final,units:p.spent});
+                  if(x?.code)await redeem(x.code);
+                }}>Appliquer au panier · 1 unité</Btn>}
+              </Box>
             ))}
           </Box>
           {d && !goods.length && (

@@ -20,6 +20,9 @@ import {
 import { OUTBOX_MAX_ATTEMPTS, drainDue } from "./outbox";
 
 type ServiceClient = SupabaseClient;
+async function orderImage(db:ServiceClient,id:string){
+ try{const {data}=await db.from("order_items").select("products(image_url)").eq("order_id",id).limit(1).maybeSingle();return (data as any)?.products?.image_url||null}catch{return null}
+}
 
 /**
  * Nom affichable de l'expéditeur (profil, sinon partie locale de l'e-mail).
@@ -226,7 +229,7 @@ export async function notifyOrderStatus(
   const result = await notifyEvent(supabase, {
     eventKey,
     recipients,
-    params: { ...(input.params ?? {}), orderShort: input.orderId.slice(0, 8) },
+    params: { deepLink:"/orders/"+input.orderId,...(input.params ?? {}), orderShort: input.orderId.slice(0, 8) },
   });
   logFailure(`commande ${input.orderId} (${eventKey})`, result.error);
 }
@@ -261,7 +264,7 @@ export async function notifyOrderCreated(
       recipients: [{ userId: sellerUserId, audience: "seller" as const }],
       params: {
         orderShort: input.orderId.slice(0, 8),
-        deepLink: "/orders",
+        deepLink: "/orders/"+input.orderId,
       },
     });
     logFailure(`commande ${input.orderId}`, result.error);
@@ -339,7 +342,7 @@ export async function notifyOrderProgress(
     const result = await notifyEvent(supabase, {
       eventKey,
       recipients,
-      params: { ...(input.params ?? {}), orderShort: input.orderId.slice(0, 8) },
+      params: {deepLink:"/orders/"+input.orderId,imageUrl:await orderImage(supabase,input.orderId), ...(input.params ?? {}), orderShort: input.orderId.slice(0, 8) },
     });
     logFailure(`commande ${input.orderId} (${eventKey})`, result.error);
   } catch (error) {

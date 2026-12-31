@@ -32,7 +32,7 @@ const pool = Array.from({ length: 100 }, (_, i) => ({
 test("Configuration bornée, arrêt par défaut", () => {
   assert.equal(validate(initial).rollout, 0);
   for (const patch of [
-    { daily: 3 },
+    { daily: 4 },
     { view: NaN },
     { sellerCap: 0 },
     { quality: 40 },
@@ -109,10 +109,27 @@ test("Simulation seule, politique FCM plus restrictive, repos, seuil et stock", 
     { week: 10 },
     { hour: 23 },
     { hour: 6 },
-    { times: [now - 12 * 3600000] },
+    { times: [now - 9 * 3600000] },
     { repeat: true },
   ])
     assert.ok(preview(p, initial, { ...ctx, ...patch }, now).reason);
+  for (const daily of [0, 1, 2, 3]) {
+    const test = (n: number) =>
+      preview(
+        p,
+        { ...initial, daily, gap: 120 },
+        {
+          ...ctx,
+          times: Array.from(
+            { length: n },
+            (_, i) => now - (i + 1) * 3 * 3600000,
+          ),
+        },
+        now,
+      );
+    assert.equal(test(daily).reason, "Quota");
+    if (daily) assert.equal(test(daily - 1).reason, null);
+  }
   for (const patch of [{ score: 0 }, { stock: 0 }])
     assert.ok(preview({ ...p, ...patch }, initial, ctx, now).reason);
 });

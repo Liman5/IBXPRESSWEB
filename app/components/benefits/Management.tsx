@@ -222,6 +222,18 @@ export function Management({ assets, standalone = false }: any) {
           ) : (
             <>
               <h2 style={{fontSize:22,fontWeight:800}}>IBX Coins</h2>
+              {data.summary && <Box style={card}>
+                <Label style={heavy}>Programme réel · {data.summary.approved&&!data.summary.paused?"Ouvert":"Fermé"} · {data.summary.zone}</Label>
+                {data.summary.approved&&data.summary.revision!=null&&<><Box style={row}>{(data.summary.week||[]).map((n:number,i:number)=><Box key={i} style={{flex:"1 1 100px"}}><Field numeric label={"Jour "+(i+1)+" · réel"} value={String(n)} onChange={(v:string)=>set({...data,summary:{...data.summary,week:data.summary.week.map((z:number,j:number)=>j===i?Number(v):z)}})}/></Box>)}</Box>
+              {[false,true].map(stop=><Btn key={String(stop)} disabled={busy} onPress={async()=>{
+                if(!confirm(stop?"Suspendre les prochaines collectes ?":"Appliquer les sept récompenses sur le budget déjà approuvé ?"))return;
+                wait(true);try{await request("benefits",{op:"cycle_config",stop,expected:data.summary.revision,rewards:data.summary.week,confirm:true});await refresh();say("Programme mis à jour.")}catch(e:any){say(e.message)}finally{wait(false)}
+              }}>{stop?"Suspendre les collectes":"Enregistrer et ouvrir les collectes"}</Btn>)}</>}
+              <Label>Cycle de 7 jours · {data.summary.week?.join(" / ") || "Non configuré"}</Label>
+                <Label>{data.summary.participants} participants · {data.summary.distributed} distribuées · {data.summary.usedCoins} utilisées · {data.summary.expired} expirées</Label>
+                <Label>Financement des réductions · Vendeurs {data.summary.seller} F · IBXpress {data.summary.platform} F</Label>
+                <Label>1 000 pièces = {data.summary.unit??"—"} F · Plafond du solde {data.summary.maximum??"—"} · Limite par commande {data.summary.per_order??"—"} F</Label>
+              </Box>}
               <Box style={{...card,backgroundColor:data.testEnabled?"#e6f8e9":"#fff7db"}}>
                 <Label style={heavy}>{data.testEnabled ? "Mode test actif sur mon compte" : "Mode test arrêté"}</Label>
                 <Label>Les pièces de test sont fictives : elles ne débitent aucun budget et ne réduisent pas le montant des commandes réelles. Elles sont réservées à ce compte administrateur.</Label>
@@ -229,7 +241,7 @@ export function Management({ assets, standalone = false }: any) {
                 <Btn onPress={()=>set({...data,rules:{unit:"1000",week:"10,20,30,40,50,60,70",maximum:"10000",expiry:"60",budget:"100000",limit:"1000",share:"50",priority:"coupon",missions:"Récolter mes pièces chaque jour",...Object.fromEntries(Object.entries(data.rules).filter(([,v])=>v!==""&&v!==undefined))}})}>Compléter avec des exemples de test</Btn>
               </Box>
               <Label style={heavy}>Récompense quotidienne (pièces)</Label>
-              <Box style={row}>{["Lundi","Mardi","Mercredi","Jeudi","Vendredi","Samedi","Dimanche"].map((day,i)=>{
+              <Box style={row}>{Array.from({length:7},(_,i)=>"Jour "+(i+1)).map((day,i)=>{
                 const amounts=String(data.rules.week||"").split(",");
                 return <Box key={day} style={{flex:"1 1 110px",minWidth:95}}><Field numeric label={day} value={amounts[i]||""} onChange={(v:string)=>{
                   const next=Array.from({length:7},(_,j)=>amounts[j]||"0");next[i]=v;change("week",next.join(","));

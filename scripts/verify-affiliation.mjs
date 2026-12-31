@@ -39,6 +39,56 @@ export async function verifyAffiliation(db, connect) {
   await assert.rejects(
     call(affiliate, "apply", { accepted: false, version: 2 }),
   );
+  await db.query("begin");
+  try {
+    const auto = await user();
+    await db.query(
+      "update ibx_aff_rules set auto_accept=true;update ibx_preview_flags set pushes=true",
+    );
+    const device = await q(
+      "insert into push_tokens(user_id,token) values($1,'local-only') returning id",
+      [auto],
+    );
+    await db.query(
+      "insert into smart_testers(buyer,device,alias,automatic) values($1,$2,'Essai',true)",
+      [auto, device],
+    );
+    await call(auto, "apply", { accepted: true, version: 2 });
+    assert.equal(
+      await q("select state from ibx_aff_members where uid=$1", [auto]),
+      "active",
+    );
+    assert.equal(
+      await q("select kind from smart_service_events where buyer=$1", [auto]),
+      "approval",
+    );
+    await db.query("update products set price=price-10 where id=$1", [product]);
+    assert.equal(
+      await q("select kind from smart_changes where product=$1", [product]),
+      "price",
+    );
+    await db.query("update products set stock=0 where id=$1", [product]);
+    await db.query("update products set stock=3 where id=$1", [product]);
+    assert.equal(
+      await q("select kind from smart_changes where product=$1", [product]),
+      "stock",
+    );
+    const version = await q(
+      "insert into smart_versions(action,rules) values('live',$1) returning id",
+      [{ daily: 2, gap: 180, repeats: 5, weekly: 10 }],
+    );
+    const take = () =>
+      q("select smart_reserve_notice($1,'item','price',$2)", [auto, version]);
+    assert.equal(await take(), false);
+    await q("select smart_choice($1,true,true,false)", [auto]);
+    assert.equal(await take(), true);
+    assert.equal(await take(), false);
+    console.log(
+      "OK admission auto, file limitée, baisse, retour en stock, consentement et répétition",
+    );
+  } finally {
+    await db.query("rollback");
+  }
   await call(affiliate, "apply", { accepted: true, version: 2 });
   await assert.rejects(call(affiliate, "link", { product }));
   const review = (state) =>
@@ -178,6 +228,11 @@ export async function verifyAffiliation(db, connect) {
       1,
     );
     assert.equal((await result()).state, "credited");
+    const perf = await q("select ibx_aff_rollup($1,now()-interval '1 day')", [
+      affiliate,
+    ]);
+    assert.equal(perf.lines[link].earnings, 1000);
+    assert.equal(perf.net, null);
     assert.equal(
       await q(
         "select count(*)::int from (select transaction_id from ledger_entries group by 1 having sum(case when direction='credit' then amount else -amount end)<>0) q",

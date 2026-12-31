@@ -120,6 +120,83 @@ export async function verifyBenefits(db, connect) {
       "insert into ibx_coin_offers(seller_id,label,product_ids,discount,cap,budget,max_uses,start_on,end_date,is_active,phase) values($1,'Test',array[$2::uuid],10,2500,2000,1,current_date,current_date+7,true,'published') returning id",
       [shop, p],
     );
+    await db.query("begin");
+    try {
+      for (const fn of [
+        "ibx_cycle(uuid)",
+        "ibx_daily(uuid)",
+        "ibx_coin_balance(uuid)",
+      ]) {
+        const src = await q("select pg_get_functiondef($1::regprocedure)", [
+          fn,
+        ]);
+        await db.query(
+          src.replaceAll("now()", "current_setting('lab.fixed')::timestamptz"),
+        );
+      }
+      await db.query(
+        "update ibx_coin_authority set week=array[3,6,9,12,15,18,21],issued_limit=5000,zone='Africa/Lome'",
+      );
+      const b = await user();
+      let balance = 0;
+      for (const i of [0, 1, 2, 3, 4, 5, 6, 7, 8, 11]) {
+        await db.query("select set_config('lab.fixed',$1,true)", [
+          new Date(Date.UTC(2026, 11, 20 + i, 12)).toISOString(),
+        ]);
+        const day = i === 11 ? 1 : (i % 7) + 1;
+        const x = await q("select ibx_claim_cycle($1)", [b]);
+        balance += day * 3;
+        assert.equal(x.balance, balance);
+        assert.equal(x.earned, day * 3);
+        assert.equal(x.streak, day);
+        assert.deepEqual(await q("select ibx_claim_cycle($1)", [b]), x);
+      }
+      assert.ok((await q("select ibx_coin_summary()")).participants >= 2);
+      console.log(
+        "OK dimanche, sept jours, nouveau cycle, interruption, solde, rejeu",
+      );
+    } finally {
+      await db.query("rollback");
+    }
+    await db.query("begin");
+    try {
+      await db.query(
+        "update ibx_preview_flags set checkout=true;update ibx_coin_authority set platform_percent=0",
+      );
+      for (const [code, fixed, cap, amount] of [
+        ["FIX2026", 750, null, 19250],
+        ["CAP2026", null, 300, 19700],
+      ]) {
+        const cid = await coupon(code, "public");
+        await db.query("update seller_promos set fixed=$2,cap=$3 where id=$1", [
+          cid,
+          fixed,
+          cap,
+        ]);
+        const order = await buy(u, code, db);
+        assert.equal(
+          Number(
+            await q("select total_amount from orders where id=$1", [order]),
+          ),
+          amount,
+        );
+      }
+      const code = await q("select ibx_coin_voucher($1,$2,1200,1200)", [u, p]);
+      const sale = await buy(u, code, db);
+      assert.equal(
+        Number(await q("select total_amount from orders where id=$1", [sale])),
+        18800,
+      );
+      assert.equal(Number(await q("select ibx_coin_balance($1)", [u])), 0);
+      await db.query(
+        "update orders set status='cancelled',payment_status='unpaid' where id=$1",
+        [sale],
+      );
+      assert.equal(Number(await q("select ibx_coin_balance($1)", [u])), 1200);
+      console.log("OK fixe, plafond, Coins 20 000 -> 18 800, restitution 1200");
+    } finally {
+      await db.query("rollback");
+    }
     const o = await buy(u, null, db);
     const item = await q("select id from order_items where order_id=$1", [o]);
     const reserve = "select ibx_coin_reserve($1,$2,$3)";

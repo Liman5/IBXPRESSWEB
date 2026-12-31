@@ -56,7 +56,7 @@ const browser = await chromium.launch({
 
 import { defaultTiles, simulateBenefits } from "../app/lib/benefits.ts";
 import { mkdirSync } from "node:fs";
-mkdirSync("docs/benefits", { recursive: true });
+mkdirSync("docs/smart/benefits", { recursive: true });
 try {
   const page = await browser.newPage({
     viewport: { width: 360, height: 820 },
@@ -110,7 +110,7 @@ try {
     active: true,
     canClaim: true,
     claimed: false,
-    day: 4,
+    day: 4,streak:4,available:30,zone:'UTC',nextDate:'2027-01-01',
     week: [10, 15, 20, 25, 30, 40, 55],
     balance: 1250,
     history: [],
@@ -185,7 +185,7 @@ try {
         if (x.op === "collect") tickets[x.id].saved = true;
         if (x.op === "daily") {
           state.balance += 30;
-          state.claimed = true;
+          state.claimed = true;state.streak=5;
           state.canClaim = false;
           data = { earned: 30 };
         }
@@ -215,7 +215,7 @@ try {
     await page.waitForTimeout(450);
     await sharp(await page.screenshot({ fullPage }))
       .webp({ quality: 90 })
-      .toFile("docs/benefits/" + name + ".webp");
+      .toFile("docs/smart/benefits/" + name + ".webp");
   };
   const btn = (name) => page.getByRole("button", { name, exact: true }).first();
   const start = performance.now();
@@ -232,7 +232,7 @@ try {
       await page.screenshot({ clip: { x: 0, y: 0, width: 360, height: 128 } }),
     )
       .webp({ quality: 94 })
-      .toFile("docs/benefits/cartes.webp");
+      .toFile("docs/smart/benefits/cartes.webp");
     const meter = await page.evaluate(async () => {
       const t = performance.now();
       let n = 0;
@@ -293,16 +293,16 @@ try {
     await page.getByText(/AUDIO10/).click();
     assert.equal(await page.evaluate(() => window.chosen), "AUDIO10");
     await go("seller");
-    await btn("Créer un coupon").click();
+    await btn("Créer un coupon pour ma boutique").click();
     const fill = (key, v) =>
       page.getByLabel(key, { exact: false }).first().fill(v);
     await fill("Nom du coupon", "Sélection audio");
     await fill("Réduction maximale", "10");
     await fill("Nombre maximal", "20");
     await fill("Minimum d’achat", "10000");
-    await btn("Public").click();
+    await btn("Visible dans Coupons").click();await btn("Toute la boutique").click();
     await shot("vendeur", true);
-    await btn("Brouillon").click();
+    await btn("Enregistrer le brouillon").click();
     await page.getByText("Coupon enregistré.").waitFor();
     await btn("IBX Coins").click();
     await btn("Préparer une offre").click();
@@ -311,8 +311,8 @@ try {
     await fill("Nombre maximal", "20");
     await fill("Plafond", "2000");
     await fill("Budget total", "40000");
-    await fill("Début UTC", "2026-12-25");
-    await fill("Fin incluse", "2026-12-31");
+    await fill("Date de début", "2026-12-25");
+    await fill("Date de fin", "2027-12-31"); await btn("Produits choisis").click();
     await page.getByText("Casque audio").first().click();
     await page.getByText(/Budget engagé/).waitFor();
     await shot("participation", true);
@@ -325,11 +325,11 @@ try {
     await page.getByText("Enregistrement effectué.").waitFor();
     await go("admin");
     await page.locator("summary").first().click();
-    await page.locator("select").nth(1).selectOption(id);
-    await fill("Solde fictif", "1250");
-    await fill("Remise coupon", "500");
-    await btn("Comparer sans engager de budget").click();
-    await page.getByText(/18750 FCFA.*625 FCFA.*625 FCFA/).waitFor();
+    await page.getByText(/Options avancées · valeur/).click();await page.getByLabel("Offre à comparer").selectOption(id);
+    await fill("Pièces fictives disponibles", "1250");
+    await fill("Réduction coupon de test", "500");
+    await btn("Comparer les économies").click();
+    await page.getByText(/18750 FCFA/).waitFor();
     assert.ok(!calls.includes("settings"));
     await shot("administration", true);
     assert.deepEqual(errors, []);

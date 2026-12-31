@@ -56,16 +56,16 @@ export const NOTIFICATION_TEMPLATES: Record<string, Template> = {
     title: "Nouvelle commande reçue",
     body: "Un client a acheté vos produits : préparez la livraison.",
   },
-  "order.accepted": { title: "Commande acceptée", body: "Le vendeur a accepté votre commande et la prépare." },
+  "order.accepted": { image:true,title: "Commande acceptée", body: "Le vendeur a accepté votre commande et la prépare." },
   "order.rejected": { title: "Commande refusée", body: "Le vendeur n'a pas pu accepter votre commande." },
   "order.cancelled": { title: "Commande annulée", body: "La commande a été annulée." },
-  "order.ready": { title: "Colis prêt", body: "Votre commande est prête à être livrée." },
+  "order.ready": { image:true,title: "Colis prêt", body: "Votre commande est prête à être livrée." },
   "order.shipped": {
     title: "Commande en livraison",
     body: "Votre commande est en cours de livraison. Suivez-la dans l'application.",
     image: true,
   },
-  "order.in_transit": { title: "Commande en route", body: "Votre colis est en cours de livraison." },
+  "order.in_transit": { image:true,title: "Commande en route", body: "Votre colis est en cours de livraison." },
   "order.delivered": { title: "Commande livrée", body: "Votre commande a été livrée. Merci de votre confiance.", image: true },
   "order.dispute_opened": { title: "Litige enregistré", body: "Un litige a été ouvert. Le support IBXpress l'examine." },
   "order.dispute_updated": { title: "Litige mis à jour", body: "Le litige de cette commande a été mis à jour." },
@@ -155,6 +155,9 @@ export const NOTIFICATION_TEMPLATES: Record<string, Template> = {
   "ads.moderated": {title:"Décision IBXpress Ads",body:"{{decision}}"},
   "campaign.offer": { title: "Offre du jour", body: "Une offre vous est réservée sur IBXpress.", image: true },
   "recommendation.digest": { title: "Sélection du jour", body: "Des produits choisis pour vous sont disponibles.", image: true },
+  "commercial.approval":{title:"IBX Affiliation",body:"Inscription approuvée.",image:true},
+  "commercial.credit":{title:"IBX Affiliation",body:"Commission créditée.",image:true},
+  "commercial.withdrawal":{title:"Suivi du retrait",body:"Votre demande a évolué."},
   "system.maintenance": { title: "Maintenance planifiée", body: "Une maintenance est planifiée. Le service reste disponible." },
   "system.announcement": { title: "Annonce IBXpress", body: "Une nouvelle annonce est disponible." },
 };
@@ -173,7 +176,7 @@ function httpsOrNull(value: unknown): string | null {
 /** Lien profond interne autorisé (`/orders/<uuid>`, `/messages/<id>`…). */
 export function safeDeepLink(value: unknown): string | null {
   const link = text(value);
-  if (link.length === 0 || link.length > 300) return null;
+  if (link.startsWith("//") || link.length === 0 || link.length > 300) return null;
   return /^\/[a-zA-Z0-9\-/_?=&.%[\]]*$/.test(link) ? link : null;
 }
 

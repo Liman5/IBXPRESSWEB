@@ -132,6 +132,7 @@ export async function GET(req: Request) {
         since_at: since,
       }),
     );
+    const rollup=(await db.rpc("ibx_aff_rollup",{member:admin?null:uid,since_at:since})).data;
     let history = db
       .from("ibx_aff_results")
       .select(
@@ -182,7 +183,7 @@ export async function GET(req: Request) {
       return jsonOk({
         rules,
         rate,
-        stats,
+        rollup,stats,
         sales,
         members,
         audit,
@@ -210,7 +211,7 @@ export async function GET(req: Request) {
     const library = links.map((l) => {
       const x = offers.get(l.product);
       return {
-        link: l.id,
+        link: l.id,metrics:rollup?.lines?.[l.id],
         product: l.product,
         title: x?.name || l.title,
         image: x?.image || l.image,

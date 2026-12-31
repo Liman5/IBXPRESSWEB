@@ -64,6 +64,9 @@ export default function Rules({data,run,identity}) {
   const invalid=(categoryMode==="selected"&&!r.categories.length)||(productMode==="selected"&&!r.products.length) ||
     (r.enabled&&r.terms.trim().length<20) || ["rate_cap","share","ceiling","window_days","delay_days"].some(k=>r[k]==="") ||
     (r.starts&&r.ends&&Date.parse(r.starts)>=Date.parse(r.ends));
+  const [sale,setSale]=useState("100000");
+  const gross=Math.max(0,Math.min(1000000000,Math.trunc(Number(sale)||0)));
+  const fee=Math.round(gross*Number(data.rate||0)/100);
   const base=Math.min(Number(data.rate)||0,Number(r.rate_cap)||0);
   const productRows=(k)=><div className={s.chips}>
     {r[k].map(id=><button type="button" className={s.chip} key={id} onClick={()=>choose(k,id)}
@@ -158,7 +161,14 @@ export default function Rules({data,run,identity}) {
         <NumberField rule="window_days" label="Validité du lien après le clic (jours)" note="Période pendant laquelle la vente peut être attribuée à l’affilié." min={1} max={90} r={r} update={update}/>
         <NumberField rule="delay_days" label="Attente supplémentaire après livraison (jours)" note="0 = aucune attente supplémentaire ; la protection de l’acheteur doit tout de même être terminée. Ce n’est pas un versement automatique." max={180} r={r} update={update}/>
       </div>
-      <p className={s.summary}>Exemple indicatif : pour un produit à 10 000 FCFA, le taux partageable actuel est {base} %, dont {r.share} % pour l’affilié, soit <b>{money(Math.min(Number(r.ceiling)||Infinity,Math.floor(Math.round(10000*base/100)*Number(r.share)/100)))}</b> si toutes les conditions sont réunies.</p>
+      <section className={s.summary}><h3>Répartition d’une vente</h3>
+      <label>Montant après remises, hors livraison (FCFA)<input type="number" min="0" max="1000000000" step="1" value={sale} onChange={e=>setSale(e.target.value)}/></label>
+      {(()=>{const part=Math.min(Number(r.ceiling)||Infinity,Math.floor(Math.min(fee,Math.round(gross*base/100))*Number(r.share)/100));return <div className={s.bar}>
+       <b>Vendeur {money(gross-fee)}</b><b>IBXpress {money(fee-part)}</b><b>Affilié {money(part)}</b>
+       <span>Commission commerciale totale {money(fee)} · {data.rate} %</span></div>})()}
+       <p>Simulation avant retours. La part affiliée est prélevée sur la commission.</p>
+       <button type="button" onClick={()=>update("window_days",30)}>Dernier clic valide par produit · 30 jours</button>
+      </section>
       <details>
         <summary>Plafonds et période du programme</summary>
         <div className={s.grid}>

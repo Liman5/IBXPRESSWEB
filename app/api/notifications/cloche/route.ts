@@ -109,7 +109,8 @@ export async function POST(request: Request): Promise<Response> {
       return jsonOk({ saved: true });
     }
 
-    if (action === "ack_received") {
+    if (action === "ack_received"||action==="ack_opened") {
+      const field=action==="ack_received"?"received_at":"opened_at";
       /*
        * ACCUSÉ DE RÉCEPTION envoyé par l'application mobile.
        *
@@ -142,11 +143,11 @@ export async function POST(request: Request): Promise<Response> {
           string,
           unknown
         >;
-        if (current.received_at) continue; // déjà accusé : idempotent
+        if (current[field]) continue; // déjà accusé : idempotent
 
         const { error } = await supabase
           .from("notifications")
-          .update({ payload: { ...current, received_at: receivedAt } })
+          .update({ payload: { ...current, [field]: receivedAt } })
           .eq("id", id)
           .eq("user_id", user.id);
 

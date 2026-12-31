@@ -287,7 +287,7 @@ export default function Board({ admin = false }) {
                       {x.status} · {x.stock} en stock
                     </p>
                     {x.price != null && money(x.price)}
-                    <strong>{money(x.potential)} potentiels</strong>
+                    <strong>{money(x.potential)} potentiels</strong>{x.metrics&&<p>{x.metrics.clicks} clics · {x.metrics.sales} ventes validées · {money(x.metrics.earnings)} crédités</p>}
                     {x.eligible && (
                       <>
                         {x.link && <input
@@ -311,6 +311,8 @@ export default function Board({ admin = false }) {
             </>
           ) : (
             <>
+              {data.rollup&&<section><h2>Résultats de la période</h2><p>Volume validé {money(data.rollup.volume)} · part IBXpress {money(data.rollup.net)} · {data.rollup.pending} lignes en attente</p>
+        <details><summary>Résultats par produit et par affilié</summary>{Object.values(data.rollup.lines).map(x=><p key={x.id}>{x.title} · {x.affiliate} · {x.clicks} clics · {x.sales} ventes · {money(x.earnings)}</p>)}</details></section>}
               <details open><summary>Configuration du programme · version {data.rules.version}
                 </summary>
                 {data.canConfigure ? (
@@ -325,7 +327,7 @@ export default function Board({ admin = false }) {
               {data.members.map((m) => (
                 <section key={m.uid} className={s.bar}>
                   <b>{states[m.state]}</b>
-                  {m.uid} · {date(m.accepted_at)}
+                  {m.uid} · {date(m.accepted_at)}{data.rollup?.members?.[m.uid]&&<span>{data.rollup.members[m.uid].clicks} clics · {money(data.rollup.members[m.uid].earnings)} crédités</span>}
                   {["active", "suspended", "disabled", "rejected"]
                     .filter((x) => x !== m.state)
                     .map((state) => (

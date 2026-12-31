@@ -101,6 +101,7 @@ export function AffiliateTools({ product }) {
       request("?product=" + product)
         .then((p) => {
           if (live) set(p);
+          if(live&&p?.eligible)void request({op:"link",product}).then(x=>{if(live)set({...p,href:url(product,x.link)})}).catch(()=>{});
         })
         .catch(() => {});
     return () => {
@@ -137,6 +138,7 @@ export function AffiliateTools({ product }) {
             Mon espace affilié →
           </a>
           <p>
+            {q.href&&<input readOnly aria-label="Mon lien personnel" className="w-full p-2 my-2 rounded-lg" value={q.href} onFocus={e=>e.target.select()}/>}
             Commission potentielle de {q.potential.toLocaleString("fr-FR")} F
             CFA · {q.rate} % · {q.stock} en stock
           </p>

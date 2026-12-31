@@ -14,6 +14,7 @@ const tabs = [
   "Notifications intelligentes",
   "Configuration de l’algorithme",
   "Sécurité et anomalies",
+  "Performances et ressources",
 ];
 const labels = {
   interest: "Affinité",
@@ -49,6 +50,7 @@ const labels = {
   quietStart: "Repos dès (h)",
   quietEnd: "Reprise (h)",
   rollout: "Déploiement (%)",
+  latencyAlert: "Alerte P95 (ms)",
   template: "Modèle de notification",
 };
 const metrics = {
@@ -71,6 +73,222 @@ const fmt = (n) =>
 const ratio = (n, d) => (d ? fmt((n * 100) / d) + " %" : "—");
 const iso = (n) =>
   new Date(Date.now() - 86400000 * n).toISOString().slice(0, 10);
+function Resources({ r, limit }) {
+  const t = r.timings,
+    m = r.refresh;
+  return (
+    <>
+      <p>
+        Classements sur 24 h · {fmt(t.requests)} requêtes · cache{" "}
+        {ratio(t.hits, t.requests)} · moyenne {fmt(t.mean)} ms · P95{" "}
+        {fmt(t.p95)} ms
+      </p>
+      {t.p95 > limit && (
+        <strong role="alert">Latence supérieure à {limit} ms</strong>
+      )}
+      <p>
+        Signaux acceptés sur 12 mois {fmt(r.accepted)} · conservés{" "}
+        {fmt(r.retained)} · refus et doublons {fmt(r.rejected)} · profils
+        agrégés {fmt(r.profiles)}
+      </p>
+      <p>
+        Dernier passage {m.checked || "en attente"} · scores{" "}
+        {m.finished || "en attente"} · {fmt(m.duration_ms)} ms
+      </p>
+      {m.failure && <b role="alert">Échec SQL {m.failure}</b>}
+      <div className={s.fields}>
+        {Object.entries(r.sizes).map(([k, v]) => (
+          <div key={k}>
+            <b>{k}</b>
+            <p>
+              {fmt(v.bytes / 1024)} Kio · index {fmt(v.indexes / 1024)} Kio
+            </p>
+          </div>
+        ))}
+      </div>
+      <h4>Événements par mois</h4>
+      {Object.entries(r.annual || {}).map(([k, n]) => (
+        <p key={k}>
+          {k} · {fmt(n)}
+        </p>
+      ))}
+    </>
+  );
+}
+function PreviewStudio({ accounts, cfg, change }) {
+  const [uid, set] = useState(""),
+    [report, show] = useState(),
+    [busy, wait] = useState(false),
+    [message, say] = useState("");
+  async function inspect(send = false) {
+    if (
+      !uid ||
+      busy ||
+      (send &&
+        !confirm("Envoyer cette notification réelle sur l’appareil autorisé ?"))
+    )
+      return;
+    wait(true);
+    say("");
+    try {
+      const r = await request("smart", {
+        op: send ? "push" : "inspect",
+        buyer: uid,
+        confirm: send,
+        topic: report?.card?.topic,
+      });
+      show(r);
+      if (r.result)
+        say(
+          r.result.pushSent
+            ? "Transmise à Expo. Actualisez pour le reçu."
+            : "Aucune remise confirmée · vérifiez les préférences et les quotas.",
+        );
+    } catch (e) {
+      show(null);
+      say(e.message);
+    } finally {
+      wait(false);
+    }
+  }
+  const choices = {
+    digest: "Sélection",
+    new: "Nouveauté",
+    follow: "Boutique suivie",
+    price: "Baisse de prix",
+    stock: "Retour en stock",
+    coins: "Collecte Coins",
+    coupon: "Coupon disponible",
+    offer: "Produit éligible Coins",
+    live: "Live",
+  };
+  const enabled = new Set(
+    (cfg.triggers || "none").split(",").filter((v) => v !== "none"),
+  );
+  const c = report?.card;
+  return (
+    <>
+      <h4>Déclencheurs autorisés</h4>
+      <div className={s.fields}>
+        {Object.entries(choices).map(([k, v]) => (
+          <label key={k}>
+            <input
+              style={{ width: 18 }}
+              type="checkbox"
+              checked={enabled.has(k)}
+              onChange={() => {
+                if (enabled.has(k)) enabled.delete(k);
+                else enabled.add(k);
+                change([...enabled].join(",") || "none");
+              }}
+            />
+            {v}
+          </label>
+        ))}
+      </div>
+      <h3>Tester les notifications intelligentes</h3>
+      {accounts.length ? (
+        <div className={s.line}>
+          <select
+            disabled={busy}
+            value={uid}
+            onChange={(e) => {
+              set(e.target.value);
+              show(null);
+              say("");
+            }}
+          >
+            <option value="">Compte de test autorisé</option>
+            {accounts.map((x) => (
+              <option key={x.buyer} value={x.buyer}>
+                {x.alias}
+              </option>
+            ))}
+          </select>
+          <button disabled={!uid || busy} onClick={() => inspect()}>
+            Vérifier et actualiser
+          </button>
+        </div>
+      ) : (
+        <p>Aucun appareil autorisé dans la liste Preview.</p>
+      )}
+      {report && (
+        <>
+          <p>
+            {report.name} · Jeton Expo enregistré · Automatisation{" "}
+            {report.automatic ? "autorisée" : "coupée"}
+          </p>
+          <p>Intérêts · {report.interests.join(" · ") || "aucun signal"}</p>
+          <p>{report.products?.join(" · ")}</p>
+          {c && (
+            <div className={s.fields}>
+              {["Compact", "Développé", "Centre interne"].map((mode, i) => (
+                <div
+                  key={mode}
+                  style={{
+                    borderRadius: 18,
+                    padding: 16,
+                    background: "#f4f5f8",
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  <small>{mode} · aperçu des règles actives</small>
+                  <p style={{ color: "#b44700", fontWeight: 800 }}>IBXpress</p>
+                  {c.image && (
+                    <img
+                      src={c.image}
+                      alt=""
+                      style={{
+                        float: i === 1 ? "none" : "right",
+                        width: i === 1 ? "100%" : 52,
+                        height: i === 1 ? 130 : 52,
+                        objectFit: "contain",
+                        borderRadius: 14,
+                      }}
+                    />
+                  )}
+                  <b>{c.title}</b>
+                  <p
+                    style={
+                      i
+                        ? {}
+                        : {
+                            whiteSpace: "nowrap",
+                            textOverflow: "ellipsis",
+                            overflow: "hidden",
+                          }
+                    }
+                  >
+                    {c.body}
+                  </p>
+                  {i > 0 && (
+                    <strong style={{ color: "#b44700" }}>Ouvrir →</strong>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {c && <p>{c.path}</p>}
+          <b>{report.reason}</b>
+          <button
+            disabled={busy || !c || !!report.reason}
+            onClick={() => inspect(true)}
+          >
+            Envoyer au téléphone test
+          </button>
+          {report.history.map((x) => (
+            <p key={x.at}>
+              {x.at} · {x.status === "sent" ? "Expo accepté" : x.status} · FCM{" "}
+              {x.fcm || "en attente"} · reçu {x.received || "non confirmé"} ·
+              ouvert {x.opened || "non confirmé"}
+            </p>
+          ))}
+        </>
+      )}
+      <p role="status">{message}</p>
+    </>
+  );
+}
 export default function SmartCenter({ seller = false }) {
   const [tab, T] = useState(seller ? 4 : 0),
     [dates, D] = useState([iso(6), iso(0)]),
@@ -106,7 +324,7 @@ export default function SmartCenter({ seller = false }) {
       .then((x) => {
         if (ok) {
           A(x);
-          C(x.versions?.[0]?.rules || x.live || initial);
+          C({ ...initial, ...(x.versions?.[0]?.rules || x.live) });
         }
       })
       .catch((e) => {
@@ -195,22 +413,40 @@ export default function SmartCenter({ seller = false }) {
       {label}
     </button>
   );
-  const field = (k) => (
-    <label key={k} className={k === "template" ? s.full : ""}>
-      {labels[k]}
-      <input
-        value={cfg[k]}
-        type={k === "template" ? "text" : "number"}
-        onChange={(e) => {
-          S(null);
-          C({
-            ...cfg,
-            [k]: k === "template" ? e.target.value : Number(e.target.value),
-          });
-        }}
-      />
-    </label>
-  );
+  const field = (k) =>
+    k === "daily" ? (
+      <label key={k}>
+        Fréquence commerciale
+        <select
+          value={cfg.daily}
+          onChange={(e) => {
+            S(null);
+            C({ ...cfg, daily: +e.target.value });
+          }}
+        >
+          {[0, 1, 2, 3].map((i) => (
+            <option key={i} value={i}>
+              {i ? i + " maximum par jour" : "Désactivée"}
+            </option>
+          ))}
+        </select>
+      </label>
+    ) : (
+      <label key={k} className={k === "template" ? s.full : ""}>
+        {labels[k]}
+        <input
+          value={cfg[k]}
+          type={["template", "heading"].includes(k) ? "text" : "number"}
+          onChange={(e) => {
+            S(null);
+            C({
+              ...cfg,
+              [k]: k === "template" ? e.target.value : Number(e.target.value),
+            });
+          }}
+        />
+      </label>
+    );
   const sample =
     tab === 3 && data?.pool
       ? rank(data.pool, [], "admin", data.live, Date.now(), 100)
@@ -588,7 +824,26 @@ export default function SmartCenter({ seller = false }) {
           )}
           {tab === 7 && (
             <section>
-              <h3>Recommandations · envoi automatique désactivé</h3>
+              <h3>Studio de notifications · IBXpress</h3>
+              <PreviewStudio
+                key={data.version}
+                accounts={data.testers || []}
+                cfg={cfg}
+                change={(triggers) => {
+                  S(null);
+                  C({ ...cfg, triggers });
+                }}
+              />
+              <label>
+                Titre de la sélection
+                <input
+                  value={cfg.heading || initial.heading}
+                  onChange={(e) => {
+                    S(null);
+                    C({ ...cfg, heading: e.target.value });
+                  }}
+                />
+              </label>
               {data.notices && (
                 <p>
                   Historique existant · {data.notices.generated} lignes générées
@@ -598,9 +853,9 @@ export default function SmartCenter({ seller = false }) {
                 </p>
               )}
               <p>
-                Les plafonds FCM existants restent prioritaires. Les envois,
-                échecs, ouvertures et ventes de cette nouvelle campagne sont
-                indisponibles.
+                Variables autorisées · {"{name}"} et {"{price}"}.
+                L’enregistrement et l’activation se font dans Configuration. Les
+                liens privés et les boutons sont déterminés par le serveur.
               </p>
               {Object.keys(labels).slice(25, -1).map(field)}
               {field("template")}
@@ -648,6 +903,16 @@ export default function SmartCenter({ seller = false }) {
                 ))}
               </section>
             </>
+          )}
+          {tab === 10 && (
+            <section>
+              <h3>Performances et ressources</h3>
+              {!data.resources ? (
+                <p>Mesures indisponibles · migration 203 requise.</p>
+              ) : (
+                <Resources r={data.resources} limit={data.live.latencyAlert} />
+              )}
+            </section>
           )}
           {tab === 9 && (
             <section>

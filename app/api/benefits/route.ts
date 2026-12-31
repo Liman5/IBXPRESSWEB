@@ -82,43 +82,27 @@ async function coupons(db: DB, uid: string) {
 }
 async function coins(db: DB, uid: string, full: boolean) {
   const r = result(await db.from("ibx_coin_authority").select("*").single());
-  const now = new Date(),
-    day = (now.getUTCDay() + 6) % 7;
-  const active = r.approved === true;
+  const now = new Date();
+  const active = r.approved === true && !r.paused && !!r.zone;
   if (!full && !active) return { active, claimed: false, canClaim: false };
-  const todayUTC = now.toISOString().slice(0, 10);
+
   const logs = db
     .from("ibx_coin_ledger")
     .select("id,amount,created_at,reason,expires,ref")
     .eq("buyer", uid);
   const [records, credits, todayClaim] = await Promise.all([
     full ? logs.order("created_at", { ascending: false }).limit(100) : null,
-    db.rpc("ibx_coin_balance", { actor: uid }),
-    db
-      .from("ibx_coin_ledger")
-      .select("id")
-      .eq("buyer", uid)
-      .eq("reason", "daily")
-      .eq("ref", todayUTC)
-      .limit(1),
+    active?null:db.rpc("ibx_coin_balance", { actor: uid }),
+    active ? db.rpc("ibx_cycle",{actor:uid}) : null,
   ]);
   const history = records ? result(records) : [];
-  const balance = Number(result(credits));
-  const claimed = result(todayClaim).length > 0;
-  const state = {
-    active,
-    claimed,
-    canClaim: !!(
-      active &&
-      !claimed &&
-      r.week?.[day] > 0 &&
-      r.maximum > balance &&
-      r.issued_limit > 0
-    ),
-  };
+  const cycle = todayClaim ? result(todayClaim) : {};
+  const balance = Number(credits?result(credits):cycle.balance);
+  const state = { ...cycle, active, claimed:!!cycle.claimed, canClaim:active && cycle.available>0 };
   if (!full) return state;
   const goods: any[] = [];
   if (active && r.unit && r.per_order) {
+    const exchange=r.platform_percent===0&&(await db.from("ibx_preview_flags").select("checkout").maybeSingle()).data?.checkout;
     const today = now.toISOString().slice(0, 10);
     const offers = result(
       await db
@@ -185,7 +169,7 @@ async function coins(db: DB, uid: string, full: boolean) {
         if (!max) continue;
         const cut = Math.min(max, Math.floor((balance * r.unit) / 1000));
         goods.push({
-          ...p,
+          ...p,exchange:exchange&&cut>0&&cut<p.price,
           max,
           needed: Math.ceil((max * 1000) / r.unit),
           spent: Math.ceil((cut * 1000) / r.unit),
@@ -200,11 +184,10 @@ async function coins(db: DB, uid: string, full: boolean) {
   }
   return {
     ...state,
-    day,
     week: active ? r.week : [],
     expiry: active ? r.expiry : null,
     history,
-    balance,
+    balance:cycle.balance ?? balance,
     goods:await personalize(db,uid,goods,x=>x.id),
   };
 }
@@ -245,6 +228,9 @@ export async function GET(req: Request) {
           : "Toute la boutique",
         locked: !!(x.used || x.collected),
       });
+      const flags=(await db.from("ibx_preview_flags").select("checkout").maybeSingle()).data;
+      const participation=flags?.checkout&&(await db.from("ibx_coin_authority").select("approved,paused,platform_percent").single()).data;
+      const funded=!!participation?.approved&&!participation.paused&&participation.platform_percent===0;
       const offers = (await read("ibx_coin_offers")).map((x) =>
         scope({
           ...x,
@@ -255,7 +241,7 @@ export async function GET(req: Request) {
             x.phase === "draft"
               ? "Brouillon"
               : x.is_active
-                ? "Participation · financement inactif"
+                ? (funded?"Financée par la boutique":"Participation · financement inactif")
                 : "Suspendu",
         }),
       );
@@ -265,7 +251,8 @@ export async function GET(req: Request) {
         return jsonOk({
           version:current.version,
           rules:cleanSettings(current.payload).rules,
-          testEnabled:demo?.enabled===true && demo.owner===uid,
+          summary:(await db.rpc("ibx_coin_summary")).data,
+testEnabled:demo?.enabled===true && demo.owner===uid,
           offers,
           anomalies: result(
             await db.from("ibx_benefit_alerts").select("*").limit(40),
@@ -306,6 +293,7 @@ export async function GET(req: Request) {
         }));
       const archived=admin?new Set(cleanSettings((await rawSettings(db)).payload).archived):new Set<string>();
       return jsonOk({
+        funded,advanced:!admin&&flags?.checkout,
         promos:promos.filter(x=>!(archived.has(x.id)&&x.status==="Expiré")),
         archivedPromos:promos.filter(x=>archived.has(x.id)&&x.status==="Expiré"),
         offers,
@@ -418,7 +406,7 @@ export async function POST(req: Request) {
       [
         "simulate",
         "daily",
-        "test_daily",
+        "cycle_config","voucher","test_daily",
         "test_reset",
         "archive_coupon",
         "collect",
@@ -455,6 +443,15 @@ export async function POST(req: Request) {
       );
       return jsonOk(simulateBenefits(b.rules, b, deal, product));
     }
+    if(op==="cycle_config"){
+      await requireActivePermission(req,"platform.manage");await requireActivePermission(req,"payouts.manage");
+      check(b.confirm===true&&typeof b.stop==="boolean"&&Number.isInteger(b.expected)&&Array.isArray(b.rewards)&&b.rewards.length===7&&b.rewards.every(Number.isSafeInteger));
+      return jsonOk({saved:result(await db.rpc("ibx_cycle_config",{actor:uid,expected:b.expected,stop:b.stop,rewards:b.rewards}))});
+    }
+    if(op==="voucher"){
+      check(uuid(b.id)&&Number.isSafeInteger(b.expected)&&Number.isSafeInteger(b.units));
+      return jsonOk({code:result(await db.rpc("ibx_coin_voucher",{actor:uid,product:b.id,expected:b.expected,units:b.units}))});
+    }
     if(op==="test_daily"){
       await requireActivePermission(req,"platform.manage");
       return jsonOk(await updateSandbox(db,uid,payload=>{
@@ -488,9 +485,7 @@ export async function POST(req: Request) {
       }));
     }
     if (op === "daily")
-      return jsonOk({
-        earned: result(await db.rpc("ibx_daily", { actor: uid })),
-      });
+      return jsonOk(result(await db.rpc("ibx_claim_cycle",{actor:uid})));
     if (op === "collect") {
       check(uuid(b.id));
       return jsonOk({
@@ -539,7 +534,8 @@ export async function POST(req: Request) {
           return sum + (qty <= p.public_stock ? p.price * qty : 0);
         }, 0);
         if (!subtotal || subtotal < c.min_order) return [];
-        const amount = Math.round(subtotal * c.discount) / 100;
+        const amount=Math.min(c.cap??Infinity,c.fixed??(Math.round(subtotal*c.discount)/100));
+        if((c.cap||c.fixed)&&amount>=subtotal)return [];
         if (c.phase === "published" && !Number.isSafeInteger(amount)) return [];
         return [{ code: c.code, amount }];
       });

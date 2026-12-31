@@ -15,6 +15,7 @@
 import { NOTIFICATION_CHANNELS, type NotificationChannel } from "../notificationPolicy";
 
 export interface ChannelPayload {
+  deviceId?: string;
   to: string;
   title: string;
   body: string;
@@ -197,15 +198,16 @@ export function expoPriorityForCategory(category: unknown, level?: unknown): "de
  * Jetons Expo des appareils de l'utilisateur (migration 31). Lecture en base :
  * aucune clé n'est nécessaire, l'API Expo Push étant publique.
  */
-async function loadPushTokens(userId: string): Promise<string[]> {
+async function loadPushTokens(userId: string,deviceId?:string): Promise<string[]> {
   const { createServiceClient } = await import("../../supabaseServer");
   const supabase = createServiceClient();
 
-  const { data, error } = await supabase
+  const query = supabase
     .from("push_tokens")
     .select("token")
     .eq("user_id", userId)
     .eq("is_active", true);
+  const {data,error}=await (deviceId?query.eq("id",deviceId).eq("platform","android"):query);
 
   if (error) throw new Error(error.message);
   return ((data ?? []) as Array<{ token: string }>).map((row) => row.token);
@@ -229,7 +231,7 @@ async function deactivatePushToken(token: string): Promise<void> {
 async function dispatchPush(payload: ChannelPayload): Promise<ChannelResult> {
   let tokens: string[] = [];
   try {
-    tokens = await loadPushTokens(payload.to);
+    tokens = await loadPushTokens(payload.to,payload.deviceId);
   } catch (error) {
     return {
       status: "skipped",
@@ -239,7 +241,7 @@ async function dispatchPush(payload: ChannelPayload): Promise<ChannelResult> {
 
   if (tokens.length === 0) {
     const webhookConfigured = readEnv("NOTIFICATION_PUSH_WEBHOOK_URL").length > 0;
-    if (webhookConfigured) {
+    if (webhookConfigured && !payload.deviceId) {
       return dispatchWebhook("push", payload, "NOTIFICATION_PUSH_WEBHOOK_URL");
     }
     return {
@@ -253,7 +255,12 @@ async function dispatchPush(payload: ChannelPayload): Promise<ChannelResult> {
   const channelId = androidChannelForCategory(category);
   const priority = expoPriorityForCategory(category, (payload.metadata ?? {}).level);
 
+  const path=String(payload.metadata?.deepLink||"");
+  const image=String(payload.metadata?.imageUrl||"");
+  const action=path.startsWith("/messages/")?"chat":path.startsWith("/orders/")?"order":path.includes("/product/")?"product":path.startsWith("/live/")?"live":path.startsWith("/deliveries?")?"delivery":/^\/(coins|coupons|affiliation|wallet)$/.test(path)?path.slice(1):null;
   const messages = tokens.map((token) => ({
+    ...(action?{categoryId:"ibx_"+action}:{}),
+    ...(/^https:\/\/[^\s]+$/i.test(image)&&image.length<700&&!/\.svg(\?|$)/i.test(image)&&!["payment","security","communication"].includes(String(category))?{richContent:{imageUrl:image}}:{}),
     to: token,
     title: payload.title,
     body: payload.body,

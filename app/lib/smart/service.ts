@@ -85,6 +85,7 @@ export async function settings(db: any, uid?: string) {
     rules,
     personal: !!p?.data?.personal,
     alerts: !!p?.data?.alerts,
+    reminder: !!p?.data?.coin_reminder,
     since: p?.data?.since,
   };
 }
@@ -128,13 +129,19 @@ export async function feed(
         Date.now() - state.rules.retention * day,
       ),
     ).toISOString();
-    const [hist, paid] = await Promise.all([
+    const [interests, hist, paid] = await Promise.all([
+      db
+        .from("smart_interest")
+        .select("product,kind,at,strength")
+        .eq("buyer", uid)
+        .order("at", { ascending: false })
+        .limit(150),
       db
         .from("smart_events")
         .select("product,kind,at,term")
         .eq("buyer", uid)
         .gte("at", since)
-        .neq("kind", "impression")
+        .eq("kind", "search")
         .order("at", { ascending: false })
         .limit(200),
       db
@@ -148,7 +155,8 @@ export async function feed(
     if (hist.error || paid.error) throw Error("historique");
     events.push(
       ...paid.data.map((x: any) => ({ ...x, kind: "purchase" })),
-      ...hist.data,
+      ...(interests.data || []),
+      ...hist.data.slice(0, 50),
     );
   }
   const pool = await candidates(
@@ -210,6 +218,7 @@ export function preview(
       ? hour >= c.quietStart || hour < c.quietEnd
       : hour >= c.quietStart && hour < c.quietEnd;
   const quota = evaluateQuota({
+    smartLimit: c,
     category: "recommendations",
     level: "marketing",
     now: new Date(now),

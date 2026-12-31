@@ -265,7 +265,7 @@ export async function saveOffer(
     end_date: x.end_date || null,
     product_ids: t.targets,
     discount: t.discount,
-    cap: t.cap,
+    cap:x.fixed&&!coins?null:t.cap,
     max_uses: t.max_uses,
     phase: published ? "published" : "draft",
     is_active: published,
@@ -288,7 +288,7 @@ export async function saveOffer(
       );
   } else {
     check(
-      !published || (!admin && !x.fixed && !t.cap),
+      !published || (!admin && ((!x.fixed&&!t.cap)||(await db.from("ibx_preview_flags").select("checkout").maybeSingle()).data?.checkout===true)),
       "Financement à valider. Conservez le brouillon.",
     );
     const code = String(x.code || "IBX" + randomUUID().slice(0, 8))

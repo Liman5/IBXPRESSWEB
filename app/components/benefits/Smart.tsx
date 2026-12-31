@@ -173,13 +173,13 @@ export function Preferences() {
     };
   }, [uid]);
   if (!uid || !cfg) return null;
-  async function choice(p: boolean, a: boolean, reset = false) {
+  async function choice(p: boolean, a: boolean, reset = false,reminder=a&&!!cfg.reminder) {
     try {
-      await request("smart", { op: "choice", personal: p, alerts: a, reset });
+      await request("smart", { op: "choice", personal: p, alerts: a, reset, reminder });
       clear();
       await storage.removeItem("smart.order.1." + uid);
       await storage.removeItem("smart.order.1." + uid + ".home");
-      set({ ...cfg, personal: p, alerts: a });
+      set({ ...cfg, personal: p, alerts: a,reminder });
       say(
         reset ? "Historique de recommandations effacé." : "Choix enregistré.",
       );
@@ -200,7 +200,7 @@ export function Preferences() {
       <Label style={{ fontWeight: "900" }}>Mes recommandations</Label>
       <Label>
         Utiliser mes recherches de produits et mes interactions pour adapter la
-        sélection. Les alertes commerciales sont en simulation.
+        sélection. Les alertes Preview sont réservées aux appareils de test autorisés.
       </Label>
       <Tap onPress={() => choice(!cfg.personal, false)}>
         <Label>
@@ -214,6 +214,7 @@ export function Preferences() {
           </Label>
         </Tap>
       )}
+      {cfg.alerts&&<Tap onPress={()=>choice(true,true,false,!cfg.reminder)}><Label>{cfg.reminder?"Couper":"Activer"} le rappel quotidien IBX Coins</Label></Tap>}
       <Tap onPress={() => choice(false, false, true)}>
         <Label>Effacer et désactiver mes préférences</Label>
       </Tap>
@@ -278,4 +279,31 @@ export function useDiscovery<T extends { id: string }>(
     return rows.length ? rows : merged;
   }, [merged, order, at, hasMore]);
   return { merged, visible, next, pending, hasMore };
+}
+
+export function useServerSearch<T extends {id:string}>(query:string,local:T[],load:(ids:string[])=>Promise<T[]>){
+ const [page,set]=useState<{q:string;rows:T[];offset:number;more:boolean}>();
+ const [pending,wait]=useState(false);
+ const q=query.trim().slice(0,70);
+ const [step,move]=useState({q:"",offset:0});
+ const offset=q===step.q?step.offset:0;
+ useEffect(()=>{
+  if(q.length<2){wait(false);return}
+  let live=true;
+  wait(true);
+  const timer=setTimeout(async()=>{
+   try{
+    const {items}=await request("smart",{op:"find",query:q,offset});
+    if(!live)return;
+    const ids:string[]=items.map((x:any)=>x.id);
+    const rows=ids.length?arrange(await load(ids),ids):[];
+    if(live)set(prev=>({q,rows:[...(offset&&prev?.q===q?prev.rows:[]),...rows],offset:offset+ids.length,more:ids.length===24&&offset<3600}));
+   }catch{}finally{if(live)wait(false)}
+  },400);
+  return ()=>{live=false;clearTimeout(timer)};
+ },[q,offset]);
+ const active=page?.q===q?page:null;
+ const rows=useMemo(()=>active?[...new Map([...active.rows,...local].map(p=>[p.id,p])).values()]:local,[active,local]);
+ const matches=useMemo(()=>new Set(active?.rows.map(x=>x.id)),[active]);
+ return {rows,matches,pending,more:active?.more,next:()=>active&&move({q,offset:active.offset})};
 }

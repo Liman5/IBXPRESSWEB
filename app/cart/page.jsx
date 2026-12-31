@@ -1473,7 +1473,7 @@ export default function CartPage() {
                 {appliedPromo && (
                   <div className="flex items-center gap-2 bg-green-50 border border-green-200 text-green-700 rounded-xl p-2.5 text-sm mb-4">
                     <span className="material-icons text-base" aria-hidden="true">check_circle</span>
-                    {appliedPromo.label} ({appliedPromo.code}) : -{appliedPromo.discountPercent}%
+                    {appliedPromo.label} ({appliedPromo.code}) : −{appliedPromo.discountAmount} F · financé par la boutique
                   </div>
                 )}
 
@@ -1485,7 +1485,7 @@ export default function CartPage() {
                   </div>
                   {appliedPromo && (
                     <div className="flex justify-between text-green-600">
-                      <span>Réduction (-{appliedPromo.discountPercent}%)</span>
+                      <span>Réduction boutique</span>
                       <span>-{formatPrice(convertPrice(discount, BASE_CURRENCY, currency), currency)}</span>
                     </div>
                   )}

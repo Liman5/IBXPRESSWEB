@@ -46,6 +46,10 @@ try{
  await page.locator("label").filter({hasText:"Casque studio"}).getByRole("checkbox").check();
  await page.getByRole("button",{name:"Insérer les conditions proposées"}).click();
  assert.match(await page.getByRole("textbox",{name:"Conditions approuvées pour la participation"}).inputValue(),/Participation/);
+ const box=page.getByText("Répartition d’une vente").locator("..");
+ await page.getByLabel(/Montant après remises/).fill("100000");
+ assert.match((await box.innerText()).replace(/\s/g,""),/90000/);
+ await (await import("sharp")).default(await box.screenshot()).webp().toFile("docs/smart/affiliation.webp");
  await save.click();
  await page.waitForFunction(()=>document.body.textContent.includes("Modification enregistrée."));
  assert.deepEqual(recorded.categories,["Electronics","Fashion"]);

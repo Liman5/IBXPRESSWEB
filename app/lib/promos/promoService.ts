@@ -41,6 +41,7 @@ export const PROMO_REJECTION_LABELS: Record<PromoRejectionReason, string> = {
 export interface PromoCoupon {
   stack?: boolean;
   wholeAmount?: boolean;
+  fixed?:number;cap?:number;
   id: string;
   sellerId: string;
   code: string;
@@ -105,6 +106,7 @@ export function mapPromoCouponRow(
     sellerId: String(row.seller_id),
     code,
     label: asText(row.label) ?? code,
+    ...(row.fixed?{fixed:Number(row.fixed)}:{}),...(row.cap?{cap:Number(row.cap)}:{}),
     discountPercent: Math.min(100, Math.max(0, asNumber(row.discount))),
     minOrder: Math.max(0, asNumber(row.min_order)),
     productIds,
@@ -159,7 +161,8 @@ export function evaluatePromoCoupon(params: {
 
   // Arrondi monétaire identique à celui de la fonction SQL.
   const discountAmount =
-    Math.round(((eligible * promo.discountPercent) / 100) * 100) / 100;
+    Math.min(eligible,promo.cap??Infinity,promo.fixed??(Math.round(eligible * promo.discountPercent)/100));
+  if((promo.fixed||promo.cap)&&discountAmount>=eligible)return {ok:false,reason:PROMO_REJECTION_REASONS.CODE_INVALID,message:"Le montant éligible doit dépasser la remise."};
   if (promo.wholeAmount && !Number.isSafeInteger(discountAmount))
     return {
       ok: false,

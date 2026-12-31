@@ -18,7 +18,7 @@ export const initial = {
   purchase: 10,
   ignore: -10,
   halfLife: 21,
-  retention: 90,
+  retention: 30,
   refresh: 60,
   sellerCap: 3,
   oldDays: 45,
@@ -27,6 +27,9 @@ export const initial = {
   repeats: 7,
   threshold: 45,
   daily: 2,
+  latencyAlert: 1500,
+  heading: "Sélection IBXpress",
+  triggers: "digest,price,stock,new,follow,live,coins,coupon,offer",
   weekly: 10,
   gap: 600,
   quietStart: 22,
@@ -54,7 +57,9 @@ const lanes = [
 export function validate(raw: any): Rules {
   const out = { ...initial };
   for (const [k, v] of Object.entries(initial)) {
-    const n = raw?.[k];
+    const n =
+      raw?.[k] ??
+      (["latencyAlert", "heading", "triggers"].includes(k) ? v : undefined);
     if (typeof v === "string") {
       if (
         typeof n !== "string" ||
@@ -63,7 +68,32 @@ export function validate(raw: any): Rules {
         /[<>]/.test(n)
       )
         throw Error(k);
-      out.template = n;
+      if (
+        k === "triggers" &&
+        !n
+          .split(",")
+          .every((x) =>
+            [
+              "digest",
+              "price",
+              "stock",
+              "new",
+              "follow",
+              "live",
+              "coins",
+              "coupon",
+              "offer",
+              "none",
+            ].includes(x),
+          )
+      )
+        throw Error(k);
+      if (
+        k === "template" &&
+        /[{}]/.test(n.replaceAll("{name}", "").replaceAll("{price}", ""))
+      )
+        throw Error(k);
+      Object.assign(out, { [k]: n });
       continue;
     }
     const max: Record<string, number> = {
@@ -73,7 +103,8 @@ export function validate(raw: any): Rules {
       quietEnd: 23,
       sellerCap: 10,
       gap: 1440,
-      daily: 2,
+      daily: 3,
+      latencyAlert: 60000,
       weekly: 10,
       ignore: 0,
     };
@@ -122,6 +153,7 @@ export type Item = {
 };
 export type Signal = {
   kind: string;
+  strength?: number;
   product?: string;
   term?: string;
   at: string;
@@ -150,7 +182,7 @@ export function rank(
   const add = (k: string, n: number) => aff.set(k, (aff.get(k) || 0) + n);
   for (const e of signals.slice(0, 300)) {
     const age = Math.max(0, (now - Date.parse(e.at)) / day);
-    if (!(age < c.retention)) continue;
+    if (!(age < (e.strength ? 180 : c.retention))) continue;
     const p = index.get(e.product || "");
     if (
       e.product &&
@@ -174,7 +206,7 @@ export function rank(
           share: 2,
         } as Record<string, number>
       )[e.kind] || 0;
-    const n = w * 2 ** (-age / c.halfLife);
+    const n = Math.min(12, e.strength || 1) * w * 2 ** (-age / c.halfLife);
     if (p) for (const k of tags(p)) add(k, n);
     if (e.kind === "search" && e.term) add("q:" + e.term, n);
   }
@@ -376,6 +408,16 @@ const synonyms = [
   "montre watch",
   "accessoires accessories",
 ];
+export function searchTerms(query: string) {
+  const value = clean(query)
+    .replace(/[^\p{L}\p{N} ]/gu, " ")
+    .trim();
+  const match =
+    synonyms.find((g) => g.split(" ").includes(value))?.split(" ") || [];
+  return [...new Set([value, ...match, ...vocab.filter((x) => near(value, x))])]
+    .filter((t) => t.length > 1)
+    .slice(0, 10);
+}
 function near(a: string, b: string) {
   if (a.length < 5 || Math.abs(a.length - b.length) > 1) return false;
   if (a.length < b.length) [a, b] = [b, a];

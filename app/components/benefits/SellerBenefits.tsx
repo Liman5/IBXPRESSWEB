@@ -158,7 +158,7 @@ export function SellerBenefits({ product = "", admin = false }: any) {
       coins &&
       (!preview?.rows ||
         !(await ask(
-          "Confirmer cette participation volontaire ? Aucun débit. Budget maximal de " +
+          "Confirmer la participation ? Si le programme est ouvert, les remises sont financées par votre boutique dans la limite de " +
             fmt(Number(form.budget)) +
             ".",
         )))
@@ -189,7 +189,7 @@ export function SellerBenefits({ product = "", admin = false }: any) {
       edit(false);
       say(
         coins
-          ? "Participation enregistrée · financement inactif."
+          ? d?.funded?"Participation enregistrée · financement vendeur.":"Participation enregistrée · financement inactif."
           : "Coupon enregistré.",
       );
     } catch (e: any) {
@@ -218,7 +218,7 @@ export function SellerBenefits({ product = "", admin = false }: any) {
             {admin
               ? "Consultez les coupons des vendeurs. Les coupons IBXpress restent en brouillon tant que leur financement est inactif."
               : coins
-                ? "Participation volontaire · aucun débit"
+                ? "Participation volontaire · budget plafonné"
                 : "Créez les coupons de votre boutique. Les clients les découvrent dans le Centre de coupons."}
           </Label>
         </Box>
@@ -397,7 +397,7 @@ export function SellerBenefits({ product = "", admin = false }: any) {
                   ? "Budget maximal · " + fmt(bound)
                   : "Budget maximal indéterminé"}
               </Label>
-              {(fixed || !!Number(form.cap) || admin) && (
+              {(admin||(!d?.advanced&&(fixed||!!Number(form.cap)))) && (
                 <Label>
                   Ce type exige un financement validé. Ce coupon restera en brouillon, invisible pour les clients.
                 </Label>
@@ -409,7 +409,7 @@ export function SellerBenefits({ product = "", admin = false }: any) {
               <Label style={heavy}>Simulation vendeur</Label>
               <Label>
                 Hypothèse de financement vendeur, commission sur le prix remisé.
-                Les pièces restent inactives.
+                {d?.funded?"Le programme réel est ouvert.":"Les pièces restent inactives."}
               </Label>
               {preview?.error && <Label>{preview.error}</Label>}
               {preview?.rows?.map((x: any) => (
@@ -429,7 +429,7 @@ export function SellerBenefits({ product = "", admin = false }: any) {
             <Btn disabled={busy || !validScope} onPress={() => commit("draft")}>
               Enregistrer le brouillon
             </Btn>
-            {((!fixed && !Number(form.cap) && !admin) || coins) && (
+            {(((!fixed && !Number(form.cap)||d?.advanced) && !admin) || coins) && (
               <Btn
                 tone="#09623f"
                 disabled={busy || !validScope || (coins && !preview?.rows)}

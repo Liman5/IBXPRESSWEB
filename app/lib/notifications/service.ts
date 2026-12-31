@@ -37,6 +37,7 @@ export interface NotifyRecipient extends RecipientInput {
 }
 
 export interface NotifyEventInput {
+  preview?:{deviceId:string;title:string;body:string;imageUrl?:string;daily?:number;gap?:number};
   eventKey: string;
   recipients: readonly NotifyRecipient[];
   params?: Record<string, unknown>;
@@ -387,6 +388,7 @@ export async function notifyEvent(
 
     const plan = planNotifications({
       eventKey: input.eventKey,
+      smartLimit:input.preview,
       recipients,
       params: input.params ?? {},
       ruleOverrides: overrides,
@@ -439,6 +441,14 @@ export async function notifyEvent(
       return result;
     }
 
+    if(input.preview){
+      if(userIds.length!==1)throw Error("Destinataire unique requis");
+      for(const j of jobs){
+        j.title=input.preview.title.slice(0,100);
+        j.body=input.preview.body.slice(0,220);
+        j.imageUrl=input.preview.imageUrl||null;
+      }
+    }
     const rows = jobs.flatMap((job) => buildRows(job, input.eventKey, input.params ?? {}, now));
 
     const first = await supabase.from("notifications").insert(rows).select("id, channel, user_id");
@@ -476,7 +486,7 @@ export async function notifyEvent(
       if (!job.channels.includes(NOTIFICATION_CHANNELS.PUSH)) continue;
 
       const outcome = await dispatchChannel(NOTIFICATION_CHANNELS.PUSH, {
-        to: job.userId,
+        to: job.userId,deviceId:input.preview?.deviceId,
         title: job.title,
         body: job.body,
         metadata: {

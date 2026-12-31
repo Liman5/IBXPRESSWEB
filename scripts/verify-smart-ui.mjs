@@ -101,12 +101,41 @@ try {
     current,
     previous: current.map(({ axis, label }) => make(axis, label, 0.8)),
     flags: [],
+    testers: [{ buyer: "demo", alias: "Téléphone de démonstration" }],
+    resources: {
+      timings: { requests: 125, hits: 60, p95: 90, mean: 55 },
+      refresh: {
+        finished: "Simulation",
+        checked: "Simulation",
+        duration_ms: 1123,
+      },
+      profiles: 8,
+      accepted: 130,
+      retained: 120,
+      rejected: 9,
+      sizes: { smart_events: { bytes: 504000, indexes: 105000 } },
+      annual: { "2026-12": 130 },
+    },
     versions: [],
     live: initial,
     pool,
   };
   await page.exposeFunction("demo", (_, b) => {
     if (!b) return data;
+    if (b.op === "inspect")
+      return {
+        name: "Android simulé",
+        automatic: false,
+        interests: ["favoris"],
+        history: [],
+        card: {
+          title: "Sélection IBXpress",
+          body: "Casque audio · 20 000 FCFA",
+          path: "/product/exemple",
+          image: "",
+          topic: "demo",
+        },
+      };
     if (b.op === "simulate") {
       const products = rank(
         pool,
@@ -157,7 +186,14 @@ try {
   await page.getByText("Sélection simulée").waitFor();
   assert.ok(await btn("Activer après simulation").isEnabled());
   await btn("Notifications intelligentes").click();
+  await page.locator('select:has(option[value="demo"])').selectOption("demo");
+  await btn("Vérifier et actualiser").click();
+  await page
+    .getByText("Compact · aperçu des règles actives", { exact: true })
+    .waitFor();
   await shot("simulation");
+  await btn("Performances et ressources").click();
+  await shot("ressources");
   await page.setViewportSize({ width: 360, height: 800 });
   await btn("Vue d’ensemble").click();
   assert.equal(

@@ -1,3 +1,4 @@
+import { inspect, testers } from "../../lib/smart/notices";
 import {
   createServiceClient,
   getRequestUser,
@@ -20,7 +21,13 @@ import {
   day,
   preview,
 } from "../../lib/smart/service";
-import { validate, initial, rank, clean } from "../../lib/smart/engine";
+import {
+  validate,
+  initial,
+  rank,
+  clean,
+  searchTerms,
+} from "../../lib/smart/engine";
 export const dynamic = "force-dynamic";
 function unwrap(r: any) {
   if (r.error)
@@ -69,7 +76,7 @@ export async function GET(req: Request) {
         report(2 * lo - hi, lo),
       ]);
       if (!admin) return jsonOk({ current, previous });
-      const [versions, flags, pool, s, notices] = await Promise.all([
+      const [versions, flags, pool, s, notices, resources] = await Promise.all([
         db
           .from("smart_versions")
           .select("*")
@@ -86,6 +93,7 @@ export async function GET(req: Request) {
           lo: new Date(lo).toISOString(),
           hi: new Date(hi).toISOString(),
         }),
+        db.rpc("smart_resources"),
       ]);
       return jsonOk({
         current,
@@ -93,6 +101,8 @@ export async function GET(req: Request) {
         versions: unwrap(versions),
         flags: unwrap(flags),
         notices: notices.data,
+        resources: resources.data,
+        testers: await testers(db),
         pool,
         live: s.rules,
         version: s.version,
@@ -106,21 +116,32 @@ export async function GET(req: Request) {
       version: s.version,
       personal: s.personal,
       alerts: s.alerts,
+      reminder: s.reminder,
     });
   } catch (e) {
     return handleApiError(e);
   }
 }
+const orders = new Map<string, { expires: number; ids: string[] }>();
 export async function POST(req: Request) {
   try {
     check(Number(req.headers.get("content-length") || 0) < 32000);
+    const started = Date.now();
     const b: any = await readJsonBody(req);
     const op = b.op;
-    const admin = ["draft", "live", "restore", "stop", "simulate"].includes(op);
-    check(admin || ["feed", "events", "choice"].includes(op));
+    const admin = [
+      "draft",
+      "live",
+      "restore",
+      "stop",
+      "simulate",
+      "inspect",
+      "push",
+    ].includes(op);
+    check(admin || ["feed", "events", "choice", "find"].includes(op));
     const uid = admin
       ? (await requireActivePermission(req, "platform.manage")).id
-      : op === "feed"
+      : op === "feed" || op === "find"
         ? (await getRequestUser(req))?.id
         : (await requireUser(req)).id;
     const db = createServiceClient();
@@ -132,6 +153,30 @@ export async function POST(req: Request) {
       });
       if (rate.error || !rate.data)
         throw new HttpError(429, "Réessayez plus tard.");
+    }
+    if (op === "find") {
+      check(
+        typeof b.query === "string" &&
+          b.query.length <= 70 &&
+          Number.isInteger(b.offset ?? 0) &&
+          (b.offset ?? 0) >= 0 &&
+          (b.offset ?? 0) <= 3600,
+      );
+      const terms = searchTerms(b.query);
+      const result = terms.length
+        ? await db.rpc("smart_find", { terms, skip_n: b.offset ?? 0 })
+        : { data: [] };
+      return jsonOk({ items: result.data || [] });
+    }
+    if (op === "inspect" || op === "push") {
+      check(
+        uuid(b.buyer) &&
+          (op !== "push" ||
+            (b.confirm === true &&
+              typeof b.topic === "string" &&
+              b.topic.length > 0)),
+      );
+      return jsonOk(await inspect(db, b.buyer, op === "push", b.topic));
     }
     if (admin) {
       let c = op === "stop" ? initial : rules(b.rules);
@@ -232,6 +277,16 @@ export async function POST(req: Request) {
           wipe: b.reset === true,
         }),
       );
+      if (b.reminder !== undefined) {
+        const saved = await db
+          .from("smart_consent")
+          .update({
+            coin_reminder: !!b.alerts && b.personal && b.reminder === true,
+          })
+          .eq("buyer", uid);
+        if (saved.error && b.reminder)
+          throw new HttpError(503, "Rappel indisponible.");
+      }
       return jsonOk({ saved: true });
     }
     const state = await settings(db, uid);
@@ -257,10 +312,32 @@ export async function POST(req: Request) {
         typeof b.seed === "string" &&
         b.seed.length <= 60,
     );
-    const list = await feed(db, uid, state, b.ids, b.seed, b.discover === true);
+    const key = JSON.stringify([
+      uid,
+      state.version,
+      state.personal,
+      state.since,
+      b.ids,
+      b.seed,
+      b.discover,
+    ]);
+    const cached = orders.get(key);
+    const hit = !!cached && cached.expires > Date.now();
+    const ids = hit
+      ? cached!.ids
+      : (await feed(db, uid, state, b.ids, b.seed, b.discover === true)).map(
+          (p) => p.id,
+        );
+    if (!hit) {
+      if (orders.size >= 256) orders.delete(orders.keys().next().value!);
+      orders.set(key, { ids, expires: Date.now() + 60000 });
+    }
+    await db
+      .from("smart_runtime")
+      .insert({ op, hit, ms: Date.now() - started });
     return jsonOk({
       enabled: true,
-      ids: list.map((p) => p.id),
+      ids,
       version: state.version,
     });
   } catch (e) {

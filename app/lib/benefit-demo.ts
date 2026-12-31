@@ -1,7 +1,7 @@
 /** Récoltes fictives exclusivement, sans accès au registre réel. */
 import { check } from "./appearance/validation";
 import { integer } from "./benefits";
-type Claim={id:string;amount:number;created_at:string;expires:string};
+type Claim={day?:number;id:string;amount:number;created_at:string;expires:string};
 export type CoinDemo={owner:string;enabled:boolean;claims:Claim[]};
 export function demoRules(r:any){
   const week=String(r.week||"").split(",").map(v=>integer(v.trim(),"Récompense",0,100000));
@@ -10,11 +10,12 @@ export function demoRules(r:any){
 }
 export function demoState(r:any,demo:CoinDemo,now=new Date()){
   const {week,maximum,expiry}=demoRules(r);
-  const date=now.toISOString().slice(0,10),day=(now.getUTCDay()+6)%7;
+  const date=now.toISOString().slice(0,10),prev=demo.claims.find(c=>c.id===new Date(now.getTime()-86400000).toISOString().slice(0,10));
+  const day=demo.claims.find(c=>c.id===date)?.day ?? (prev ? ((prev.day??0)+1)%7 : 0);
   const balance=demo.claims.filter(c=>Date.parse(c.expires)>now.getTime()).reduce((n,c)=>n+c.amount,0);
   const claimed=demo.claims.some(c=>c.id===date);
   const earned=Math.max(0,Math.min(week[day],maximum-balance));
-  return {active:true,testMode:true,claimed,canClaim:!claimed&&earned>0,day,week,expiry,balance,goods:[],
+  return {active:true,testMode:true,zone:'UTC',nextDate:new Date(now.getTime()+86400000).toISOString().slice(0,10),available:earned,streak:day+Number(claimed),claimed,canClaim:!claimed&&earned>0,day,week,expiry,balance,goods:[],
     missions:String(r.missions||"").split("\n").filter(Boolean),history:demo.claims.slice(-100).reverse(),earned};
 }
 export function claimDemo(r:any,demo:CoinDemo,now=new Date()){
@@ -22,7 +23,7 @@ export function claimDemo(r:any,demo:CoinDemo,now=new Date()){
   check(demo.enabled&&state.canClaim,"Récolte de test déjà effectuée ou indisponible.");
   const date=now.toISOString().slice(0,10);
   const next={...demo,claims:[...demo.claims.filter(c=>Date.parse(c.expires)>now.getTime()||c.id===date),{
-    id:date,amount:state.earned,created_at:now.toISOString(),expires:new Date(now.getTime()+state.expiry*86400000).toISOString()
+    id:date,day:state.day,amount:state.earned,created_at:now.toISOString(),expires:new Date(now.getTime()+state.expiry*86400000).toISOString()
   }].slice(-366)};
   return {next,earned:state.earned};
 }
