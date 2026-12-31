@@ -221,6 +221,16 @@ export async function runLab() {
         rows.map((r) => r.proname).join(","),
       );
     }
+    if (!issues.length && process.argv.includes("--commerce-checks")) {
+      for (const file of ["preflight", "postflight"]) {
+        const results = await db.query(readFileSync(`docs/commerce/${file}.sql`, "utf8"));
+        const warnings = results.flatMap(result => result.rows).filter(
+          row => row.present === false || row.acces_client_indesirable || row.montant_centralise === false
+        );
+        if (warnings.length) throw new Error(JSON.stringify(warnings));
+        console.log(file, "OK");
+      }
+    }
     if(!issues.length && process.argv.includes("--benefits")) await (await import("./verify-benefits.mjs")).verifyBenefits(db,connect);
     if(!issues.length && process.argv.includes("--smart")) await (await import("./verify-smart.mjs")).verifySmart(db);
     if (!issues.length && process.argv.includes("--affiliation"))

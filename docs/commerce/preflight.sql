@@ -3,7 +3,7 @@ begin read only;
 select current_database(),current_setting('TimeZone'),current_setting('statement_timeout'),version();
 select obj,to_regclass('public.'||obj) is not null as present from unnest(array[
  'profiles','admins','products','public_products','seller_profiles','reviews','orders','order_items','wallet_withdrawals','live_sessions','seller_follows',
- 'push_tokens','notifications','notification_category_settings','ibx_aff_rules','ibx_coin_authority','ibx_coin_holds','ibx_offers','seller_promos',
+ 'push_tokens','notifications','notification_category_settings','ibx_aff_rules','ibx_coin_authority','ibx_coin_holds','ibx_coin_offers','seller_promos',
  'smart_versions','smart_pool','smart_interest','ibx_preview_flags','smart_testers']) obj;
 select proc,to_regprocedure('public.'||proc) is not null as present from unnest(array[
  'ibx_coin_balance(uuid)','ibx_daily(uuid)','ibx_coin_reserve(uuid,uuid,uuid)','ibx_coin_reconcile(uuid)','ibx_aff_metrics(uuid,timestamptz)',
