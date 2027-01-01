@@ -48,7 +48,8 @@ import { prepareAction } from "./actions/actionsService";
 import { requireSellerContext, quoteUntrusted } from "./tools/guards";
 import { planAllowsTool } from "./tools/pricing";
 import {safeText} from "./continuity";
-export const runningTurns = new WeakMap<object,{temporary:boolean;stored:boolean;assistantId:string}>();
+export type TurnMetrics={started:number;first?:number;input?:number;output?:number;events:Record<string,unknown>[]}
+export const runningTurns = new WeakMap<object,{temporary:boolean;stored:boolean;assistantId:string;metrics?:TurnMetrics}>();
 import { assertCapability } from "./permissions/permissionsService";
 import {campaignPrompt} from "./tools/campaigns";
 import { availableTools, describeToolsForPrompt, findTool, runTool } from "./tools/registry";
@@ -977,7 +978,10 @@ async function storeTurn(
     userId: ctx.userId,
     role: "assistant",
     content: assistantMessage,
-    payload: turn?.temporary?{...payload,temporary:true}:payload ?? null,
+    payload: turn?.metrics ? {...payload,...(turn.temporary?{temporary:true}:{}),
+      timing:{totalMs:Date.now()-turn.metrics.started,firstMs:turn.metrics.first??null}} :
+      turn?.temporary?{...payload,temporary:true}:payload ?? null,
+    tokensIn:turn?.metrics?.input,tokensOut:turn?.metrics?.output,
     id:turn?.assistantId,tool,credits,
   });
   if(turn)turn.stored=true;
@@ -1108,6 +1112,23 @@ export async function runTurn(
   emit?: TurnEmit,
 ): Promise<TurnResult> {
   /* Les boutons renvoient parfois un libellé en markdown (« **Eric** — … ») : on le nettoie. */
+  const metrics=runningTurns.get(ctx)?.metrics
+  const measuredText:typeof callText=async (kind,system,user,options)=>{
+    const start=Date.now()
+    const delta=options?.onDelta
+    const result=await callText(kind,system,user,{...options,onDelta:delta?text=>{
+      if(metrics && text && metrics.first===undefined)metrics.first=Date.now()-metrics.started
+      delta(text)
+    }:undefined})
+    if(metrics){
+      if(result.tokensIn!=null)metrics.input=(metrics.input??0)+result.tokensIn
+      if(result.tokensOut!=null)metrics.output=(metrics.output??0)+result.tokensOut
+      metrics.events.push({task:"ibx_ai."+kind,provider:result.provider,model:result.model,user_id:ctx.userId,
+        status:result.ok?"ok":"failed",tokens_in:result.tokensIn,tokens_out:result.tokensOut,
+        latency_ms:Date.now()-start,surface:"server"})
+    }
+    return result
+  }
   const checkAbort=()=>input.signal?.throwIfAborted();
   checkAbort();
   const message = stripMarkdown(input.message).slice(0, 2000);
@@ -1229,7 +1250,7 @@ export async function runTurn(
   const classifySystem = buildClassificationPrompt(describeToolsForPrompt(tools), roleBlock)+(tools.some(t=>t.name==="campaigns.prepare")?campaignPrompt():"")+(ctx.sellerId?"\nPour préparer une campagne IBXpress Ads, retourne ads.prepare avec product_id ou product_name si connu et budget numérique en FCFA seulement si fourni.":"");
   const classifyUser = (recipient?"Tâche de rédaction en attente pour le fil "+recipient+". Si le message précise le contenu, utilise chat.draftReply avec body. Si le sujet change, abandonne cette tâche.\n":"")+
     `${contextBlock ? `${contextBlock}\n\n` : ""}Nouveau message de l'utilisateur :\n${quoteUntrusted("message utilisateur", message)}${localImagesBlock}${memoryBlock}${conversationsBlock}${briefingBlock}${documentBlock}${visionBlock}`;
-  const classification = await callText("classify", classifySystem, classifyUser,{signal:input.signal});
+  const classification = await measuredText("classify", classifySystem, classifyUser,{signal:input.signal});
   checkAbort();
 
   const base = {
@@ -1329,7 +1350,7 @@ export async function runTurn(
       try{
         if(baseCost>0){await reserveCredits(ctx.supabase,creditInput);reserved=true}
         emit({type:"status",step:"writing"});
-        const result=await callText("quick",ANSWER_SYSTEM+"\n"+roleBlock,
+        const result=await measuredText("quick",ANSWER_SYSTEM+"\n"+roleBlock,
           contextBlock+"\n"+quoteUntrusted("ébauche de réponse",reply,2200)+"\n"+quoteUntrusted("demande",message,800)+
           "\nFormule une réponse utile à partir de l’ébauche. N’invente aucun fait et ne prétends pas exécuter une action.",
           {signal:input.signal,onDelta:text=>{emitted=true;emit({type:"delta",text})}});
@@ -1475,7 +1496,7 @@ export async function runTurn(
      */
     if (payload.kind!=="conversations"&&payload.kind!=="benefit"&&tool.name!=="campaigns.prepare"&&chainHops < MAX_CHAIN_HOPS && wantsChainedAction(message) && outcome.result.text) {
       chainNotes += chainFollowUpBlock(tool.name, outcome.result.text);
-      const followUp = await callText("classify", classifySystem, `${classifyUser}${chainNotes}`);
+      const followUp = await measuredText("classify", classifySystem, `${classifyUser}${chainNotes}`);
       const next = followUp.ok ? parseClassification(followUp.text) : null;
 
       if (
@@ -1503,7 +1524,7 @@ export async function runTurn(
 
     emit?.({ type: "status", step: "writing" });
     let streamed=false;
-    const formulation = (tool.name==="campaigns.prepare"||payload.kind==="benefit"||payload.kind==="conversations")?{...classification,ok:true,text:payload.kind==="conversations"?"Choisissez la conversation à poursuivre.":outcome.result.text}:await callText(
+    const formulation = (tool.name==="campaigns.prepare"||payload.kind==="benefit"||payload.kind==="conversations")?{...classification,ok:true,text:payload.kind==="conversations"?"Choisissez la conversation à poursuivre.":outcome.result.text}:await measuredText(
       "quick",
       buildAnswerPrompt(outcome.result.text, roleBlock, message),
       message,

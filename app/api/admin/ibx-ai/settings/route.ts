@@ -45,7 +45,7 @@ export async function GET(request: Request): Promise<Response> {
     const supabase = createServiceClient();
     const settings = await loadIbxAiSettings(supabase);
 
-    const [usageRes, toolsRes, actionsRes] = await Promise.all([
+    const [usageRes, toolsRes, actionsRes,turnsRes] = await Promise.all([
       supabase
         .from("ai_usage_events")
         .select("provider, task, status, tokens_in,tokens_out,latency_ms,cost_estimate_usd")
@@ -57,6 +57,8 @@ export async function GET(request: Request): Promise<Response> {
         .select("id, tool, status, credit_estimate, created_at, executed_at")
         .order("created_at", { ascending: false })
         .limit(30),
+      supabase.from("ibx_ai_messages").select("credits,timing:payload->timing").eq("role","assistant")
+        .gte("created_at",new Date(Date.now()-86400000).toISOString()).order("created_at",{ascending:false}).limit(500),
     ]);
 
     const events = (usageRes.data ?? []) as Array<Record<string, unknown>>;
@@ -93,8 +95,15 @@ export async function GET(request: Request): Promise<Response> {
     const pilot=process.env.IBX_MEMORY_USERS?.split(",").find(id=>/^[a-f0-9-]{36}$/.test(id))
     const memory=configured()&&pilot?await cloud(pilot,{op:"stats"}).catch(()=>null):null;
     const count=await supabase.from("ibx_ai_conversations").select("id",{count:"exact",head:true})
+    const turns=(turnsRes.data??[]) as {credits:number;timing?:{firstMs?:number;totalMs?:number}}[]
+    function mean(field:"firstMs"|"totalMs"){
+      const values=turns.flatMap(t=>typeof t.timing?.[field]==="number"?[t.timing[field]!]:[])
+      return values.length?Math.round(values.reduce((n,x)=>n+x,0)/values.length):null
+    }
     const times=events.flatMap(x=>typeof x.latency_ms==="number"?[x.latency_ms]:[])
     return jsonOk({
+      firstMs:mean("firstMs"),totalMs:mean("totalMs"),sample:turns.length,
+      charged:turnsRes.error?null:turns.reduce((n,t)=>n+(t.credits||0),0),
       memory,conversationCount:count.count,latency:times.length?Math.round(times.reduce((a,b)=>a+b,0)/times.length):null,
       tokens:events.some(x=>x.tokens_in!=null||x.tokens_out!=null)?events.reduce((s,x)=>s+Number(x.tokens_in||0)+Number(x.tokens_out||0),0):null,
       settings,

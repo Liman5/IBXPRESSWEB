@@ -186,7 +186,7 @@ export async function POST(request: Request): Promise<Response> {
       const {data}=await session.supabase.from("conversations").select("id,status").eq("seller_id",session.sellerId).eq("id",selected.id).maybeSingle()
       if(!data||data.status==="closed")throw new HttpError(409,"Contact indisponible.")
     }else if(!simulator&&!control)await bumpDailyUsage(session.supabase,{userId:session.userId,dailyLimit:session.plan?.dailyRequestLimit??0})
-    const state={temporary,stored:false,assistantId:crypto.randomUUID()}
+    const state={temporary,stored:false,assistantId:crypto.randomUUID(),metrics:{started:Date.now(),events:[] as Record<string,unknown>[]}}
     runningTurns.set(session,state)
     const remember=!!preferences?.enabled&&!temporary
     const remote=remember&&enrolled(session.userId)
@@ -349,6 +349,9 @@ export async function POST(request: Request): Promise<Response> {
 
         } finally {
           if(!state.stored&&partial)await appendMessage(session.supabase,{id:state.assistantId,conversationId,userId,role:"assistant",content:partial,payload:{kind:"interrupted",temporary}}).catch(()=>{})
+          if(state.metrics.events.length)try{
+            await session.supabase.from("ai_usage_events").insert(state.metrics.events)
+          }catch{/* Telemetry must not change billing or the reply. */}
           if(remote&&!control)try{
             const rows=segment(await listMessages(session.supabase,conversationId,8))
             await cloud(userId,{op:"sync",thread:conversationId,rows,summary})

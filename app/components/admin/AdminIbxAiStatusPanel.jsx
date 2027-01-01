@@ -153,6 +153,7 @@ export default function AdminIbxAiStatusPanel() {
       ) : null}
 
       {data&&<section className="rounded-2xl bg-slate-950 p-4 text-white"><h3 className="font-bold">IBX AI · Activité et mémoire</h3><p className="mt-2 text-xs text-slate-300">Conversations · {data.conversationCount??"—"} | Sur 24 h · {data.tokens??"—"} tokens · {data.latency??"—"} ms en moyenne par appel fournisseur</p>
+      <p className="mt-2 text-xs text-slate-300">Dernières {data.sample??0} réponses sur 24 h · {data.charged??"—"} crédits enregistrés · Premier fragment fournisseur {data.firstMs??"—"} ms · Traitement serveur {data.totalMs??"—"} ms en moyenne sur les tours mesurés</p>
       {data.memory?<><div className="my-3 grid grid-cols-2 gap-2 text-sm">{[["Messages",data.memory.messages],["À archiver",data.memory.pending],["Souvenirs",data.memory.memories],["Dimensions prévues",data.memory.dimensions],["Suppressions",data.memory.cleanup]].map(([k,n])=><div className="rounded-xl bg-slate-800 p-3" key={k}>{k} · {n}</div>)}</div><p className="mb-2 text-xs text-slate-300">Compteurs applicatifs · Les octets écrits incluent les reprises et ne mesurent pas le stockage net.</p>
       {data.memory.usage.map(x=>{
         const max=data.memory.limits?.[x.metric],pct=max?x.n*100/max:0
