@@ -32,7 +32,7 @@ export async function loadConversationForSession(
   const row = data as Record<string, unknown>;
   const isBuyer = String(row.buyer_id) === ctx.userId;
   const isSeller = ctx.sellerId !== null && String(row.seller_id) === ctx.sellerId;
-  if (!isBuyer && !isSeller && !ctx.isAdmin) return null;
+  if (!isBuyer && !isSeller) return null;
 
   return row;
 }
@@ -55,8 +55,26 @@ const accountMe: IbxTool = {
     "Identité du compte CONNECTÉ : rôle réel (vendeur/acheteur), nom, boutique, nombre de " +
     "produits, stock, commandes. À utiliser pour « qui suis-je ? », « quel type de compte ? », " +
     "« le nom de ma boutique ? », « combien de produits ai-je ? ».",
-  fields: {},
-  async run(ctx): Promise<ToolResult> {
+  fields: {section:"string"},
+  async run(ctx,args={}): Promise<ToolResult> {
+    if(args.section){
+      const section=args.section
+      let label="",value=""
+      if(section==="coins"){
+        const balance=await ctx.supabase.rpc("ibx_coin_balance",{actor:ctx.userId})
+        if(balance.data!=null&&!balance.error&&Number.isSafeInteger(Number(balance.data))){
+          label="Mes pièces";value=String(balance.data)+" IBX Coins"
+        }
+      }else if(section==="coupons"){
+        const tickets=await ctx.supabase.from("ibx_collect").select("promo",{count:"exact",head:true}).eq("buyer",ctx.userId)
+        if(tickets.count!=null&&!tickets.error){label="Coupons collectés, expirés inclus";value=String(tickets.count)}
+      }else if(section==="affiliation"){
+        const member=await ctx.supabase.from("ibx_aff_members").select("state").eq("uid",ctx.userId).maybeSingle()
+        if(member.data?.state){label="Affiliation";value=String(member.data.state)}
+      }
+      if(!label)throw new Error("Information indisponible.")
+      return {text:label+" · "+value,payload:{kind:"benefit",section,label,value}}
+    }
     /* Profil public du compte connecté (une seule ligne : la sienne). */
     const { data: profile } = await ctx.supabase
       .from("profiles")
@@ -168,10 +186,11 @@ const chatContext: IbxTool = {
         .from("conversations")
         .select("id, buyer_id, order_id, product_id, last_message_at, status")
         .eq("seller_id", sellerId)
+        .neq("status","closed")
         .order("last_message_at", { ascending: false })
         .limit(5);
 
-      const rows = (data ?? []) as Array<Record<string, unknown>>;
+      const rows = [...new Map(((data??[]) as Array<Record<string,unknown>>).filter(x=>x.status!=="closed").map(x=>[x.id,x])).values()];
       if (rows.length === 0) return { text: "Aucune conversation client pour cette boutique." };
 
       /* Acheteur + dernier message : deux requêtes groupées, aucun N+1. */

@@ -1,0 +1,12 @@
+CREATE TABLE IF NOT EXISTS facts(owner TEXT NOT NULL,slot TEXT NOT NULL,value TEXT NOT NULL,priority INTEGER NOT NULL,updated INTEGER NOT NULL,expires INTEGER,vector TEXT,PRIMARY KEY(owner,slot));
+CREATE INDEX IF NOT EXISTS expired ON facts(expires) WHERE expires IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ranked ON facts(owner,priority DESC,updated DESC);
+CREATE TABLE IF NOT EXISTS threads(owner TEXT,thread TEXT,summary TEXT,updated INTEGER,removed INTEGER DEFAULT 0,PRIMARY KEY(owner,thread));
+CREATE TABLE IF NOT EXISTS turns(rowid INTEGER PRIMARY KEY AUTOINCREMENT,owner TEXT,thread TEXT,id TEXT,stamp INTEGER,body TEXT,key TEXT,ready INTEGER DEFAULT 0,UNIQUE(owner,thread,id));
+CREATE INDEX IF NOT EXISTS timeline ON turns(owner,thread,stamp DESC,id DESC);
+CREATE INDEX IF NOT EXISTS pending ON turns(ready,stamp);
+CREATE VIRTUAL TABLE IF NOT EXISTS passages USING fts5(owner UNINDEXED,thread UNINDEXED,id UNINDEXED,body,tokenize='unicode61 remove_diacritics 2');
+CREATE TRIGGER IF NOT EXISTS index_turn AFTER INSERT ON turns BEGIN INSERT INTO passages(rowid,owner,thread,id,body) VALUES(new.rowid,new.owner,new.thread,new.id,substr(new.body,1,512)); END;
+CREATE TRIGGER IF NOT EXISTS forget_turn AFTER DELETE ON turns BEGIN DELETE FROM passages WHERE rowid=old.rowid; END;
+CREATE TABLE IF NOT EXISTS usage(period TEXT,metric TEXT,n INTEGER,PRIMARY KEY(period,metric));
+CREATE TABLE IF NOT EXISTS trash(key TEXT PRIMARY KEY,kind TEXT);

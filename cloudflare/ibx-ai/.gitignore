@@ -1,0 +1,4 @@
+wrangler.local.toml
+.dev.vars*
+.wrangler/
+.env*

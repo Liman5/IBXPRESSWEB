@@ -4,12 +4,13 @@
  * Chaque conversation appartient à UN compte. Toute lecture vérifie
  * `user_id = session` : un identifiant deviné ne donne accès à rien.
  *
- * Le contexte envoyé au modèle est BORNÉ (résumé + 8 derniers messages) : on ne
+ * Le contexte envoyé au modèle est BORNÉ (résumé et fenêtre adaptative) : on ne
  * renvoie jamais tout l'historique, ce qui garde le coût et la latence maîtrisés.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import {safeText} from "./continuity";
 import { HttpError } from "../http";
 import { isMissingTable } from "./credits/creditsService";
 
@@ -41,15 +42,20 @@ function missing(): never {
 export async function listConversations(
   supabase: SupabaseClient,
   userId: string,
-  limit = 30,
+  limit = 30, archived=false, offset=0, query="",
 ): Promise<ConversationSummary[]> {
-  const { data, error } = await supabase
-    .from("ibx_ai_conversations")
+  let request = supabase.from("ibx_ai_conversations")
     .select("id, title, message_count, last_message_at, created_at")
     .eq("user_id", userId)
-    .eq("archived", false)
-    .order("last_message_at", { ascending: false })
-    .limit(Math.min(Math.max(limit, 1), 60));
+    .eq("archived", archived)
+    .order("last_message_at", { ascending: false }).order("id");
+    const word = query.replace(/[^\p{L}\d ]/gu," ").trim().slice(0,64);
+    if(word){
+      const hits=await supabase.from("ibx_ai_messages").select("conversation_id").eq("user_id",userId).ilike("content","%"+word+"%").order("created_at",{ascending:false}).limit(150);
+      const ids=[...new Set((hits.data||[]).map(x=>String(x.conversation_id)).filter(id=>/^[a-f0-9-]{36}$/i.test(id)))];
+      request=ids.length?request.or("title.ilike.*"+word+"*,id.in.("+ids.join(",")+")"):request.ilike("title","%"+word+"%");
+    }
+    const {data,error}=await request.range(offset,offset+Math.min(Math.max(limit,1),60)-1);
 
   if (error) {
     if (isMissingTable(error)) return [];
@@ -154,14 +160,14 @@ export async function listMessages(
   supabase: SupabaseClient,
   conversationId: string,
   limit = 50,
-  includeCampaigns = false,
+  includeCampaigns = false, offset=0,
 ): Promise<StoredMessage[]> {
   const { data, error } = await supabase
     .from("ibx_ai_messages")
     .select("id, role, content, payload, tool, credits, created_at")
     .eq("conversation_id", conversationId)
     .order("created_at", { ascending: false })
-    .limit(Math.min(Math.max(limit, 1), 100));
+    .order("id",{ascending:false}).range(offset,offset+Math.min(Math.max(limit,1),100)-1);
 
   if (error) {
     if (isMissingTable(error)) return [];
@@ -192,15 +198,17 @@ export async function appendMessage(
     payload?: Record<string, unknown> | null;
     tool?: string | null;
     credits?: number;
+    id?:string;
     tokensIn?: number | null;
     tokensOut?: number | null;
   },
 ): Promise<void> {
   const { error } = await supabase.from("ibx_ai_messages").insert({
+    ...(input.id?{id:input.id}:{}),
     conversation_id: input.conversationId,
     user_id: input.userId,
     role: input.role,
-    content: input.content.slice(0, 8000),
+    content: safeText(input.content).slice(0, 8000),
     payload: input.payload ?? null,
     tool: input.tool ?? null,
     credits: Math.max(0, Math.trunc(input.credits ?? 0)),
@@ -208,7 +216,8 @@ export async function appendMessage(
     tokens_out: input.tokensOut ?? null,
   });
 
-  if (error) throw new HttpError(500, `Enregistrement du message impossible : ${error.message}`);
+  if(error?.code==="23505")throw new HttpError(409,"Ce message a déjà été enregistré. Rechargez la conversation.");
+  if(error)throw new HttpError(500,"Enregistrement du message impossible.");
 
   const { data: conversation } = await supabase
     .from("ibx_ai_conversations")
@@ -231,14 +240,14 @@ export async function appendMessage(
 export function buildPromptContext(
   summary: string | null,
   messages: StoredMessage[],
-  maxMessages = 8,
-  maxChars = 5000,
+  maxMessages = 16,
+  maxChars = 9500,
 ): string {
   const recent = messages.slice(-maxMessages);
   const lines: string[] = [];
 
   if (summary && summary.trim().length > 0) {
-    lines.push(`Résumé des échanges précédents : ${summary.trim().slice(0, 900)}`);
+    lines.push(`Résumé des échanges précédents : ${summary.trim().slice(0, 1450)}`);
   }
 
   let budget = maxChars;

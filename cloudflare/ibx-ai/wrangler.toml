@@ -1,0 +1,23 @@
+name = "ibx-ai-memory"
+main = "worker.mjs"
+compatibility_date = "2026-08-01"
+[triggers]
+crons = ["*/15 * * * *"]
+[vars]
+VECTORS = "off"
+EMBED_DAILY = "100"
+VECTOR_MONTHLY = "10000"
+REQUEST_DAILY = "5000"
+THRESHOLDS = "70,85,95,100"
+[[d1_databases]]
+binding = "DB"
+database_name = "ibx-ai-memory"
+database_id = "REPLACE_WITH_D1_ID"
+[[r2_buckets]]
+binding = "VAULT"
+bucket_name = "ibx-ai-private"
+# [ai]
+# binding = "AI"
+# [[vectorize]]
+# binding = "INDEX"
+# index_name = "ibx-ai-passages"

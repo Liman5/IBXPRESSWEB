@@ -1,0 +1,188 @@
+import type { StoredMessage } from "./conversations";
+import { HttpError } from "../http";
+import { recentConversationMemory } from "./conversationMemory";
+
+const secret =
+  /(?:mot de passe|password|passcode|code (?:de |du )?(?:paiement|validation|confirmation|sécurité|connexion)|api[_ -]?key|cl[ée] (?:api|privée)|token|bearer|secret|otp|pin\b|cvv|sk-[\w-]{10,}|eyJ[\w-]+\.[\w.-]+|(?:\d[ -]?){13,19}\b)/i;
+export const safeText = (s: string) =>
+  secret.test(s) ? "[contenu confidentiel masqué]" : s;
+export const simple = (q: string) =>
+  /^(bonjour|bonsoir|salut|hello|merci|ok|coucou|hi)[! .?]*$/i.test(q.trim());
+export function expand(q: string) {
+  const s = q
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  const terms =
+    s
+      .match(/[a-z0-9]{4,}/g)
+      ?.filter(
+        (x) =>
+          ![
+            "avec",
+            "dans",
+            "avais",
+            "avait",
+            "notre",
+            "pour",
+            "plus",
+            "cela",
+            "concernant",
+            "cette",
+            "discussion",
+            "ancienne",
+            "hier",
+          ].includes(x),
+      ) || [];
+  for (const group of [
+    ["chine", "chinois", "asie", "asiatique"],
+    ["colis", "marchandise", "paquet", "expedition"],
+    ["livraison", "transport", "livreur"],
+    ["tarif", "prix", "cout"],
+  ])
+    if (group.some((k) => s.includes(k))) terms.push(...group);
+  return [...new Set(terms)].slice(-12);
+}
+export function compress(rows: StoredMessage[], prior = "") {
+  const candidates = rows
+    .filter(
+      (x) =>
+        x.role === "user" &&
+        !x.payload?.temporary &&
+        !simple(x.content) &&
+        x.content.length > 10,
+    )
+    .map((x) => safeText(x.content).replace(/\s+/g, " ").slice(0, 180));
+  const lines = [
+    ...new Set([...prior.split("\n"), ...candidates].filter(Boolean).reverse()),
+  ];
+  return lines
+    .sort(
+      (a, b) =>
+        Number(/préfère|toujours|jamais|important|uniquement|décidé/i.test(b)) -
+        Number(/préfère|toujours|jamais|important|uniquement|décidé/i.test(a)),
+    )
+    .slice(0, 9)
+    .reverse()
+    .join("\n")
+    .slice(-1450);
+}
+export function contactChoice(
+  rows: StoredMessage[],
+  q: string,
+  action: unknown,
+) {
+  const last = rows.filter((x) => x.role === "assistant").at(-1);
+  const items =
+    last?.payload?.kind === "conversations"
+      ? recentConversationMemory([last]).items
+      : [];
+  const pick = action as { kind?: string; id?: string };
+  const n =
+    /^(?:(?:le|la) )?(premier|première|deuxième|second|troisième|quatrième|cinquième|[1-5])[.! ]*$/i
+      .exec(q.trim())?.[1]
+      ?.toLowerCase();
+  const pos = n
+    ? (
+        {
+          premier: 1,
+          première: 1,
+          deuxième: 2,
+          second: 2,
+          troisième: 3,
+          quatrième: 4,
+          cinquième: 5,
+        } as Record<string, number>
+      )[n] || Number(n)
+    : 0;
+  if (action != null) {
+    const item = items.find((x) => x.id === pick.id);
+    if (pick.kind !== "contact" || !item)
+      throw new HttpError(
+        409,
+        "Cette sélection a expiré. Actualisez la conversation.",
+      );
+    return item;
+  }
+  return items[pos - 1] || null;
+}
+export const configured = () =>
+  Boolean(process.env.IBX_MEMORY_URL && process.env.IBX_MEMORY_KEY);
+export const enrolled = (owner: string) =>
+  configured() &&
+  [owner, "*"].some((s) =>
+    process.env.IBX_MEMORY_USERS?.split(",").includes(s),
+  );
+export async function cloud(owner: string, body: Record<string, unknown>) {
+  const url = process.env.IBX_MEMORY_URL || "";
+  if (!configured() || !url.startsWith("https://"))
+    throw new HttpError(503, "Mémoire distante non configurée.");
+  const res = await fetch(url, {
+    method: "POST",
+    redirect: "error",
+    headers: {
+      Authorization: "Bearer " + process.env.IBX_MEMORY_KEY,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ ...body, owner }),
+    signal: AbortSignal.timeout(4200),
+    cache: "no-store",
+  }).catch(() => null);
+  if (!res?.ok)
+    throw new HttpError(503, "Mémoire distante indisponible. Réessayez.");
+  return res.json();
+}
+export async function recall(
+  db: any,
+  owner: string,
+  thread: string,
+  q: string,
+) {
+  if (simple(q) || safeText(q) !== q) return "";
+  const semantic =
+    /hier|souvi|mémoire|rappell|discussion|parlait|derni[eè]re|avait|ancien|repren|préf/i.test(
+      q,
+    );
+  const terms=semantic?expand(q).map(x=>x.slice(0,40)):[]
+  const remote=enrolled(owner)?await cloud(owner,{op:"recall",query:terms.join(" "),semantic}).catch(()=>null):null
+  const notes:string[]=(remote?.facts||[]).map((x:any)=>x.slot+" = "+x.value)
+  const matches=(remote?.hits||[]).filter((x:any)=>x.thread!==thread)
+  if(!matches.length&&terms.length){
+    const {data}=await db.from("ibx_ai_messages").select("id,conversation_id,content,created_at,role,payload,tool")
+      .eq("user_id",owner).neq("conversation_id",thread).eq("role","user")
+      .or(terms.map(t=>"content.ilike.*"+t+"*").join(",")).order("created_at",{ascending:false}).limit(24)
+    for(const row of (data||[]).filter((r:any)=>!r.payload?.temporary&&r.tool!=="campaigns.prepare").slice(0,4)){
+      matches.push({thread:row.conversation_id,stamp:Date.parse(row.created_at),body:safeText(row.content)})
+    }
+  }
+  if (matches.length) {
+    const { data } = await db
+      .from("ibx_ai_conversations")
+      .select("id")
+      .eq("user_id", owner)
+      .in(
+        "id",
+        matches.map((x: any) => x.thread),
+      );
+    for (const h of matches)
+      if (data?.some((x: any) => x.id === h.thread))
+        notes.push(
+          new Date(h.stamp).toISOString().slice(0, 10) +
+            " " +
+            h.body.slice(0, 450),
+        );
+  }
+  return notes.join("\n").slice(0, 2600);
+}
+export function segment(rows: StoredMessage[]) {
+  return rows
+    .filter(
+      (x) =>
+        x.createdAt && x.tool !== "campaigns.prepare" && !x.payload?.temporary,
+    )
+    .map((x) => ({
+      id: x.id,
+      stamp: Date.parse(x.createdAt!),
+      body: x.role + " · " + safeText(x.content),
+    }));
+}

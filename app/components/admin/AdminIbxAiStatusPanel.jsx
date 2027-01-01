@@ -152,6 +152,8 @@ export default function AdminIbxAiStatusPanel() {
         </p>
       ) : null}
 
+      {data&&<section className="rounded-2xl bg-slate-950 p-4 text-white"><h3 className="font-bold">IBX AI · Activité et mémoire</h3><p className="mt-2 text-xs text-slate-300">Conversations · {data.conversationCount??"—"} | Sur 24 h · {data.tokens??"—"} tokens · {data.latency??"—"} ms en moyenne par appel fournisseur</p>
+      {data.memory?<><div className="my-3 grid grid-cols-2 gap-2 text-sm">{[["Messages",data.memory.messages],["À archiver",data.memory.pending],["Souvenirs",data.memory.memories],["Dimensions prévues",data.memory.dimensions],["Suppressions",data.memory.cleanup]].map(([k,n])=><div className="rounded-xl bg-slate-800 p-3" key={k}>{k} · {n}</div>)}</div>{data.memory.usage.map(x=><p key={x.period+x.metric}>{x.period} · {x.metric} · {x.n}</p>)}</>:<p className="mt-2 text-xs text-orange-300">Mesures Cloudflare indisponibles</p>}</section>}
       {settings && settings.installed === false ? (
         <p className="rounded-xl border border-amber-100 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800">
           La table de réglages (migration 121) n&apos;est pas installée : la coupure d&apos;urgence

@@ -13,6 +13,7 @@
  * (cache de 30 s maximum).
  */
 
+import {configured,cloud} from "../../../../lib/ibx-ai/continuity"
 import { HttpError, handleApiError, jsonOk, readJsonBody } from "../../../../lib/http";
 import { assertIbxAiEnabled } from "../../../../lib/ibx-ai/flags";
 import {
@@ -39,7 +40,7 @@ async function requirePermission(
 export async function GET(request: Request): Promise<Response> {
   try {
     assertIbxAiEnabled();
-    await requirePermission(request, "ai.view");
+    const admin=await requirePermission(request, "ai.view");
 
     const supabase = createServiceClient();
     const settings = await loadIbxAiSettings(supabase);
@@ -47,7 +48,7 @@ export async function GET(request: Request): Promise<Response> {
     const [usageRes, toolsRes, actionsRes] = await Promise.all([
       supabase
         .from("ai_usage_events")
-        .select("provider, task, status, cost_estimate_usd")
+        .select("provider, task, status, tokens_in,tokens_out,latency_ms,cost_estimate_usd")
         .gte("created_at", new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
         .limit(500),
       supabase.from("ibx_ai_tool_catalog").select("name, is_enabled"),
@@ -88,7 +89,12 @@ export async function GET(request: Request): Promise<Response> {
     const tools = (toolsRes.data ?? []) as Array<Record<string, unknown>>;
     const actions = (actionsRes.data ?? []) as Array<Record<string, unknown>>;
 
+    const memory=configured()?await cloud(admin.userId,{op:"stats"}).catch(()=>null):null;
+    const count=await supabase.from("ibx_ai_conversations").select("id",{count:"exact",head:true})
+    const times=events.flatMap(x=>typeof x.latency_ms==="number"?[x.latency_ms]:[])
     return jsonOk({
+      memory,conversationCount:count.count,latency:times.length?Math.round(times.reduce((a,b)=>a+b,0)/times.length):null,
+      tokens:events.some(x=>x.tokens_in!=null||x.tokens_out!=null)?events.reduce((s,x)=>s+Number(x.tokens_in||0)+Number(x.tokens_out||0),0):null,
       settings,
       usage: {
         windowHours: 24,

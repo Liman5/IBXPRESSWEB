@@ -19,7 +19,8 @@ export async function GET(request: Request): Promise<Response> {
     assertIbxAiEnabled();
     const session = await loadIbxAiSession(request);
 
-    const conversations = await listConversations(session.supabase, session.userId, 40);
+    const params=new URL(request.url).searchParams;
+    const conversations = await listConversations(session.supabase, session.userId, 40,params.get("archive")==="1",Math.max(0,Math.floor(Number(params.get("offset"))||0)),params.get("q")||"");
     return jsonOk({ conversations });
   } catch (error) {
     return handleApiError(error);

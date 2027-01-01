@@ -17,6 +17,7 @@ import {
 } from "../../../../lib/ibx-ai/conversations";
 import { assertIbxAiEnabled } from "../../../../lib/ibx-ai/flags";
 
+import {configured,cloud} from "../../../../lib/ibx-ai/continuity";
 export const dynamic = "force-dynamic";
 
 interface RouteParams {
@@ -31,7 +32,7 @@ export async function GET(request: Request, context: RouteParams): Promise<Respo
 
     const conversation = await getOwnedConversation(session.supabase, session.userId, conversationId);
     const [messages, actions] = await Promise.all([
-      listMessages(session.supabase, conversationId, 60, !!session.canManageCampaigns),
+      listMessages(session.supabase, conversationId, 60, !!session.canManageCampaigns,Math.max(0,Math.floor(Number(new URL(request.url).searchParams.get("offset"))||0))),
       listActions(session, conversationId),
     ]);
 
@@ -58,6 +59,12 @@ export async function PATCH(request: Request, context: RouteParams): Promise<Res
     const { conversationId } = await context.params;
 
     const body = await readJsonBody(request);
+    if(typeof body.archived==="boolean"){
+      await getOwnedConversation(session.supabase,session.userId,conversationId)
+      const {error}=await session.supabase.from("ibx_ai_conversations").update({archived:body.archived}).eq("user_id",session.userId).eq("id",conversationId)
+      if(error)throw new Error("Archive indisponible")
+      return jsonOk({archived:body.archived})
+    }
     await renameConversation(session.supabase, session.userId, conversationId, String(body.title ?? ""));
 
     return jsonOk({ message: "Conversation renommée." });
@@ -72,6 +79,8 @@ export async function DELETE(request: Request, context: RouteParams): Promise<Re
     const session = await loadIbxAiSession(request);
     const { conversationId } = await context.params;
 
+    await getOwnedConversation(session.supabase,session.userId,conversationId);
+    if(configured())await cloud(session.userId,{op:"remove",thread:conversationId});
     await deleteConversation(session.supabase, session.userId, conversationId);
     return jsonOk({ message: "Conversation supprimée." });
   } catch (error) {

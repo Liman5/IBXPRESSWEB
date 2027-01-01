@@ -39,7 +39,7 @@ export function requireEntitlement(ctx: SessionContext, feature: string): void {
  * consigne système.
  */
 export function quoteUntrusted(label: string, value: unknown, max = 1200): string {
-  const text = typeof value === "string" ? value.slice(0, max) : "";
+  const text = typeof value === "string" ? value.slice(0, max).replace(/</g,"‹").replace(/>/g,"›") : "";
   if (!text) return "";
   return `<donnees_non_fiables source="${label}">\n${text}\n</donnees_non_fiables>`;
 }

@@ -60,9 +60,7 @@ function ActionPreview({ action }) {
         <p className="text-[10px] font-bold uppercase tracking-wide text-gray-400">
           Destinataire : client du fil {String(payload.conversationId ?? "").slice(0, 8)}
         </p>
-        <p className="mt-1 whitespace-pre-line text-[11.5px] leading-5 text-gray-800">
-          {String(payload.body ?? "")}
-        </p>
+
       </div>
     );
   }
@@ -179,7 +177,8 @@ function ProductSheet({ action }) {
 export default function IbxAiActionCard({ action, busy, onApprove, onReject }) {
   const field=action.payload?.productId?(typeof action.payload.price==="number"?"price":typeof action.payload.stock_add==="number"?"stock_add":null):null;
   const [amount,setAmount]=useState(String(field?action.payload[field]:""));
-  const valid=!field||(Number.isSafeInteger(Number(amount))&&Number(amount)>0&&Number(amount)<=1_000_000_000);
+  const [body,setBody]=useState(action.tool==="chat.send"?String(action.payload.body||""):null);
+  const valid=body!==null?!!body.trim():!field||(Number.isSafeInteger(Number(amount))&&Number(amount)>0&&Number(amount)<=1_000_000_000);
   const priceBefore=Number(action.payload?.expected_price);
   const title = TOOL_TITLES[action.tool] ?? "Action à confirmer";
   const credits = Number(action.creditEstimate ?? 0);
@@ -198,6 +197,7 @@ export default function IbxAiActionCard({ action, busy, onApprove, onReject }) {
 
       <ProductSheet action={action} />
       <ActionPreview action={action} />
+      {body!==null&&<label className="block py-2 text-xs font-bold">Message à envoyer<textarea className="mt-1 w-full rounded-xl border p-3 text-sm font-normal" rows={4} value={body} maxLength={2000} onChange={e=>setBody(e.target.value)}/><button type="button" onClick={()=>navigator.clipboard.writeText(body)}>Copier</button></label>}
       {field&&<label className="my-2 block text-xs font-bold text-slate-700">{field==="price"?"Nouveau prix (FCFA)":"Quantité à ajouter"}
         <input type="number" min={1} max={1000000000} value={amount} onChange={event=>setAmount(event.target.value)}
           className="mt-1 w-full rounded-xl border bg-white p-2 text-sm" disabled={busy}/>
@@ -208,7 +208,7 @@ export default function IbxAiActionCard({ action, busy, onApprove, onReject }) {
       <div className="mt-3 flex flex-wrap gap-2">
         <button
           type="button"
-          onClick={() => onApprove(field?{...action,edit:{[field]:Number(amount)}}:action)}
+          onClick={() => onApprove(body!==null?{...action,edit:{body}}:field?{...action,edit:{[field]:Number(amount)}}:action)}
           disabled={busy||!valid}
           className="rounded-xl bg-orange-500 px-3 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-orange-600 disabled:opacity-50"
         >

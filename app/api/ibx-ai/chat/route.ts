@@ -11,6 +11,7 @@
  * autre compte.
  */
 
+import {createHash} from "node:crypto"
 import { HttpError, handleApiError, readJsonBody } from "../../../lib/http";
 import { bumpDailyUsage } from "../../../lib/ibx-ai/credits/creditsService";
 import { loadIbxAiSession } from "../../../lib/ibx-ai/context/session";
@@ -24,7 +25,10 @@ import { assertIbxAiEnabled } from "../../../lib/ibx-ai/flags";
 import { notifyIbxAi } from "../../../lib/ibx-ai/notify";
 import { mergeOptions } from "../../../lib/ibx-ai/options";
 import { readProductReferences } from "../../../lib/ibx-ai/preferences";
-import { runTurn } from "../../../lib/ibx-ai/orchestrator";
+import {cloud,enrolled,recall,simple,segment,compress,contactChoice,safeText} from "../../../lib/ibx-ai/continuity"
+import {assertCapability} from "../../../lib/ibx-ai/permissions/permissionsService"
+import {availableTools} from "../../../lib/ibx-ai/tools/registry"
+import {runningTurns,runTurn} from "../../../lib/ibx-ai/orchestrator";
 import { assertIbxAiOperational } from "../../../lib/ibx-ai/settings";
 import {
   VISION_MAX_BASE64,
@@ -52,6 +56,7 @@ export async function POST(request: Request): Promise<Response> {
 
 
     const message = String(body.message ?? "").trim();
+    if(safeText(message)!==message)throw new HttpError(400,"Retirez les codes ou secrets de votre demande.");
     if (message.length < 1) throw new HttpError(400, "Message vide.");
     if (message.length > 2000) throw new HttpError(400, "Message trop long (2000 caractères maximum).");
 
@@ -163,16 +168,35 @@ export async function POST(request: Request): Promise<Response> {
       conversationId = created.id;
     }
 
-    /* Quota journalier AVANT tout appel au fournisseur. */
-    await bumpDailyUsage(session.supabase, {
-      userId: session.userId,
-      dailyLimit: session.plan?.dailyRequestLimit ?? 0,
-    });
-
     const preferences = body.useMemory===false ? null : (await session.supabase.from("ibx_ai_preferences")
       .select("enabled,language,writing_style").eq("user_id",session.userId).maybeSingle()).data;
     const conversation = await getOwnedConversation(session.supabase, session.userId, conversationId);
-    const history = await listMessages(session.supabase, conversationId, 20);
+    const temporary=body.useMemory===false;
+    const history = (await listMessages(session.supabase,conversationId,40)).filter(x=>!!x.payload?.temporary===temporary);
+    const simulator=/\b(simul(?:e|er|ation|ateur)|calculateur)\b.*(prix|affiliation|bénéfice|marge|commission|vente|chiffre|budget|publicité|remise|commercial)/i.test(message)
+    const selected=contactChoice(history,message,body.selection)
+    if(simulator||selected){
+      const free=await session.supabase.rpc("consume_rate_limit",{p_key:"ibx-controls:"+session.userId,p_limit:40,p_window_seconds:60})
+      if(!free.data)throw new HttpError(429,"Veuillez patienter.")
+    }
+    if(selected){
+      assertCapability(session.permissions,"read_conversations","read")
+      if(!availableTools(session,session.pricing,session.planOrder).some(x=>x.name==="chat.context"))throw new HttpError(403,"Accès aux contacts indisponible.")
+      const {data}=await session.supabase.from("conversations").select("id,status").eq("seller_id",session.sellerId).eq("id",selected.id).maybeSingle()
+      if(!data||data.status==="closed")throw new HttpError(409,"Contact indisponible.")
+    }else if(!simulator)await bumpDailyUsage(session.supabase,{userId:session.userId,dailyLimit:session.plan?.dailyRequestLimit??0})
+    const state={temporary,stored:false,assistantId:crypto.randomUUID()}
+    runningTurns.set(session,state)
+    const remember=!!preferences?.enabled&&!temporary
+    const remote=remember&&enrolled(session.userId)
+    const summary=remember?compress(history.slice(0,-12),String(conversation.summary||"")):""
+    const userId=session.userId
+    // A retry cannot insert the same billable message, even after the short rate-limit window.
+    const key=typeof body.requestKey==="string"&&/^[a-z0-9-]{12,64}$/i.test(body.requestKey)?body.requestKey:crypto.randomUUID()
+    const operation=createHash("sha256").update(userId+"/"+key).digest("hex").slice(0,32).replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/,"$1-$2-$3-$4-$5")
+    const userRow={id:operation,conversationId,userId,role:"user" as const,content:message,payload:temporary?{temporary:true}:null}
+    if(!selected)await appendMessage(session.supabase,userRow)
+    let partial=""
 
     const turn = new AbortController();
     const cancel = () => turn.abort();
@@ -195,6 +219,27 @@ export async function POST(request: Request): Promise<Response> {
         );
 
         try {
+          if(simulator&&!selected){
+            const reply="Modifiez les montants pour comparer les scénarios. La part affiliée est prélevée sur la commission. Aucun achat ne sera effectué."
+            const payload={kind:"simulator",temporary}
+            await appendMessage(session.supabase,{conversationId,userId,id:state.assistantId,role:"assistant",content:reply,payload})
+            state.stored=true
+            send({type:"done",conversationId,messageId:state.assistantId,reply,payload,credits:0})
+            return
+          }
+          if(selected){
+            const reply="Que souhaitez-vous écrire à "+(selected.clientName||"ce client")+" ? Vous pourrez modifier le brouillon avant l’envoi."
+            const payload={kind:"compose",conversationId:selected.id,clientName:selected.clientName,temporary}
+            await appendMessage(session.supabase,{conversationId,userId,id:state.assistantId,role:"assistant",content:reply,payload})
+            state.stored=true
+            send({type:"done",conversationId,messageId:state.assistantId,reply,payload,credits:0})
+            return
+          }
+          let recalls=""
+          if(remember&&!simple(message)&&(remote||/hier|souvi|mémoire|rappell|discussion|parlait|derni[eè]re|avait|ancien|repren|préf/i.test(message))){
+            send({type:"status",step:"memory",conversationId})
+            recalls=await recall(session.supabase,userId,conversationId,message).catch(()=>"")
+          }
           const result = await runTurn(
             session,
             {
@@ -204,7 +249,7 @@ export async function POST(request: Request): Promise<Response> {
               language:body.language&&body.language!=="auto"?body.language:preferences?.enabled?preferences.language:"auto",
               writingStyle:preferences?.enabled?preferences.writing_style:undefined,
               history,
-              summary: body.useMemory===false?null:(conversation.summary as string | null) ?? null,
+              summary,recalls,
               message,
               localImages,
               images: images.length > 0 ? images : undefined,
@@ -215,6 +260,7 @@ export async function POST(request: Request): Promise<Response> {
             /* Émission AU FIL DE L'EAU : statut → données → texte progressif. */
             (event) => {
               try {
+                if(event.type==="delta")partial+=event.text;
                 send({ ...event, conversationId });
               } catch {
                 /* Flux déjà fermé par le client : on ignore silencieusement. */
@@ -233,21 +279,8 @@ export async function POST(request: Request): Promise<Response> {
             if(refs.length)await session.supabase.from("ibx_ai_conversations").update({product_references:refs})
               .eq("id",conversationId).eq("user_id",session.userId);
           }
-          let assistantMessageId: string | null = null;
-          try {
-            const { data: lastMessage } = await session.supabase
-              .from("ibx_ai_messages")
-              .select("id")
-              .eq("conversation_id", conversationId)
-              .eq("role", "assistant")
-              .order("created_at", { ascending: false })
-              .limit(1)
-              .maybeSingle();
-            assistantMessageId = (lastMessage as { id?: string } | null)?.id ?? null;
-          } catch {
-            /* Sans identifiant, l'interface masque simplement les votes. */
-          }
-
+          const assistantMessageId=state.stored?state.assistantId:null
+          if(remember&&summary&&summary!==conversation.summary)await session.supabase.from("ibx_ai_conversations").update({summary}).eq("id",conversationId).eq("user_id",userId);
           controller.enqueue(
             ndjson({
               type: "done",
@@ -255,7 +288,7 @@ export async function POST(request: Request): Promise<Response> {
               messageId: assistantMessageId ?? undefined,
               reply: result.reply,
               /* Choix interactifs normalisés CÔTÉ SERVEUR (contrat typé). */
-              payload: mergeOptions(
+              payload: result.payload?.kind==="conversations"?result.payload:mergeOptions(
                 (result.payload as Record<string, unknown> | null) ?? null,
                 result.reply,
                 conversationId,
@@ -303,14 +336,12 @@ export async function POST(request: Request): Promise<Response> {
             }),
           );
 
-          /* Le message de l'utilisateur reste enregistré : il peut réessayer. */
-          await appendMessage(session.supabase, {
-            conversationId,
-            userId: session.userId,
-            role: "user",
-            content: message,
-          }).catch(() => undefined);
         } finally {
+          if(!state.stored&&partial)await appendMessage(session.supabase,{id:state.assistantId,conversationId,userId,role:"assistant",content:partial,payload:{kind:"interrupted",temporary}}).catch(()=>{})
+          if(remote)try{
+            const rows=segment(await listMessages(session.supabase,conversationId,8))
+            await cloud(userId,{op:"sync",thread:conversationId,rows,summary})
+          }catch{/* Supabase conserve les originaux pour la reprise. */}
           request.signal.removeEventListener("abort",cancel);
           try{controller.close()}catch{/* Le client a déjà fermé le flux. */}
         }

@@ -17,6 +17,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { HttpError } from "../../http";
+import {safeText} from "../continuity"
 import { commitCredits, releaseCredits, reserveCredits } from "../credits/creditsService";
 import { assertCapability } from "../permissions/permissionsService";
 import { capabilityForTool } from "../permissions/toolCapabilities";
@@ -238,6 +239,7 @@ export async function approveAndExecute(
       code: "action_expired",
     });
   }
+  if(action.tool==="chat.send"&&(!expectedHash||hashPayload(action.payload)!==action.payloadHash||newImages.length))throw new HttpError(409,"Vérifiez le destinataire et le contenu avant envoi.");
   if (expectedHash && expectedHash !== action.payloadHash) {
     throw new HttpError(
       409,
@@ -280,7 +282,12 @@ export async function approveAndExecute(
    * ajouter les photos manquantes puis confirmer de nouveau.
    */
   const confirmedFields: Record<string,number> = {};
-  if(edit!==undefined){
+  let editedBody:string|undefined;
+  if(edit!==undefined&&action.tool==="chat.send"){
+    const body=(edit as {body?:unknown})?.body
+    if(!expectedHash||typeof body!=="string"||Object.keys(edit as object).length!==1||!body.trim()||body.length>2000||safeText(body)!==body)throw new HttpError(400,"Message à confirmer invalide.")
+    editedBody=body.trim()
+  }else if(edit!==undefined){
     if(!expectedHash||!isUpdate||!edit||typeof edit!=="object"||Array.isArray(edit)) throw new HttpError(400,"Changement de confirmation invalide.");
     for(const [key,value] of Object.entries(edit)){
       if(!["price","stock_add"].includes(key)||typeof action.payload?.[key]!=="number"||typeof value!=="number"||!Number.isSafeInteger(value)||value<1||value>1_000_000_000) throw new HttpError(400,"Montant ou quantité invalide.");
@@ -316,7 +323,7 @@ export async function approveAndExecute(
   if (!claimed) throw new HttpError(409, "Cette action a déjà été traitée.", { code: "already_executed" });
 
   await logEvent(ctx.supabase, actionId, ctx.userId, "approved", {
-    hash: action.payloadHash, confirmedFields,
+    hash: action.payloadHash, confirmedFields,...(editedBody?{confirmedHash:hashPayload({...action.payload,body:editedBody})}:{}),
   });
 
   const credits = Math.max(0, action.creditEstimate);
@@ -327,7 +334,7 @@ export async function approveAndExecute(
       )
     : [];
 
-  const finalPayload: Record<string, unknown> = { ...action.payload, ...confirmedFields };
+  const finalPayload: Record<string, unknown> = { ...action.payload, ...confirmedFields,...(editedBody?{body:editedBody}:{}) };
   delete finalPayload.localImageCount;
   if (pendingCount > 0 || existingImages.length > 0) {
     finalPayload.images = [...existingImages, ...uploaded];
