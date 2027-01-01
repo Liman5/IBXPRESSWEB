@@ -115,32 +115,38 @@ async function indexExcerpt(e, o, t, r) {
     ]);
   }
 }
-async function flush(e) {
+async function flush(e, scheduled = true) {
   const now = Date.now();
-  await batch(e, [
-    db(
-      e,
-      "INSERT OR IGNORE INTO trash SELECT vector,'vector' FROM facts WHERE expires<=? AND vector IS NOT NULL",
-      now,
-    ),
-    db(e, "DELETE FROM facts WHERE expires<=?", now),
-  ]);
-  for (const row of await all(e, "SELECT * FROM trash LIMIT 8")) {
+  if (scheduled)
+    await batch(e, [
+      db(
+        e,
+        "INSERT OR IGNORE INTO trash SELECT vector,'vector' FROM facts WHERE expires<=? AND vector IS NOT NULL",
+        now,
+      ),
+      db(e, "DELETE FROM facts WHERE expires<=?", now),
+    ]);
+  let deleted = 0, writtenBytes = 0;
+  for (const row of await all(
+    e,
+    "SELECT * FROM trash LIMIT ?",
+    scheduled ? 8 : 2,
+  )) {
     if (row.kind === "vector") await e.INDEX.deleteByIds([row.key]);
     else if (row.kind === "archive") {
       await deleteArchive(e, row.key);
-      await spend(e, "r2_deleted", 1);
-    }
-    else throw Error("unknown cleanup");
+      deleted++;
+    } else throw Error("unknown cleanup");
     await run(e, "DELETE FROM trash WHERE key=?", row.key);
   }
   for (const r of await all(
     e,
-    "SELECT * FROM turns WHERE ready=0 ORDER BY stamp LIMIT 6",
+    "SELECT * FROM turns WHERE ready=0 ORDER BY stamp LIMIT ?",
+    scheduled ? 6 : 2,
   )) {
     await spend(e, "r2write", 1, 20000);
     await putArchive(e, r);
-    await spend(e, "r2_bytes_written", new TextEncoder().encode(r.body).length, Number.MAX_SAFE_INTEGER);
+    writtenBytes += new TextEncoder().encode(r.body).length;
     const ack = await run(
       e,
       "UPDATE turns SET ready=1 WHERE key=? AND owner=? AND thread=? AND id=?",
@@ -151,11 +157,14 @@ async function flush(e) {
     );
     if (!ack.meta.changes) await deleteArchive(e, r.key);
   }
-  await run(
-    e,
-    "UPDATE turns SET body=NULL WHERE rowid IN (SELECT rowid FROM turns WHERE ready=1 AND body IS NOT NULL AND stamp<? LIMIT 50)",
-    Date.now() - 30 * 86400000,
-  );
+  if (deleted) await spend(e, "r2_deleted", deleted);
+  if (writtenBytes) await spend(e, "r2_bytes_written", writtenBytes, Number.MAX_SAFE_INTEGER);
+  if (scheduled)
+    await run(
+      e,
+      "UPDATE turns SET body=NULL WHERE rowid IN (SELECT rowid FROM turns WHERE ready=1 AND body IS NOT NULL AND stamp<? LIMIT 50)",
+      Date.now() - 30 * 86400000,
+    );
 }
 export async function operate(e, b) {
   const { owner: o, thread: t, op } = b;
@@ -168,9 +177,15 @@ export async function operate(e, b) {
   if (op === "stats")
     return {
       limits: {
-        requests: +e.REQUEST_DAILY, embeddings: +e.EMBED_DAILY, queries: +e.VECTOR_MONTHLY,
-        d1_reads: +e.ROW_READS, d1_writes: +e.ROW_WRITES, d1_size: +e.SIZE_BYTES,
-        r2write: 20000, r2read: 100000, vectorWrites: 120
+        requests: +e.REQUEST_DAILY,
+        embeddings: +e.EMBED_DAILY,
+        queries: +e.VECTOR_MONTHLY,
+        d1_reads: +e.ROW_READS,
+        d1_writes: +e.ROW_WRITES,
+        d1_size: +e.SIZE_BYTES,
+        r2write: 20000,
+        r2read: 100000,
+        vectorWrites: 120,
       },
       usage: await all(
         e,
@@ -217,51 +232,45 @@ export async function operate(e, b) {
     return { removed: true };
   }
   if (op === "verify" && validId(t)) {
+    if (
+      !Array.isArray(b.rows) ||
+      b.rows.length > 30 ||
+      b.rows.some((r) => !validId(r.id))
+    )
+      throw Error("input");
+    const wanted = new Map(b.rows.map((r) => [r.id, r]));
+    if (!wanted.size) return { verified: 0 };
+    const found = await all(
+      e,
+      `SELECT id,key,stamp FROM turns WHERE owner=? AND thread=? AND ready=1 AND id IN (${Array.from(wanted, () => "?").join(",")})`,
+      o,
+      t,
+      ...wanted.keys(),
+    );
+    const ready = found.filter((r) => wanted.get(r.id).stamp === r.stamp);
+    if (ready.length) await spend(e, "r2read", ready.length, 100000);
     let verified = 0;
-    for (const r of b.rows.slice(0, 30)) {
-      const found = await first(
-        e,
-        "SELECT key FROM turns WHERE owner=? AND thread=? AND id=? AND stamp=? AND ready=1",
-        o,
-        t,
-        r.id,
-        r.stamp,
-      );
-      if (!found) continue;
-      await spend(e, "r2read", 1, 100000);
+    for (const row of ready) {
       if (
-        (await getArchive(e, {
-          owner: o,
-          thread: t,
-          id: r.id,
-          key: found.key,
-        })) === r.body
+        (await getArchive(e, { ...row, owner: o, thread: t })) ===
+        wanted.get(row.id).body
       )
         verified++;
     }
     return { verified };
   }
   if (op === "sync" && validId(t)) {
-    const inserts = b.rows.slice(0, 40).map((r) => {
+    if (!Array.isArray(b.rows) || b.rows.length > 40) throw Error("input");
+    const rows = b.rows.map((r) => {
       if (
         !validId(r.id) ||
         !Number.isFinite(r.stamp) ||
         typeof r.body !== "string"
       )
         throw Error("input");
-      return db(
-        e,
-        "INSERT OR IGNORE INTO turns(owner,thread,id,stamp,body,key) SELECT ?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM threads WHERE owner=? AND thread=? AND removed=1)",
-        o,
-        t,
-        r.id,
-        r.stamp,
-        r.body.slice(0, 9000),
-        archiveKey(o, t, r.id),
-        o,
-        t,
-      );
+      return [r.id, r.stamp, r.body.slice(0, 9000), archiveKey(o, t, r.id)];
     });
+    // Two D1 statements in one atomic batch, independent of the segment length.
     await batch(e, [
       db(
         e,
@@ -271,7 +280,17 @@ export async function operate(e, b) {
         b.summary.slice(0, 1500),
         Math.max(0, ...b.rows.map((r) => r.stamp)),
       ),
-      ...inserts,
+      db(
+        e,
+        `INSERT OR IGNORE INTO turns(owner,thread,id,stamp,body,key)
+        SELECT ?,?,json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]'),json_extract(value,'$[3]')
+        FROM json_each(?) WHERE NOT EXISTS(SELECT 1 FROM threads WHERE owner=? AND thread=? AND removed=1)`,
+        o,
+        t,
+        JSON.stringify(rows),
+        o,
+        t,
+      ),
     ]);
     if (vectors && level < delay) {
       const useful = b.rows.filter(
@@ -452,9 +471,19 @@ export default {
     const e = { ...env, meter: {} };
     try {
       await flush(e);
-      await run(e, "INSERT INTO usage VALUES(?, 'cron_ok', ?) ON CONFLICT(period,metric) DO UPDATE SET n=excluded.n",today(),Date.now());
+      await run(
+        e,
+        "INSERT INTO usage VALUES(?, 'cron_ok', ?) ON CONFLICT(period,metric) DO UPDATE SET n=excluded.n",
+        today(),
+        Date.now(),
+      );
     } catch (error) {
-      await run(e, "INSERT INTO usage VALUES(?, 'cron_error', ?) ON CONFLICT(period,metric) DO UPDATE SET n=excluded.n",today(),Date.now());
+      await run(
+        e,
+        "INSERT INTO usage VALUES(?, 'cron_error', ?) ON CONFLICT(period,metric) DO UPDATE SET n=excluded.n",
+        today(),
+        Date.now(),
+      );
       throw error;
     } finally {
       await logUsage(e);
@@ -477,7 +506,9 @@ export default {
       const requestEnv = { ...e, meter: {} };
       const result = await operate(requestEnv, b);
       if (["remove", "sync", "save", "clear", "forget"].includes(b.op))
-        ctx.waitUntil(flush(requestEnv).finally(() => logUsage(requestEnv)));
+        ctx.waitUntil(
+          flush(requestEnv, false).finally(() => logUsage(requestEnv)),
+        );
       else ctx.waitUntil(logUsage(requestEnv));
       return Response.json(result, {
         headers: { "cache-control": "no-store" },

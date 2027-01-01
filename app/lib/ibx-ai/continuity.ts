@@ -12,8 +12,8 @@ export const simple = (q: string) =>
 export function memoryCommand(text: string) {
   if (text.includes("?") || safeText(text) !== text) return null;
   const key = (s:string) => s.trim().toLowerCase().replace(/^(?:mon|ma|mes|le|la|les)\s+/u,"").replace(/\s+/g," ");
-  const save = /^(?:retiens|mémorise|note|corrige|mets à jour)(?: que)?\s+([^:=\n]{1,80}?)\s*(?:[:=]|\s+est(?: désormais| maintenant)?)\s*(.{1,512})$/iu.exec(text);
-  if (save && key(save[1]) && save[2].trim()) return {op:"save",slot:key(save[1]),value:save[2].trim().replace(/\.$/,"")};
+  const save = /^(?:retiens|mémorise|(?:corrige|mets à jour) (?:le souvenir|ma préférence)\s*:?)(?: que)?\s+([^:=\n]{1,80}?)\s*(?:[:=]|\s+est\b(?: désormais| maintenant)?)\s*(.{1,512})$/iu.exec(text);
+  if (save && key(save[1]) && save[2].trim().replace(/\.$/,"")) return {op:"save",slot:key(save[1]),value:save[2].trim().replace(/\.$/,"")};
   const forget = /^oublie\s+(?:le souvenir\s*:\s*)?((?:mon |ma |mes )?[^.!?\n]{1,80})[.!]?$/iu.exec(text);
   if (forget && key(forget[1])) return {op:"forget",slot:key(forget[1])};
   return null;
@@ -153,7 +153,7 @@ export async function recall(
 ) {
   if (simple(q) || safeText(q) !== q) return "";
   const semantic =
-    /hier|souvi|mémoire|rappell|discussion|parlait|derni[eè]re|avait|ancien|repren|préf/i.test(
+    /hier|souvi|mémoire|rappell|discussion|parlait|derni[eè]re|avai[st]|ancien|repren|préf|choisi|retenu|mémoris/i.test(
       q,
     );
   const terms=semantic?expand(q).map(x=>x.slice(0,40)):[]

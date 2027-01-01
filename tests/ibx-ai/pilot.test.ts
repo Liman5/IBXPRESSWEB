@@ -6,8 +6,9 @@ import type {SessionContext} from "../../app/lib/ibx-ai/tools/types"
 import type {StoredMessage} from "../../app/lib/ibx-ai/conversations"
 test("Un souvenir explicite est corrigeable et ne revient pas via les archives",()=>{
  assert.deepEqual(memoryCommand("Retiens que ma devise est le franc"),{op:"save",slot:"devise",value:"le franc"})
- assert.equal(memoryCommand("Corrige ma devise : Euro")?.slot,"devise")
+ assert.equal(memoryCommand("Corrige le souvenir devise : Euro")?.slot,"devise")
  assert.deepEqual(memoryCommand("Oublie ma devise."),{op:"forget",slot:"devise"})
+ assert.equal(memoryCommand("Corrige mon texte : un bonjour"),null)
  assert.equal(memoryCommand("Retiens mon mot de passe : test"),null)
  assert.equal(memoryCommand("Retiens ma devise : euro ?"),null)
  const row={role:"user",createdAt:"2027-01-01",payload:{memoryControl:true},content:"Retiens que ma devise est le franc"} as unknown as StoredMessage
