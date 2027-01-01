@@ -29,7 +29,7 @@ npx wrangler d1 migrations apply ibx-ai-memory --remote --config wrangler.local.
 npx wrangler d1 execute ibx-ai-memory --remote --config wrangler.local.toml --command "SELECT name FROM sqlite_master WHERE type='table'"
 ```
 
-Un seul fichier D1, [0001_memory.sql](../../cloudflare/ibx-ai/migrations/0001_memory.sql). Contrôler facts, threads, turns, passages, trash et usage. Les tables techniques FTS5 sont attendues. Vérifier les plafonds dans le fichier de configuration. Le cron tente toutes les quinze minutes de reprendre les opérations en attente.
+Appliquer dans cet ordre [0001_memory.sql](../../cloudflare/ibx-ai/migrations/0001_memory.sql) puis [0002_semantic.sql](../../cloudflare/ibx-ai/migrations/0002_semantic.sql), même lorsque VECTORS est désactivé. Contrôler facts, threads, turns, passages, trash et usage. Les tables techniques FTS5 sont attendues. Vérifier les plafonds dans le fichier de configuration. Le cron tente toutes les quinze minutes de reprendre les opérations en attente.
 
 ## 3 · Recherche sémantique optionnelle
 
@@ -40,7 +40,7 @@ npx wrangler vectorize list
 npx wrangler vectorize create ibx-ai-passages --dimensions=1024 --metric=cosine
 ```
 
-Décommenter [ai] et [[vectorize]] et leurs lignes de configuration dans la copie locale. AI est le binding Workers AI, INDEX celui de Vectorize. Mettre VECTORS à "on" seulement après validation. Un changement de dimension nécessiterait un autre index. Seuls les souvenirs explicites enregistrés pendant l'activation sont vectorisés. Les archives sont recherchées par mots et groupes de synonymes. Sans index, les souvenirs restent lisibles. Conserver le binding de l'index pendant les suppressions, même après désactivation des nouvelles recherches.
+Décommenter [ai] et [[vectorize]] et leurs lignes de configuration dans la copie locale. AI est le binding Workers AI, INDEX celui de Vectorize. Mettre VECTORS à "on" seulement après validation. Un changement de dimension nécessiterait un autre index. Les souvenirs explicites et au plus un passage utilisateur marqué important ou lié à une décision par lot de synchronisation sont vectorisés. Les archives sont recherchées par mots et groupes de synonymes. Sans index, les souvenirs restent lisibles. Conserver le binding de l'index pendant les suppressions, même après désactivation des nouvelles recherches.
 
 ## 4 · Worker et Vercel
 
@@ -61,7 +61,7 @@ Dans Vercel / projet web / Settings / Environment Variables, définir uniquement
 | IBX_AI_DEEPSEEK_MODEL, DEEPSEEK_API_KEY | Conserver le modèle et le secret existants du serveur |
 | NEXT_PUBLIC_IBX_AI_LOGO, EXPO_PUBLIC_IBX_AI_LOGO | Facultatif. URL HTTPS publique et approuvée du futur logo, sans jeton ni paramètre privé. Expo nécessite une nouvelle OTA pour cette valeur |
 
-Les variables de plafond du Worker sont REQUEST_DAILY, EMBED_DAILY, VECTOR_MONTHLY et THRESHOLDS. Les valeurs initiales sont 5 000 appels comptés par jour, 100 encodages par jour, 10 000 recherches vectorielles par mois et 70,85,95,100 %. Les seuils de requêtes réduisent le nombre de passages, suspendent les écritures vectorielles puis les recherches vectorielles et bloquent les traitements ordinaires. Les suppressions et contrôles restent possibles. Les métriques du Worker sont des compteurs applicatifs, à rapprocher de la facturation Cloudflare.
+Les variables de plafond du Worker sont REQUEST_DAILY, EMBED_DAILY, VECTOR_MONTHLY et THRESHOLDS. ROW_READS, ROW_WRITES et SIZE_BYTES proposent 3 500 000 lignes lues et 75 000 écrites par jour et 400 000 000 octets. Les compteurs D1 sont alimentés par les métadonnées disponibles du Worker et excluent leurs propres écritures de suivi. Une opération ou des appels concurrents peuvent franchir le seuil avant la prochaine lecture. Les valeurs initiales sont 5 000 appels comptés par jour, 100 encodages par jour, 10 000 recherches vectorielles par mois et 70,85,95,100 %. Les seuils de requêtes réduisent le nombre de passages, suspendent les écritures vectorielles puis les recherches vectorielles et bloquent les traitements ordinaires. Les suppressions et contrôles restent possibles. Les métriques du Worker sont des compteurs applicatifs, à rapprocher de la facturation Cloudflare.
 
 ## 5 · Reprise et contrôles
 

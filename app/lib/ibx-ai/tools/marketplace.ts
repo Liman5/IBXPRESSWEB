@@ -66,7 +66,13 @@ function discountPercent(price: unknown, oldPrice: unknown): number {
 
 /** Colonnes produit réellement lues (aucune autre). */
 const PRODUCT_COLUMNS =
-  "id, name, price, old_price, stock, category, rating, image_url, images, seller_id, is_active";
+  "id, name, price, old_price, stock:public_stock, category, image_url, images, seller_id";
+async function withPublicRatings(ctx:SessionContext,rows:Array<Record<string,unknown>>):Promise<Array<Record<string,unknown>>>{
+  if(!rows.length)return rows;
+  const {data}=await ctx.supabase.from("products").select("id,rating").in("id",rows.map(x=>String(x.id))).eq("is_active",true);
+  const scores=new Map((data??[]).map(x=>[String(x.id),x.rating]));
+  return rows.map(row=>({...row,rating:scores.get(String(row.id))??null}));
+}
 
 /**
  * CARTE PRODUIT unique, construite à partir d'une ligne du CATALOGUE.
@@ -211,15 +217,14 @@ async function queryProducts(
   options: { maxPrice: number; category: string; from: number; limit: number },
 ) {
   let request = ctx.supabase
-    .from("products")
+    .from("public_products")
     .select(PRODUCT_COLUMNS)
-    .eq("is_active", true)
     /*
      * RUPTURE DE STOCK : un produit à 0 ne doit PAS apparaître dans une
      * recherche. Les ruptures restent visibles dans `inventory.list` (espace
      * vendeur), où elles servent justement à réapprovisionner.
      */
-    .gt("stock", 0);
+    .gt("public_stock", 0);
 
   if (terms.length > 0) {
     const filters = terms.flatMap((term) => [
@@ -231,8 +236,9 @@ async function queryProducts(
   if (options.maxPrice > 0) request = request.lte("price", options.maxPrice);
   if (options.category) request = request.eq("category", options.category);
 
-  const { data } = await request.range(options.from, options.from + options.limit - 1);
-  return (data ?? []) as Array<Record<string, unknown>>;
+  const {data,error}=await request.order("id").range(options.from,options.from+options.limit-1);
+  if(error)throw new Error("Catalogue indisponible.");
+  return withPublicRatings(ctx,(data??[]) as Array<Record<string, unknown>>);
 }
 
 const searchProducts: IbxTool = {
@@ -342,11 +348,11 @@ const compareProducts: IbxTool = {
     if (ids.length < 2) return { text: "Il faut au moins deux produits pour comparer." };
 
     const { data } = await ctx.supabase
-      .from("products")
+      .from("public_products")
       .select(PRODUCT_COLUMNS)
       .in("id", ids);
 
-    const rows = (data ?? []) as Array<Record<string, unknown>>;
+    const rows = await withPublicRatings(ctx,(data??[]) as Array<Record<string, unknown>>);
     if (rows.length < 2) return { text: "Produits introuvables : comparaison impossible." };
 
     const shopNames = await sellerNames(ctx, rows.map((row) => String(row.seller_id ?? "")));
@@ -360,7 +366,7 @@ const compareProducts: IbxTool = {
 
     return {
       text:
-        items.map((item) => `${productLine(item)} — note ${item.rating.toFixed(1)}/5`).join("\n") +
+        items.map((item) => `${productLine(item)}${item.rating>0?" — note "+item.rating.toFixed(1)+"/5":""}`).join("\n") +
         `\nLe moins cher : ${cheapest.name} (${cheapest.priceLabel}).` +
         `${bestRated.rating > 0 ? ` Mieux noté : ${bestRated.name} (${bestRated.rating.toFixed(1)}/5).` : ""}` +
         ` ${inStock}/${items.length} disponible(s).` +
@@ -397,6 +403,7 @@ const searchSellers: IbxTool = {
     const { data } = await ctx.supabase
       .from("seller_profiles")
       .select(SHOP_COLUMNS)
+      .eq("application_status","approved").or("is_banned.is.null,is_banned.eq.false")
       .ilike("shop_name", `%${safe}%`)
       .limit(6);
 
@@ -405,9 +412,8 @@ const searchSellers: IbxTool = {
     /* 2) Sinon : boutiques qui VENDENT ce mot (via le catalogue public). */
     if (rows.length === 0) {
       const { data: products } = await ctx.supabase
-        .from("products")
+        .from("public_products")
         .select("seller_id")
-        .eq("is_active", true)
         .or(`name.ilike.%${safe}%,category.ilike.%${safe}%`)
         .limit(40);
 
@@ -423,6 +429,7 @@ const searchSellers: IbxTool = {
         const { data: shops } = await ctx.supabase
           .from("seller_profiles")
           .select(SHOP_COLUMNS)
+          .eq("application_status","approved").or("is_banned.is.null,is_banned.eq.false")
           .in("id", sellerIds);
         rows = (shops ?? []) as Array<Record<string, unknown>>;
       }
@@ -439,9 +446,8 @@ const searchSellers: IbxTool = {
     const ids = rows.map((row) => String(row.id));
     const counts = new Map<string, number>();
     const { data: ownProducts } = await ctx.supabase
-      .from("products")
-      .select("seller_id")
-      .eq("is_active", true)
+      .from("public_products")
+        .select("seller_id")
       .in("seller_id", ids)
       .limit(500);
     for (const row of (ownProducts ?? []) as Array<Record<string, unknown>>) {

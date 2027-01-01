@@ -2,9 +2,36 @@
 const uuid = /^[a-f0-9-]{36}$/i;
 const today = () => new Date().toISOString().slice(0, 10);
 const db = (e, q, ...args) => e.DB.prepare(q).bind(...args);
-const all = async (e, ...args) => (await db(e, ...args).all()).results;
-const first = (e, ...args) => db(e, ...args).first();
-const run = (e, ...args) => db(e, ...args).run();
+function measured(e, result) {
+  if (!e.meter) return result;
+  for (const x of Array.isArray(result) ? result : [result]) {
+    const m = x.meta;
+    if (!m || typeof m.rows_read !== "number") continue;
+    e.meter.reads = (e.meter.reads || 0) + m.rows_read;
+    e.meter.writes = (e.meter.writes || 0) + m.rows_written;
+    if (m.size_after) e.meter.size = m.size_after;
+  }
+  return result;
+}
+const all = async (e, ...args) =>
+  measured(e, await db(e, ...args).all()).results;
+const first = async (e, ...args) => (await all(e, ...args))[0];
+const run = async (e, ...args) => measured(e, await db(e, ...args).run());
+const batch = async (e, list) => measured(e, await e.DB.batch(list));
+async function logUsage(e) {
+  const m = e.meter;
+  if (m?.reads === undefined) return;
+  const ops = Object.entries(m).map(([name, n]) =>
+    db(
+      e,
+      "INSERT INTO usage VALUES(?,?,?) ON CONFLICT(period,metric) DO UPDATE SET n=CASE WHEN metric='d1_size' THEN excluded.n ELSE n+excluded.n END",
+      today(),
+      "d1_" + name,
+      n,
+    ),
+  );
+  await e.DB.batch(ops);
+}
 const spend = async (e, metric, n = 1, max = 1e8, period = today()) => {
   if (!(n <= max)) throw Error("quota");
   const r = await first(
@@ -25,12 +52,71 @@ async function embedding(e, q) {
   if (result.data[0].length !== 1024) throw Error("dimensions");
   return result.data[0];
 }
+// Only identifiers are cached. All reads resolve through the current owner-scoped rows.
+const matchCache = new Map();
+async function nearest(e, o, query, ttl) {
+  const key =
+    o +
+    ":" +
+    Array.from(
+      new Uint8Array(
+        await crypto.subtle.digest("SHA-256", new TextEncoder().encode(query)),
+      ),
+    ).join(".");
+  const saved = matchCache.get(key);
+  if (saved?.expires > Date.now()) return saved.matches;
+  await spend(e, "queries", 1, +e.VECTOR_MONTHLY, today().slice(0, 7));
+  const found = await e.INDEX.query(await embedding(e, query), {
+    namespace: o,
+    topK: 4,
+  });
+  const matches = found.matches.filter((m) => m.score >= 0.55).map((m) => m.id);
+  if (matchCache.size >= 120) matchCache.delete(matchCache.keys().next().value);
+  matchCache.set(key, { matches, expires: Date.now() + ttl });
+  return matches;
+}
+async function indexExcerpt(e, o, t, r) {
+  const vector = crypto.randomUUID();
+  const insert = await run(
+    e,
+    "INSERT OR IGNORE INTO sources SELECT owner,thread,id,? FROM turns WHERE owner=? AND thread=? AND id=?",
+    vector,
+    o,
+    t,
+    r.id,
+  );
+  if (!insert.meta.changes) return;
+  try {
+    await spend(e, "vectorWrites", 1, 120);
+    await e.INDEX.upsert([
+      { id: vector, namespace: o, values: await embedding(e, r.body) },
+    ]);
+    if (
+      !(await first(
+        e,
+        "SELECT 1 FROM sources WHERE owner=? AND vector=?",
+        o,
+        vector,
+      ))
+    )
+      await e.INDEX.deleteByIds([vector]);
+  } catch {
+    await batch(e, [
+      db(e, "INSERT OR IGNORE INTO trash VALUES(?,'vector')", vector),
+      db(e, "DELETE FROM sources WHERE owner=? AND vector=?", o, vector),
+    ]);
+  }
+}
 async function flush(e) {
-  const now=Date.now()
-  await e.DB.batch([
-    db(e,"INSERT OR IGNORE INTO trash SELECT vector,'vector' FROM facts WHERE expires<=? AND vector IS NOT NULL",now),
-    db(e,"DELETE FROM facts WHERE expires<=?",now)
-  ])
+  const now = Date.now();
+  await batch(e, [
+    db(
+      e,
+      "INSERT OR IGNORE INTO trash SELECT vector,'vector' FROM facts WHERE expires<=? AND vector IS NOT NULL",
+      now,
+    ),
+    db(e, "DELETE FROM facts WHERE expires<=?", now),
+  ]);
   for (const row of await all(e, "SELECT * FROM trash LIMIT 8")) {
     if (row.kind === "vector") await e.INDEX.deleteByIds([row.key]);
     else await e.VAULT.delete(row.key);
@@ -62,6 +148,9 @@ export async function operate(e, b) {
   const { owner: o, thread: t, op } = b;
   if (!uuid.test(o)) throw Error("owner");
   const time = Date.now();
+  if (["remove", "save", "forget", "clear"].includes(op))
+    for (const key of matchCache.keys())
+      if (key.startsWith(o + ":")) matchCache.delete(key);
   if (op === "stats")
     return {
       usage: await all(
@@ -72,16 +161,31 @@ export async function operate(e, b) {
       ),
       ...(await first(
         e,
-        "SELECT (SELECT count(*) FROM turns) messages,(SELECT count(*) FROM turns WHERE ready=0) pending,(SELECT count(*) FROM facts) memories,(SELECT count(*) FROM facts WHERE vector IS NOT NULL)*1024 dimensions,(SELECT count(*) FROM trash) cleanup",
+        "SELECT (SELECT count(*) FROM turns) messages,(SELECT count(*) FROM turns WHERE ready=0) pending,(SELECT count(*) FROM facts) memories,((SELECT count(*) FROM facts WHERE vector IS NOT NULL)+(SELECT count(*) FROM sources))*1024 dimensions,(SELECT count(*) FROM trash) cleanup",
       )),
     };
   const deletion = ["forget", "clear", "remove"].includes(op);
-  const level = deletion ? 0 : await spend(e, "requests", 1, +e.REQUEST_DAILY);
+  let level = 0;
+  if (!deletion) {
+    level = await spend(e, "requests", 1, +e.REQUEST_DAILY);
+    const totals = await all(
+      e,
+      "SELECT metric,n FROM usage WHERE period=? AND metric IN ('d1_reads','d1_writes','d1_size')",
+      today(),
+    );
+    const limits = {
+      d1_reads: Number(e.ROW_READS || 3500000),
+      d1_writes: Number(e.ROW_WRITES || 75000),
+      d1_size: Number(e.SIZE_BYTES || 400000000),
+    };
+    for (const row of totals)
+      level = Math.max(level, (100 * row.n) / limits[row.metric]);
+  }
   const [cache, delay, classic, hard] = e.THRESHOLDS.split(",").map(Number);
   const vectors = e.VECTORS === "on" && level < classic && e.INDEX && e.AI;
   if (level >= hard) throw Error("quota");
   if (op === "remove" && uuid.test(t)) {
-    await e.DB.batch([
+    await batch(e, [
       db(e, "INSERT OR REPLACE INTO threads VALUES(?,?,NULL,?,1)", o, t, time),
       db(
         e,
@@ -93,15 +197,22 @@ export async function operate(e, b) {
     ]);
     return { removed: true };
   }
-  if(op==="verify"&&uuid.test(t)){
-    let verified=0
-    for(const r of b.rows.slice(0,30)){
-      const found=await first(e,"SELECT key FROM turns WHERE owner=? AND thread=? AND id=? AND stamp=? AND ready=1",o,t,r.id,r.stamp)
-      if(!found)continue
-      await spend(e,"r2read",1,100000)
-      if(await (await e.VAULT.get(found.key))?.text()===r.body)verified++
+  if (op === "verify" && uuid.test(t)) {
+    let verified = 0;
+    for (const r of b.rows.slice(0, 30)) {
+      const found = await first(
+        e,
+        "SELECT key FROM turns WHERE owner=? AND thread=? AND id=? AND stamp=? AND ready=1",
+        o,
+        t,
+        r.id,
+        r.stamp,
+      );
+      if (!found) continue;
+      await spend(e, "r2read", 1, 100000);
+      if ((await (await e.VAULT.get(found.key))?.text()) === r.body) verified++;
     }
-    return {verified}
+    return { verified };
   }
   if (op === "sync" && uuid.test(t)) {
     const inserts = b.rows.slice(0, 40).map((r) => {
@@ -124,7 +235,7 @@ export async function operate(e, b) {
         t,
       );
     });
-    await e.DB.batch([
+    await batch(e, [
       db(
         e,
         "INSERT INTO threads VALUES(?,?,?,?,0) ON CONFLICT(owner,thread) DO UPDATE SET summary=excluded.summary,updated=excluded.updated WHERE removed=0 AND updated<=excluded.updated",
@@ -135,6 +246,18 @@ export async function operate(e, b) {
       ),
       ...inserts,
     ]);
+    if (vectors && level < delay) {
+      const useful = b.rows.filter(
+        (r) =>
+          r.body.startsWith("user · ") &&
+          r.body.length >= 40 &&
+          /décidé|important|objectif|convenu|retenir|préférence|priorité|projet|échéance/i.test(
+            r.body,
+          ),
+      );
+      if (useful.length)
+        await indexExcerpt(e, o, t, useful.at(-1)).catch(() => {});
+    }
     return await first(
       e,
       "SELECT count(*) total,sum(ready) archived FROM turns WHERE owner=? AND thread=?",
@@ -164,6 +287,16 @@ export async function operate(e, b) {
         op,
       ),
     ];
+    if (op === "clear")
+      list.push(
+        db(
+          e,
+          "INSERT OR IGNORE INTO trash SELECT vector,'vector' FROM sources WHERE owner=?",
+          o,
+        ),
+        db(e, "DELETE FROM sources WHERE owner=?", o),
+        db(e, "UPDATE threads SET summary=NULL WHERE owner=?", o),
+      );
     const id = crypto.randomUUID();
     if (op === "save") {
       if (!b.value?.trim() || b.value.length > 512) throw Error("value");
@@ -181,7 +314,7 @@ export async function operate(e, b) {
         ),
       );
     }
-    await e.DB.batch(list);
+    await batch(e, list);
     if (op === "save" && vectors && level < delay) {
       try {
         await spend(e, "vectorWrites", 1, 120);
@@ -202,7 +335,7 @@ export async function operate(e, b) {
         )
           await e.INDEX.deleteByIds([id]);
       } catch {
-        await run(e,"INSERT OR IGNORE INTO trash VALUES(?,'vector')",id)
+        await run(e, "INSERT OR IGNORE INTO trash VALUES(?,'vector')", id);
         await run(
           e,
           "UPDATE facts SET vector=NULL WHERE owner=? AND vector=?",
@@ -223,8 +356,13 @@ export async function operate(e, b) {
     );
     if (op === "list") return { facts };
     const terms = words(b.query);
-    const relevance=x=>terms.reduce((n,w)=>n+Number((x.slot+" "+x.value).toLowerCase().includes(w)),0)
-    facts.sort((a,b)=>relevance(b)-relevance(a))
+    const relevance = (x) =>
+      terms.reduce(
+        (n, w) =>
+          n + Number((x.slot + " " + x.value).toLowerCase().includes(w)),
+        0,
+      );
+    facts.sort((a, b) => relevance(b) - relevance(a));
     const hits = terms.length
       ? await all(
           e,
@@ -237,20 +375,29 @@ export async function operate(e, b) {
     let semantic = [];
     if (!hits.length && vectors && b.semantic && terms.length) {
       try {
-        await spend(e, "queries", 1, +e.VECTOR_MONTHLY, today().slice(0, 7));
-        const found = await e.INDEX.query(await embedding(e, b.query), {
-          namespace: o,
-          topK: 4,
-        });
-        for (const m of found.matches.filter((m) => m.score >= 0.55)) {
+        for (const id of await nearest(
+          e,
+          o,
+          b.query,
+          level >= cache ? 120000 : 30000,
+        )) {
           const fact = await first(
             e,
             "SELECT slot,value FROM facts WHERE owner=? AND vector=? AND (expires IS NULL OR expires>?)",
             o,
-            m.id,
+            id,
             time,
           );
           if (fact) semantic.push(fact);
+          else {
+            const source = await first(
+              e,
+              "SELECT t.id,t.thread,t.key,t.body,t.stamp FROM sources s JOIN turns t ON s.owner=t.owner AND s.thread=t.thread AND s.id=t.id WHERE s.owner=? AND s.vector=?",
+              o,
+              id,
+            );
+            if (source) hits.push(source);
+          }
         }
       } catch {
         /* lexical fallback */
@@ -274,8 +421,13 @@ export async function operate(e, b) {
   throw Error("op");
 }
 export default {
-  async scheduled(_, e) {
-    await flush(e);
+  async scheduled(_, env) {
+    const e = { ...env, meter: {} };
+    try {
+      await flush(e);
+    } finally {
+      await logUsage(e);
+    }
   },
   async fetch(req, e, ctx) {
     if (
@@ -286,9 +438,11 @@ export default {
       return new Response(null, { status: 403 });
     try {
       const b = await req.json();
-      const result = await operate(e, b);
+      const requestEnv = { ...e, meter: {} };
+      const result = await operate(requestEnv, b);
       if (["remove", "sync", "save", "clear", "forget"].includes(b.op))
-        ctx.waitUntil(flush(e).catch(() => {}));
+        ctx.waitUntil(flush(requestEnv).finally(() => logUsage(requestEnv)));
+      else ctx.waitUntil(logUsage(requestEnv));
       return Response.json(result, {
         headers: { "cache-control": "no-store" },
       });
