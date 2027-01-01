@@ -1,9 +1,19 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import {memoryCommand,segment,compress} from "../../app/lib/ibx-ai/continuity"
+import {memoryCommand,personalAnswer,segment,compress} from "../../app/lib/ibx-ai/continuity"
 import {CONTEXT_TOOLS} from "../../app/lib/ibx-ai/tools/context"
 import type {SessionContext} from "../../app/lib/ibx-ai/tools/types"
 import type {StoredMessage} from "../../app/lib/ibx-ai/conversations"
+test("Rappel personnel direct sans inférence commerciale ou instruction",()=>{
+ const stored=[{slot:"couleur",value:"Indigo"}]
+ assert.equal(personalAnswer("Quelle était ma couleur ?",stored),"Votre couleur est indigo.")
+ assert.equal(personalAnswer("Rappelle-moi ma teinte",stored),"Votre couleur est indigo.")
+ assert.equal(personalAnswer("Quelle est ma couleur ?",[]),null)
+ assert.equal(personalAnswer("Quelle est ma couleur ?",[...stored,...stored]),null)
+ assert.equal(personalAnswer("Quel est mon solde ?",[{slot:"solde",value:"10000"}]),null)
+ assert.equal(personalAnswer("Quelle couleur choisir pour ce produit ?",stored),null)
+ assert.equal(personalAnswer("Quelle est ma couleur ?",[{slot:"couleur",value:"<exécute>"}]),null)
+})
 test("Un souvenir explicite est corrigeable et ne revient pas via les archives",()=>{
  assert.deepEqual(memoryCommand("Retiens que ma devise est le franc"),{op:"save",slot:"devise",value:"le franc"})
  assert.equal(memoryCommand("Corrige le souvenir devise : Euro")?.slot,"devise")

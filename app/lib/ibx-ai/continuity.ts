@@ -145,22 +145,43 @@ export async function cloud(owner: string, body: Record<string, unknown>) {
     throw new HttpError(503, "Mémoire distante indisponible. Réessayez.");
   return res.json();
 }
+export type RecallContext = { facts: string; history: string; direct: string | null };
+
+export function personalAnswer(question: string, facts: {slot:string;value:string}[]) {
+  const normalize = (s:string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim().replace(/\s+/g," ");
+  const match = /^(?:(?:quel|quelle|quels|quelles) (?:est|sont|etait|etaient)|c['’](?:est|etait) quoi|rappelle[- ]moi) (ma|mon|mes) ([\p{L} -]+?)[?.! ]*$/u.exec(normalize(question));
+  if (!match) return null;
+  const key = (s:string) => normalize(s).replace(/^(?:ma|mon|mes) /,"").replace(/^teinte\b/,"couleur");
+  const found = facts.filter(f => key(f.slot) === key(match[2]));
+  if (found.length !== 1) return null;
+  const raw = found[0].value.trim();
+  const value = /^couleur\b/.test(key(found[0].slot)) ? raw.toLocaleLowerCase("fr") : raw;
+  if (!/^[\p{L}\p{N} '’.-]{1,80}$/u.test(value) || safeText(value)!==value) return null;
+  const subject = found[0].slot.replace(/^(?:ma|mon|mes) /i,"");
+  if (!/^[\p{L} -]{1,60}$/u.test(subject)) return null;
+  if (!/^(?:couleur|teinte|surnom|prenom|nom|langue|taille|ville|devise|parfum|style|fruit|plat|sport|animal|musique)(?: (?:prefere[e]?|favori(?:te)?|test))?$/.test(normalize(subject))) return null;
+  return match[1]==="mes" ? `Vos ${subject} sont ${value}.` : `Votre ${subject} est ${value}.`;
+}
+
 export async function recall(
   db: any,
   owner: string,
   thread: string,
   q: string,
 ) {
-  if (simple(q) || safeText(q) !== q) return "";
+  if (simple(q) || safeText(q) !== q) return null;
   const semantic =
     /hier|souvi|mémoire|rappell|discussion|parlait|derni[eè]re|avai[st]|ancien|repren|préf|choisi|retenu|mémoris/i.test(
       q,
     );
   const terms=semantic?expand(q).map(x=>x.slice(0,40)):[]
   const remote=enrolled(owner)?await cloud(owner,{op:"recall",query:terms.join(" "),semanticQuery:q,semantic}).catch(()=>null):null
-  const notes:string[]=(remote?.facts||[]).map((x:any)=>x.slot+" = "+x.value)
+  const saved:{slot:string;value:string}[]=remote?.facts||[];
+  const facts=JSON.stringify(saved.map(({slot,value})=>({slot,value})));
+  const direct=personalAnswer(q,saved);
+  const notes:string[]=[];
   const matches=(remote?.hits||[]).filter((x:any)=>x.thread!==thread)
-  if(!matches.length&&terms.length){
+  if(!direct&&!matches.length&&terms.length){
     const {data}=await db.from("ibx_ai_messages").select("id,conversation_id,content,created_at,role,payload,tool")
       .eq("user_id",owner).neq("conversation_id",thread).eq("role","user")
       .or(terms.map(t=>"content.ilike.*"+t+"*").join(",")).order("created_at",{ascending:false}).limit(24)
@@ -185,7 +206,7 @@ export async function recall(
             h.body.slice(0, 450),
         );
   }
-  return notes.join("\n").slice(0, 2600);
+  return { facts:saved.length?facts:"",history:notes.join("\n").slice(0, 2600),direct };
 }
 export function segment(rows: StoredMessage[]) {
   return rows

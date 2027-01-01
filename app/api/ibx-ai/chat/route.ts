@@ -246,10 +246,10 @@ export async function POST(request: Request): Promise<Response> {
             send({type:"done",conversationId,messageId:state.assistantId,reply,payload,credits:0})
             return
           }
-          let recalls=""
+          let recalls=null
           if(remember&&!simple(message)&&(remote||/hier|souvi|mémoire|rappell|discussion|parlait|derni[eè]re|avait|ancien|repren|préf/i.test(message))){
             send({type:"status",step:"memory",conversationId})
-            recalls=await recall(session.supabase,userId,conversationId,message).catch(()=>"")
+            recalls=await recall(session.supabase,userId,conversationId,message).catch(()=>null)
           }
           const result = await runTurn(
             session,
