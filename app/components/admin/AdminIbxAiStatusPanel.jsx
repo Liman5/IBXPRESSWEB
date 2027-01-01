@@ -153,7 +153,13 @@ export default function AdminIbxAiStatusPanel() {
       ) : null}
 
       {data&&<section className="rounded-2xl bg-slate-950 p-4 text-white"><h3 className="font-bold">IBX AI · Activité et mémoire</h3><p className="mt-2 text-xs text-slate-300">Conversations · {data.conversationCount??"—"} | Sur 24 h · {data.tokens??"—"} tokens · {data.latency??"—"} ms en moyenne par appel fournisseur</p>
-      {data.memory?<><div className="my-3 grid grid-cols-2 gap-2 text-sm">{[["Messages",data.memory.messages],["À archiver",data.memory.pending],["Souvenirs",data.memory.memories],["Dimensions prévues",data.memory.dimensions],["Suppressions",data.memory.cleanup]].map(([k,n])=><div className="rounded-xl bg-slate-800 p-3" key={k}>{k} · {n}</div>)}</div>{data.memory.usage.map(x=><p key={x.period+x.metric}>{x.period} · {x.metric} · {x.n}</p>)}</>:<p className="mt-2 text-xs text-orange-300">Mesures Cloudflare indisponibles</p>}</section>}
+      {data.memory?<><div className="my-3 grid grid-cols-2 gap-2 text-sm">{[["Messages",data.memory.messages],["À archiver",data.memory.pending],["Souvenirs",data.memory.memories],["Dimensions prévues",data.memory.dimensions],["Suppressions",data.memory.cleanup]].map(([k,n])=><div className="rounded-xl bg-slate-800 p-3" key={k}>{k} · {n}</div>)}</div><p className="mb-2 text-xs text-slate-300">Compteurs applicatifs · Les octets écrits incluent les reprises et ne mesurent pas le stockage net.</p>
+      {data.memory.usage.map(x=>{
+        const max=data.memory.limits?.[x.metric],pct=max?x.n*100/max:0
+        const threshold=[100,95,85,70].find(n=>pct>=n)
+        const label=({cron_ok:"Dernière reprise réussie",cron_error:"Dernière erreur de reprise",r2_bytes_written:"Octets écrits R2",r2_deleted:"Suppressions R2",r2write:"Tentatives d’écriture R2",r2read:"Tentatives de lecture R2",queries:"Recherches vectorielles",embeddings:"Encodages",requests:"Requêtes comptées",vectorWrites:"Écritures vectorielles",d1_reads:"Lignes lues D1",d1_writes:"Lignes écrites D1",d1_size:"Taille D1 en octets"})[x.metric]||x.metric
+        return <div key={x.period+x.metric} className="border-t border-slate-800 py-2 text-xs"><span className="text-slate-400">{x.period}</span> · {label} · {x.metric.startsWith("cron_")?new Date(x.n).toLocaleString("fr-FR"):x.n.toLocaleString("fr-FR")}{max>0&&<> / {max.toLocaleString("fr-FR")} {threshold&&<strong className={threshold>=95?"text-red-300":"text-amber-300"}>Seuil de {threshold} % atteint</strong>}<progress aria-label={label} className="block w-full accent-indigo-400" max={max} value={x.n}/></>}</div>
+      })}</>:<p className="mt-2 text-xs text-orange-300">Mesures Cloudflare indisponibles</p>}</section>}
       {settings && settings.installed === false ? (
         <p className="rounded-xl border border-amber-100 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800">
           La table de réglages (migration 121) n&apos;est pas installée : la coupure d&apos;urgence

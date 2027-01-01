@@ -8,6 +8,16 @@ export const safeText = (s: string) =>
   secret.test(s) ? "[contenu confidentiel masqué]" : s;
 export const simple = (q: string) =>
   /^(bonjour|bonsoir|salut|hello|merci|ok|coucou|hi)[! .?]*$/i.test(q.trim());
+// Explicit instructions only. A question or an unrelated request must not mutate memory.
+export function memoryCommand(text: string) {
+  if (text.includes("?") || safeText(text) !== text) return null;
+  const key = (s:string) => s.trim().toLowerCase().replace(/^(?:mon|ma|mes|le|la|les)\s+/u,"").replace(/\s+/g," ");
+  const save = /^(?:retiens|mémorise|note|corrige|mets à jour)(?: que)?\s+([^:=\n]{1,80}?)\s*(?:[:=]|\s+est(?: désormais| maintenant)?)\s*(.{1,512})$/iu.exec(text);
+  if (save && key(save[1]) && save[2].trim()) return {op:"save",slot:key(save[1]),value:save[2].trim().replace(/\.$/,"")};
+  const forget = /^oublie\s+(?:le souvenir\s*:\s*)?((?:mon |ma |mes )?[^.!?\n]{1,80})[.!]?$/iu.exec(text);
+  if (forget && key(forget[1])) return {op:"forget",slot:key(forget[1])};
+  return null;
+}
 export function expand(q: string) {
   const s = q
     .toLowerCase()
@@ -48,7 +58,7 @@ export function compress(rows: StoredMessage[], prior = "") {
     .filter(
       (x) =>
         x.role === "user" &&
-        !x.payload?.temporary &&
+        !x.payload?.temporary && !x.payload?.memoryControl &&
         !simple(x.content) &&
         x.content.length > 10,
     )
@@ -79,7 +89,7 @@ export function contactChoice(
       : [];
   const pick = action as { kind?: string; id?: string };
   const n =
-    /^(?:(?:le|la) )?(premier|première|deuxième|second|troisième|quatrième|cinquième|[1-5])[.! ]*$/i
+    /^(?:(?:le|la) )?(premier|première|deuxième|second|troisième|quatrième|cinquième|sixième|[1-6])[.! ]*$/i
       .exec(q.trim())?.[1]
       ?.toLowerCase();
   const pos = n
@@ -92,6 +102,7 @@ export function contactChoice(
           troisième: 3,
           quatrième: 4,
           cinquième: 5,
+          sixième: 6,
         } as Record<string, number>
       )[n] || Number(n)
     : 0;
@@ -110,8 +121,10 @@ export const configured = () =>
   Boolean(process.env.IBX_MEMORY_URL && process.env.IBX_MEMORY_KEY);
 export const enrolled = (owner: string) =>
   configured() &&
-  [owner, "*"].some((s) =>
-    process.env.IBX_MEMORY_USERS?.split(",").includes(s),
+  Boolean(
+    owner &&
+    owner !== "*" &&
+    process.env.IBX_MEMORY_USERS?.split(",").includes(owner),
   );
 export async function cloud(owner: string, body: Record<string, unknown>) {
   const url = process.env.IBX_MEMORY_URL || "";
@@ -144,14 +157,14 @@ export async function recall(
       q,
     );
   const terms=semantic?expand(q).map(x=>x.slice(0,40)):[]
-  const remote=enrolled(owner)?await cloud(owner,{op:"recall",query:terms.join(" "),semantic}).catch(()=>null):null
+  const remote=enrolled(owner)?await cloud(owner,{op:"recall",query:terms.join(" "),semanticQuery:q,semantic}).catch(()=>null):null
   const notes:string[]=(remote?.facts||[]).map((x:any)=>x.slot+" = "+x.value)
   const matches=(remote?.hits||[]).filter((x:any)=>x.thread!==thread)
   if(!matches.length&&terms.length){
     const {data}=await db.from("ibx_ai_messages").select("id,conversation_id,content,created_at,role,payload,tool")
       .eq("user_id",owner).neq("conversation_id",thread).eq("role","user")
       .or(terms.map(t=>"content.ilike.*"+t+"*").join(",")).order("created_at",{ascending:false}).limit(24)
-    for(const row of (data||[]).filter((r:any)=>!r.payload?.temporary&&r.tool!=="campaigns.prepare").slice(0,4)){
+    for(const row of (data||[]).filter((r:any)=>!r.payload?.temporary&&!r.payload?.memoryControl&&r.tool!=="campaigns.prepare").slice(0,4)){
       matches.push({thread:row.conversation_id,stamp:Date.parse(row.created_at),body:safeText(row.content)})
     }
   }
@@ -178,7 +191,7 @@ export function segment(rows: StoredMessage[]) {
   return rows
     .filter(
       (x) =>
-        x.createdAt && x.tool !== "campaigns.prepare" && !x.payload?.temporary,
+        x.createdAt && x.tool !== "campaigns.prepare" && !x.payload?.temporary && !x.payload?.memoryControl,
     )
     .map((x) => ({
       id: x.id,

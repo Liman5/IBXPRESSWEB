@@ -89,7 +89,9 @@ export async function GET(request: Request): Promise<Response> {
     const tools = (toolsRes.data ?? []) as Array<Record<string, unknown>>;
     const actions = (actionsRes.data ?? []) as Array<Record<string, unknown>>;
 
-    const memory=configured()?await cloud(admin.userId,{op:"stats"}).catch(()=>null):null;
+    // This admin-only operation returns aggregates, never account contents.
+    const pilot=process.env.IBX_MEMORY_USERS?.split(",").find(id=>/^[a-f0-9-]{36}$/.test(id))
+    const memory=configured()&&pilot?await cloud(pilot,{op:"stats"}).catch(()=>null):null;
     const count=await supabase.from("ibx_ai_conversations").select("id",{count:"exact",head:true})
     const times=events.flatMap(x=>typeof x.latency_ms==="number"?[x.latency_ms]:[])
     return jsonOk({

@@ -4,7 +4,7 @@ La conversation habituelle, la sélection de clients, les archives et les simula
 
 ## 1 · Inventaire et sauvegarde
 
-1. Dans Cloudflare, sélectionner le compte propriétaire de la marketplace. Inventorier D1, R2, Workers et Vectorize. Les contrôles locaux de l'API de gestion ont reçu 401 ou 403. L'existence des ressources ciblées reste inconnue. Ne modifier aucun bucket produit. Utiliser un compte ou espace de test isolé pour la première validation.
+1. Dans Cloudflare, sélectionner le compte propriétaire de la marketplace. Inventorier D1, R2, Workers et Vectorize. Le pilote utilise les ressources existantes du compte IBXpress. Ne modifier aucun bucket produit. Utiliser un compte ou espace de test isolé pour la première validation.
 2. Dans Supabase, sauvegarder les tables ibx_ai_conversations, ibx_ai_messages, ibx_ai_preferences, ibx_ai_actions, les autorisations et les crédits avec les politiques et fonctions. Contrôler une restauration sur clone. Les objets utilisés par cette version ont répondu en lecture seule, notamment les colonnes des migrations 119 et 143. Les objets smart_versions, ibx_preview_flags et smart_testers sont aussi visibles. Cela ne certifie pas le numéro de dernière migration. Aucune nouvelle migration Supabase dans cette livraison. Ne relancer aucune migration commerciale.
 3. Pour la configuration ponctuelle, utiliser un jeton de déploiement limité au compte de test avec édition D1, Workers Scripts et R2 Storage selon les ressources à créer. Ajouter Vectorize et Workers AI uniquement pour la variante sémantique. Préférer la création depuis le tableau de bord pour retirer les droits de création ensuite. Le Worker utilise les bindings Cloudflare. Aucune clé R2, Supabase ou DeepSeek ne doit être copiée dans le Worker. Ne jamais ajouter de jeton à Git. Les secrets de déploiement sont CLOUDFLARE_API_TOKEN (jeton dédié dans Mon profil / API Tokens) et CLOUDFLARE_ACCOUNT_ID (identifiant du compte). Ne pas réutiliser une clé S3 ni élargir les droits du jeton R2 existant.
 
@@ -15,12 +15,10 @@ Depuis cloudflare/ibx-ai, utiliser Wrangler et une copie privée de wrangler.tom
 ```sh
 npx wrangler whoami
 npx wrangler d1 list
-npx wrangler r2 bucket list
-npx wrangler d1 create ibx-ai-memory
-npx wrangler r2 bucket create ibx-ai-private
+npx wrangler r2 bucket info ibxpress-private
 ```
 
-Copier le database_id renvoyé par D1 dans la copie locale. Le binding DB pointe sur ibx-ai-memory et VAULT sur ibx-ai-private. Vérifier que le bucket est privé, sans domaine personnalisé, sans r2.dev public et sans règle de suppression automatique. Ne pas réutiliser le bucket CDN. Ne pas confirmer une demande de souscription. Si R2 est indisponible, laisser le pilote fermé.
+Copier le database_id renvoyé par D1 dans la copie locale. Le binding DB pointe sur ibx-ai-memory et VAULT sur ibxpress-private. Le binding est au niveau du bucket partagé. Toutes les opérations passent par vault.mjs et se limitent à ibx-ai-private/<propriétaire>/<fil>/<message>.txt avec trois UUID canoniques. Une clé historique ou invalide est refusée. Ne jamais donner au client un accès direct au binding. Vérifier que le bucket est privé, sans domaine personnalisé, sans r2.dev public et sans règle de suppression automatique. Ne pas réutiliser le bucket CDN. Ne pas confirmer une demande de souscription. Si R2 est indisponible, laisser le pilote fermé.
 
 ```sh
 npx wrangler d1 migrations list ibx-ai-memory --config wrangler.local.toml
@@ -29,18 +27,17 @@ npx wrangler d1 migrations apply ibx-ai-memory --remote --config wrangler.local.
 npx wrangler d1 execute ibx-ai-memory --remote --config wrangler.local.toml --command "SELECT name FROM sqlite_master WHERE type='table'"
 ```
 
-Appliquer dans cet ordre [0001_memory.sql](../../cloudflare/ibx-ai/migrations/0001_memory.sql) puis [0002_semantic.sql](../../cloudflare/ibx-ai/migrations/0002_semantic.sql), même lorsque VECTORS est désactivé. Contrôler facts, threads, turns, passages, trash et usage. Les tables techniques FTS5 sont attendues. Vérifier les plafonds dans le fichier de configuration. Le cron tente toutes les quinze minutes de reprendre les opérations en attente.
+Appliquer dans cet ordre [0001_memory.sql](../../cloudflare/ibx-ai/migrations/0001_memory.sql) puis [0002_semantic.sql](../../cloudflare/ibx-ai/migrations/0002_semantic.sql), même lorsque VECTORS est désactivé. Contrôler facts, threads, turns, passages, trash et usage. Les tables techniques FTS5 sont attendues. Vérifier les plafonds dans le fichier de configuration. Chaque mutation déclenche un traitement de la file. La reprise périodique nécessite un cron configuré séparément. Le pilote actif utilise workers_dev et le cron */15 * * * * dans wrangler.local.toml.
 
 ## 3 · Recherche sémantique optionnelle
 
 Commencer avec VECTORS = "off". La recherche classique utilise alors la base applicative et FTS5. Pour le pilote sémantique, vérifier les quotas restants de tout le compte et la disponibilité de @cf/baai/bge-m3. Tester une phrase fictive et vérifier une sortie de 1 024 composantes avant activation.
 
 ```sh
-npx wrangler vectorize list
-npx wrangler vectorize create ibx-ai-passages --dimensions=1024 --metric=cosine
+npx wrangler vectorize get ibx-ai-passages --json
 ```
 
-Décommenter [ai] et [[vectorize]] et leurs lignes de configuration dans la copie locale. AI est le binding Workers AI, INDEX celui de Vectorize. Mettre VECTORS à "on" seulement après validation. Un changement de dimension nécessiterait un autre index. Les souvenirs explicites et au plus un passage utilisateur marqué important ou lié à une décision par lot de synchronisation sont vectorisés. Les archives sont recherchées par mots et groupes de synonymes. Sans index, les souvenirs restent lisibles. Conserver le binding de l'index pendant les suppressions, même après désactivation des nouvelles recherches.
+Vérifier les bindings [ai] et [[vectorize]] dans la copie locale. AI est le binding Workers AI, INDEX celui de Vectorize. Mettre VECTORS à "on" seulement après validation. Un changement de dimension nécessiterait un autre index. Les souvenirs explicites et au plus un passage utilisateur marqué important ou lié à une décision par lot de synchronisation sont vectorisés. Les archives sont recherchées par mots et groupes de synonymes. Sans index, les souvenirs restent lisibles. Conserver le binding de l'index pendant les suppressions, même après désactivation des nouvelles recherches.
 
 ## 4 · Worker et Vercel
 
@@ -51,7 +48,7 @@ npx wrangler deploy --config wrangler.local.toml
 npx wrangler secret put SERVER_KEY --config wrangler.local.toml
 ```
 
-Dans Vercel / projet web / Settings / Environment Variables, définir uniquement pour Preview en premier lieu, puis redéployer le serveur de test.
+Utiliser le projet existant ibxpressweb et uniquement Vercel Production, domaine auquel se connecte Android Preview. Injecter IBX_MEMORY_KEY comme variable sensible côté serveur. La liste des UUID doit être identique dans Wrangler et Vercel. Le fichier de préparation Preview est historique et ne doit pas être importé.
 
 | Variable | Origine et usage |
 |---|---|

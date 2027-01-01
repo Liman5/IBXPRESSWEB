@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import worker, { operate } from "../cloudflare/ibx-ai/worker.mjs";
 import {
+  enrolled,
   contactChoice,
   compress,
   expand,
@@ -120,6 +121,12 @@ const query = expand("Qu’avait-on dit concernant mes colis asiatiques ?").join
   " ",
 );
 assert.match((await request("recall", { query })).hits[0].body, /Chine/);
+const indexed = e.INDEX.query;
+e.INDEX.query = () => ({ matches: [] });
+const delayed = { query: "arrivage", semantic: true };
+assert.equal((await request("recall", delayed)).hits.length, 0);
+e.INDEX.query = indexed;
+assert.match((await request("recall", delayed)).hits[0].body, /Chine/);
 assert.equal((await request("recall", { query }, other)).hits.length, 0);
 assert.match(
   (await request("recall", { query: "approvisionnement", semantic: true }))
@@ -193,6 +200,42 @@ await assert.rejects(
   operate({ ...e, REQUEST_DAILY: 1 }, { op: "list", owner }),
   /quota/,
 );
+for (const [authorization, principal, allow] of [
+  [undefined, owner, owner],
+  ["Bearer wrong", owner, owner],
+  ["Bearer demo", other, owner],
+  ["Bearer demo", owner, "*"],
+  ["Bearer demo", owner, ""],
+  ["Bearer demo", owner + "/../", owner],
+]) {
+  const req = new Request("https://pilot.invalid", {
+    method: "POST",
+    headers: authorization ? { authorization } : {},
+    body: JSON.stringify({ owner: principal, op: "list" }),
+  });
+  assert.equal(
+    (
+      await worker.fetch(
+        req,
+        { ...e, SERVER_KEY: "demo", IBX_MEMORY_USERS: allow },
+        {},
+      )
+    ).status,
+    403,
+  );
+}
+process.env.IBX_MEMORY_URL = "https://pilot.invalid";
+process.env.IBX_MEMORY_KEY = "demo";
+process.env.IBX_MEMORY_USERS = "*";
+assert.equal(enrolled(owner), false);
+process.env.IBX_MEMORY_USERS = owner;
+assert.equal(enrolled(owner), true);
+assert.equal(enrolled(other), false);
+objects.set("orders/private", "preserve");
+sql.prepare("INSERT INTO trash VALUES(?, 'archive')").run("orders/private");
+await assert.rejects(worker.scheduled(null, e), /archive prefix/);
+assert.equal(objects.get("orders/private"), "preserve");
+sql.prepare("DELETE FROM trash WHERE key=?").run("orders/private");
 const wait = [];
 const resp = await worker.fetch(
   new Request("https://example.org", {
@@ -200,7 +243,7 @@ const resp = await worker.fetch(
     headers: { Authorization: "Bearer demo" },
     body: JSON.stringify({ owner, op: "list" }),
   }),
-  { ...e, SERVER_KEY: "demo" },
+  { ...e, SERVER_KEY: "demo", IBX_MEMORY_USERS: owner },
   { waitUntil: (p) => wait.push(p) },
 );
 assert.equal(resp.status, 200);

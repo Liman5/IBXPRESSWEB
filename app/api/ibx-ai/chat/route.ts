@@ -25,7 +25,7 @@ import { assertIbxAiEnabled } from "../../../lib/ibx-ai/flags";
 import { notifyIbxAi } from "../../../lib/ibx-ai/notify";
 import { mergeOptions } from "../../../lib/ibx-ai/options";
 import { readProductReferences } from "../../../lib/ibx-ai/preferences";
-import {cloud,enrolled,recall,simple,segment,compress,contactChoice,safeText} from "../../../lib/ibx-ai/continuity"
+import {memoryCommand,cloud,enrolled,recall,simple,segment,compress,contactChoice,safeText} from "../../../lib/ibx-ai/continuity"
 import {assertCapability} from "../../../lib/ibx-ai/permissions/permissionsService"
 import {availableTools} from "../../../lib/ibx-ai/tools/registry"
 import {runningTurns,runTurn} from "../../../lib/ibx-ai/orchestrator";
@@ -172,10 +172,11 @@ export async function POST(request: Request): Promise<Response> {
       .select("enabled,language,writing_style").eq("user_id",session.userId).maybeSingle()).data;
     const conversation = await getOwnedConversation(session.supabase, session.userId, conversationId);
     const temporary=body.useMemory===false;
-    const history = (await listMessages(session.supabase,conversationId,40)).filter(x=>!!x.payload?.temporary===temporary);
+    const history = (await listMessages(session.supabase,conversationId,40)).filter(x=>!x.payload?.memoryControl&&!!x.payload?.temporary===temporary);
     const simulator=/\b(simul(?:e|er|ation|ateur)|calculateur)\b.*(prix|affiliation|bénéfice|marge|commission|vente|chiffre|budget|publicité|remise|commercial)/i.test(message)
     const selected=contactChoice(history,message,body.selection)
-    if(simulator||selected){
+    const control=!temporary && preferences?.enabled && enrolled(session.userId) && !body.selection ? memoryCommand(message) : null
+    if(simulator||selected||control){
       const free=await session.supabase.rpc("consume_rate_limit",{p_key:"ibx-controls:"+session.userId,p_limit:40,p_window_seconds:60})
       if(!free.data)throw new HttpError(429,"Veuillez patienter.")
     }
@@ -184,7 +185,7 @@ export async function POST(request: Request): Promise<Response> {
       if(!availableTools(session,session.pricing,session.planOrder).some(x=>x.name==="chat.context"))throw new HttpError(403,"Accès aux contacts indisponible.")
       const {data}=await session.supabase.from("conversations").select("id,status").eq("seller_id",session.sellerId).eq("id",selected.id).maybeSingle()
       if(!data||data.status==="closed")throw new HttpError(409,"Contact indisponible.")
-    }else if(!simulator)await bumpDailyUsage(session.supabase,{userId:session.userId,dailyLimit:session.plan?.dailyRequestLimit??0})
+    }else if(!simulator&&!control)await bumpDailyUsage(session.supabase,{userId:session.userId,dailyLimit:session.plan?.dailyRequestLimit??0})
     const state={temporary,stored:false,assistantId:crypto.randomUUID()}
     runningTurns.set(session,state)
     const remember=!!preferences?.enabled&&!temporary
@@ -194,7 +195,7 @@ export async function POST(request: Request): Promise<Response> {
     // A retry cannot insert the same billable message, even after the short rate-limit window.
     const key=typeof body.requestKey==="string"&&/^[a-z0-9-]{12,64}$/i.test(body.requestKey)?body.requestKey:crypto.randomUUID()
     const operation=createHash("sha256").update(userId+"/"+key).digest("hex").slice(0,32).replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/,"$1-$2-$3-$4-$5")
-    const userRow={id:operation,conversationId,userId,role:"user" as const,content:message,payload:temporary?{temporary:true}:null}
+    const userRow={id:operation,conversationId,userId,role:"user" as const,content:message,payload:control?{memoryControl:true}:temporary?{temporary:true}:null}
     if(!selected)await appendMessage(session.supabase,userRow)
     let partial=""
 
@@ -219,6 +220,16 @@ export async function POST(request: Request): Promise<Response> {
         );
 
         try {
+          if(control){
+            send({type:"status",step:"memory",conversationId})
+            await cloud(userId,control)
+            const reply=control.op==="save"?"Souvenir enregistré pour « "+control.slot+" ». Vous pouvez le modifier dans Mes souvenirs.":"Le sujet « "+control.slot+" » ne figure plus dans Mes souvenirs. Les conversations restent disponibles."
+            const payload={memoryControl:true}
+            await appendMessage(session.supabase,{conversationId,userId,id:state.assistantId,role:"assistant",content:reply,payload})
+            state.stored=true
+            send({type:"done",conversationId,messageId:state.assistantId,reply,payload,credits:0})
+            return
+          }
           if(simulator&&!selected){
             const reply="Modifiez les montants pour comparer les scénarios. La part affiliée est prélevée sur la commission. Aucun achat ne sera effectué."
             const payload={kind:"simulator",temporary}
@@ -338,7 +349,7 @@ export async function POST(request: Request): Promise<Response> {
 
         } finally {
           if(!state.stored&&partial)await appendMessage(session.supabase,{id:state.assistantId,conversationId,userId,role:"assistant",content:partial,payload:{kind:"interrupted",temporary}}).catch(()=>{})
-          if(remote)try{
+          if(remote&&!control)try{
             const rows=segment(await listMessages(session.supabase,conversationId,8))
             await cloud(userId,{op:"sync",thread:conversationId,rows,summary})
           }catch{/* Supabase conserve les originaux pour la reprise. */}

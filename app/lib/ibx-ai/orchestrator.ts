@@ -275,8 +275,7 @@ RÈGLES DE CHOIX :
 - AUTONOMIE : si la demande est claire, AGIS sans poser de question. Une question n'est permise que si une information
   indispensable est impossible à deviner. Quand l'utilisateur dit « arrête de poser des questions », tu ne poses plus aucune question.
 - CONVERSATIONS CLIENT : si des « CONVERSATIONS CLIENT DÉJÀ AFFICHÉES » ou une « CONVERSATION CHOISIE » sont fournies, utilise
-  leur conversation_id exact (jamais le nom). Si plusieurs conversations portent le même nom, prends la plus récente et dis-le
-  en une phrase. Pour résumer ou répondre à un client, lis d'abord la conversation avec chat.context (conversation_id).
+  leur conversation_id exact (jamais le nom). En cas d’homonymes, présente les fils avec leur date et attends que l’utilisateur sélectionne son destinataire. Pour résumer ou répondre à un client, lis d'abord la conversation avec chat.context (conversation_id).
 - « écris-lui », « réponds-lui », « dis-lui … » → chat.draftReply avec conversation_id et un champ body RÉDIGÉ par toi
   (ton poli, court, dans la langue de la personne) à partir de ce que l'utilisateur demande de dire. Un simple « salut, comment ça va » est un message valable.
 - Ne cite JAMAIS le contenu d'un message client sans l'avoir lu dans les données fournies (liste ou chat.context).
@@ -1268,6 +1267,11 @@ export async function runTurn(
     const section=/coupon/i.test(benefit[1])?"coupons":/affil/i.test(benefit[1])?"affiliation":"coins"
     parsed={tool:"account.me",args:{section},answer:null}
   }else if(parsed?.tool==="account.me")delete parsed.args.section
+  const searchContact=/^rechercher un contact\s*:\s*(.{1,60})$/i.exec(message)
+  if(searchContact)parsed={tool:"chat.context",args:{search:searchContact[1]},answer:null}
+  if(/^contacts suivants$/i.test(message)&&pending?.kind==="conversations"&&typeof pending.nextOffset==="number"){
+    parsed={tool:"chat.context",args:{offset:pending.nextOffset,search:String(pending.search||"")},answer:null}
+  }
   const ordinal=productOrdinal(message,memory.items.length);
   if(parsed?.tool==="ads.prepare" && ctx.sellerId){
     assertCapability(ctx.permissions,"read_seller_data","read");

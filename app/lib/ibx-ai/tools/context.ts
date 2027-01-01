@@ -173,8 +173,8 @@ const chatContext: IbxTool = {
   kind: "read",
   description:
     "Lit les derniers messages d'une conversation client autorisée, ou liste les conversations " +
-    "récentes. À utiliser avant de proposer une réponse.",
-  fields: { conversation_id: "string", limit: "number" },
+    "récentes. Pour rechercher un nom de client, utilise search. Pour la suite, utilise offset. À utiliser avant de proposer une réponse.",
+  fields: { conversation_id: "string", limit: "number", offset:"number", search:"string" },
   requiredRole: "seller",
   async run(ctx, input): Promise<ToolResult> {
     const sellerId = requireSellerContext(ctx);
@@ -182,16 +182,22 @@ const chatContext: IbxTool = {
     const limit = boundedInt(input.limit, 6, 1, 15);
 
     if (!conversationId) {
-      const { data } = await ctx.supabase
+      const offset = boundedInt(input.offset,0,0,1000000);
+      const search = boundedText(input.search,60).trim();
+      const pageSize = search ? 50 : 6;
+      const { data,error } = await ctx.supabase
         .from("conversations")
         .select("id, buyer_id, order_id, product_id, last_message_at, status")
         .eq("seller_id", sellerId)
         .neq("status","closed")
         .order("last_message_at", { ascending: false })
-        .limit(5);
+        .order("id",{ascending:true})
+        .range(offset,offset+pageSize);
+      if(error) throw new Error("Liste des clients indisponible.");
+      const hasNext=(data?.length??0)>pageSize;
 
-      const rows = [...new Map(((data??[]) as Array<Record<string,unknown>>).filter(x=>x.status!=="closed").map(x=>[x.id,x])).values()];
-      if (rows.length === 0) return { text: "Aucune conversation client pour cette boutique." };
+      let rows = [...new Map(((data??[]).slice(0,pageSize) as Array<Record<string,unknown>>).filter(x=>x.status!=="closed").map(x=>[x.id,x])).values()];
+      if (!rows.length && !offset) return { text: "Aucune conversation client pour cette boutique." };
 
       /* Acheteur + dernier message : deux requêtes groupées, aucun N+1. */
       const conversationIds = rows.map((row) => String(row.id));
@@ -211,10 +217,15 @@ const chatContext: IbxTool = {
 
       const clientNameById = new Map<string, string>();
       for (const buyer of (buyerRows ?? []) as Array<Record<string, unknown>>) {
-        const name = String(buyer.full_name ?? "").trim();
+        const name = String(buyer.full_name || "").trim();
         if (name) clientNameById.set(String(buyer.id), name);
       }
 
+      const fold=(s:string)=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+      if(search)rows=rows.filter(r=>fold(clientNameById.get(String(r.buyer_id))||"").includes(fold(search)));
+      const more=hasNext||rows.length>6;
+      const nextOffset=rows.length>6?offset+data!.findIndex(r=>r.id===rows[6].id):offset+pageSize;
+      rows=rows.slice(0,6);
       /* Dernier message connu par conversation (le flux est trié décroissant). */
       const previewById = new Map<string, string>();
       for (const message of (messageRows ?? []) as Array<Record<string, unknown>>) {
@@ -237,7 +248,7 @@ const chatContext: IbxTool = {
             )
             .join("\n"),
         payload: {
-          kind: "conversations",
+          kind: "conversations", search, offset, nextOffset:more?nextOffset:null,
           items: rows.map((row) => ({
             id: String(row.id),
             reference: String(row.id).slice(0, 8),

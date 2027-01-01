@@ -15,6 +15,7 @@ export async function POST(request: Request) {
       throw new HttpError(400, "Opération inconnue.");
     if (!enrolled(id) && op === "list")
       return jsonOk({ available: false, facts: [] });
+    if (!enrolled(id)) throw new HttpError(403, "Mémoire indisponible pour ce compte.");
     const db = createServiceClient();
     const gate = await db.rpc("consume_rate_limit", {
       p_key: "memory:" + id,

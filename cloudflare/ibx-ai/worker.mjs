@@ -1,5 +1,11 @@
 // Private Worker. Only the authenticated IBXpress server may supply an owner.
-const uuid = /^[a-f0-9-]{36}$/i;
+import {
+  archiveKey,
+  validId,
+  getArchive,
+  putArchive,
+  deleteArchive,
+} from "./vault.mjs";
 const today = () => new Date().toISOString().slice(0, 10);
 const db = (e, q, ...args) => e.DB.prepare(q).bind(...args);
 function measured(e, result) {
@@ -71,6 +77,8 @@ async function nearest(e, o, query, ttl) {
     topK: 4,
   });
   const matches = found.matches.filter((m) => m.score >= 0.55).map((m) => m.id);
+  // An upsert may have been accepted but not yet be searchable.
+  if (!matches.length) return matches;
   if (matchCache.size >= 120) matchCache.delete(matchCache.keys().next().value);
   matchCache.set(key, { matches, expires: Date.now() + ttl });
   return matches;
@@ -119,7 +127,11 @@ async function flush(e) {
   ]);
   for (const row of await all(e, "SELECT * FROM trash LIMIT 8")) {
     if (row.kind === "vector") await e.INDEX.deleteByIds([row.key]);
-    else await e.VAULT.delete(row.key);
+    else if (row.kind === "archive") {
+      await deleteArchive(e, row.key);
+      await spend(e, "r2_deleted", 1);
+    }
+    else throw Error("unknown cleanup");
     await run(e, "DELETE FROM trash WHERE key=?", row.key);
   }
   for (const r of await all(
@@ -127,7 +139,8 @@ async function flush(e) {
     "SELECT * FROM turns WHERE ready=0 ORDER BY stamp LIMIT 6",
   )) {
     await spend(e, "r2write", 1, 20000);
-    await e.VAULT.put(r.key, r.body);
+    await putArchive(e, r);
+    await spend(e, "r2_bytes_written", new TextEncoder().encode(r.body).length, Number.MAX_SAFE_INTEGER);
     const ack = await run(
       e,
       "UPDATE turns SET ready=1 WHERE key=? AND owner=? AND thread=? AND id=?",
@@ -136,7 +149,7 @@ async function flush(e) {
       r.thread,
       r.id,
     );
-    if (!ack.meta.changes) await e.VAULT.delete(r.key);
+    if (!ack.meta.changes) await deleteArchive(e, r.key);
   }
   await run(
     e,
@@ -146,13 +159,19 @@ async function flush(e) {
 }
 export async function operate(e, b) {
   const { owner: o, thread: t, op } = b;
-  if (!uuid.test(o)) throw Error("owner");
+  if (!validId(o)) throw Error("owner");
+  if (t !== undefined && !validId(t)) throw Error("thread");
   const time = Date.now();
   if (["remove", "save", "forget", "clear"].includes(op))
     for (const key of matchCache.keys())
       if (key.startsWith(o + ":")) matchCache.delete(key);
   if (op === "stats")
     return {
+      limits: {
+        requests: +e.REQUEST_DAILY, embeddings: +e.EMBED_DAILY, queries: +e.VECTOR_MONTHLY,
+        d1_reads: +e.ROW_READS, d1_writes: +e.ROW_WRITES, d1_size: +e.SIZE_BYTES,
+        r2write: 20000, r2read: 100000, vectorWrites: 120
+      },
       usage: await all(
         e,
         "SELECT * FROM usage WHERE period IN (?,?)",
@@ -184,7 +203,7 @@ export async function operate(e, b) {
   const [cache, delay, classic, hard] = e.THRESHOLDS.split(",").map(Number);
   const vectors = e.VECTORS === "on" && level < classic && e.INDEX && e.AI;
   if (level >= hard) throw Error("quota");
-  if (op === "remove" && uuid.test(t)) {
+  if (op === "remove" && validId(t)) {
     await batch(e, [
       db(e, "INSERT OR REPLACE INTO threads VALUES(?,?,NULL,?,1)", o, t, time),
       db(
@@ -197,7 +216,7 @@ export async function operate(e, b) {
     ]);
     return { removed: true };
   }
-  if (op === "verify" && uuid.test(t)) {
+  if (op === "verify" && validId(t)) {
     let verified = 0;
     for (const r of b.rows.slice(0, 30)) {
       const found = await first(
@@ -210,14 +229,22 @@ export async function operate(e, b) {
       );
       if (!found) continue;
       await spend(e, "r2read", 1, 100000);
-      if ((await (await e.VAULT.get(found.key))?.text()) === r.body) verified++;
+      if (
+        (await getArchive(e, {
+          owner: o,
+          thread: t,
+          id: r.id,
+          key: found.key,
+        })) === r.body
+      )
+        verified++;
     }
     return { verified };
   }
-  if (op === "sync" && uuid.test(t)) {
+  if (op === "sync" && validId(t)) {
     const inserts = b.rows.slice(0, 40).map((r) => {
       if (
-        !uuid.test(r.id) ||
+        !validId(r.id) ||
         !Number.isFinite(r.stamp) ||
         typeof r.body !== "string"
       )
@@ -230,7 +257,7 @@ export async function operate(e, b) {
         r.id,
         r.stamp,
         r.body.slice(0, 9000),
-        o + "/" + t + "/" + r.id + ".txt",
+        archiveKey(o, t, r.id),
         o,
         t,
       );
@@ -378,7 +405,7 @@ export async function operate(e, b) {
         for (const id of await nearest(
           e,
           o,
-          b.query,
+          typeof b.semanticQuery === "string" ? b.semanticQuery : b.query,
           level >= cache ? 120000 : 30000,
         )) {
           const fact = await first(
@@ -407,7 +434,7 @@ export async function operate(e, b) {
       if (h.body === null)
         try {
           await spend(e, "r2read", 1, 100000);
-          h.body = await (await e.VAULT.get(h.key))?.text();
+          h.body = await getArchive(e, { ...h, owner: o });
         } catch {}
       delete h.key;
     }
@@ -425,6 +452,10 @@ export default {
     const e = { ...env, meter: {} };
     try {
       await flush(e);
+      await run(e, "INSERT INTO usage VALUES(?, 'cron_ok', ?) ON CONFLICT(period,metric) DO UPDATE SET n=excluded.n",today(),Date.now());
+    } catch (error) {
+      await run(e, "INSERT INTO usage VALUES(?, 'cron_error', ?) ON CONFLICT(period,metric) DO UPDATE SET n=excluded.n",today(),Date.now());
+      throw error;
     } finally {
       await logUsage(e);
     }
@@ -438,6 +469,11 @@ export default {
       return new Response(null, { status: 403 });
     try {
       const b = await req.json();
+      if (
+        !validId(b?.owner) ||
+        !e.IBX_MEMORY_USERS?.split(",").includes(b.owner)
+      )
+        return new Response(null, { status: 403 });
       const requestEnv = { ...e, meter: {} };
       const result = await operate(requestEnv, b);
       if (["remove", "sync", "save", "clear", "forget"].includes(b.op))

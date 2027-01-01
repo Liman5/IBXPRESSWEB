@@ -17,7 +17,7 @@ import {
 } from "../../../../lib/ibx-ai/conversations";
 import { assertIbxAiEnabled } from "../../../../lib/ibx-ai/flags";
 
-import {configured,cloud} from "../../../../lib/ibx-ai/continuity";
+import {enrolled,cloud} from "../../../../lib/ibx-ai/continuity";
 export const dynamic = "force-dynamic";
 
 interface RouteParams {
@@ -80,7 +80,7 @@ export async function DELETE(request: Request, context: RouteParams): Promise<Re
     const { conversationId } = await context.params;
 
     await getOwnedConversation(session.supabase,session.userId,conversationId);
-    if(configured())await cloud(session.userId,{op:"remove",thread:conversationId});
+    if(enrolled(session.userId))await cloud(session.userId,{op:"remove",thread:conversationId});
     await deleteConversation(session.supabase, session.userId, conversationId);
     return jsonOk({ message: "Conversation supprimée." });
   } catch (error) {
