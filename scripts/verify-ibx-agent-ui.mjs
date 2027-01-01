@@ -25,7 +25,7 @@ const css = await postcss([
   tailwind({
     darkMode: "class",
     content: [
-      { raw: contents, extension: "jsx" },
+      { raw: contents+" min-h-screen bg-slate-100 dark:bg-slate-950 dark:text-white", extension: "jsx" },
       "./app/components/ibx-ai/*.jsx",
     ],
   }),

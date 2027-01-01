@@ -6,6 +6,8 @@ Le chat conserve Supabase comme source de référence. L'extension Cloudflare es
 
 [Web f257c658](https://github.com/Liman5/IBXPRESSWEB/commit/f257c65845b980c1b061a8ab6ce7c8c2fc251ec0) et [mobile 8d0eed9](https://github.com/Liman5/IBXpressMobile/commit/8d0eed9b966446ee392e552b1badaec841970f6c) poussés sur main. [OTA Android](https://expo.dev/accounts/ibravane5/projects/ibxpress-mobile/updates/f274b58a-96dd-4a55-90c4-85ee66f92c41) publiée sur preview, runtime 1.5.0. Groupe f274b58a-96dd-4a55-90c4-85ee66f92c41. Identifiant Android 01a2d103-4038-7558-8cb0-a42cf257867d. L'export de 2 982 modules a duré environ 184 secondes. Les routes Vercel de mémoire et d'historique ont refusé les lectures anonymes avec 401, le panneau administrateur avec 403.
 
+Le [correctif catalogue et recherche sélective 8856e142](https://github.com/Liman5/IBXPRESSWEB/commit/8856e1422ec7d7f401c635612ecf679a321b8210) est poussé sur main et son déploiement web a réussi. Le canal Preview pointe sur le groupe ci-dessus. Aucun nouvel APK.
+
 ## Audit
 
 Le chat était déjà un orchestrateur avec catalogue d'outils, prix, contrôles de rôle, permissions personnelles, actions préparées, pièces jointes et flux NDJSON. Le serveur chargeait 20 messages et la classification en utilisait 8 sur un budget de 5 000 caractères. Les suggestions de contacts redevenaient du texte. Un nom ou un ordinal ambigu pouvait changer de cible. La formulation finale recevait surtout une ébauche, sans le contexte complet de classification. L'historique visible se limitait aux 40 titres récents et aux 60 derniers messages. Les réessais renouvelaient la clé de requête. L'utilisateur et la réponse étaient stockés à la fin de la génération. Une interruption pouvait donc perdre le contenu.
@@ -26,7 +28,7 @@ Le routeur local sélectionne deepseek-flash avec streaming. La liste de modèle
 | Essai | Résultat et portée |
 |---|---|
 | Next.js et TypeScript | Compilation web avec configuration locale de test et contrôle mobile réussis |
-| Régression | 1 590 tests web et 61 mobiles réussis, plus 3 tests ciblés de continuité et de périmètre catalogue |
+| Régression | 1 593 tests web et 61 mobiles réussis, dont 3 tests ciblés de continuité et de périmètre catalogue |
 | DeepSeek direct | HTTP 200, 17 fragments, 38 tokens annoncés, premier fragment à 1 229 ms, durée 1 340 ms. Un seul échantillon |
 | Interruption de l'adaptateur | Flux réel arrêté après 2 fragments. Premier à 1 153 ms, retour à 1 275 ms |
 | SQLite local et FTS5 | 70 messages, répétition d'import, panne puis reprise, lecture après archivage, correction, oubli, refus intercompte, plafond et suppression. R2, Workers AI et Vectorize simulés |
