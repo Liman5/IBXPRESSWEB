@@ -140,13 +140,20 @@ export async function GET(req: Request) {
     let history = db
       .from(preproduction ? "ibx_aff_preprod_results" : "ibx_aff_results")
       .select(
-        "item,order_id,affiliate,product,amount,initial,state,created_at,rate,fee,share,anomaly,settled_at",
+        "item,order_id,affiliate,product,amount,initial,state,created_at,rate,fee,share,anomaly,settled_at,gross,refunded,reversed_fee",
       )
       .gte("created_at", since)
       .order("created_at", { ascending: false })
       .limit(250);
     if (!admin) history = history.eq("affiliate", uid);
-    const sales = read(await history);
+    // Les libellés historiques proviennent exclusivement des lignes déjà autorisées.
+    const rows = read(await history) || [];
+    const names = new Map<string,{product_name:string,quantity:number}>();
+    for(let i=0;i<rows.length;i+=80){
+      const lines=read(await db.from("order_items").select("id,product_name,quantity").in("id",rows.slice(i,i+80).map(x=>x.item)))||[];
+      for(const item of lines)names.set(item.id,item);
+    }
+    const sales=rows.map(x=>({...x,title:names.get(x.item)?.product_name??"Produit",quantity:names.get(x.item)?.quantity??0}));
     if (admin) {
       const members =
         read(

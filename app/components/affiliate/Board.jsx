@@ -397,6 +397,8 @@ export default function Board({ admin = false }) {
                 {date(x.created_at)} · {x.order_id.slice(0, 8)}
               </b>{" "}
               {admin && x.affiliate}{" "}
+              <span>{x.title??"Produit"}{x.quantity>1?" × "+x.quantity:""}</span>
+              {x.gross!=null&&<small>Montant net des remboursements {money(Math.max(0,Number(x.gross)-Number(x.refunded||0)))} · base partageable {money(Math.max(0,Number(x.fee)-Number(x.reversed_fee||0)))} · part {x.share} %</small>}
               <span>
                 {x.anomaly ? "À rapprocher · " : null}
                 {stateLabel(x.state)} · {money(x.amount)}

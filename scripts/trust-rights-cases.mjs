@@ -158,7 +158,7 @@ export async function rights(ctx) {
   const d = await race(claim(m1, first, key), claim(m1, first, key), 2);
   await assert.rejects(ctx.reserve("frozen-only", 500)(db));
   assert(d.frozen);
-  if(promoted)assert.equal(await scalar("select state from ibx_aff_results where item=$1",[i1]),"review");
+  if(promoted){const table=(await scalar("select to_regclass('public.ibx_aff_preprod_results') is not null"))?"ibx_aff_preprod_results":"ibx_aff_results";assert.equal(await scalar("select state from "+table+" where item=$1",[i1]),"review");}
   assert.equal(
     await scalar("select trust_priority from delivery_disputes where id=$1", [
       d.dispute,
