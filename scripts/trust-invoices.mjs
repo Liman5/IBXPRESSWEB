@@ -110,7 +110,7 @@ export async function invoices({ db, user, scalar, check, race, shop, staff }) {
         c,
       );
     await race(pay(10), pay(10), 2);
-    await assert.rejects(pay(15)(db), /INVOICE_REPLAY_REVIEW/);
+    if(await scalar("select to_regclass('public.ibx_sale_commission_policy') is not null")){assert.equal(await pay(15)(db),false);assert.equal(await scalar("select fee::int from ibx_sale_commission_lines where order_id=(select order_id from chat_invoices where id=$1)",[invoice]),101);}else await assert.rejects(pay(15)(db), /INVOICE_REPLAY_REVIEW/);
     const data = (
       await db.query(
         "select p.charged::int,p.cash::int,o.payment_status from trust_invoice_payments p join chat_invoices i on p.invoice=i.id join orders o on o.id=i.order_id where i.id=$1",

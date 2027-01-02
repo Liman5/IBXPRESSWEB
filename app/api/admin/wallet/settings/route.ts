@@ -1,3 +1,4 @@
+import {loadSalesCommissionPolicy} from "../../../../lib/salesCommission";
 /**
  * IBXpress – Administration : RÉGLAGES du portefeuille.
  *
@@ -26,10 +27,12 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request): Promise<Response> {
   try {
     await requireAdmin(request);
-    const state = await loadWalletSettings(createServiceClient());
+    const db=createServiceClient();
+    const state = await loadWalletSettings(db);
+    const commercial=await loadSalesCommissionPolicy(db);
 
     return jsonOk({
-      settings: state.settings,
+      settings: {...state.settings,platformFeePercent:commercial.default_bps/100},
       updatedBy: state.updatedBy,
       updatedAt: state.updatedAt,
       /** `true` quand la migration 69 n'est pas encore exécutée. */
@@ -48,6 +51,7 @@ export async function PUT(request: Request): Promise<Response> {
   try {
     const admin = await requireAdmin(request);
     const body = await readJsonBody(request);
+    if (Object.hasOwn(body,"platformFeePercent")) return jsonError(409,"Configurez les commissions dans Devise & taux → Commissions sur les ventes.");
     const supabase = createServiceClient();
 
     const result = await updateWalletSettings(supabase, admin.id, body ?? {});
@@ -60,6 +64,7 @@ export async function PUT(request: Request): Promise<Response> {
     }
 
     const state = await loadWalletSettings(supabase);
+    const commercial=await loadSalesCommissionPolicy(supabase);
 
     return jsonOk({
       settings: state.settings,

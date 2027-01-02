@@ -1,3 +1,4 @@
+import {loadSalesCommissionPolicy} from "../../lib/salesCommission";
 import {personalize} from "../../lib/smart/service";
 import {
   createServiceClient,
@@ -611,7 +612,7 @@ export async function POST(req: Request) {
     if (!seller) throw new HttpError(403, "Compte vendeur nécessaire.");
     check(b.offer?.coins === true);
     if (op === "estimate")
-      return jsonOk(estimate(b.offer, await products(db, seller)));
+      return jsonOk(estimate(b.offer, await products(db, seller),await loadSalesCommissionPolicy(db)));
     return jsonOk(await saveOffer(db, uid, seller, b));
   } catch (e) {
     return handleApiError(e);

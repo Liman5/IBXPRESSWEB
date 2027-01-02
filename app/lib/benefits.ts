@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { quote, type Listing, type AffiliateRules } from "./affiliate";
-import { platformFeePercent } from "./wallet/orderWalletService";
+import {salesCommissionRate,type SalesCommissionPolicy} from "./salesCommission";
 import { check, uuid } from "./appearance/validation";
 import { HttpError } from "./http";
 import { validatePromoInput } from "./seller/shopService";
@@ -160,10 +160,10 @@ export function offerTerms(x: any, goods: any[], coins: boolean) {
     coins || x.max_uses ? integer(x.max_uses, "Ventes", 1, 1000000) : null;
   return { selected, targets, discount, cap, budget, max_uses };
 }
-export function estimate(x: any, goods: any[], rate = platformFeePercent()) {
+export function estimate(x: any, goods: any[], rate: number | SalesCommissionPolicy) {
   const t = offerTerms(x, goods, true);
   return {
-    rate,
+    rate:typeof rate==="number"?rate:rate.default_bps/100,
     budget: t.budget,
     rows: t.selected.map((p) => {
       const max = Math.min(
@@ -171,13 +171,15 @@ export function estimate(x: any, goods: any[], rate = platformFeePercent()) {
           Math.floor((p.price * t.discount) / 100),
           t.budget,
         ),
-        fee = Math.round(((p.price - max) * rate) / 100);
+        actualRate=typeof rate==="number"?rate:salesCommissionRate(rate,p.category),
+        fee = Math.max(0,Math.min(p.price-max-1,Math.round(((p.price - max) * actualRate) / 100)));
       return {
         id: p.id,
         name: p.name,
         price: p.price,
         max,
         fee,
+        rate:actualRate,
         net: p.price - max - fee,
       };
     }),
@@ -351,9 +353,9 @@ export async function opportunities(
   db: SupabaseClient,
   rules: AffiliateRules,
   own: string[],
-  rate: number,
+  rate: number | ((category:string)=>number),
 ) {
-  if (!rules.enabled || !(rules.preproduction ? rules.rate_cap : rate)) return [];
+  if (!rules.enabled || !(typeof rate==="function" || (rules.preproduction ? rules.rate_cap : rate))) return [];
   let q = db
     .from("ibx_offers")
     .select("id,name,image,category,price,public_stock,seller_id,sold")
@@ -364,7 +366,7 @@ export async function opportunities(
     await q.order("sold", { ascending: false, nullsFirst: false }).limit(100),
   )
     .flatMap((p: Listing) => {
-      const offer = quote(rules, p, rate, own.includes(p.seller_id));
+      const offer = quote(rules, p, typeof rate==="function"?rate(p.category):rate, own.includes(p.seller_id));
       return offer.eligible
         ? [{ product: p.id, title: p.name, image: p.image, ...offer }]
         : [];

@@ -17,6 +17,7 @@ import AdminBannersPanel from "../components/admin/AdminBannersPanel";
 import AdminPromotionPanel from "../components/admin/AdminPromotionPanel";
 import AdminPagesPanel from "../components/admin/AdminPagesPanel";
 import AdminOrdersPanel from "../components/admin/AdminOrdersPanel";
+import AdminSalesCommissionPanel from "../components/admin/AdminSalesCommissionPanel";
 import AdminCurrencyPanel from "../components/admin/AdminCurrencyPanel";
 import AdminWalletPanel from "../components/admin/AdminWalletPanel";
 import AdminAiPanel from "../components/admin/AdminAiPanel";
@@ -395,6 +396,7 @@ export default function AdminPage() {
                     monde (site web et application mobile).
                   </p>
                 </div>
+                <AdminSalesCommissionPanel />
                 <AdminCurrencyPanel />
               </div>
             )}

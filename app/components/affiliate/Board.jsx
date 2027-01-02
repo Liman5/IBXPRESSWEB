@@ -108,7 +108,7 @@ export default function Board({ admin = false }) {
       wait(false);
     }
   }
-  const [catalog,browse]=useState(false);
+  const [catalog,browse]=useState(true);
   const stats = data?.stats;
   const preproduction = data?.preproduction===true;
   const stateLabel = v => preproduction&&v==="credited"?"Comptabilisée":states[v]||v;
@@ -252,7 +252,7 @@ export default function Board({ admin = false }) {
                   les versements comptabilisés y sont crédités.
                 </p>
               </section>}
-              <div className={s.bar}><h2>{catalog?"Opportunités populaires":"Mes produits"} ({list.length})</h2><button onClick={()=>browse(!catalog)}>{catalog?"Ma bibliothèque":"Produits à promouvoir"}</button></div>
+              <div className={s.bar}><h2>{catalog?"À promouvoir":"Mes produits"} ({list.length})</h2><button onClick={()=>{browse(!catalog);choose("");search("");}}>{catalog?"Ma bibliothèque":"Produits à promouvoir"}</button></div>
               <div className={s.bar}>
                 <input
                   placeholder="Chercher un produit"
@@ -265,7 +265,7 @@ export default function Board({ admin = false }) {
                   onChange={(e) => choose(e.target.value)}
                 >
                   <option value="">Tous les statuts</option>
-                  {[...new Set(data.library.map((x) => x.status))].map((x) => (
+                  {[...new Set((catalog?data.catalog:data.library).map((x) => x.status))].map((x) => (
                     <option key={x}>{x}</option>
                   ))}
                 </select>
@@ -281,7 +281,7 @@ export default function Board({ admin = false }) {
               </div>
               {!list.length && (
                 <p>
-                  Enregistrez des produits éligibles depuis leurs fiches.{" "}
+                  {query||filter?"Aucun produit ne correspond à votre recherche.":catalog?"Aucun produit éligible actuellement. Les produits autorisés, avec du stock et une commission positive, apparaîtront ici.":"Vous n’avez pas encore enregistré de produit. Ouvrez À promouvoir pour trouver les offres éligibles."}{" "}
                   <a href="/marketplace">Parcourir la boutique →</a>
                 </p>
               )}
@@ -294,7 +294,7 @@ export default function Board({ admin = false }) {
                       {x.status} · {x.stock} en stock
                     </p>
                     {x.price != null && money(x.price)}
-                    <strong>{money(x.potential)} de commission estimée</strong>{x.eligible&&x.referenceFee!=null&&<small>Prix actuel {money(x.price)} · base {money(x.referenceFee)} ({x.referenceRate} %) · part affiliée {x.share} %{x.ceiling>0?" · plafond "+money(x.ceiling):""}. Le prix de la variante, les coupons, les remises et les retours modifient le montant final.{preproduction?" Non retirable.":""}</small>}{x.metrics&&<p>{x.metrics.clicks} clics · {x.metrics.sales} ventes validées · {money(x.metrics.earnings)} {preproduction?"comptabilisés":"crédités"}</p>}
+                    <strong>{money(x.potential)} de commission estimée</strong>{x.eligible&&x.referenceFee!=null&&<small>Prix actuel {money(x.price)} · commission IBXpress {x.actualFeeRate} % · base partageable {money(x.referenceFee)} ({x.referenceRate} %) · part affiliée {x.share} %{x.ceiling>0?" · plafond "+money(x.ceiling):""}. Le prix de la variante, les coupons, les remises et les retours modifient le montant final.{preproduction?" Non retirable.":""}</small>}{x.metrics&&<p>{x.metrics.clicks} clics · {x.metrics.sales} ventes validées · {money(x.metrics.earnings)} {preproduction?"comptabilisés":"crédités"}</p>}
                     {x.eligible && (
                       <>
                         {x.link && <input

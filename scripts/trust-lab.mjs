@@ -120,9 +120,10 @@ export async function runLab() {
  alter default privileges in schema public grant all on tables to anon,authenticated,service_role;
  alter default privileges in schema public grant all on sequences to service_role;
  create publication supabase_realtime;`);
-    const files = readdirSync("prisma/sql")
+    let files = readdirSync("prisma/sql")
       .filter((x) => /^\d+_.*\.sql$/.test(x))
       .sort((a, b) => parseInt(a) - parseInt(b) || a.localeCompare(b));
+    if(process.argv.includes("--installed-order")){const i=files.findIndex(f=>f.startsWith("209_"));if(i>=0)files.push(...files.splice(i,1));}
     const done = [],
       issues = [],
       excluded = [];
@@ -235,6 +236,7 @@ export async function runLab() {
     if(!issues.length && process.argv.includes("--smart")) await (await import("./verify-smart.mjs")).verifySmart(db);
     if (!issues.length && process.argv.includes("--affiliation"))
       await (await import("./verify-affiliation.mjs")).verifyAffiliation(db, connect);
+    if (!issues.length && process.argv.includes("--sales-commissions")) await (await import("./verify-sales-commissions.mjs")).verifySalesCommissions(db,connect);
     if (process.argv.includes("--scenarios"))
       await (await import("./trust-lab-cases.mjs")).scenarios(db, connect);
   } finally {

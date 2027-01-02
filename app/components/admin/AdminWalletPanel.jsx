@@ -93,7 +93,6 @@ export default function AdminWalletPanel() {
         maxDeposit: String(settingsResult.data.settings.maxDeposit ?? ""),
         maxWithdrawal: String(settingsResult.data.settings.maxWithdrawal ?? ""),
         maxDailyTotal: String(settingsResult.data.settings.maxDailyTotal ?? ""),
-        platformFeePercent: String(settingsResult.data.settings.platformFeePercent ?? ""),
       });
     } else {
       setNotice({ type: "error", text: settingsResult.error });
@@ -125,7 +124,6 @@ export default function AdminWalletPanel() {
         maxDeposit: Number(settingsForm.maxDeposit),
         maxWithdrawal: Number(settingsForm.maxWithdrawal),
         maxDailyTotal: Number(settingsForm.maxDailyTotal),
-        platformFeePercent: Number(settingsForm.platformFeePercent),
       }),
     });
 
@@ -327,12 +325,12 @@ export default function AdminWalletPanel() {
             </span>
           </label>
 
+          <p className="mb-2 text-xs text-gray-500">Les commissions commerciales sont configurées séparément dans Devise &amp; taux → Commissions sur les ventes.</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {[
               { key: "maxDeposit", label: "Plafond par dépôt simulé (FCFA)" },
               { key: "maxWithdrawal", label: "Plafond par retrait simulé (FCFA)" },
               { key: "maxDailyTotal", label: "Plafond quotidien par personne (FCFA)" },
-              { key: "platformFeePercent", label: "Commission IBXpress sur une vente (%)" },
             ].map((field) => (
               <label key={field.key} className="flex flex-col gap-1">
                 <span className="text-xs font-semibold text-gray-600">{field.label}</span>

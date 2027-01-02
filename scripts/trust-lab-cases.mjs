@@ -177,7 +177,7 @@ export async function scenarios(db, connect) {
       ]),
       posted,
     );
-    await assert.rejects(purchase(200)(db), /IDEMPOTENCY_CONFLICT/);
+    if(await scalar("select to_regclass('public.ibx_sale_commission_policy') is not null")){assert.equal(await purchase(200)(db),await purchase(100)(db));assert.equal(await scalar("select sum(fee)::int from ibx_sale_commission_lines where order_id=$1",[ord]),100);}else await assert.rejects(purchase(200)(db), /IDEMPOTENCY_CONFLICT/);
     const refund = (k) => (c) =>
       scalar(
         "select (wallet_refund_order($1,'test intégral',$2,$3)).id",

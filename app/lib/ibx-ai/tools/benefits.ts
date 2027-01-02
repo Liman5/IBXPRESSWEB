@@ -8,7 +8,7 @@ import {
   estimate,
   defaultTiles,
 } from "../../benefits";
-import { platformFeePercent } from "../../wallet/orderWalletService";
+import {loadSalesCommissionPolicy,salesCommissionRate} from "../../salesCommission";
 import { check } from "../../appearance/validation";
 import { assertCapability } from "../permissions/permissionsService";
 import { HttpError } from "../../http";
@@ -55,12 +55,13 @@ export const benefitsTool: IbxTool = {
       const r = result(await db.from("ibx_aff_rules").select("*").single());
       if (m.state !== "active" || m.terms !== r.terms || !r.enabled)
         throw new HttpError(403, "Affiliation active requise.");
+      const commissionPolicy=await loadSalesCommissionPolicy(db);
       const list = (
         await opportunities(
           db,
           r,
           ctx.sellerId ? [ctx.sellerId] : [],
-          platformFeePercent(),
+          category=>salesCommissionRate(commissionPolicy,category),
         )
       )
         .sort((a, b) => b.potential - a.potential)
@@ -99,7 +100,7 @@ export const benefitsTool: IbxTool = {
       budget: v.kind === "coins" ? integer(v.budget, "Budget", 1) : cap * sales,
       max_uses: sales,
     };
-    const preview = estimate(x, choices);
+    const preview = estimate(x, choices,await loadSalesCommissionPolicy(db));
     return {
       text:
         "Simulation sans activation · " +

@@ -68,9 +68,11 @@ export default function Rules({data,run,identity}) {
   const [sale,setSale]=useState("100000");
   const gross=Math.max(0,Math.min(1000000000,Math.trunc(Number(sale)||0)));
   const preproduction=data.preproduction===true;
-  const actualRate=Number(data.realRate ?? data.rate)||0;
-  const base=preproduction?Number(r.rate_cap)||0:Math.min(actualRate,Number(r.rate_cap)||0);
-  const fee=Math.round(gross*actualRate/100);
+  const [saleCategory,setSaleCategory]=useState("");
+  const configured=data.commissionPolicy;
+  const actualRate=configured?(configured.category_bps[saleCategory]??configured.default_bps)/100:Number(data.realRate ?? data.rate)||0;
+  const base=Math.min(actualRate,Number(r.rate_cap)||0);
+  const fee=affiliateEstimate(gross,actualRate,0,0).referenceFee;
   const amounts=affiliateEstimate(gross,base,Number(r.share)||0,Number(r.ceiling)||0);
   const productRows=(k)=><div className={s.chips}>
     {r[k].map(id=><button type="button" className={s.chip} key={id} onClick={()=>choose(k,id)}
@@ -160,18 +162,19 @@ export default function Rules({data,run,identity}) {
     <section>
       <h3>3. Commission et délai de validation</h3>
       {!preproduction&&actualRate===0&&<p role="status" className={s.notice}>La commission actuelle de la plateforme est de 0 %. Même si le programme est ouvert, aucune vente ne génère de commission d’affiliation tant que ce taux reste à zéro. La configuration de l’affiliation ne modifie pas le taux prélevé sur les ventes.</p>}
-      {preproduction&&<p role="status" className={s.notice}>Préproduction : les commissions suivent les commandes protégées et les règles ci-dessous. Elles sont comptabilisées séparément et non retirables. Le taux réel de la plateforme reste {actualRate} %.</p>}
+      {preproduction&&<p role="status" className={s.notice}>Préproduction : les commissions suivent les commandes protégées et les règles ci-dessous. Elles sont comptabilisées séparément et non retirables. La part est limitée à la commission effective de la catégorie sélectionnée.</p>}
       <div className={s.grid}>
         <NumberField rule="share" label="Part de la commission attribuée à l’affilié (%)" note="Sur la commission partageable IBXpress, pas sur le prix de vente." max={100} decimal r={r} update={update}/>
         <NumberField rule="window_days" label="Validité du lien après le clic (jours)" note="Période pendant laquelle la vente peut être attribuée à l’affilié." min={1} max={90} r={r} update={update}/>
         <NumberField rule="delay_days" label="Attente supplémentaire après livraison (jours)" note="0 = aucune attente supplémentaire ; la protection de l’acheteur doit tout de même être terminée. Ce n’est pas un versement automatique." max={180} r={r} update={update}/>
       </div>
       <section className={s.summary}><h3>Répartition d’une vente</h3>
+      <label>Catégorie de la vente<select value={saleCategory} onChange={e=>setSaleCategory(e.target.value)}><option value="">Taux global</option>{categories.map(c=><option key={c.value} value={c.value}>{c.label}</option>)}</select></label>
       <label>Montant après remises, hors livraison (FCFA)<input type="number" min="0" max="1000000000" step="1" value={sale} onChange={e=>setSale(e.target.value)}/></label>
       <div className={s.bar}>
        <b>Vendeur (taux réel) {money(gross-fee)}</b><b>Commission réelle {money(fee)} · {actualRate} %</b>
        <b>Base partageable {money(amounts.referenceFee)} · {base} %</b>
-       <b>Affilié {money(amounts.potential)} · {Number(r.share)||0} % de la base</b><b>Reste IBXpress sur la base {money(amounts.platformRemainder)}</b>
+       <b>Affilié {money(amounts.potential)} · {Number(r.share)||0} % de la base</b><b>Reste IBXpress après la part affiliée {money(fee-amounts.potential)}</b>
        {Number(r.ceiling)>0&&<span>Plafond par ligne : {money(r.ceiling)}</span>}</div>
        <p>{preproduction?"Estimation non retirable, sans modification des sommes réelles du vendeur ni d’IBXpress.":"Estimation avant retours. La part affiliée est prélevée sur la commission."} Le montant final dépend du prix payé après remises et des remboursements.</p>
        <button type="button" onClick={()=>update("window_days",30)}>Dernier clic valide par produit · 30 jours</button>
@@ -179,7 +182,7 @@ export default function Rules({data,run,identity}) {
       <details>
         <summary>Plafonds et période du programme</summary>
         <div className={s.grid}>
-          <NumberField rule="rate_cap" label="Taux de commission partageable maximal (%)" note={preproduction?"Taux de référence sur le montant du produit, hors livraison ; 10 % × 40 % = au maximum 4 % du produit. Le taux réel reste "+actualRate+" %.":"Taux IBXpress actuel : "+actualRate+" %. La commission du vendeur ne change pas."} max={50} decimal r={r} update={update}/>
+          <NumberField rule="rate_cap" label="Taux de commission partageable maximal (%)" note="Plafond de la commission effectivement prélevée sur le produit. Avec un taux réel de 10 % et une part de 40 %, le gain maximal est de 4 % du montant payé." max={50} decimal r={r} update={update}/>
           <NumberField rule="ceiling" label="Commission maximale par ligne (FCFA)" note="0 = aucun plafond supplémentaire." max={1000000000} optional r={r} update={update}/>
           {["starts","ends"].map(k=><label key={k}>{k==="starts"?"Début":"Fin"} (UTC, facultatif)
             <input type="datetime-local" value={r[k]?new Date(r[k]).toISOString().slice(0,16):""} onChange={e=>update(k,e.target.value?e.target.value+"Z":null)}/>

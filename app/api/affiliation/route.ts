@@ -15,7 +15,7 @@ import {
 } from "../../lib/http";
 import { check, uuid } from "../../lib/appearance/validation";
 import { clientIpFromRequest } from "../../lib/live/rateLimit";
-import { platformFeePercent } from "../../lib/wallet/orderWalletService";
+import { loadSalesCommissionPolicy,salesCommissionRate } from "../../lib/salesCommission";
 import { quote, affiliateReferenceRate, type Listing, type AffiliateRules } from "../../lib/affiliate";
 export const dynamic = "force-dynamic";
 const problem = "Le programme est indisponible. Vérifiez les migrations 198 et 207.";
@@ -40,10 +40,12 @@ export async function GET(req: Request) {
       "Période ou produit invalide.",
     );
     const since = new Date(Date.now() - days * 86400000).toISOString();
-    const realRate = platformFeePercent();
+    const commissionPolicy=await loadSalesCommissionPolicy(db);
+    const realRate=salesCommissionRate(commissionPolicy);
     const rules = read(
       await db.from("ibx_aff_rules").select("*").single(),
     ) as AffiliateRules;
+    rules.usesCommissionPolicy=true;
     const preproduction = rules.preproduction === true;
     const rate = affiliateReferenceRate(rules, realRate);
     // Separate read-only picker: same permissions as changing the rules.
@@ -70,6 +72,8 @@ export async function GET(req: Request) {
       // Retain exact legacy categories from stored rules/catalogue; do not normalize
       // them here, as eligibility compares product.category literally.
       const observed = read(await db.from("products").select("category").limit(1000)) || [];
+      const configured=read(await db.from("categories").select("id,name,is_active").order("position"))||[];
+      for(const c of configured)if(typeof c.id==="string"&&c.id)labels.set(c.id,c.name+(c.is_active?"":" (inactive)"));
       for (const value of [...rules.categories, ...observed.map(x => x.category), ...items.map(x => x.category)]) {
         if (typeof value === "string" && value && !labels.has(value)) labels.set(value, value);
       }
@@ -82,6 +86,7 @@ export async function GET(req: Request) {
       enabled: rules.enabled,
       preproduction,
       realRate,
+      commissionPolicy,
       terms: rules.terms,
       version: rules.version,
       auto: rules.auto_accept,
@@ -125,7 +130,7 @@ export async function GET(req: Request) {
       quote(
         rules,
         offer,
-        realRate,
+        salesCommissionRate(commissionPolicy,offer?.category),
         shops.some((s) => s.id === offer?.seller_id),
       );
     if (product)
@@ -195,6 +200,7 @@ export async function GET(req: Request) {
         rules,
         preproduction,
         realRate,
+        commissionPolicy,
         rate,
         rollup,stats,
         sales,
@@ -271,7 +277,7 @@ export async function GET(req: Request) {
       stats,
       sales,
       library,
-      catalog:await personalize(db,uid,await opportunities(db,rules,shops.map(s=>s.id),realRate),x=>x.product),
+      catalog:await personalize(db,uid,await opportunities(db,rules,shops.map(s=>s.id),category=>salesCommissionRate(commissionPolicy,category)),x=>x.product),
       withdrawals,
       available,
       walletStatus: wallet?.status,
@@ -348,11 +354,11 @@ export async function POST(req: Request) {
           typeof args.auto_accept === "boolean",
         "Réglez les conditions du programme.",
       );
-      const current = read(await db.from("ibx_aff_rules").select("*").single()) as AffiliateRules;
-      // La configuration de préproduction est persistante ; aucune commission réelle requise.
-      check(!args.enabled || (affiliateReferenceRate({...current, rate_cap: Number(args.rate_cap)}, platformFeePercent())>0 && Number(args.share)>0),
+      // La participation reste paramétrable indépendamment du taux commercial.
+      check(!args.enabled || (Number(args.rate_cap)>0 && Number(args.share)>0),
         "Renseignez un taux de référence et une part affiliée supérieurs à zéro avant d’ouvrir le programme.");
       delete args.preproduction;
+      delete args.usesCommissionPolicy;
       delete args.preprod_started_at;
     }
     if (["click", "claim", "link", "save", "remove"].includes(op))
@@ -388,7 +394,7 @@ export async function POST(req: Request) {
           .maybeSingle(),
       );
       check(
-        quote(rules, item as Listing, platformFeePercent()).eligible,
+        quote({...rules,usesCommissionPolicy:true}, item as Listing, salesCommissionRate(await loadSalesCommissionPolicy(db),item?.category)).eligible,
         "Produit sans commission applicable.",
       );
     }

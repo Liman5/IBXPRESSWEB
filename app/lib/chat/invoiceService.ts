@@ -1,6 +1,6 @@
 /** Factures du chat, avec validation des montants et des participants côté serveur. */
 
-import { platformFeePercent } from "../wallet/orderWalletService";
+import { loadSalesCommissionPolicy } from "../salesCommission";
 import { HttpError } from "../http";
 import { STORAGE_BUCKETS } from "../storage";
 import type { ServiceClient } from "../delivery/missionService";
@@ -587,12 +587,13 @@ export async function payInvoiceWithWallet(
     throw new HttpError(409, "Cette facture ne peut plus être réglée dans le chat.");
   }
   const { addressId, address } = await ensureCompleteAddress(supabase, userId, input);
+  const commissionPolicy=await loadSalesCommissionPolicy(supabase);
   const { data, error } = await supabase.rpc("pay_chat_invoice_wallet", {
     p_invoice_id: invoiceId,
     p_buyer_id: userId,
     p_address_id: addressId,
     p_address: addressSnapshot(address),
-    p_fee_percent: platformFeePercent(),
+    p_fee_percent: commissionPolicy.default_bps/100,
   });
   if (error) {
     if (/solde insuffisant/i.test(error.message)) throw new HttpError(409, "Solde Wallet insuffisant.");

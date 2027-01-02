@@ -1,6 +1,7 @@
 export type AffiliateRules = {
   enabled: boolean;
   preproduction?: boolean;
+  usesCommissionPolicy?:boolean;
   auto_accept: boolean;
   version: number;
   terms: string;
@@ -26,13 +27,13 @@ export type Listing = {
 };
 /** Le taux de référence ne modifie jamais le taux réellement facturé. */
 export function affiliateReferenceRate(r: AffiliateRules, realRate: number) {
-  return r.preproduction ? r.rate_cap : Math.min(r.rate_cap, realRate);
+  return r.preproduction && !r.usesCommissionPolicy ? r.rate_cap : Math.min(r.rate_cap, realRate);
 }
 export function affiliateEstimate(price: number, rate: number, share: number, ceiling: number) {
   if (!Number.isSafeInteger(price) || price <= 0 || !Number.isFinite(rate) || !Number.isFinite(share) || rate < 0 || rate > 50 || share < 0 || share > 100) return {referenceFee:0, potential:0, platformRemainder:0};
   // Percentages are basis points (two decimals), as allowed by the administration.
   const bps = BigInt(Math.round(rate * 100)), part = BigInt(Math.round(share * 100));
-  const fee = (BigInt(price) * bps + BigInt(5000)) / BigInt(10000);
+  const fee = BigInt(Math.min(price-1,Number((BigInt(price) * bps + BigInt(5000)) / BigInt(10000))));
   const gain = Number(fee * part / BigInt(10000));
   const potential = Math.min(ceiling || Infinity, gain);
   return { referenceFee: Number(fee), potential, platformRemainder: Number(fee) - potential };

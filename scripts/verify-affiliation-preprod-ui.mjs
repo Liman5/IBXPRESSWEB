@@ -19,7 +19,7 @@ try{
  let recorded=null,privateCalls=0,joined=false;
  const errors=[];page.on("pageerror",e=>errors.push(e.message));page.on("dialog",d=>d.accept());
  const rules={preproduction:true,enabled:false,auto_accept:false,terms:"",version:1,window_days:7,delay_days:0,share:50,rate_cap:10,ceiling:0,products:[],categories:[],excluded:[],starts:null,ends:null};
- const data={rules,rate:10,realRate:0,preproduction:true,canConfigure:true,canPay:false,stats:{hits:0,visitors:0,orders:0,validated:0,conversion:0,pending:0,approved:0,credited:0,cancelled:0,top:[]},members:[],audit:[],sales:[],withdrawals:[]};
+ const data={rules,rate:10,realRate:10,commissionPolicy:{version:1,default_bps:1000,category_bps:{Electronics:500,Fashion:0}},preproduction:true,canConfigure:true,canPay:false,stats:{hits:0,visitors:0,orders:0,validated:0,conversion:0,pending:0,approved:0,credited:0,cancelled:0,top:[]},members:[],audit:[],sales:[],withdrawals:[]};
  await page.route("**/*",async route=>{
   const u=new URL(route.request().url());
   if(u.pathname==="/api/affiliation/test"){privateCalls++;return route.fulfill({json:{ok:true,data:{active:false}}});}
@@ -27,7 +27,7 @@ try{
     const body=route.request().postDataJSON();
     if(body){recorded=body;if(body.op==="rules"){Object.assign(rules,body,{version:rules.version+1});} if(body.op==="apply")joined=true;return route.fulfill({json:{ok:true,data:{}}});}
     if(u.searchParams.has("catalog"))return route.fulfill({json:{ok:true,data:{items:[{id,name:"Casque studio",category:"Electronics",price:10000,is_active:true}],stored:[],total:1,limit:30,page:0,categories:[{value:"Electronics",label:"Électronique"},{value:"Fashion",label:"Mode & Vêtements"}]}}});
-    if(!u.searchParams.has("admin")){const member={preproduction:true,enabled:true,state:joined?"active":"none",terms:rules.terms,auto:true,version:rules.version,days:30,share:40,delay:0};return route.fulfill({json:{ok:true,data:joined?{...member,stats:data.stats,programmeBalance:0,available:0,library:[],catalog:[{product:id,status:"Éligible",title:"Casque studio",price:10000,stock:5,eligible:true,potential:400,referenceFee:1000,referenceRate:10,share:40,ceiling:0,image:"/x.webp"}],withdrawals:[],sales:[]}:member}});}
+    if(!u.searchParams.has("admin")){const member={preproduction:true,enabled:true,state:joined?"active":"none",terms:rules.terms,auto:true,version:rules.version,days:30,share:40,delay:0};return route.fulfill({json:{ok:true,data:joined?{...member,stats:data.stats,programmeBalance:0,available:0,library:[],catalog:[{product:id,status:"Éligible",title:"Casque studio",price:10000,stock:5,eligible:true,potential:400,referenceFee:1000,referenceRate:10,actualFeeRate:10,share:40,ceiling:0,image:"/x.webp"}],withdrawals:[],sales:[]}:member}});}
     return route.fulfill({json:{ok:true,data}});
   }
   if(u.pathname.endsWith(".webp"))return route.fulfill({status:404,body:""});
@@ -56,10 +56,15 @@ try{
  await page.getByText("Plafonds et période du programme",{exact:true}).click();
  await page.getByLabel(/Commission maximale par ligne/).fill("");
  const amounts=(await box.innerText()).replace(/\s/g,"");
- assert.match(amounts,/Vendeur\(tauxréel\)100000/);
+ assert.match(amounts,/Vendeur\(tauxréel\)90000/);
  assert.match(amounts,/Basepartageable10000/);
  assert.match(amounts,/Affilié4000/);
- assert.match(amounts,/Commissionréelle0/);
+ assert.match(amounts,/Commissionréelle10000/);
+ await page.getByLabel("Catégorie de la vente").selectOption("Electronics");
+ assert.match((await box.innerText()).replace(/\s/g,""),/Affilié2000/);
+ await page.getByLabel("Catégorie de la vente").selectOption("Fashion");
+ assert.match((await box.innerText()).replace(/\s/g,""),/Affilié0/);
+ await page.getByLabel("Catégorie de la vente").selectOption("");
  await save.click();
  await page.waitForFunction(()=>document.body.textContent.includes("Modification enregistrée."));
  assert.deepEqual(recorded.categories,["Electronics","Fashion"]);
@@ -84,14 +89,14 @@ try{
  await page.setViewportSize({width:360,height:740});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),360);
  assert.deepEqual(errors,[]);
- console.log("OK administration préproduction : taux réel zéro, 10 × 40 %, plafond vide, catégories/exclusion persistées et fermeture, écran 360px sans module privé");
+ console.log("OK administration préproduction : taux réels par catégorie 10/5/0 %, part 40 %, plafond vide, catégories/exclusion persistées et fermeture, écran 360px sans module privé");
  await page.goto("http://localhost/");
  for(const f of bundle.outputFiles)if(f.path.endsWith(".css"))await page.addStyleTag({content:f.text});
  for(const f of bundle.outputFiles)if(f.path.endsWith(".js"))await page.addScriptTag({content:f.text});
  await page.getByText(/Rejoindre le programme/).waitFor();
  await page.getByRole("checkbox").check();
  await page.getByRole("button",{name:"Activer mon espace"}).click();
- await page.getByRole("button",{name:"Produits à promouvoir"}).click();
+ await page.getByRole("heading",{name:/À promouvoir/}).waitFor();
  await page.getByText(/400 F CFA de commission estimée/).waitFor();
  assert.match(await page.locator("main").innerText(),/Non retirable/);
  assert.equal(await page.getByRole("link",{name:/Portefeuille/}).count(),0);

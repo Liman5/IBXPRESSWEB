@@ -12,6 +12,7 @@
  *   * l'opération est IDEMPOTENTE (`ORD-<commande>`) : rejouer n'ébite qu'une fois.
  */
 
+import { loadSalesCommissionPolicy } from "../salesCommission";
 import { integerCommission } from "../delivery/pricing";
 import { assertDbOk } from "../supabaseServer";
 import { isWrittenOff } from "../orders/paymentPolicy";
@@ -132,11 +133,12 @@ export async function payOrderWithWallet(
     };
   }
 
+  const commissionPolicy=await loadSalesCommissionPolicy(supabase);
   if(process.env.TRUST_PROTECTION==="enabled"){
     const terms=await supabase.from("trust_order_terms").select("order_id").eq("order_id",params.orderId).maybeSingle();
     assertDbOk(terms.error,"protection");
     if(terms.data){
-      const paid=await supabase.rpc("trust_purchase",{p_actor:params.userId,p_order:params.orderId,p_expected:amount,p_rate:platformFeePercent()})
+      const paid=await supabase.rpc("trust_purchase",{p_actor:params.userId,p_order:params.orderId,p_expected:amount,p_rate:commissionPolicy.default_bps/100})
       if(paid.error||!paid.data)return {ok:false,errors:["Paiement non confirmé. Vérifiez le solde, le détail des colis et le montant de la commande."],amount:0,transactionId:null,availableAfter:0};
       return {ok:true,errors:[],amount,transactionId:String(paid.data),availableAfter:0}
     }
@@ -166,7 +168,7 @@ export async function payOrderWithWallet(
     };
   }
 
-  const fee = computePlatformFee(amount,currency);
+  const fee = 0; // Le registre calcule les taux par article, sans se fier au client.
 
   const { data: txData, error: txError } = await supabase.rpc("wallet_charge_order", {
     p_order_id: params.orderId,
@@ -205,7 +207,7 @@ export async function payOrderWithWallet(
     action: "order.paid_by_wallet",
     entityType: "order",
     entityId: params.orderId,
-    details: { amount, fee, sellerId, transactionId },
+    details: { amount, sellerId, transactionId },
   });
 
   return { ok: true, errors: [], amount, transactionId, availableAfter: 0 };
@@ -369,6 +371,11 @@ export async function releaseOrderFunds(
     }
     const credits = entries as { amount: number | string }[];
     net = roundAmount(credits.reduce((sum, entry) => sum + Number(entry.amount), 0));
+  }
+  if (order.payment_method !== "cash_on_delivery") {
+    const frozen=await supabase.rpc("ibx_sale_legacy_net",{target:params.orderId,delivery:params.deliveryId});
+    if(frozen.error||frozen.data==null)return {ok:false,errors:["Part vendeur à vérifier."],released:0};
+    net=Number(frozen.data);
   }
   if (net <= 0) return { ok: false, errors: ["Montant à débloquer invalide."], released: 0 };
 

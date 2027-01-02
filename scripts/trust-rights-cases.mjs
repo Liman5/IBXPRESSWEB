@@ -95,10 +95,7 @@ export async function rights(ctx) {
   await pack(owner, m2, i1, 1);
   const payment = await race(buy, buy, 2);
   if(promoted){const table=(await scalar("select to_regclass('public.ibx_aff_preprod_results') is not null"))?"ibx_aff_preprod_results":"ibx_aff_results";assert.equal(await scalar("select amount::int from "+table+" where item=$1",[i1]),180);}
-  await assert.rejects(
-    scalar("select trust_purchase($1,$2,4900,15)", [buyer, o]),
-    /PURCHASE_CONFLICT/,
-  );
+  if(await scalar("select to_regclass('public.ibx_sale_commission_policy') is not null")){assert.equal(await scalar("select trust_purchase($1,$2,4900,15)",[buyer,o]),payment);assert.equal(await scalar("select sum(fee)::int from ibx_sale_commission_lines where order_id=$1",[o]),460);assert.equal(await scalar("select count(*)::int from ibx_aff_preprod_sales where order_id=$1",[o]),promoted?1:0);}else await assert.rejects(scalar("select trust_purchase($1,$2,4900,15)",[buyer,o]),/PURCHASE_CONFLICT/);
   await assert.rejects(
     scalar("select trust_purchase($1,$2,4900,10)", [owner, o]),
   );
