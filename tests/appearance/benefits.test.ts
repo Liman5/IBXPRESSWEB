@@ -174,6 +174,7 @@ test("IBX AI · simulation en lecture seule et refus des rôles absents", async 
       global: {
         fetch: async (url, init) => {
           assert.equal(init?.method, "GET");
+          if(new URL(String(url)).pathname.endsWith("ibx_sale_commission_policy")) return Response.json({version:1,default_bps:1000,category_bps:{Son:500}});
           return Response.json([p]);
         },
       },
