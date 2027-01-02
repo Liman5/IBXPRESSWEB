@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 export async function verifyAffiliation(db, connect) {
+  if ((await db.query("select exists(select from information_schema.columns where table_schema='public' and table_name='ibx_aff_rules' and column_name='preproduction') as present")).rows[0].present) {
+    return (await import("./verify-affiliation-preprod.mjs")).verifyPreprodAffiliation(db,connect);
+  }
   const q = async (sql, values = [], c = db) =>
     Object.values((await c.query(sql, values)).rows[0])[0];
   const user = () =>

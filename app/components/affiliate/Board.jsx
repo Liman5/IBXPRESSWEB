@@ -27,10 +27,10 @@ const states = {
   apply: "Candidature",
   self_blocked: "Auto-affiliation bloquée",
 };
-function CommissionChart({ stats }) {
+function CommissionChart({ stats, preproduction }) {
   const parts = [
-    ["Déjà versées", Number(stats.credited), "#17715b"],
-    ["Validées à verser", Number(stats.approved), "#584abb"],
+    [preproduction?"Comptabilisées":"Déjà versées", Number(stats.credited), "#17715b"],
+    [preproduction?"À comptabiliser":"Validées à verser", Number(stats.approved), "#584abb"],
     ["En attente", Number(stats.pending), "#ed8718"],
     ["Annulées ou déduites", Number(stats.cancelled), "#bd3b47"],
   ];
@@ -110,6 +110,8 @@ export default function Board({ admin = false }) {
   }
   const [catalog,browse]=useState(false);
   const stats = data?.stats;
+  const preproduction = data?.preproduction===true;
+  const stateLabel = v => preproduction&&v==="credited"?"Comptabilisée":states[v]||v;
   const list = ((catalog?data?.catalog:data?.library) || [])
     .filter(
       (x) =>
@@ -146,7 +148,7 @@ export default function Board({ admin = false }) {
         <p>
           {admin
             ? "Pilotez les adhésions, la répartition et les contrôles."
-            : "Partagez vos produits préférés. Suivez chaque vente jusqu’au versement."}
+            : "Partagez vos produits préférés. Suivez les ventes et les commissions."}
         </p>
         {stats && (
           <select
@@ -174,7 +176,8 @@ export default function Board({ admin = false }) {
             : "Chargement…"}
         </p>
       )}
-      {!admin && user && <AffiliateTest identity={user.uid||user.id} />}
+      {data && !preproduction && !admin && user && <AffiliateTest identity={user.uid||user.id} />}
+      {preproduction&&<p className={s.notice} role="status">Programme en préproduction : adhésions, liens, commandes éligibles et commissions enregistrés. Les commissions sont non retirables et séparées du portefeuille.</p>}
       {data && !admin && !stats && (
         <section>
           <h2>{states[data.state] || "Rejoindre le programme"}</h2>
@@ -231,10 +234,14 @@ export default function Board({ admin = false }) {
               </section>
             ))}
           </div>
-          <CommissionChart stats={stats} />
+          <CommissionChart stats={stats} preproduction={preproduction} />
           {!admin ? (
             <>
-              <section>
+              {preproduction?<section>
+                <b>Solde de l’affiliation</b>
+                <strong>{money(data.programmeBalance||0)} · non retirable</strong>
+                <p>Commissions comptabilisées, après éventuels remboursements et ajustements. Aucun versement au portefeuille.</p>
+              </section>:<section>
                 <a href="/wallet">Portefeuille client IBXpress →</a>
                 <strong>
                   {money(data.available)} ·{" "}
@@ -244,7 +251,7 @@ export default function Board({ admin = false }) {
                   Le solde inclut les autres opérations du portefeuille. Seuls
                   les versements comptabilisés y sont crédités.
                 </p>
-              </section>
+              </section>}
               <div className={s.bar}><h2>{catalog?"Opportunités populaires":"Mes produits"} ({list.length})</h2><button onClick={()=>browse(!catalog)}>{catalog?"Ma bibliothèque":"Produits à promouvoir"}</button></div>
               <div className={s.bar}>
                 <input
@@ -287,7 +294,7 @@ export default function Board({ admin = false }) {
                       {x.status} · {x.stock} en stock
                     </p>
                     {x.price != null && money(x.price)}
-                    <strong>{money(x.potential)} potentiels</strong>{x.metrics&&<p>{x.metrics.clicks} clics · {x.metrics.sales} ventes validées · {money(x.metrics.earnings)} crédités</p>}
+                    <strong>{money(x.potential)} de commission estimée</strong>{x.eligible&&x.referenceFee!=null&&<small>Prix actuel {money(x.price)} · base {money(x.referenceFee)} ({x.referenceRate} %) · part affiliée {x.share} %{x.ceiling>0?" · plafond "+money(x.ceiling):""}. Le prix de la variante, les coupons, les remises et les retours modifient le montant final.{preproduction?" Non retirable.":""}</small>}{x.metrics&&<p>{x.metrics.clicks} clics · {x.metrics.sales} ventes validées · {money(x.metrics.earnings)} {preproduction?"comptabilisés":"crédités"}</p>}
                     {x.eligible && (
                       <>
                         {x.link && <input
@@ -311,7 +318,7 @@ export default function Board({ admin = false }) {
             </>
           ) : (
             <>
-              {data.rollup&&<section><h2>Résultats de la période</h2><p>Volume validé {money(data.rollup.volume)} · part IBXpress {money(data.rollup.net)} · {data.rollup.pending} lignes en attente</p>
+              {data.rollup&&<section><h2>Résultats de la période</h2><p>Volume validé {money(data.rollup.volume)} · {preproduction?"Reste sur la base de référence":"part IBXpress"} {money(data.rollup.net)} · {data.rollup.pending} lignes en attente</p>
         <details><summary>Résultats par produit et par affilié</summary>{Object.values(data.rollup.lines).map(x=><p key={x.id}>{x.title} · {x.affiliate} · {x.clicks} clics · {x.sales} ventes · {money(x.earnings)}</p>)}</details></section>}
               <details open><summary>Configuration du programme · version {data.rules.version}
                 </summary>
@@ -327,7 +334,7 @@ export default function Board({ admin = false }) {
               {data.members.map((m) => (
                 <section key={m.uid} className={s.bar}>
                   <b>{states[m.state]}</b>
-                  {m.uid} · {date(m.accepted_at)}{data.rollup?.members?.[m.uid]&&<span>{data.rollup.members[m.uid].clicks} clics · {money(data.rollup.members[m.uid].earnings)} crédités</span>}
+                  {m.uid} · {date(m.accepted_at)}{data.rollup?.members?.[m.uid]&&<span>{data.rollup.members[m.uid].clicks} clics · {money(data.rollup.members[m.uid].earnings)} {preproduction?"comptabilisés":"crédités"}</span>}
                   {["active", "suspended", "disabled", "rejected"]
                     .filter((x) => x !== m.state)
                     .map((state) => (
@@ -392,7 +399,7 @@ export default function Board({ admin = false }) {
               {admin && x.affiliate}{" "}
               <span>
                 {x.anomaly ? "À rapprocher · " : null}
-                {states[x.state]} · {money(x.amount)}
+                {stateLabel(x.state)} · {money(x.amount)}
               </span>
               {x.initial !== x.amount && (
                 <small>Avant ajustement {money(x.initial)}</small>
@@ -402,27 +409,27 @@ export default function Board({ admin = false }) {
                   onClick={() => {
                     if (
                       confirm(
-                        "Créditer " +
+                        (preproduction?"Comptabiliser ":"Créditer ") +
                           money(x.amount) +
-                          " au portefeuille de " +
+                          (preproduction?" au solde non retirable de ":" au portefeuille de ") +
                           x.affiliate +
                           " ?",
                       )
                     )
                       run({
-                        op: "credit",
+                        op: preproduction?"preprod_confirm":"credit",
                         item: x.item,
                         amount: x.amount,
                         confirm: true,
                       });
                   }}
                 >
-                  Valider le versement
+                  {preproduction?"Comptabiliser la commission":"Valider le versement"}
                 </button>
               )}
             </section>
           ))}
-          {(!admin || data.canPay) && (
+          {!preproduction && (!admin || data.canPay) && (
             <details>
               <summary>Retraits du portefeuille · toutes origines</summary>
               {!data.withdrawals.length && "Aucun retrait sur la période."}

@@ -1,5 +1,6 @@
 export type AffiliateRules = {
   enabled: boolean;
+  preproduction?: boolean;
   auto_accept: boolean;
   version: number;
   terms: string;
@@ -23,6 +24,19 @@ export type Listing = {
   public_stock: number;
   seller_id: string;
 };
+/** Le taux de référence ne modifie jamais le taux réellement facturé. */
+export function affiliateReferenceRate(r: AffiliateRules, realRate: number) {
+  return r.preproduction ? r.rate_cap : Math.min(r.rate_cap, realRate);
+}
+export function affiliateEstimate(price: number, rate: number, share: number, ceiling: number) {
+  if (!Number.isSafeInteger(price) || price <= 0 || !Number.isFinite(rate) || !Number.isFinite(share) || rate < 0 || rate > 50 || share < 0 || share > 100) return {referenceFee:0, potential:0, platformRemainder:0};
+  // Percentages are basis points (two decimals), as allowed by the administration.
+  const bps = BigInt(Math.round(rate * 100)), part = BigInt(Math.round(share * 100));
+  const fee = (BigInt(price) * bps + BigInt(5000)) / BigInt(10000);
+  const gain = Number(fee * part / BigInt(10000));
+  const potential = Math.min(ceiling || Infinity, gain);
+  return { referenceFee: Number(fee), potential, platformRemainder: Number(fee) - potential };
+}
 export function quote(
   r: AffiliateRules,
   p: Listing | undefined,
@@ -43,14 +57,9 @@ export function quote(
             (r.ends && Date.parse(r.ends) <= now)
           ? "Hors programme"
           : "Éligible";
-  const base = Math.min(r.rate_cap, rate);
-  const potential =
-    p && Number.isSafeInteger(+p.price)
-      ? Math.min(
-          r.ceiling || Infinity,
-          Math.floor((Math.round((p.price * base) / 100) * r.share) / 100),
-        )
-      : 0;
+  const base = affiliateReferenceRate(r, rate);
+  const amounts = affiliateEstimate(Number(p?.price || 0), base, r.share, r.ceiling);
+  const potential = amounts.potential;
   const eligible = status === "Éligible" && potential > 0;
   return {
     eligible,
@@ -58,6 +67,13 @@ export function quote(
     price: p?.price,
     stock: p?.public_stock ?? 0,
     potential: eligible ? potential : 0,
+    referenceFee: amounts.referenceFee,
+    platformRemainder: eligible ? amounts.platformRemainder : amounts.referenceFee,
+    referenceRate: base,
+    actualFeeRate: rate,
+    share: r.share,
+    ceiling: r.ceiling,
+    preproduction: r.preproduction === true,
     rate: eligible ? Number(((base * r.share) / 100).toFixed(4)) : 0,
   };
 }

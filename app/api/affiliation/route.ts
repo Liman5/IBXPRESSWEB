@@ -16,9 +16,9 @@ import {
 import { check, uuid } from "../../lib/appearance/validation";
 import { clientIpFromRequest } from "../../lib/live/rateLimit";
 import { platformFeePercent } from "../../lib/wallet/orderWalletService";
-import { quote, type Listing, type AffiliateRules } from "../../lib/affiliate";
+import { quote, affiliateReferenceRate, type Listing, type AffiliateRules } from "../../lib/affiliate";
 export const dynamic = "force-dynamic";
-const problem = "Le programme est indisponible. Vérifiez la migration 198.";
+const problem = "Le programme est indisponible. Vérifiez les migrations 198 et 207.";
 function read<T>(x: { data: T; error: unknown }): T {
   if (x.error) throw new HttpError(503, problem);
   return x.data;
@@ -40,10 +40,12 @@ export async function GET(req: Request) {
       "Période ou produit invalide.",
     );
     const since = new Date(Date.now() - days * 86400000).toISOString();
-    const rate = platformFeePercent();
+    const realRate = platformFeePercent();
     const rules = read(
       await db.from("ibx_aff_rules").select("*").single(),
     ) as AffiliateRules;
+    const preproduction = rules.preproduction === true;
+    const rate = affiliateReferenceRate(rules, realRate);
     // Separate read-only picker: same permissions as changing the rules.
     // Use product UUIDs and the exact stored category values, never display labels.
     if (p.has("catalog")) {
@@ -78,6 +80,8 @@ export async function GET(req: Request) {
     }
     const base = {
       enabled: rules.enabled,
+      preproduction,
+      realRate,
       terms: rules.terms,
       version: rules.version,
       auto: rules.auto_accept,
@@ -121,20 +125,20 @@ export async function GET(req: Request) {
       quote(
         rules,
         offer,
-        rate,
+        realRate,
         shops.some((s) => s.id === offer?.seller_id),
       );
     if (product)
       return jsonOk(getQuote((await products([product])).get(product)));
     const stats = read(
-      await db.rpc("ibx_aff_metrics", {
+      await db.rpc(preproduction ? "ibx_aff_preprod_metrics" : "ibx_aff_metrics", {
         member: admin ? null : uid,
         since_at: since,
       }),
     );
-    const rollup=(await db.rpc("ibx_aff_rollup",{member:admin?null:uid,since_at:since})).data;
+    const rollup=(await db.rpc(preproduction ? "ibx_aff_preprod_rollup" : "ibx_aff_rollup",{member:admin?null:uid,since_at:since})).data;
     let history = db
-      .from("ibx_aff_results")
+      .from(preproduction ? "ibx_aff_preprod_results" : "ibx_aff_results")
       .select(
         "item,order_id,affiliate,product,amount,initial,state,created_at,rate,fee,share,anomaly,settled_at",
       )
@@ -169,7 +173,7 @@ export async function GET(req: Request) {
         ),
       );
       const withdrawals =
-        canPay && ids.length
+        !preproduction && canPay && ids.length
           ? read(
               await db
                 .from("wallet_withdrawals")
@@ -182,6 +186,8 @@ export async function GET(req: Request) {
           : [];
       return jsonOk({
         rules,
+        preproduction,
+        realRate,
         rate,
         rollup,stats,
         sales,
@@ -218,7 +224,7 @@ export async function GET(req: Request) {
         ...getQuote(x),
       };
     });
-    const wallet = read(
+    const wallet = preproduction ? null : read(
       await db
         .from("wallets")
         .select("id,status")
@@ -258,10 +264,12 @@ export async function GET(req: Request) {
       stats,
       sales,
       library,
-      catalog:await personalize(db,uid,await opportunities(db,rules,shops.map(s=>s.id),rate),x=>x.product),
+      catalog:await personalize(db,uid,await opportunities(db,rules,shops.map(s=>s.id),realRate),x=>x.product),
       withdrawals,
       available,
       walletStatus: wallet?.status,
+      programmeBalance: preproduction ? Number(read(await db.rpc("ibx_aff_preprod_balance", { member: uid }))) : null,
+      withdrawable: !preproduction,
     });
   } catch (e) {
     return handleApiError(e);
@@ -287,12 +295,13 @@ export async function POST(req: Request) {
         "rules",
         "review",
         "credit",
+        "preprod_confirm",
       ].includes(op),
       "Action inconnue.",
     );
     const db = createServiceClient();
     const actor = op === "click" ? null : (await requireUser(req)).id;
-    if (["rules", "review", "credit"].includes(op)) {
+    if (["rules", "review", "credit", "preprod_confirm"].includes(op)) {
       await requireActivePermission(req, "partners.manage");
       if (op !== "review")
         await requireActivePermission(
@@ -325,14 +334,19 @@ export async function POST(req: Request) {
         "ceiling",
       ])
         check(Number.isFinite(args[key]), "Nombre invalide.");
+      for (const k of ["rate_cap", "share"]) check(Math.abs(Number(args[k])*100 - Math.round(Number(args[k])*100)) < 1e-7, "Deux décimales maximum pour les taux.");
       check(
         typeof args.terms === "string" &&
           typeof args.enabled === "boolean" &&
           typeof args.auto_accept === "boolean",
         "Réglez les conditions du programme.",
       );
-      check(!args.enabled || platformFeePercent()>0 && Number(args.rate_cap)>0 && Number(args.share)>0,
-        "La commission réelle est à zéro. Utilisez le mode test privé pour tester le programme sans argent réel.");
+      const current = read(await db.from("ibx_aff_rules").select("*").single()) as AffiliateRules;
+      // La configuration de préproduction est persistante ; aucune commission réelle requise.
+      check(!args.enabled || (affiliateReferenceRate({...current, rate_cap: Number(args.rate_cap)}, platformFeePercent())>0 && Number(args.share)>0),
+        "Renseignez un taux de référence et une part affiliée supérieurs à zéro avant d’ouvrir le programme.");
+      delete args.preproduction;
+      delete args.preprod_started_at;
     }
     if (["click", "claim", "link", "save", "remove"].includes(op))
       check(uuid(args.product), "Produit invalide.");
@@ -371,16 +385,20 @@ export async function POST(req: Request) {
         "Produit sans commission applicable.",
       );
     }
-    if (op === "credit")
+    if (op === "credit" || op === "preprod_confirm")
       check(
         uuid(args.item) &&
           Number.isSafeInteger(args.amount) &&
           Number(args.amount) > 0,
         "Validation invalide.",
       );
+    if (op === "credit" || op === "preprod_confirm") {
+      const current = read(await db.from("ibx_aff_rules").select("preproduction").single());
+      check(current?.preproduction === (op === "preprod_confirm"), "Aucun versement réel n’est autorisé en préproduction.");
+    }
     const result =
-      op === "credit"
-        ? await db.rpc("ibx_aff_settle", {
+      ["credit", "preprod_confirm"].includes(op)
+        ? await db.rpc(op === "preprod_confirm" ? "ibx_aff_preprod_confirm" : "ibx_aff_settle", {
             actor,
             target: args.item,
             expected: args.amount,
@@ -398,8 +416,8 @@ export async function POST(req: Request) {
         409,
         /STALE|TERMS/.test(code)
           ? "Les conditions ont changé. Actualisez la page."
-          : op === "credit"
-            ? "Versement bloqué. Vérifiez les droits, le montant et la livraison."
+          : ["credit", "preprod_confirm"].includes(op)
+            ? "Validation bloquée. Vérifiez les droits, le montant et la livraison."
             : "Action refusée. Vérifiez le statut, les règles et la disponibilité.",
       );
     }

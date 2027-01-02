@@ -76,7 +76,7 @@ export const benefitsTool: IbxTool = {
                 x.price +
                 " FCFA. Lien affilié à copier dans votre espace. Gain potentiel " +
                 x.potential +
-                " FCFA.",
+                " FCFA." + (r.preproduction ? " Commission de préproduction, non retirable ; le prix payé après remises et retours détermine le montant final." : ""),
             )
             .join("\n") || "Aucune offre éligible.",
         payload: { products: list },

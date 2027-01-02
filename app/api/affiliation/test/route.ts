@@ -40,7 +40,10 @@ export async function GET(req:Request){
     const uid=(await requireUser(req)).id;
     // Do not disclose other administrators' configuration, even to ordinary authenticated users.
     try{if(await permission(req)!==uid)return jsonOk({active:false});}catch{return jsonOk({active:false});}
-    const db=createServiceClient(), current=await settings(db);
+    const db=createServiceClient();
+    const mode=read(await db.from("ibx_aff_rules").select("preproduction").single());
+    if(mode?.preproduction)return jsonOk({active:false});
+    const current=await settings(db);
     const demo=current.payload?._affiliateDemo as Demo|undefined;
     if(!ownTest(demo,uid))return jsonOk({active:false});
     return jsonOk(testView(demo,demo.stage==="joined"?await items(db,demo):[]));
@@ -53,6 +56,8 @@ export async function POST(req:Request){
     check(["test_activate","test_stop","test_reset","test_join","test_link","test_click","test_order","test_validate","test_credit","test_cancel"].includes(op),"Action de test inconnue.");
     check(a.confirm===true,"Confirmez la simulation.");
     const db=createServiceClient();
+    const mode=read(await db.from("ibx_aff_rules").select("preproduction").single());
+    check(!mode?.preproduction,"Utilisez directement le programme d’affiliation.");
     const limit=await db.rpc("consume_rate_limit",{p_key:"aff-test:"+uid,p_limit:45,p_window_seconds:60});
     if(limit.error||limit.data!==true)throw new HttpError(429,"Réessayez dans une minute.");
     const reference=op==="test_activate"?await balance(db,uid):0;

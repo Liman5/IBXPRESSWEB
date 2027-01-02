@@ -353,7 +353,7 @@ export async function opportunities(
   own: string[],
   rate: number,
 ) {
-  if (!rules.enabled || !rate) return [];
+  if (!rules.enabled || !(rules.preproduction ? rules.rate_cap : rate)) return [];
   let q = db
     .from("ibx_offers")
     .select("id,name,image,category,price,public_stock,seller_id,sold")

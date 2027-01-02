@@ -141,6 +141,7 @@ export function AffiliateTools({ product }) {
             {q.href&&<input readOnly aria-label="Mon lien personnel" className="w-full p-2 my-2 rounded-lg" value={q.href} onFocus={e=>e.target.select()}/>}
             Commission potentielle de {q.potential.toLocaleString("fr-FR")} F
             CFA · {q.rate} % · {q.stock} en stock
+            {q.referenceFee!=null&&<small className="block">Prix actuel {Number(q.price).toLocaleString("fr-FR")} FCFA · base partageable {Number(q.referenceFee).toLocaleString("fr-FR")} FCFA ({q.referenceRate} %) · part {q.share} %. Le prix de la variante, coupons, remises et retours déterminent le montant final. {q.preproduction?"Non retirable.":""}</small>}
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
             <button

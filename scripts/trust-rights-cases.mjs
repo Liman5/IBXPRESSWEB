@@ -94,7 +94,7 @@ export async function rights(ctx) {
   await assert.rejects(pack(owner, m2, i1, 2), /INVALID_QUANTITY/);
   await pack(owner, m2, i1, 1);
   const payment = await race(buy, buy, 2);
-  if(promoted)assert.equal(await scalar("select amount::int from ibx_aff_results where item=$1",[i1]),180);
+  if(promoted){const table=(await scalar("select to_regclass('public.ibx_aff_preprod_results') is not null"))?"ibx_aff_preprod_results":"ibx_aff_results";assert.equal(await scalar("select amount::int from "+table+" where item=$1",[i1]),180);}
   await assert.rejects(
     scalar("select trust_purchase($1,$2,4900,15)", [buyer, o]),
     /PURCHASE_CONFLICT/,

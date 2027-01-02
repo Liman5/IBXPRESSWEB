@@ -2,22 +2,23 @@
 import { useEffect, useState } from "react";
 import { request } from "./Links";
 import AffiliateTest from "./AffiliateTest";
+import { affiliateEstimate } from "../../lib/affiliate";
 import s from "./board.module.css";
 
 const money = n => Number(n || 0).toLocaleString("fr-FR") + " FCFA";
 
-const termsTemplate = () => [
+const termsTemplate = preproduction => [
   "1. Participation : l’affilié doit disposer d’un compte IBXpress et accepter les conditions du programme. L’adhésion est soumise au mode d’admission choisi par l’administration.",
   "2. Attribution : seules les ventes éligibles issues d’un lien d’affiliation valide peuvent ouvrir droit à une commission. Le dernier clic éligible dans la période d’attribution prévaut. Les achats de sa propre boutique et les produits exclus ne sont pas éligibles.",
   "3. Commission : la rémunération est calculée sur la part partageable de la commission IBXpress, selon les taux et plafonds du programme applicables à la vente, et non sur le prix total du produit. Les achats protégés en FCFA sont concernés.",
   "4. Validation : la livraison effective, la fin de la protection de l’acheteur et le délai de validation applicable sont nécessaires. Une commande annulée, remboursée ou litigieuse peut entraîner une annulation ou un ajustement de la commission.",
-  "5. Versement : seules les commissions validées et effectivement créditées au portefeuille peuvent être utilisées ou retirées selon les règles du portefeuille. Aucun revenu n’est garanti.",
+  preproduction ? "5. Comptabilisation : les commissions de préproduction sont non retirables et séparées du portefeuille. Aucun paiement ni revenu réel n’est garanti." : "5. Versement : seules les commissions validées et effectivement créditées au portefeuille peuvent être utilisées ou retirées selon les règles du portefeuille. Aucun revenu n’est garanti.",
   "6. Respect du programme : les clics artificiels, l’auto-affiliation, les abus et les présentations trompeuses sont interdits. IBXpress peut examiner les adhésions et suspendre l’accès en cas de manquement. Une modification du texte des conditions nécessite une nouvelle acceptation."
 ].join("\n\n");
 
-function NumberField({rule, label, note, max, min=0, decimal=false, r, update}) {
+function NumberField({rule, label, note, max, min=0, decimal=false, optional=false, r, update}) {
   return <label>{label}
-    <input type="number" min={min} max={max} step={decimal ? .01 : 1} required
+    <input type="number" min={min} max={max} step={decimal ? .01 : 1} required={!optional}
       value={r[rule]} onChange={e=>update(rule,e.target.value==="" ? "" : +e.target.value)}/>
     <small className={s.help}>{note}</small>
   </label>;
@@ -62,12 +63,15 @@ export default function Rules({data,run,identity}) {
   }));
   const selectedCount=categoryMode==="selected"?r.categories.length:0;
   const invalid=(categoryMode==="selected"&&!r.categories.length)||(productMode==="selected"&&!r.products.length) ||
-    (r.enabled&&r.terms.trim().length<20) || ["rate_cap","share","ceiling","window_days","delay_days"].some(k=>r[k]==="") ||
+    (r.enabled&&r.terms.trim().length<20) || ["rate_cap","share","window_days","delay_days"].some(k=>r[k]==="") ||
     (r.starts&&r.ends&&Date.parse(r.starts)>=Date.parse(r.ends));
   const [sale,setSale]=useState("100000");
   const gross=Math.max(0,Math.min(1000000000,Math.trunc(Number(sale)||0)));
-  const fee=Math.round(gross*Number(data.rate||0)/100);
-  const base=Math.min(Number(data.rate)||0,Number(r.rate_cap)||0);
+  const preproduction=data.preproduction===true;
+  const actualRate=Number(data.realRate ?? data.rate)||0;
+  const base=preproduction?Number(r.rate_cap)||0:Math.min(actualRate,Number(r.rate_cap)||0);
+  const fee=Math.round(gross*actualRate/100);
+  const amounts=affiliateEstimate(gross,base,Number(r.share)||0,Number(r.ceiling)||0);
   const productRows=(k)=><div className={s.chips}>
     {r[k].map(id=><button type="button" className={s.chip} key={id} onClick={()=>choose(k,id)}
       aria-label={"Retirer "+(known[id]?.name||"le produit "+id.slice(0,8))}>{known[id]?.name||"Produit "+id.slice(0,8)} ×</button>)}
@@ -75,19 +79,19 @@ export default function Rules({data,run,identity}) {
   return <form className={s.rules} onSubmit={e=>{
     e.preventDefault();
     if(invalid)return;
-    const next={...r,categories:categoryMode==="selected"?r.categories:[],products:productMode==="selected"?r.products:[]};
+    const next={...r,ceiling:Number(r.ceiling)||0,categories:categoryMode==="selected"?r.categories:[],products:productMode==="selected"?r.products:[]};
     if(confirm("Enregistrer ces règles pour les prochaines ventes ? "+(next.enabled?"Le programme sera ouvert.":"Le programme restera fermé.")))run({op:"rules",...next,confirm:true});
   }}>
-    <AffiliateTest admin identity={identity} filters={{categories:categoryMode==="selected"?r.categories:[],products:productMode==="selected"?r.products:[],excluded:r.excluded,window_days:r.window_days||7,delay_days:r.delay_days===""?7:r.delay_days,ceiling:r.ceiling||0,invalidSelection:(categoryMode==="selected"&&!r.categories.length)||(productMode==="selected"&&!r.products.length)}}/>
+    {!preproduction&&<AffiliateTest admin identity={identity} filters={{categories:categoryMode==="selected"?r.categories:[],products:productMode==="selected"?r.products:[],excluded:r.excluded,window_days:r.window_days||7,delay_days:r.delay_days===""?7:r.delay_days,ceiling:r.ceiling||0,invalidSelection:(categoryMode==="selected"&&!r.categories.length)||(productMode==="selected"&&!r.products.length)}}/>}
     <section>
       <h3>1. Participation</h3>
       <div className={s.bar}>
         <label><input type="checkbox" checked={!!r.enabled} onChange={()=>update("enabled",!r.enabled)}/> Ouvrir le programme</label>
         <label><input type="checkbox" checked={!!r.auto_accept} onChange={()=>update("auto_accept",!r.auto_accept)}/> Admission automatique</label>
       </div>
-      <p className={s.help}>Si l’admission automatique est désactivée, tu valides les candidatures avant l’activation de leur espace.</p>
+      <p className={s.help}>L’inscription comme acheteur ne rend pas affilié : chacun choisit de rejoindre le programme et accepte les conditions. Si l’admission automatique est désactivée, valide les candidatures.</p>
       <div className={s.bar}><b>Conditions de participation</b>
-        <button type="button" onClick={()=>{if(!r.terms.trim()||confirm("Remplacer le texte actuel par le modèle proposé ?"))update("terms",termsTemplate());}}>Insérer les conditions proposées</button>
+        <button type="button" onClick={()=>{if(!r.terms.trim()||confirm("Remplacer le texte actuel par le modèle proposé ?"))update("terms",termsTemplate(preproduction));}}>Insérer les conditions proposées</button>
       </div>
       <p className={s.help}>Modèle prêt à relire et adapter. Il ne sera enregistré qu’avec ta validation. Toute modification des conditions impose une nouvelle acceptation.</p>
       <textarea aria-label="Conditions approuvées pour la participation" rows={7} maxLength={6000} value={r.terms}
@@ -155,25 +159,28 @@ export default function Rules({data,run,identity}) {
     </section>
     <section>
       <h3>3. Commission et délai de validation</h3>
-      {Number(data.rate)===0&&<p role="status" className={s.notice}>La commission actuelle de la plateforme est de 0 %. Même si le programme est ouvert, aucune vente ne génère de commission d’affiliation tant que ce taux reste à zéro. La configuration de l’affiliation ne modifie pas le taux prélevé sur les ventes.</p>}
+      {!preproduction&&actualRate===0&&<p role="status" className={s.notice}>La commission actuelle de la plateforme est de 0 %. Même si le programme est ouvert, aucune vente ne génère de commission d’affiliation tant que ce taux reste à zéro. La configuration de l’affiliation ne modifie pas le taux prélevé sur les ventes.</p>}
+      {preproduction&&<p role="status" className={s.notice}>Préproduction : les commissions suivent les commandes protégées et les règles ci-dessous. Elles sont comptabilisées séparément et non retirables. Le taux réel de la plateforme reste {actualRate} %.</p>}
       <div className={s.grid}>
-        <NumberField rule="share" label="Part de la commission versée à l’affilié (%)" note="Sur la commission partageable IBXpress, pas sur le prix de vente." max={100} decimal r={r} update={update}/>
+        <NumberField rule="share" label="Part de la commission attribuée à l’affilié (%)" note="Sur la commission partageable IBXpress, pas sur le prix de vente." max={100} decimal r={r} update={update}/>
         <NumberField rule="window_days" label="Validité du lien après le clic (jours)" note="Période pendant laquelle la vente peut être attribuée à l’affilié." min={1} max={90} r={r} update={update}/>
         <NumberField rule="delay_days" label="Attente supplémentaire après livraison (jours)" note="0 = aucune attente supplémentaire ; la protection de l’acheteur doit tout de même être terminée. Ce n’est pas un versement automatique." max={180} r={r} update={update}/>
       </div>
       <section className={s.summary}><h3>Répartition d’une vente</h3>
       <label>Montant après remises, hors livraison (FCFA)<input type="number" min="0" max="1000000000" step="1" value={sale} onChange={e=>setSale(e.target.value)}/></label>
-      {(()=>{const part=Math.min(Number(r.ceiling)||Infinity,Math.floor(Math.min(fee,Math.round(gross*base/100))*Number(r.share)/100));return <div className={s.bar}>
-       <b>Vendeur {money(gross-fee)}</b><b>IBXpress {money(fee-part)}</b><b>Affilié {money(part)}</b>
-       <span>Commission commerciale totale {money(fee)} · {data.rate} %</span></div>})()}
-       <p>Simulation avant retours. La part affiliée est prélevée sur la commission.</p>
+      <div className={s.bar}>
+       <b>Vendeur (taux réel) {money(gross-fee)}</b><b>Commission réelle {money(fee)} · {actualRate} %</b>
+       <b>Base partageable {money(amounts.referenceFee)} · {base} %</b>
+       <b>Affilié {money(amounts.potential)} · {Number(r.share)||0} % de la base</b><b>Reste IBXpress sur la base {money(amounts.platformRemainder)}</b>
+       {Number(r.ceiling)>0&&<span>Plafond par ligne : {money(r.ceiling)}</span>}</div>
+       <p>{preproduction?"Estimation non retirable, sans modification des sommes réelles du vendeur ni d’IBXpress.":"Estimation avant retours. La part affiliée est prélevée sur la commission."} Le montant final dépend du prix payé après remises et des remboursements.</p>
        <button type="button" onClick={()=>update("window_days",30)}>Dernier clic valide par produit · 30 jours</button>
       </section>
       <details>
         <summary>Plafonds et période du programme</summary>
         <div className={s.grid}>
-          <NumberField rule="rate_cap" label="Taux de commission partageable maximal (%)" note={"Taux IBXpress actuel : "+data.rate+" %. La commission du vendeur ne change pas."} max={50} decimal r={r} update={update}/>
-          <NumberField rule="ceiling" label="Commission maximale par ligne (FCFA)" note="0 = aucun plafond supplémentaire." max={1000000000} r={r} update={update}/>
+          <NumberField rule="rate_cap" label="Taux de commission partageable maximal (%)" note={preproduction?"Taux de référence sur le montant du produit, hors livraison ; 10 % × 40 % = au maximum 4 % du produit. Le taux réel reste "+actualRate+" %.":"Taux IBXpress actuel : "+actualRate+" %. La commission du vendeur ne change pas."} max={50} decimal r={r} update={update}/>
+          <NumberField rule="ceiling" label="Commission maximale par ligne (FCFA)" note="0 = aucun plafond supplémentaire." max={1000000000} optional r={r} update={update}/>
           {["starts","ends"].map(k=><label key={k}>{k==="starts"?"Début":"Fin"} (UTC, facultatif)
             <input type="datetime-local" value={r[k]?new Date(r[k]).toISOString().slice(0,16):""} onChange={e=>update(k,e.target.value?e.target.value+"Z":null)}/>
           </label>)}

@@ -319,7 +319,8 @@ export async function decisions(ctx) {
   );
 
   if(process.argv.includes("--affiliate-returns")){
-    const result=await scalar("select to_jsonb(r) from ibx_aff_results r where item=(select original_item from trust_lines where item_id=$1)",[first]);
+    const table=(await scalar("select to_regclass('public.ibx_aff_preprod_results') is not null"))?"ibx_aff_preprod_results":"ibx_aff_results";
+    const result=await scalar("select to_jsonb(r) from "+table+" r where item=(select original_item from trust_lines where item_id=$1)",[first]);
     assert.equal(result.initial,180);
     assert.equal(result.refunded,500);
     assert.equal(result.reversed_fee,50);
@@ -500,7 +501,8 @@ export async function decisions(ctx) {
     /DISPATCH_CONFLICT/,
   );
   if(process.argv.includes("--affiliate-returns")){
-    const result=await scalar("select to_jsonb(r) from ibx_aff_results r where item=(select original_item from trust_lines where item_id=$1)",[second]);
+    const table=(await scalar("select to_regclass('public.ibx_aff_preprod_results') is not null"))?"ibx_aff_preprod_results":"ibx_aff_results";
+    const result=await scalar("select to_jsonb(r) from "+table+" r where item=(select original_item from trust_lines where item_id=$1)",[second]);
     assert.equal(result.refunded,1400);
     assert.equal(result.reversed_fee,140);
     assert.equal(result.amount,110);
