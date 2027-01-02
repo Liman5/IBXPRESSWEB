@@ -15,11 +15,14 @@ const originalFetch=globalThis.fetch;
 try{
   await db.exec(`
     create role anon;create role authenticated;create role service_role;
+    create schema auth;
+    create table auth.users(id uuid primary key,banned_until timestamptz,deleted_at timestamptz,is_anonymous boolean default false);
     create table public.profiles(id uuid primary key);
     create table public.ibx_benefit_settings(kind text primary key,payload jsonb,version int);
     create table public.ibx_coin_authority(approved boolean,paused boolean,zone text,issued_limit bigint);
     create table public.ibx_coin_ledger(buyer uuid,amount bigint);
     insert into public.profiles values('${a}'),('${b}');
+    insert into auth.users(id) values('${a}'),('${b}');
     insert into public.ibx_coin_authority values(false,false,'UTC',100);
   `);
   await db.query("insert into public.ibx_benefit_settings values('settings',$1,25)",[JSON.stringify({week:"10,20,30,40,50,60,70",maximum:"1000",expiry:"60",_coinDemo:{owner:a,enabled:true,claims:[]}})]);
@@ -73,5 +76,11 @@ try{
   await db.exec("update public.ibx_benefit_settings set payload=jsonb_set(payload,'{_coinDemo,enabled}','false')");
   assert.equal((await unpack(await get("token-b"))).active,false);
   assert.equal((await post("token-b",{op:"preprod_daily"})).status,409);
+  await db.exec("update public.ibx_benefit_settings set payload=jsonb_set(payload,'{_coinDemo,enabled}','true')");
+  await db.query("update auth.users set banned_until=now()+interval '1 hour' where id=$1",[b]);
+  // Deliberately leave the authentication fixture returning the old user: the DB must refuse it.
+  assert.equal((await unpack(await get("token-b"))).active,false);
+  assert.equal((await post("token-b",{op:"preprod_daily"})).status,403);
+  assert.equal((await db.query("select count(*) as n from public.ibx_preprod_coin_claims where buyer=$1",[b])).rows[0].n,1);
   console.log("IBX Coins route: actual GET/POST handlers with isolated PostgreSQL, two normal users, actor/amount forgery ignored, duplicate/legacy rate-limit, unauthorized and voucher/reset refused, real ledger untouched.");
 }finally{globalThis.fetch=originalFetch;await db.close();}

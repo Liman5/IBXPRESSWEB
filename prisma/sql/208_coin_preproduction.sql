@@ -51,7 +51,13 @@ declare
   history jsonb; missions jsonb; n integer;
 begin
   select payload into rules from public.ibx_benefit_settings where kind='settings';
-  eligible:=exists(select 1 from public.profiles where id=actor);
+  -- Do not trust a surviving profile or previously issued bearer after a ban,
+  -- account deletion or anonymous Auth session. Shop bans remain shop-only.
+  eligible:=exists(select 1 from public.profiles p join auth.users u on u.id=p.id
+    where p.id=actor
+      and coalesce((to_jsonb(u)->>'banned_until')::timestamptz,'-infinity'::timestamptz)<=now()
+      and (to_jsonb(u)->>'deleted_at') is null
+      and not coalesce((to_jsonb(u)->>'is_anonymous')::boolean,false));
   enabled:=coalesce(rules->'_coinDemo'->'enabled'='true'::jsonb,false) and eligible;
   if coalesce(rules->>'week','') ~ '^[0-9]{1,6}(,[0-9]{1,6}){6}$'
      and coalesce(rules->>'maximum','') ~ '^[0-9]{1,9}$'
@@ -100,6 +106,12 @@ begin
   -- Protect the configuration while a claim is recorded. Serialize only
   -- this account, so simultaneous requests cannot double-credit its balance.
   perform 1 from public.ibx_benefit_settings where kind='settings' for share;
+  -- Lock the Auth identity first, so invalidation cannot race the claim.
+  perform 1 from auth.users u where u.id=actor
+    and coalesce((to_jsonb(u)->>'banned_until')::timestamptz,'-infinity'::timestamptz)<=now()
+    and (to_jsonb(u)->>'deleted_at') is null
+    and not coalesce((to_jsonb(u)->>'is_anonymous')::boolean,false) for share;
+  if not found then raise exception 'COIN_ACCOUNT_INELIGIBLE'; end if;
   perform 1 from public.profiles where id=actor for no key update;
   if not found then raise exception 'COIN_ACCOUNT_INELIGIBLE'; end if;
   state:=public.ibx_preprod_coin_state(actor);

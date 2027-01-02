@@ -8,17 +8,28 @@ const a="10000000-0000-4000-a000-000000000001";
 const b="10000000-0000-4000-a000-000000000002";
 const c="10000000-0000-4000-a000-000000000003";
 const d="10000000-0000-4000-a000-000000000004";
+const banned="10000000-0000-4000-a000-000000000005";
+const deleted="10000000-0000-4000-a000-000000000006";
+const anonymous="10000000-0000-4000-a000-000000000007";
+const missingProfile="10000000-0000-4000-a000-000000000008";
+const restored="10000000-0000-4000-a000-000000000009";
 const get=async(sql,params=[])=>(await db.query(sql,params)).rows[0]?.value;
 const state=uid=>get("select public.ibx_preprod_coin_state($1) as value",[uid]);
 const claim=uid=>get("select public.ibx_preprod_coin_claim($1) as value",[uid]);
 try {
   await db.exec(`
     create role anon; create role authenticated; create role service_role;
+    create schema auth;
+    create table auth.users(id uuid primary key,banned_until timestamptz,deleted_at timestamptz,is_anonymous boolean default false);
     create table public.profiles(id uuid primary key);
     create table public.ibx_benefit_settings(kind text primary key,payload jsonb);
     create table public.ibx_coin_ledger(id int primary key,amount bigint);
     create table public.ibx_coin_authority(approved boolean, budget bigint, issued_limit bigint);
-    insert into public.profiles values('${a}'),('${b}'),('${c}');
+    insert into public.profiles values('${a}'),('${b}'),('${c}'),('${d}'),('${banned}'),('${deleted}'),('${anonymous}'),('${restored}');
+    insert into auth.users(id) values('${a}'),('${b}'),('${c}'),('${missingProfile}');
+    insert into auth.users(id,banned_until) values('${banned}',now()+interval '1 day'),('${restored}',now()-interval '1 day');
+    insert into auth.users(id,deleted_at) values('${deleted}',now());
+    insert into auth.users(id,is_anonymous) values('${anonymous}',true);
     insert into public.ibx_coin_ledger values(1,500);
     insert into public.ibx_coin_authority values(false,99,200);
   `);
@@ -47,6 +58,12 @@ try {
   assert.equal((await state(c)).history.length,0);
   assert.equal((await state(d)).canClaim,false);
   await assert.rejects(claim(d),/COIN_ACCOUNT_INELIGIBLE/);
+  for (const uid of [banned,deleted,anonymous,missingProfile]) {
+    assert.equal((await state(uid)).active,false);
+    assert.equal((await state(uid)).canClaim,false);
+    await assert.rejects(claim(uid),/COIN_ACCOUNT_INELIGIBLE/);
+  }
+  assert.equal((await state(restored)).canClaim,true);
   assert.equal((await state(a)).goods.length,0);
   await db.exec("update public.ibx_benefit_settings set payload=jsonb_set(payload,'{_coinDemo,enabled}','false') where kind='settings'");
   assert.equal((await state(a)).active,false);
@@ -76,5 +93,10 @@ try {
   await db.exec("update public.ibx_preprod_coin_claims set expires=created_at+interval '1 second' where claim_date < (now() at time zone 'UTC')::date");
   assert.equal((await state(a)).balance,15);
   assert.equal((await state(a)).history.length,2);
+  await db.query("update auth.users set banned_until=now()+interval '1 day' where id=$1",[b]);
+  assert.equal((await state(b)).active,false);
+  assert.equal((await state(b)).history.length,0);
+  await assert.rejects(claim(b),/COIN_ACCOUNT_INELIGIBLE/);
+  assert.equal(await get("select count(*) as value from public.ibx_preprod_coin_claims"),4);
   console.log("IBX Coins: PostgreSQL assertions passed (legacy restore, per-account claims, cap, expiry, duplicate, pause, permissions, untouched finances).");
 } finally { await db.close(); }
