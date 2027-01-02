@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {claimDemo,demoState,changeDemo,cleanSettings} from "../../app/lib/benefit-demo";
+import {claimDemo,demoState,changeDemo,cleanSettings,changeCoinProgram} from "../../app/lib/benefit-demo";
 const rules={week:"10,20,30,40,50,60,70",maximum:"100",expiry:"1",unit:"1000"};
 const now=new Date("2026-12-25T15:00:00Z");
 test("Récolte test seule, historique isolé, double demande refusée",()=>{
@@ -25,4 +25,16 @@ test("Récolte plafonnée et simulation désactivable, réservée au compte",()=
  const reopened=changeDemo(off,true,"admin-a",rules)!;assert.equal(reopened.claims.length,1);
  assert.throws(()=>changeDemo(undefined,true,"admin-a",{...rules,week:"1"}));
  assert.deepEqual(cleanSettings({...rules,_coinDemo:next,_archivedCoupons:["id"]}).rules,rules);
+});
+
+test("Programme non retirable : l'ouverture globale conserve tous les anciens réglages",()=>{
+ const legacy=claimDemo(rules,changeDemo(undefined,true,"admin-a",rules)!,now).next;
+ const disabled=changeCoinProgram(legacy,false,"admin-b",rules)!;
+ assert.equal(disabled.enabled,false);
+ assert.equal(disabled.owner,"admin-a");
+ assert.deepEqual(disabled.claims,legacy.claims);
+ assert.equal(changeCoinProgram(disabled,true,"admin-b",rules)?.enabled,true);
+ assert.deepEqual(changeCoinProgram(legacy,undefined,"admin-b",rules),legacy);
+ assert.throws(()=>changeCoinProgram(undefined,true,"admin-b",{...rules,week:"1"}));
+ assert.throws(()=>changeCoinProgram(legacy,"true","admin-b",rules));
 });

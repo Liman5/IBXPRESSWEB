@@ -21,7 +21,7 @@ import {
   saveOffer,
   estimate,
 } from "../../lib/benefits";
-import { claimDemo, cleanSettings, changeDemo, demoState, demoRules } from "../../lib/benefit-demo";
+import { cleanSettings, changeCoinProgram, demoRules } from "../../lib/benefit-demo";
 import { renderNotification } from "../../lib/notifications/render";
 import { check, uuid } from "../../lib/appearance/validation";
 import { validateOrderItemsOnly } from "../../lib/orders/orderValidation";
@@ -81,9 +81,20 @@ async function coupons(db: DB, uid: string) {
   return rows.map((r) => r.ticket ?? r);
 }
 async function coins(db: DB, uid: string, full: boolean) {
-  const r = result(await db.from("ibx_coin_authority").select("*").single());
+  const [authority,current] = await Promise.all([db.from("ibx_coin_authority").select("*").single(),rawSettings(db)]);
+  const r = result(authority);
   const now = new Date();
   const active = r.approved === true && !r.paused && !!r.zone;
+  // The saved preproduction programme is global; its daily balances never enter
+  // the real ledger. Paused programmes remain readable until an explicit real
+  // programme is approved and opened.
+  const demo=cleanSettings(current.payload).demo;
+  if(demo && (demo.enabled===true || !active)){
+    const state=result(await db.rpc("ibx_preprod_coin_state",{actor:uid}));
+    if(full)return state;
+    const {history,goods,missions,...summary}=state;
+    return summary;
+  }
   if (!full && !active) return { active, claimed: false, canClaim: false };
 
   const logs = db
@@ -252,7 +263,9 @@ export async function GET(req: Request) {
           version:current.version,
           rules:cleanSettings(current.payload).rules,
           summary:(await db.rpc("ibx_coin_summary")).data,
-testEnabled:demo?.enabled===true && demo.owner===uid,
+          preprodSummary:result(await db.rpc("ibx_preprod_coin_summary")),
+          preprodEnabled:demo?.enabled===true,
+          testEnabled:demo?.enabled===true,
           offers,
           anomalies: result(
             await db.from("ibx_benefit_alerts").select("*").limit(40),
@@ -304,13 +317,6 @@ testEnabled:demo?.enabled===true && demo.owner===uid,
       });
     }
     if (view === "coins") {
-      if(params.get("test")==="1"){
-        const {rules,demo}=cleanSettings((await rawSettings(db)).payload);
-        if(demo?.enabled&&demo.owner===uid){
-          await requireActivePermission(req,"platform.manage");
-          return jsonOk(demoState(rules,demo));
-        }
-      }
       return jsonOk(await coins(db, uid, true));
     }
     if (view === "profile") {
@@ -406,8 +412,7 @@ export async function POST(req: Request) {
       [
         "simulate",
         "daily",
-        "cycle_config","voucher","test_daily",
-        "test_reset",
+        "cycle_config","voucher","test_daily","preprod_daily",
         "archive_coupon",
         "collect",
         "estimate",
@@ -418,9 +423,10 @@ export async function POST(req: Request) {
         "cards",
       ].includes(op),
     );
+    const dailyOp=["daily","test_daily","preprod_daily"].includes(op);
     const limit = await db.rpc("consume_rate_limit", {
-      p_key: "benefits:" + op + ":" + uid,
-      p_limit: ["daily","test_daily"].includes(op) ? 8 : 60,
+      p_key: "benefits:" + (dailyOp?"daily":op) + ":" + uid,
+      p_limit: dailyOp ? 8 : 60,
       p_window_seconds: 60,
     });
     if (limit.error || limit.data !== true)
@@ -449,26 +455,23 @@ export async function POST(req: Request) {
       return jsonOk({saved:result(await db.rpc("ibx_cycle_config",{actor:uid,expected:b.expected,stop:b.stop,rewards:b.rewards}))});
     }
     if(op==="voucher"){
+      // Preproduction rewards can never generate spendable discount vouchers.
+      if(cleanSettings((await rawSettings(db)).payload).demo?.enabled===true)
+        throw new HttpError(409,"Les pièces de préproduction ne sont pas utilisables pour les achats réels.");
       check(uuid(b.id)&&Number.isSafeInteger(b.expected)&&Number.isSafeInteger(b.units));
       return jsonOk({code:result(await db.rpc("ibx_coin_voucher",{actor:uid,product:b.id,expected:b.expected,units:b.units}))});
     }
-    if(op==="test_daily"){
-      await requireActivePermission(req,"platform.manage");
-      return jsonOk(await updateSandbox(db,uid,payload=>{
-        const {rules,demo}=cleanSettings(payload);
-        check(demo?.enabled===true&&demo.owner===uid,"Mode test non activé pour ce compte.");
-        const {next,earned}=claimDemo(rules,demo!);
-        return {payload:{...payload,_coinDemo:next},value:{earned,testMode:true}};
-      }));
-    }
-    if(op==="test_reset"){
-      await requireActivePermission(req,"platform.manage");
-      check(b.confirm===true,"Confirmation requise.");
-      return jsonOk(await updateSandbox(db,uid,payload=>{
-        const {demo}=cleanSettings(payload);
-        check(demo?.enabled===true&&demo.owner===uid,"Mode test non activé pour ce compte.");
-        return {payload:{...payload,_coinDemo:{...demo,claims:[]}},value:{reset:true,testMode:true}};
-      }));
+    // Legacy clients send test_daily; only the authenticated account can claim.
+    // The new RPC owns eligibility, UTC day uniqueness, caps and expiry.
+    if(op==="test_daily"||op==="preprod_daily"){
+      const claim=await db.rpc("ibx_preprod_coin_claim",{actor:uid});
+      if(claim.error){
+        const msg=String(claim.error.message||"");
+        if(msg.includes("COIN_PROGRAM_CLOSED"))throw new HttpError(409,"Les récoltes sont fermées.");
+        if(msg.includes("COIN_ACCOUNT_INELIGIBLE"))throw new HttpError(403,"Compte non éligible.");
+        if(msg.includes("COIN_REWARD_UNAVAILABLE"))throw new HttpError(409,"Récolte indisponible.");
+      }
+      return jsonOk(result(claim));
     }
     if(op==="archive_coupon"){
       await requireActivePermission(req,"platform.manage");
@@ -484,8 +487,13 @@ export async function POST(req: Request) {
         return {payload:{...payload,_archivedCoupons:[...archived]},value:{archived:!b.restore}};
       }));
     }
-    if (op === "daily")
+    if (op === "daily") {
+      // A stale client may send the normal operation during preproduction. Do
+      // not credit the real ledger when the non-cash programme is open.
+      const demo=cleanSettings((await rawSettings(db)).payload).demo;
+      if(demo?.enabled===true) return jsonOk(result(await db.rpc("ibx_preprod_coin_claim",{actor:uid})));
       return jsonOk(result(await db.rpc("ibx_claim_cycle",{actor:uid})));
+    }
     if (op === "collect") {
       check(uuid(b.id));
       return jsonOk({
@@ -551,7 +559,7 @@ export async function POST(req: Request) {
         const current=await rawSettings(db);
         check(current.version===b.version,"Les paramètres ont changé. Actualisez avant d'enregistrer.");
         const {demo,archived,affiliateDemo}=cleanSettings(current.payload);
-        const next=changeDemo(demo,b.testEnabled,uid,payload);
+        const next=changeCoinProgram(demo,b.preprodEnabled??b.testEnabled,uid,payload);
         if(next?.enabled) demoRules(payload);
         payload={...payload,...(next?{_coinDemo:next}:{}),_archivedCoupons:archived,...(affiliateDemo?{_affiliateDemo:affiliateDemo}:{})};
       }

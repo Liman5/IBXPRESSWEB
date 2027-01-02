@@ -299,7 +299,7 @@ export function BenefitPage({ coins = false }: any) {
       reload,
     } = useRemote(
       "benefits?view=" +
-        (coins ? "coins&test=1" : "coupons") +
+        (coins ? "coins" : "coupons") +
         (scoped
           ? "&" +
             (scope.product ? "product=" : "shop=") +
@@ -377,14 +377,14 @@ export function BenefitPage({ coins = false }: any) {
             <Label style={{ ...heavy, fontSize: 27 }}>
               {coins
                 ? d
-                  ? d.balance.toLocaleString("fr-FR") + (d.testMode ? " pièces de test" : " pièces")
+                  ? d.balance.toLocaleString("fr-FR") + " pièces"
                   : "Mes pièces"
                 : "Centre de coupons"}
             </Label>
             <Label>
               {coins
                 ? d?.active
-                  ? d.testMode ? "Mode test · aucun argent réel" : "Votre rendez-vous quotidien"
+                  ? "Votre rendez-vous quotidien"
                   : "Récolte en attente d’ouverture"
                 : d
                   ? d.count +
@@ -416,8 +416,8 @@ export function BenefitPage({ coins = false }: any) {
                     backgroundColor: i < d?.streak ? "#daffe5" : d?.day === i ? "#ffeedf" : "#f3f4f6",
                   }}
                 >
-                  <Label style={{ fontSize: 11 }}>
-                    {i < d?.streak ? "✓ " : ""}J{i+1}
+                  <Label lines={1} style={{ fontSize: 10, fontWeight: i < d?.streak ? "900" : "600" }}>
+                    Jour {i+1}
                   </Label>
                   <Label lines={1} style={{ fontSize: 11, fontWeight: "900" }}>
                     {d?.week?.[i] != null ? "+" + d.week[i] : "—"}
@@ -431,7 +431,8 @@ export function BenefitPage({ coins = false }: any) {
               disabled={busy || !d?.canClaim}
               onPress={async () => {
                 animate(false);
-                if (await run({ op: d?.testMode ? "test_daily" : "daily" })) {
+                const collected=await run({ op: d?.testMode ? "preprod_daily" : "daily" });
+                if (Number(collected?.earned)>0) {
                   animate(true);
                   setTimeout(() => animate(false), 1200);
                 }
@@ -440,7 +441,7 @@ export function BenefitPage({ coins = false }: any) {
               {d?.claimed
                 ? "Récolté aujourd’hui"
                 : d?.canClaim
-                  ? d?.testMode ? "Récolter mes pièces de test" : "Récolter mes pièces"
+                  ? "Récolter mes pièces"
                   : "Récolte indisponible"}
             </Btn>
           </>
@@ -456,7 +457,7 @@ export function BenefitPage({ coins = false }: any) {
         <>
           {title("Missions & avantages")}
           <Box style={card}>
-            <Label style={heavy}>Récolte quotidienne</Label>{d?.testMode&&<Label>Solde fictif et historique de test. Les pièces ne sont pas utilisables dans les commandes réelles.</Label>}
+            <Label style={heavy}>Récolte quotidienne</Label>{d?.testMode&&<Label>Les pièces récoltées en préproduction sont conservées sur votre compte, non utilisables pour les achats réels.</Label>}
             <Label>
               Une récolte par jour UTC. Les pièces ne sont ni transférables ni
               retirables.

@@ -261,6 +261,7 @@ try {
     assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
     await go("coins");
     await page.getByText("Casque audio").waitFor();
+    for(let day=1;day<=7;day++)await page.getByText("Jour "+day,{exact:true}).waitFor();
     await shot("coins", true);
     await btn("Récolter mes pièces").click();
     await page.getByText("Récolté aujourd’hui").waitFor();
@@ -326,8 +327,8 @@ try {
     await go("admin");
     await page.locator("summary").first().click();
     await page.getByText(/Options avancées · valeur/).click();await page.getByLabel("Offre à comparer").selectOption(id);
-    await fill("Pièces fictives disponibles", "1250");
-    await fill("Réduction coupon de test", "500");
+    await fill("Nombre de pièces pour estimation", "1250");
+    await fill("Réduction coupon estimée", "500");
     await btn("Comparer les économies").click();
     await page.getByText(/18750 FCFA/).waitFor();
     assert.ok(!calls.includes("settings"));

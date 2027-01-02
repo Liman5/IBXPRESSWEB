@@ -38,13 +38,13 @@ export function Management({ assets, standalone = false }: any) {
   useEffect(() => {
     if (standalone) void refresh();
   }, [standalone, view]);
-  async function save(testEnabled?:boolean) {
+  async function save(preprodEnabled?:boolean) {
     if (
       busy ||
       !confirm(
         cards
           ? "Publier les mini-cartes selon leurs dates ?"
-          : testEnabled===true ? "Activer les récoltes de test sur votre compte uniquement ? Aucun argent réel." : testEnabled===false ? "Arrêter le mode test sur votre compte ?" : "Enregistrer les paramètres de test ?",
+          : preprodEnabled===true ? "Ouvrir les récoltes à tous les comptes éligibles ? Aucun argent réel ne sera engagé." : preprodEnabled===false ? "Suspendre les prochaines récoltes pour tous ? Les historiques seront conservés." : "Enregistrer les paramètres du programme ?",
       )
     )
       return;
@@ -54,22 +54,16 @@ export function Management({ assets, standalone = false }: any) {
         op: view,
         version: data.version,
         value: cards ? data.cards : data.rules,
-        ...(testEnabled===undefined?{}:{testEnabled}),
+        ...(preprodEnabled===undefined?{}:{preprodEnabled}),
         confirm: true,
       });
       await refresh();
-      const message=testEnabled===true?"Mode test activé sur votre compte. Ouvrez IBX Coins.":testEnabled===false?"Mode test arrêté.":"Enregistrement effectué.";say(message);notifyAdminResult(message);
+      const message=preprodEnabled===true?"Les récoltes sont ouvertes à tous les comptes éligibles.":preprodEnabled===false?"Les prochaines récoltes sont suspendues.":"Enregistrement effectué.";say(message);notifyAdminResult(message);
     } catch (e: any) {
       say(e.message);notifyAdminResult(e.message,false);
     } finally {
       wait(false);
     }
-  }
-  async function resetTest(){
-    if(busy||!confirm("Effacer uniquement votre solde et l'historique fictifs pour pouvoir refaire un test aujourd'hui ? Aucun mouvement réel ne sera touché."))return;
-    wait(true);
-    try{await request("benefits",{op:"test_reset",confirm:true});await refresh();say("Récolte de test réinitialisée.");notifyAdminResult("Récolte de test réinitialisée. Vous pouvez recommencer.");
-    }catch(e:any){say(e.message);notifyAdminResult(e.message,false);}finally{wait(false);}
   }
   function change(k: string, v: any) {
     show(null);
@@ -222,9 +216,8 @@ export function Management({ assets, standalone = false }: any) {
           ) : (
             <>
               <h2 style={{fontSize:22,fontWeight:800}}>IBX Coins</h2>
-              {data.summary && <Box style={card}>
-                <Label style={heavy}>Programme réel · {data.summary.approved&&!data.summary.paused?"Ouvert":"Fermé"} · {data.summary.zone}</Label>
-                {data.summary.approved&&data.summary.revision!=null&&<><Box style={row}>{(data.summary.week||[]).map((n:number,i:number)=><Box key={i} style={{flex:"1 1 100px"}}><Field numeric label={"Jour "+(i+1)+" · réel"} value={String(n)} onChange={(v:string)=>set({...data,summary:{...data.summary,week:data.summary.week.map((z:number,j:number)=>j===i?Number(v):z)}})}/></Box>)}</Box>
+              {data.summary && <details style={card}><summary style={{fontWeight:800,cursor:"pointer"}}>Financement des réductions · {data.summary.approved&&!data.summary.paused?"Ouvert":"Fermé"} · {data.summary.zone}</summary>
+                {data.summary.approved&&data.summary.revision!=null&&<><Box style={row}>{(data.summary.week||[]).map((n:number,i:number)=><Box key={i} style={{flex:"1 1 100px"}}><Field numeric label={"Jour "+(i+1)} value={String(n)} onChange={(v:string)=>set({...data,summary:{...data.summary,week:data.summary.week.map((z:number,j:number)=>j===i?Number(v):z)}})}/></Box>)}</Box>
               {[false,true].map(stop=><Btn key={String(stop)} disabled={busy} onPress={async()=>{
                 if(!confirm(stop?"Suspendre les prochaines collectes ?":"Appliquer les sept récompenses sur le budget déjà approuvé ?"))return;
                 wait(true);try{await request("benefits",{op:"cycle_config",stop,expected:data.summary.revision,rewards:data.summary.week,confirm:true});await refresh();say("Programme mis à jour.")}catch(e:any){say(e.message)}finally{wait(false)}
@@ -233,12 +226,11 @@ export function Management({ assets, standalone = false }: any) {
                 <Label>{data.summary.participants} participants · {data.summary.distributed} distribuées · {data.summary.usedCoins} utilisées · {data.summary.expired} expirées</Label>
                 <Label>Financement des réductions · Vendeurs {data.summary.seller} F · IBXpress {data.summary.platform} F</Label>
                 <Label>1 000 pièces = {data.summary.unit??"—"} F · Plafond du solde {data.summary.maximum??"—"} · Limite par commande {data.summary.per_order??"—"} F</Label>
-              </Box>}
-              <Box style={{...card,backgroundColor:data.testEnabled?"#e6f8e9":"#fff7db"}}>
-                <Label style={heavy}>{data.testEnabled ? "Mode test actif sur mon compte" : "Mode test arrêté"}</Label>
-                <Label>Les pièces de test sont fictives : elles ne débitent aucun budget et ne réduisent pas le montant des commandes réelles. Elles sont réservées à ce compte administrateur.</Label>
-                <Label>1. Réglez les récompenses. 2. Activez le mode test. 3. Ouvrez IBX Coins dans l’application avec le même compte.</Label>
-                <Btn onPress={()=>set({...data,rules:{unit:"1000",week:"10,20,30,40,50,60,70",maximum:"10000",expiry:"60",budget:"100000",limit:"1000",share:"50",priority:"coupon",missions:"Récolter mes pièces chaque jour",...Object.fromEntries(Object.entries(data.rules).filter(([,v])=>v!==""&&v!==undefined))}})}>Compléter avec des exemples de test</Btn>
+              </details>}
+              <Box style={{...card,backgroundColor:data.preprodEnabled?"#e6f8e9":"#fff7db"}}>
+                <Label style={heavy}>{data.preprodEnabled ? "Collectes ouvertes à tous les comptes éligibles" : "Collectes suspendues"}</Label>
+                <Label>Chaque compte éligible dispose de sa propre collecte et de son historique. En préproduction, les pièces ne sont pas utilisables pour les commandes réelles et ne sont pas retirables.</Label>
+                {data.preprodSummary&&<Label>{data.preprodSummary.participants} participants · {data.preprodSummary.distributed} pièces récoltées · {data.preprodSummary.expired} expirées</Label>}
               </Box>
               <Label style={heavy}>Récompense quotidienne (pièces)</Label>
               <Box style={row}>{Array.from({length:7},(_,i)=>"Jour "+(i+1)).map((day,i)=>{
@@ -250,14 +242,14 @@ export function Management({ assets, standalone = false }: any) {
               <Field numeric label="Nombre maximum de pièces sur le compte" value={data.rules.maximum} onChange={(v:string)=>change("maximum",v)}/>
               <Field numeric label="Nombre de jours avant expiration (1 à 365)" value={data.rules.expiry} onChange={(v:string)=>change("expiry",v)}/>
               <Box style={row}>
-                <Btn disabled={busy} tone="#167046" onPress={()=>save(true)}>{data.testEnabled?"Mettre à jour le mode test":"Activer le mode test"}</Btn>
-                {data.testEnabled&&<><Btn disabled={busy} tone="#665236" onPress={resetTest}>Refaire un test aujourd’hui</Btn><Btn disabled={busy} tone="#8f3521" onPress={()=>save(false)}>Arrêter le mode test</Btn></>}
+                <Btn disabled={busy} tone="#167046" onPress={()=>save(true)}>{data.preprodEnabled?"Enregistrer les récompenses":"Ouvrir les récoltes"}</Btn>
+                {data.preprodEnabled&&<Btn disabled={busy} tone="#8f3521" onPress={()=>save(false)}>Suspendre les récoltes</Btn>}
               </Box>
               <details style={{...card}}><summary style={{fontWeight:800,cursor:"pointer"}}>Options avancées · valeur et financement (facultatif)</summary>
               <Label>Ces paramètres servent uniquement à estimer les économies. Ils ne lancent aucune dépense.</Label>
               {[
                 ["unit","Valeur de 1 000 pièces en FCFA"],
-                ["budget","Budget de test de la plateforme en FCFA"],
+                ["budget","Budget de référence de la plateforme en FCFA"],
                 ["limit","Réduction maximale par achat en FCFA"],
                 ["share","Part payée par IBXpress en % (le reste par le vendeur)"],
               ].map(([k,t])=><Field numeric key={k} label={t} value={data.rules[k]} onChange={(v:string)=>change(k,v)}/>)}
@@ -269,19 +261,19 @@ export function Management({ assets, standalone = false }: any) {
               </select>
               <Label>Une seule réduction par achat. L'affiliation est calculée après réduction.</Label>
               <Label style={heavy}>Suggestions de missions (information uniquement)</Label>
-              <Label>La récolte quotidienne est la seule mission qui attribue des pièces de test actuellement.</Label>
+              <Label>La récolte quotidienne est la seule mission qui attribue des pièces actuellement.</Label>
               <Box style={row}>{["Récolter mes pièces chaque jour","Découvrir les offres participantes","Consulter mes avantages"].map(m=><Btn key={m} onPress={()=>{
                 const list=String(data.rules.missions||"").split("\n").filter(Boolean);
                 change("missions",list.includes(m)?list.filter(x=>x!==m).join("\n"):[...list,m].join("\n"));
               }}>{String(data.rules.missions||"").split("\n").includes(m)?"✓ ":"＋ "}{m}</Btn>)}</Box>
               <Field multi label="Autres suggestions (facultatif)" value={data.rules.missions} onChange={(v:string)=>change("missions",v)}/>
-              {data.offers.length>0&&<><Label style={heavy}>Comparer une offre réelle avec un budget fictif</Label>
+              {data.offers.length>0&&<><Label style={heavy}>Estimer les économies sur une offre participante</Label>
               <select aria-label="Offre à comparer" value={trial.deal} onChange={e=>{show(null);inputs({...trial,deal:e.target.value});}}><option value="">Choisir une offre participante</option>
               {data.offers.map((x:any)=><option key={x.id} value={x.id}>{x.label}</option>)}</select>
-              <Field numeric label="Pièces fictives disponibles" value={trial.balance} onChange={(balance:string)=>{show(null);inputs({...trial,balance});}}/>
-              <Field numeric label="Réduction coupon de test en FCFA" value={trial.coupon} onChange={(coupon:string)=>{show(null);inputs({...trial,coupon});}}/>
+              <Field numeric label="Nombre de pièces pour estimation" value={trial.balance} onChange={(balance:string)=>{show(null);inputs({...trial,balance});}}/>
+              <Field numeric label="Réduction coupon estimée en FCFA" value={trial.coupon} onChange={(coupon:string)=>{show(null);inputs({...trial,coupon});}}/>
               <Btn disabled={!trial.deal} onPress={simulate}>Comparer les économies</Btn>
-              {sim&&<Label>{sim.name} : {sim.price} FCFA − {sim.discount} FCFA = {sim.final} FCFA (test uniquement)</Label>}</>}
+              {sim&&<Label>{sim.name} : {sim.price} FCFA − {sim.discount} FCFA = {sim.final} FCFA (estimation)</Label>}</>}
               </details>
                             <details style={card}><summary style={{fontWeight:800,cursor:"pointer"}}>Participations et historique (facultatif)</summary>
               {data.anomalies?.map((x: any) => (

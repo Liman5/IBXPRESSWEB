@@ -39,3 +39,14 @@ export function changeDemo(existing:CoinDemo|undefined,enable:unknown,uid:string
   demoRules(rules);
   return {owner:uid,enabled:true,claims:existing?.owner===uid?existing.claims:[]};
 }
+
+/** The existing enabled setting now opens the isolated programme for all
+ * registered members. Only the permission-checked admin settings route calls
+ * this helper. Keep the original owner/claims solely for legacy audit/restore.
+ */
+export function changeCoinProgram(existing:CoinDemo|undefined,enable:unknown,uid:string,rules:any){
+  if(enable===undefined)return existing;
+  check(typeof enable==="boolean","État du programme invalide.");
+  if(enable)demoRules(rules);
+  return {...(existing??{owner:uid,claims:[]}),enabled:enable};
+}
